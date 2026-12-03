@@ -76,7 +76,7 @@ func TestDynamicRecoveryProbeUsesBoundedSyntheticInputAndHonorsManualDisable(t *
 	}))
 	t.Cleanup(upstream.Close)
 	baseURL := upstream.URL
-	channel := model.Channel{Type: constant.ChannelTypeOpenAI, Key: "fixture-key", BaseURL: &baseURL, Models: "gpt-4o-mini", Group: "default", Status: common.ChannelStatusEnabled}
+	channel := model.Channel{Type: constant.ChannelTypeOpenAI, Key: "fixture-key", BaseURL: &baseURL, Models: "gpt-4o-mini", Group: "default", Status: common.ChannelStatusEnabled, MonitorConfig: `{"active_probe_enabled":true}`}
 	require.NoError(t, db.Create(&channel).Error)
 	model.InitChannelCache()
 	key := dynamicrouting.ObservationKey{ChannelID: channel.Id, Model: "gpt-4o-mini"}
@@ -99,6 +99,13 @@ func TestDynamicRecoveryProbeUsesBoundedSyntheticInputAndHonorsManualDisable(t *
 	_, observed = probeDynamicRoutingRecovery(context.Background(), key)
 	assert.False(t, observed)
 	assert.Empty(t, requests, "manual disables must prevent active upstream requests")
+
+	defaultChannel := model.Channel{Type: constant.ChannelTypeOpenAI, Key: "fixture-default-key", BaseURL: &baseURL, Models: "gpt-4o-mini", Group: "default", Status: common.ChannelStatusEnabled}
+	require.NoError(t, db.Create(&defaultChannel).Error)
+	model.InitChannelCache()
+	_, observed = probeDynamicRoutingRecovery(context.Background(), dynamicrouting.ObservationKey{ChannelID: defaultChannel.Id, Model: "gpt-4o-mini"})
+	assert.False(t, observed)
+	assert.Empty(t, requests, "recovery probes require an explicit opt-in")
 }
 
 func TestChannelMonitoringLocalFailureDoesNotBecomeHealthyOrExposeUpstreamSecrets(t *testing.T) {
@@ -150,7 +157,7 @@ func TestChannelMonitoringExclusionsFollowConfiguredStatusCodes(t *testing.T) {
 			}))
 			t.Cleanup(upstream.Close)
 			baseURL := upstream.URL
-			channel := model.Channel{Type: constant.ChannelTypeOpenAI, Key: "fixture-key", BaseURL: &baseURL, Models: "gpt-4o-mini", Group: "default", Status: common.ChannelStatusEnabled}
+			channel := model.Channel{Type: constant.ChannelTypeOpenAI, Key: "fixture-key", BaseURL: &baseURL, Models: "gpt-4o-mini", Group: "default", Status: common.ChannelStatusEnabled, MonitorConfig: `{"active_probe_enabled":true}`}
 			require.NoError(t, db.Create(&channel).Error)
 			ctx := context.WithValue(context.Background(), channelMonitoringRequestKey{}, settings)
 			started := time.Now()
@@ -185,7 +192,7 @@ func TestChannelMonitoringExclusionsFollowConfiguredStatusCodes(t *testing.T) {
 func TestChannelMonitoringAPISelectsCurrentModelAndNeverReturnsChannelCredentials(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.ChannelMonitorRecord{}))
-	channel := model.Channel{Key: "usable-upstream-secret", Models: "model-a,model-b", Status: common.ChannelStatusEnabled, MonitorConfig: `{"targets":[{"model":"model-a","endpoint_type":"openai"}]}`}
+	channel := model.Channel{Key: "usable-upstream-secret", Models: "model-a,model-b", Status: common.ChannelStatusEnabled, MonitorConfig: `{"active_probe_enabled":true,"targets":[{"model":"model-a","endpoint_type":"openai"}]}`}
 	require.NoError(t, db.Create(&channel).Error)
 	require.NoError(t, model.SaveChannelMonitorRecord(context.Background(), &model.ChannelMonitorRecord{SampleKey: "api-observation", ChannelID: channel.Id, Model: "model-a", EndpointType: "openai", CreatedAt: time.Now().Unix(), State: "healthy", LatencyMs: 800}))
 	recorder := httptest.NewRecorder()
@@ -221,7 +228,7 @@ func TestChannelMonitoringTaskUsesExistingRelayAndPreservesChannelStatus(t *test
 	settings.ChannelMonitoringStream = true
 	settings.ChannelMonitoringTimeoutSeconds = 30
 	settings.ChannelTestConcurrency = 1
-	requests := make(chan []byte, 1)
+	requests := make(chan []byte, 3)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -236,8 +243,12 @@ func TestChannelMonitoringTaskUsesExistingRelayAndPreservesChannelStatus(t *test
 	root := model.User{Id: 11500, Username: "monitor-fixture", Role: common.RoleRootUser, Status: common.UserStatusEnabled, Group: "default", Quota: 1000000}
 	require.NoError(t, db.Create(&root).Error)
 	baseURL := upstream.URL
-	channel := model.Channel{Type: constant.ChannelTypeOpenAI, Key: "fixture-key", Name: "observed channel", BaseURL: &baseURL, Models: "gpt-4o-mini", Group: "default", Status: common.ChannelStatusAutoDisabled}
+	channel := model.Channel{Type: constant.ChannelTypeOpenAI, Key: "fixture-key", Name: "observed channel", BaseURL: &baseURL, Models: "gpt-4o-mini", Group: "default", Status: common.ChannelStatusAutoDisabled, MonitorConfig: `{"active_probe_enabled":true}`}
 	require.NoError(t, db.Create(&channel).Error)
+	videoChannel := model.Channel{Type: constant.ChannelTypeSora, Key: "fixture-video-key", BaseURL: &baseURL, Models: "muse-video,muse-video-20s", Group: "default", Status: common.ChannelStatusEnabled}
+	require.NoError(t, db.Create(&videoChannel).Error)
+	legacyChannel := model.Channel{Type: constant.ChannelTypeOpenAI, Key: "fixture-legacy-key", BaseURL: &baseURL, Models: "gpt-4o-mini", Group: "default", Status: common.ChannelStatusEnabled, MonitorConfig: `{"enabled":true,"targets":[{"model":"gpt-4o-mini","endpoint_type":"openai"}]}`}
+	require.NoError(t, db.Create(&legacyChannel).Error)
 	task := model.SystemTask{TaskID: "channel-monitor-fixture", Type: model.SystemTaskTypeChannelMonitor, Status: model.SystemTaskStatusRunning, LockedBy: "monitor-fixture"}
 	require.NoError(t, db.Create(&task).Error)
 	require.NoError(t, db.Create(&model.SystemTaskLock{Type: task.Type, TaskID: task.TaskID, LockedBy: task.LockedBy, LockedUntil: time.Now().Add(time.Minute).Unix()}).Error)
@@ -245,6 +256,7 @@ func TestChannelMonitoringTaskUsesExistingRelayAndPreservesChannelStatus(t *test
 	var persistedTask model.SystemTask
 	require.NoError(t, db.First(&persistedTask, task.ID).Error)
 	require.Equal(t, model.SystemTaskStatusSucceeded, persistedTask.Status, persistedTask.Error)
+	assert.Len(t, requests, 1, "only the opted-in channel should receive a monitoring probe")
 	var observations []model.ChannelMonitorRecord
 	require.NoError(t, db.Find(&observations).Error)
 	require.Len(t, observations, 1)
@@ -853,13 +865,14 @@ func TestManualChannelTestUsesAdministratorProbe(t *testing.T) {
 
 func TestSelectChannelsForAutomaticTestPassiveRecoveryOnlyUsesAutoDisabled(t *testing.T) {
 	channels := []*model.Channel{
-		{Id: 1, Status: common.ChannelStatusEnabled},
-		{Id: 2, Status: common.ChannelStatusAutoDisabled},
-		{Id: 3, Status: common.ChannelStatusManuallyDisabled},
-		{Id: 4, Status: common.ChannelStatusEnabled, Key: "a\nb", ChannelInfo: model.ChannelInfo{IsMultiKey: true, MultiKeyStatusList: map[int]int{0: common.ChannelStatusAutoDisabled}}},
+		{Id: 1, Status: common.ChannelStatusEnabled, MonitorConfig: `{"active_probe_enabled":true}`},
+		{Id: 2, Status: common.ChannelStatusAutoDisabled, MonitorConfig: `{"active_probe_enabled":true}`},
+		{Id: 3, Status: common.ChannelStatusManuallyDisabled, MonitorConfig: `{"active_probe_enabled":true}`},
+		{Id: 4, Status: common.ChannelStatusEnabled, Key: "a\nb", MonitorConfig: `{"active_probe_enabled":true}`, ChannelInfo: model.ChannelInfo{IsMultiKey: true, MultiKeyStatusList: map[int]int{0: common.ChannelStatusAutoDisabled}}},
+		{Id: 5, Status: common.ChannelStatusAutoDisabled},
 	}
 
-	selected := selectChannelsForAutomaticTest(channels, operation_setting.ChannelTestModePassiveRecovery)
+	selected := selectChannelsForTest(channels, operation_setting.ChannelTestModePassiveRecovery, true)
 
 	require.Len(t, selected, 2)
 	require.Equal(t, 2, selected[0].Id)
@@ -957,32 +970,35 @@ func TestMultiKeyAutomaticRecoveryDatabaseMatrix(t *testing.T) {
 	}
 }
 
-func TestSelectChannelsForAutomaticTestScheduledSkipsManualDisabled(t *testing.T) {
+func TestSelectChannelsForAutomaticTestScheduledOnlyUsesEligibleChannels(t *testing.T) {
 	channels := []*model.Channel{
-		{Id: 1, Status: common.ChannelStatusEnabled},
-		{Id: 2, Status: common.ChannelStatusAutoDisabled},
-		{Id: 3, Status: common.ChannelStatusManuallyDisabled},
+		{Id: 1, Status: common.ChannelStatusEnabled, MonitorConfig: `{"active_probe_enabled":true}`},
+		{Id: 2, Status: common.ChannelStatusAutoDisabled, MonitorConfig: `{"active_probe_enabled":true}`},
+		{Id: 3, Status: common.ChannelStatusManuallyDisabled, MonitorConfig: `{"active_probe_enabled":true}`},
+		{Id: 4, Type: constant.ChannelTypeSora, Status: common.ChannelStatusEnabled},
+		{Id: 5, Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, MonitorConfig: `{"active_probe_enabled":false}`},
+		{Id: 6, Type: constant.ChannelTypeSora, Status: common.ChannelStatusEnabled, MonitorConfig: `{"active_probe_enabled":true}`},
 	}
 
-	selected := selectChannelsForAutomaticTest(channels, operation_setting.ChannelTestModeScheduledAll)
-
-	require.Len(t, selected, 2)
-	require.Equal(t, 1, selected[0].Id)
-	require.Equal(t, 2, selected[1].Id)
+	scheduled := selectChannelsForTest(channels, operation_setting.ChannelTestModeScheduledAll, true)
+	assert.Equal(t, []*model.Channel{channels[0], channels[1], channels[5]}, scheduled)
+	manual := selectChannelsForTest(channels, operation_setting.ChannelTestModeScheduledAll, false)
+	assert.Equal(t, []*model.Channel{channels[0], channels[1], channels[3], channels[4], channels[5]}, manual)
 }
 
 func TestSelectChannelsForAutomaticTestAutoBanOnlyUsesEligibleChannels(t *testing.T) {
 	autoBanEnabled := 1
 	autoBanDisabled := 0
 	channels := []*model.Channel{
-		{Id: 1, Status: common.ChannelStatusEnabled, AutoBan: &autoBanEnabled},
-		{Id: 2, Status: common.ChannelStatusEnabled, AutoBan: &autoBanDisabled},
-		{Id: 3, Status: common.ChannelStatusAutoDisabled, AutoBan: &autoBanEnabled},
-		{Id: 4, Status: common.ChannelStatusManuallyDisabled, AutoBan: &autoBanEnabled},
-		{Id: 5, Status: common.ChannelStatusEnabled},
+		{Id: 1, Status: common.ChannelStatusEnabled, AutoBan: &autoBanEnabled, MonitorConfig: `{"active_probe_enabled":true}`},
+		{Id: 2, Status: common.ChannelStatusEnabled, AutoBan: &autoBanDisabled, MonitorConfig: `{"active_probe_enabled":true}`},
+		{Id: 3, Status: common.ChannelStatusAutoDisabled, AutoBan: &autoBanEnabled, MonitorConfig: `{"active_probe_enabled":true}`},
+		{Id: 4, Status: common.ChannelStatusManuallyDisabled, AutoBan: &autoBanEnabled, MonitorConfig: `{"active_probe_enabled":true}`},
+		{Id: 5, Status: common.ChannelStatusEnabled, MonitorConfig: `{"active_probe_enabled":true}`},
+		{Id: 6, Status: common.ChannelStatusEnabled, AutoBan: &autoBanEnabled},
 	}
 
-	selected := selectChannelsForAutomaticTest(channels, operation_setting.ChannelTestModeAutoBanOnly)
+	selected := selectChannelsForTest(channels, operation_setting.ChannelTestModeAutoBanOnly, true)
 
 	require.Len(t, selected, 2)
 	require.Equal(t, 1, selected[0].Id)

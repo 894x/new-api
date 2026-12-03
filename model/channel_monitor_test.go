@@ -97,7 +97,7 @@ func TestChannelMonitoringDatabaseMatrix(t *testing.T) {
 					enabled, targets, err := preserved.MonitorTargets()
 					require.NoError(t, err)
 					assert.True(t, enabled)
-					assert.Equal(t, []ChannelMonitorTarget{{Model: "model-a"}}, targets)
+					assert.Empty(t, targets)
 				}
 				if upgrade {
 					var legacy ChannelMonitorRecord
@@ -113,7 +113,7 @@ func TestChannelMonitoringDatabaseMatrix(t *testing.T) {
 			}
 
 			now := time.Unix(1700000000, 0)
-			channel := &Channel{Id: 7101, Models: "model-a,model-b", Status: common.ChannelStatusEnabled, MonitorConfig: `{"targets":[{"model":"model-a","endpoint_type":"openai"}]}`}
+			channel := &Channel{Id: 7101, Models: "model-a,model-b", Status: common.ChannelStatusEnabled, MonitorConfig: `{"active_probe_enabled":true,"targets":[{"model":"model-a","endpoint_type":"openai"}]}`}
 			ctx := context.Background()
 			records := []ChannelMonitorRecord{
 				{SampleKey: "ok", ChannelID: 7101, Model: "model-a", EndpointType: "openai", CreatedAt: now.Unix() - 600, State: "healthy", LatencyMs: 680},
@@ -296,7 +296,7 @@ func verifyChannelMonitoringWindows(t *testing.T, db *gorm.DB, dialect string) {
 	ctx := context.Background()
 	now := time.Unix(1800000300, 0)
 	start := now.Unix()/900*900 + 900 - 86400
-	channel := &Channel{Id: 7101, Models: "model-a,model-b", Status: common.ChannelStatusEnabled, MonitorConfig: `{"targets":[{"model":"model-a","endpoint_type":"openai"},{"model":"model-a","endpoint_type":"anthropic"}]}`}
+	channel := &Channel{Id: 7101, Models: "model-a,model-b", Status: common.ChannelStatusEnabled, MonitorConfig: `{"active_probe_enabled":true,"targets":[{"model":"model-a","endpoint_type":"openai"},{"model":"model-a","endpoint_type":"anthropic"}]}`}
 	channels := []*Channel{channel, {Id: 7102, Models: "model-a", Status: common.ChannelStatusEnabled}}
 	firstToken := int64(140)
 	records := []ChannelMonitorRecord{
@@ -350,7 +350,7 @@ func verifyChannelMonitoringWindows(t *testing.T, db *gorm.DB, dialect string) {
 	excluded := []operation_setting.StatusCodeRange{{Start: 503, End: 503}}
 	check(now.Add(2*time.Second), excluded)
 	check(now.Add(2*time.Second), nil)
-	channel.MonitorConfig = `{"targets":[{"model":"model-a","endpoint_type":"openai"}]}`
+	channel.MonitorConfig = `{"active_probe_enabled":true,"targets":[{"model":"model-a","endpoint_type":"openai"}]}`
 	check(now.Add(2*time.Second), nil)
 	channel.MonitorConfig = `{"enabled":false}`
 	check(now.Add(2*time.Second), nil)
@@ -505,6 +505,7 @@ func TestChannelMonitorRegistrationValidation(t *testing.T) {
 	}{
 		{"default registration", "", true},
 		{"disabled", `{"enabled":false}`, true},
+		{"only boolean opt-in accepted", `{"active_probe_enabled":"true"}`, false},
 		{"configured model and protocol", `{"targets":[{"model":"model-a","endpoint_type":"openai"}]}`, true},
 		{"unknown model", `{"targets":[{"model":"missing","endpoint_type":"openai"}]}`, false},
 		{"unsupported protocol", `{"targets":[{"model":"model-a","endpoint_type":"images"}]}`, false},

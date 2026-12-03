@@ -17,10 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Plus, Trash2 } from 'lucide-react'
+import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
+import { Field, FieldLabel } from '@/components/ui/field'
 import {
   Select,
   SelectContent,
@@ -31,7 +33,11 @@ import {
 import { Switch } from '@/components/ui/switch'
 
 type MonitorTarget = { model: string; endpoint_type: string }
-type MonitorConfig = { enabled?: boolean; targets?: MonitorTarget[] }
+type MonitorConfig = {
+  enabled?: boolean
+  active_probe_enabled?: boolean | null
+  targets?: MonitorTarget[]
+}
 const protocols = [
   { value: 'auto', label: 'Automatic' },
   { value: 'openai', label: 'OpenAI Chat' },
@@ -50,6 +56,8 @@ function parseMonitorConfig(value: string): MonitorConfig {
       const parsed = config as MonitorConfig
       if (
         (parsed.enabled === undefined || typeof parsed.enabled === 'boolean') &&
+        (parsed.active_probe_enabled == null ||
+          typeof parsed.active_probe_enabled === 'boolean') &&
         (parsed.targets === undefined ||
           (Array.isArray(parsed.targets) &&
             parsed.targets.every(
@@ -76,7 +84,9 @@ export function ChannelMonitorConfigEditor(props: {
 }) {
   const { t } = useTranslation()
   const config = parseMonitorConfig(props.value)
+  const activeProbeId = useId()
   const enabled = config.enabled !== false
+  const activeProbeEnabled = config.active_probe_enabled === true
   const targets = Array.isArray(config.targets) ? config.targets : []
   const models = props.models
     .split(',')
@@ -122,7 +132,22 @@ export function ChannelMonitorConfigEditor(props: {
           aria-label={t('Enable channel monitoring')}
         />
       </div>
-      {enabled && (
+      <Field
+        orientation='horizontal'
+        className='justify-between'
+        data-disabled={props.disabled || undefined}
+      >
+        <FieldLabel htmlFor={activeProbeId}>{t('Active probes')}</FieldLabel>
+        <Switch
+          id={activeProbeId}
+          checked={activeProbeEnabled}
+          onCheckedChange={(checked) =>
+            update({ active_probe_enabled: checked })
+          }
+          disabled={props.disabled}
+        />
+      </Field>
+      {enabled && activeProbeEnabled && (
         <>
           <p className='text-muted-foreground text-xs'>
             {t(

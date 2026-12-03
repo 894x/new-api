@@ -26,7 +26,7 @@ type channelMonitoringRequestKey struct{}
 // and publish health only; their tiny payload must not calibrate customer latency.
 func probeDynamicRoutingRecovery(ctx context.Context, key dynamicrouting.ObservationKey) (dynamicrouting.Sample, bool) {
 	channel, err := model.CacheGetChannel(key.ChannelID)
-	if err != nil || channel.Status != common.ChannelStatusEnabled {
+	if err != nil || channel.Status != common.ChannelStatusEnabled || !channel.AllowsActiveProbes() {
 		return dynamicrouting.Sample{}, false
 	}
 	endpoint := channel.MonitoringEndpoint(model.ChannelMonitorTarget{Model: key.Model})

@@ -21,8 +21,14 @@ type ChannelMonitorTarget struct {
 }
 
 type ChannelMonitorConfig struct {
-	Enabled *bool                  `json:"enabled,omitempty"`
-	Targets []ChannelMonitorTarget `json:"targets,omitempty"`
+	Enabled            *bool                  `json:"enabled,omitempty"`
+	ActiveProbeEnabled bool                   `json:"active_probe_enabled,omitempty"`
+	Targets            []ChannelMonitorTarget `json:"targets,omitempty"`
+}
+
+func (channel *Channel) AllowsActiveProbes() bool {
+	config, err := channel.GetMonitorConfig()
+	return err == nil && config.ActiveProbeEnabled
 }
 
 func (channel *Channel) GetMonitorConfig() (ChannelMonitorConfig, error) {
@@ -64,6 +70,10 @@ func (channel *Channel) MonitorTargets() (bool, []ChannelMonitorTarget, error) {
 	}
 	if config.Enabled != nil && !*config.Enabled {
 		return false, nil, nil
+	}
+	if !config.ActiveProbeEnabled {
+		// Live traffic still contributes when active probes are disabled.
+		return true, nil, nil
 	}
 	if len(config.Targets) > 0 {
 		return true, config.Targets, nil

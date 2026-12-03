@@ -31,7 +31,7 @@ import { ChannelMonitorConfigEditor } from '../channel-monitor-config'
 
 afterEach(cleanup)
 
-test('new channel monitoring is enabled and disabling it preserves registered targets', async () => {
+test('saved monitoring targets need an active probe opt-in and survive toggling monitoring', async () => {
   const changed = vi.fn()
   function Editor() {
     const [value, setValue] = useState(
@@ -52,10 +52,23 @@ test('new channel monitoring is enabled and disabling it preserves registered ta
   const toggle = screen.getByRole('switch', {
     name: 'Enable channel monitoring',
   })
+  const probes = screen.getByRole('switch', { name: 'Active probes' })
   expect(toggle).toHaveAttribute('aria-checked', 'true')
+  expect(probes).toHaveAttribute('aria-checked', 'false')
+  expect(
+    screen.queryByRole('button', { name: 'Add monitoring target' })
+  ).not.toBeInTheDocument()
+
+  probes.focus()
+  await userEvent.keyboard('[Space]')
+  expect(probes).toHaveAttribute('aria-checked', 'true')
+  expect(
+    screen.getByRole('button', { name: 'Add monitoring target' })
+  ).toBeEnabled()
   await userEvent.click(toggle)
   expect(JSON.parse(changed.mock.lastCall?.[0] ?? '{}')).toEqual({
     enabled: false,
+    active_probe_enabled: true,
     targets: [{ model: 'model-a', endpoint_type: 'anthropic' }],
   })
   expect(
@@ -65,6 +78,15 @@ test('new channel monitoring is enabled and disabling it preserves registered ta
   expect(
     screen.getByRole('button', { name: 'Add monitoring target' })
   ).toBeEnabled()
+  await userEvent.click(probes)
+  expect(JSON.parse(changed.mock.lastCall?.[0] ?? '{}')).toEqual({
+    enabled: true,
+    active_probe_enabled: false,
+    targets: [{ model: 'model-a', endpoint_type: 'anthropic' }],
+  })
+  expect(
+    screen.queryByRole('button', { name: 'Add monitoring target' })
+  ).not.toBeInTheDocument()
 })
 
 test('adding and removing monitoring targets emits the model and protocol configuration', async () => {
@@ -83,6 +105,12 @@ test('adding and removing monitoring targets emits the model and protocol config
     )
   }
   render(<Editor />)
+  const probes = screen.getByRole('switch', { name: 'Active probes' })
+  expect(probes).toHaveAttribute('aria-checked', 'false')
+  await userEvent.click(probes)
+  expect(JSON.parse(changed.mock.lastCall?.[0] ?? '{}')).toEqual({
+    active_probe_enabled: true,
+  })
   await userEvent.click(
     screen.getByRole('button', { name: 'Add monitoring target' })
   )
@@ -104,9 +132,9 @@ test('adding and removing monitoring targets emits the model and protocol config
   ])
 })
 
-test('channel create and update payloads preserve disabled monitoring registrations', () => {
+test('channel create and update payloads preserve the active probe opt-in', () => {
   const configuration =
-    '{"enabled":false,"targets":[{"model":"model-a","endpoint_type":"anthropic"}]}'
+    '{"enabled":false,"active_probe_enabled":true,"targets":[{"model":"model-a","endpoint_type":"anthropic"}]}'
   const form = {
     ...CHANNEL_FORM_DEFAULT_VALUES,
     name: 'Example',
@@ -122,7 +150,13 @@ test('channel create and update payloads preserve disabled monitoring registrati
 })
 
 test('a channel without configured models cannot add an empty monitoring target', () => {
-  render(<ChannelMonitorConfigEditor value='' models='' onChange={vi.fn()} />)
+  render(
+    <ChannelMonitorConfigEditor
+      value='{"active_probe_enabled":true}'
+      models=''
+      onChange={vi.fn()}
+    />
+  )
   expect(
     screen.getByRole('button', { name: 'Add monitoring target' })
   ).toBeDisabled()
