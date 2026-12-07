@@ -200,6 +200,39 @@ describe('user settings saves across profile and security', () => {
     }
   )
 
+  it('enables and saves first-choice usage after enabling merged usage', async () => {
+    const user = userEvent.setup()
+    const onUpdate = vi.fn()
+    const savedProfile = { ...profile, setting: JSON.stringify(settings) }
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: savedProfile },
+    })
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    render(<NotificationTab profile={savedProfile} onUpdate={onUpdate} />)
+
+    const placement = screen.getByRole('switch', {
+      name: 'Put usage inside the first choice',
+    })
+    expect(placement).toHaveAttribute('aria-disabled', 'true')
+    await user.click(
+      screen.getByRole('switch', { name: 'Include usage with finish reason' })
+    )
+    expect(placement).not.toHaveAttribute('aria-disabled', 'true')
+    placement.focus()
+    await user.keyboard('[Space]')
+    expect(placement).toHaveAttribute('aria-checked', 'true')
+
+    await user.click(screen.getByRole('button', { name: 'Save Settings' }))
+    await waitFor(() => expect(onUpdate).toHaveBeenCalled())
+    expect(put).toHaveBeenCalledWith('/api/user/setting', {
+      ...settings,
+      merge_stream_usage_with_finish_reason: true,
+      stream_usage_in_first_choice: true,
+    })
+  })
+
   it('saving a stale notification form keeps the current IP setting and the notification edits', async () => {
     const onUpdate = vi.fn()
     vi.spyOn(api, 'get').mockResolvedValue({

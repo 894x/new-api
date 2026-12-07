@@ -34,7 +34,7 @@ func TestChatStreamUsageWaitsForTheNextChunk(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(ctx)
-	defer helper.ConfigureChatStreamUsage(c, true, true)()
+	defer helper.ConfigureChatStreamUsage(c, true, dto.UserSetting{MergeStreamUsageWithFinishReason: true})()
 	info := &relaycommon.RelayInfo{
 		RelayFormat:        types.RelayFormatOpenAI,
 		ShouldIncludeUsage: true,
@@ -74,12 +74,15 @@ func TestOpenAIStreamUsageWithFinishReason(t *testing.T) {
 	const finish = `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":null}`
 	const usage = `{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}`
 	const standalone = `{"choices":[],"usage":` + usage + `}`
+	const standaloneWithInternalFields = `{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14,"usage_source":"openai"}}`
 	const inline = `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":` + usage + `}`
+	const choiceInline = `{"choices":[{"index":0,"delta":{},"finish_reason":"stop","usage":` + usage + `}]}`
 	const earlierInline = `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}`
 	const earlierFinish = `{"choices":[{"index":1,"delta":{},"finish_reason":"length"}],"usage":null}`
 	for _, tc := range []struct {
 		name, upstream     string
 		merge, include     bool
+		insideChoice       bool
 		want               []string
 		wantEstimatedUsage bool
 	}{
@@ -90,6 +93,11 @@ func TestOpenAIStreamUsageWithFinishReason(t *testing.T) {
 		{name: "normalizes a standalone usage chunk with omitted choices", upstream: finish + "\n\ndata: {\"usage\":" + usage + "}", merge: true, include: true, want: []string{inline, standalone}},
 		{name: "duplicates inline usage into a standalone chunk", upstream: inline, merge: true, include: true, want: []string{inline, standalone}},
 		{name: "prefers the later usage when both finish and standalone include it", upstream: earlierInline + "\n\ndata: " + standalone, merge: true, include: true, want: []string{inline, standalone}},
+		{name: "merges the latest public usage into the first choice", upstream: earlierInline + "\n\ndata: " + standaloneWithInternalFields, merge: true, include: true, insideChoice: true, want: []string{choiceInline, standalone}},
+		{name: "replaces upstream choice usage with the requested top-level usage", upstream: choiceInline + "\n\ndata: " + standalone, merge: true, include: true, want: []string{inline, standalone}},
+		{name: "keeps the standalone usage at the top level for inline-only upstreams", upstream: inline, merge: true, include: true, insideChoice: true, want: []string{choiceInline, standalone}},
+		{name: "choice placement has no effect without merging", upstream: inline, include: true, insideChoice: true, want: []string{finish, standalone}},
+		{name: "choice placement respects a request with usage disabled", upstream: inline, merge: true, insideChoice: true, want: []string{`{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`}},
 		{name: "keeps finish reason when the request opts out of usage", upstream: inline, merge: true, want: []string{`{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`}},
 		{name: "keeps separate choice endings in order", upstream: earlierFinish + "\n\ndata: " + finish + "\n\ndata: " + standalone, merge: true, include: true, want: []string{earlierFinish, inline, standalone}},
 		{name: "uses the existing usage estimate when upstream omits usage", upstream: finish, merge: true, include: true, wantEstimatedUsage: true},
@@ -104,7 +112,10 @@ func TestOpenAIStreamUsageWithFinishReason(t *testing.T) {
 				DisablePing:        true,
 				ChannelMeta:        &relaycommon.ChannelMeta{UpstreamModelName: "gpt-4o"},
 			}
-			defer helper.ConfigureChatStreamUsage(c, tc.include, tc.merge)()
+			defer helper.ConfigureChatStreamUsage(c, tc.include, dto.UserSetting{
+				MergeStreamUsageWithFinishReason: tc.merge,
+				StreamUsageInFirstChoice:         tc.insideChoice,
+			})()
 			resp := &http.Response{
 				StatusCode: http.StatusOK,
 				Body:       io.NopCloser(strings.NewReader("data: " + tc.upstream + "\n\ndata: [DONE]\n\n")),

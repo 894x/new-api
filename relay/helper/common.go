@@ -188,6 +188,14 @@ func StringData(c *gin.Context, str string) error {
 
 	frames := []string{str}
 	if format := chatStreamUsageFor(c); format != nil {
+		if format.includeUsage && format.mergeFinish && format.usageInFirstChoice {
+			// Apply the usage policy before the formatter moves the merged copy into choices.
+			data, err := common.RewriteResponseCacheWrite(c, common.StringToByteSlice(str))
+			if err != nil {
+				return fmt.Errorf("error applying cache-write policy: %w", err)
+			}
+			str = string(data)
+		}
 		frames, err = format.frames(str)
 		if err != nil {
 			return err

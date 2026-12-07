@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -9,15 +10,20 @@ import (
 const chatStreamUsageKey = "chat_stream_usage_format"
 
 type chatStreamUsageFormat struct {
-	includeUsage bool
-	mergeFinish  bool
-	finish       string
-	standalone   string
+	includeUsage       bool
+	mergeFinish        bool
+	usageInFirstChoice bool
+	finish             string
+	standalone         string
 }
 
 // ConfigureChatStreamUsage scopes the buffered frame to one relay attempt.
-func ConfigureChatStreamUsage(c *gin.Context, includeUsage, mergeFinish bool) func() {
-	c.Set(chatStreamUsageKey, &chatStreamUsageFormat{includeUsage: includeUsage, mergeFinish: mergeFinish})
+func ConfigureChatStreamUsage(c *gin.Context, includeUsage bool, setting dto.UserSetting) func() {
+	c.Set(chatStreamUsageKey, &chatStreamUsageFormat{
+		includeUsage:       includeUsage,
+		mergeFinish:        setting.MergeStreamUsageWithFinishReason,
+		usageInFirstChoice: setting.StreamUsageInFirstChoice,
+	})
 	return func() { c.Set(chatStreamUsageKey, nil) }
 }
 
@@ -52,6 +58,18 @@ func isChatUsageOnly(choices, usage gjson.Result) bool {
 	return usage.IsObject() && (choices.Type == gjson.Null || choices.IsArray() && choices.Get("#").Int() == 0)
 }
 
+func (f *chatStreamUsageFormat) withMergedUsage(finish, usage string) (string, error) {
+	path, oldPath := "usage", "choices.0.usage"
+	if f.usageInFirstChoice {
+		path, oldPath = oldPath, path
+	}
+	finish, err := sjson.Delete(finish, oldPath)
+	if err != nil {
+		return "", err
+	}
+	return sjson.SetRaw(finish, path, usage)
+}
+
 func (f *chatStreamUsageFormat) frames(data string) ([]string, error) {
 	chunk := gjson.Parse(data)
 	choices := chunk.Get("choices")
@@ -68,6 +86,13 @@ func (f *chatStreamUsageFormat) frames(data string) ([]string, error) {
 				return nil, err
 			}
 		}
+		if f.usageInFirstChoice && choices.Get("0.usage").Exists() {
+			var err error
+			data, err = sjson.Delete(data, "choices.0.usage")
+			if err != nil {
+				return nil, err
+			}
+		}
 		return []string{data}, nil
 	}
 	if usageOnly && !choices.IsArray() {
@@ -79,7 +104,7 @@ func (f *chatStreamUsageFormat) frames(data string) ([]string, error) {
 	}
 
 	hasFinish := false
-	if f.mergeFinish || usage.IsObject() {
+	if choices.IsArray() && (f.mergeFinish || usage.IsObject()) {
 		for _, choice := range choices.Array() {
 			if choice.Get("finish_reason").String() != "" {
 				hasFinish = true
@@ -115,20 +140,28 @@ func (f *chatStreamUsageFormat) frames(data string) ([]string, error) {
 	f.finish = ""
 	if finish != "" {
 		if usageOnly {
-			merged, err := sjson.SetRaw(finish, "usage", usage.Raw)
+			merged, err := f.withMergedUsage(finish, usage.Raw)
 			if err != nil {
 				return nil, err
 			}
 			return []string{merged, data}, nil
 		}
 		frames = append(frames, finish)
-		if data == "[DONE]" && gjson.Get(finish, "usage").IsObject() {
+		inlineUsage := gjson.Get(finish, "usage")
+		if data == "[DONE]" && inlineUsage.IsObject() {
 			// Some providers include usage on their finish chunk and go straight to [DONE].
 			standalone, err := sjson.SetRaw(finish, "choices", "[]")
 			if err != nil {
 				return nil, err
 			}
 			frames = append(frames, standalone)
+		}
+		if f.usageInFirstChoice && inlineUsage.IsObject() {
+			merged, err := f.withMergedUsage(finish, inlineUsage.Raw)
+			if err != nil {
+				return nil, err
+			}
+			frames[0] = merged
 		}
 	}
 	if hasFinish {

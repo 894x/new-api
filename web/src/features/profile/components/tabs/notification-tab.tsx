@@ -58,9 +58,11 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
   const [loading, setLoading] = useState(false)
   const [settings, setSettings] = useState(() => normalizeUserSettings())
   const [mergeStreamUsage, setMergeStreamUsage] = useState<boolean>()
-  const savedMergeStreamUsage =
-    parseUserSettings(profile?.setting)
-      .merge_stream_usage_with_finish_reason === true
+  const [usageInFirstChoice, setUsageInFirstChoice] = useState<boolean>()
+  const savedSettings = parseUserSettings(profile?.setting)
+  const mergeUsageEnabled =
+    mergeStreamUsage ??
+    savedSettings.merge_stream_usage_with_finish_reason === true
 
   // Update form field helper
   const updateField = useCallback(
@@ -78,6 +80,7 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
       setSettings(normalizeUserSettings(profile.setting))
     }
     setMergeStreamUsage(undefined)
+    setUsageInFirstChoice(undefined)
   }, [profile])
 
   const handleSave = async () => {
@@ -88,6 +91,9 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
         ...notificationSettings,
         ...(mergeStreamUsage !== undefined && {
           merge_stream_usage_with_finish_reason: mergeStreamUsage,
+        }),
+        ...(usageInFirstChoice !== undefined && {
+          stream_usage_in_first_choice: usageInFirstChoice,
         }),
       })
 
@@ -363,8 +369,33 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
           <Switch
             id='mergeStreamUsage'
             aria-describedby='mergeStreamUsageDescription'
-            checked={mergeStreamUsage ?? savedMergeStreamUsage}
+            checked={mergeUsageEnabled}
             onCheckedChange={setMergeStreamUsage}
+          />
+        </div>
+        <div className='flex items-start justify-between gap-3 rounded-lg border p-3 sm:items-center sm:p-4'>
+          <div className='space-y-0.5'>
+            <Label htmlFor='usageInFirstChoice'>
+              {t('Put usage inside the first choice')}
+            </Label>
+            <p
+              id='usageInFirstChoiceDescription'
+              className='text-muted-foreground text-xs sm:text-sm'
+            >
+              {t(
+                'Place merged Chat Completions usage at choices[0].usage. Requires usage with the finish reason.'
+              )}
+            </p>
+          </div>
+          <Switch
+            id='usageInFirstChoice'
+            aria-describedby='usageInFirstChoiceDescription'
+            checked={
+              usageInFirstChoice ??
+              savedSettings.stream_usage_in_first_choice === true
+            }
+            disabled={!mergeUsageEnabled}
+            onCheckedChange={setUsageInFirstChoice}
           />
         </div>
       </div>

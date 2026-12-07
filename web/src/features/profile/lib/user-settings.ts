@@ -26,7 +26,10 @@ import { parseUserSettings } from './format'
 export function normalizeUserSettings(
   setting?: string
 ): Required<
-  Omit<UpdateUserSettingsRequest, 'merge_stream_usage_with_finish_reason'>
+  Omit<
+    UpdateUserSettingsRequest,
+    'merge_stream_usage_with_finish_reason' | 'stream_usage_in_first_choice'
+  >
 > & { notify_type: NotifyType } {
   const parsed = parseUserSettings(setting)
   const notifyType =

@@ -74,7 +74,7 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 
 	info.ShouldIncludeUsage = includeUsage
 	if info.RelayMode == relayconstant.RelayModeChatCompletions && info.RelayFormat == types.RelayFormatOpenAI {
-		defer helper.ConfigureChatStreamUsage(c, includeUsage, info.UserSetting.MergeStreamUsageWithFinishReason)()
+		defer helper.ConfigureChatStreamUsage(c, includeUsage, info.UserSetting)()
 	}
 
 	if err := relaycommon.CheckMediaTransformPassThrough(info); err != nil {

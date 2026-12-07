@@ -1337,6 +1337,7 @@ type UpdateUserSettingRequest struct {
 	AcceptUnsetModelRatioModel       bool    `json:"accept_unset_model_ratio_model"`
 	RecordIpLog                      bool    `json:"record_ip_log"`
 	MergeStreamUsageWithFinishReason *bool   `json:"merge_stream_usage_with_finish_reason,omitempty"`
+	StreamUsageInFirstChoice         *bool   `json:"stream_usage_in_first_choice,omitempty"`
 }
 
 func UpdateUserSetting(c *gin.Context) {
@@ -1440,12 +1441,16 @@ func UpdateUserSetting(c *gin.Context) {
 		AcceptUnsetRatioModel:            req.AcceptUnsetModelRatioModel,
 		RecordIpLog:                      req.RecordIpLog,
 		MergeStreamUsageWithFinishReason: existingSettings.MergeStreamUsageWithFinishReason,
+		StreamUsageInFirstChoice:         existingSettings.StreamUsageInFirstChoice,
 		SidebarModules:                   existingSettings.SidebarModules,
 		BillingPreference:                existingSettings.BillingPreference,
 		Language:                         existingSettings.Language,
 	}
 	if req.MergeStreamUsageWithFinishReason != nil {
 		settings.MergeStreamUsageWithFinishReason = *req.MergeStreamUsageWithFinishReason
+	}
+	if req.StreamUsageInFirstChoice != nil {
+		settings.StreamUsageInFirstChoice = *req.StreamUsageInFirstChoice
 	}
 
 	// 如果是webhook类型,添加webhook相关设置
