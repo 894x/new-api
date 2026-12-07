@@ -40,6 +40,11 @@ export const logQueryRateLimitPolicySchema = z.object({
   max_limit: z.number(),
 })
 
+export const userStreamUsageSchema = z.object({
+  merge_stream_usage_with_finish_reason: z.boolean(),
+  stream_usage_in_first_choice: z.boolean(),
+})
+
 export const userSchema = z.object({
   id: z.number(),
   username: z.string(),
@@ -70,6 +75,7 @@ export const userSchema = z.object({
   remark: z.string().optional(),
   log_query_rate_limit: z.number().nullable().optional(),
   log_query_rate_limit_policy: logQueryRateLimitPolicySchema.optional(),
+  stream_usage: userStreamUsageSchema.optional(),
   admin_permissions: z
     .record(z.string(), z.record(z.string(), z.boolean()))
     .optional(),
@@ -137,6 +143,7 @@ export interface UserFormData {
   group?: string // Only used when updating user
   remark?: string // Only used when updating user
   log_query_rate_limit?: number // 0 inherits the global limit; admin edits only
+  stream_usage?: z.infer<typeof userStreamUsageSchema>
   admin_permissions?: AdminPermissionMatrix
 }
 

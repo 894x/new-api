@@ -25,12 +25,7 @@ import { parseUserSettings } from './format'
 
 export function normalizeUserSettings(
   setting?: string
-): Required<
-  Omit<
-    UpdateUserSettingsRequest,
-    'merge_stream_usage_with_finish_reason' | 'stream_usage_in_first_choice'
-  >
-> & { notify_type: NotifyType } {
+): Required<UpdateUserSettingsRequest> & { notify_type: NotifyType } {
   const parsed = parseUserSettings(setting)
   const notifyType =
     NOTIFICATION_METHODS.find((method) => method.value === parsed.notify_type)

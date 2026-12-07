@@ -21,8 +21,8 @@ type chatStreamUsageFormat struct {
 func ConfigureChatStreamUsage(c *gin.Context, includeUsage bool, setting dto.UserSetting) func() {
 	c.Set(chatStreamUsageKey, &chatStreamUsageFormat{
 		includeUsage:       includeUsage,
-		mergeFinish:        setting.MergeStreamUsageWithFinishReason,
-		usageInFirstChoice: setting.StreamUsageInFirstChoice,
+		mergeFinish:        setting.StreamUsage.MergeStreamUsageWithFinishReason,
+		usageInFirstChoice: setting.StreamUsage.StreamUsageInFirstChoice,
 	})
 	return func() { c.Set(chatStreamUsageKey, nil) }
 }

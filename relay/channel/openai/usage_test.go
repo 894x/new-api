@@ -34,7 +34,9 @@ func TestChatStreamUsageWaitsForTheNextChunk(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(ctx)
-	defer helper.ConfigureChatStreamUsage(c, true, dto.UserSetting{MergeStreamUsageWithFinishReason: true})()
+	defer helper.ConfigureChatStreamUsage(c, true, dto.UserSetting{
+		StreamUsage: dto.UserStreamUsage{MergeStreamUsageWithFinishReason: true},
+	})()
 	info := &relaycommon.RelayInfo{
 		RelayFormat:        types.RelayFormatOpenAI,
 		ShouldIncludeUsage: true,
@@ -113,8 +115,10 @@ func TestOpenAIStreamUsageWithFinishReason(t *testing.T) {
 				ChannelMeta:        &relaycommon.ChannelMeta{UpstreamModelName: "gpt-4o"},
 			}
 			defer helper.ConfigureChatStreamUsage(c, tc.include, dto.UserSetting{
-				MergeStreamUsageWithFinishReason: tc.merge,
-				StreamUsageInFirstChoice:         tc.insideChoice,
+				StreamUsage: dto.UserStreamUsage{
+					MergeStreamUsageWithFinishReason: tc.merge,
+					StreamUsageInFirstChoice:         tc.insideChoice,
+				},
 			})()
 			resp := &http.Response{
 				StatusCode: http.StatusOK,

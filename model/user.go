@@ -209,15 +209,37 @@ func UpdateUserSetting(userId int, setting dto.UserSetting) error {
 	if userId == 0 {
 		return errors.New("id 为空！")
 	}
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var current User
+		if err := lockForUpdate(tx).Select("id", "setting").First(&current, userId).Error; err != nil {
+			return err
+		}
+		// This path writes customer preferences. Keep the administrator's policy.
+		setting.StreamUsage = current.GetSetting().StreamUsage
+		settingBytes, err := common.Marshal(setting)
+		if err != nil {
+			return err
+		}
+		return tx.Model(&current).Update("setting", string(settingBytes)).Error
+	})
+	if err != nil || !common.RedisEnabled {
+		return err
+	}
+	var current User
+	if err := DB.Select("id", "setting").First(&current, userId).Error; err != nil {
+		return err
+	}
+	return updateUserSettingCache(userId, current.Setting)
+}
+
+func (user *User) UpdateStreamUsageWithTx(tx *gorm.DB, usage dto.UserStreamUsage) error {
+	setting := user.GetSetting()
+	setting.StreamUsage = usage
 	settingBytes, err := common.Marshal(setting)
 	if err != nil {
 		return err
 	}
-	settingValue := string(settingBytes)
-	if err = DB.Model(&User{}).Where("id = ?", userId).Update("setting", settingValue).Error; err != nil {
-		return err
-	}
-	return updateUserSettingCache(userId, settingValue)
+	return tx.Model(user).Update("setting", string(settingBytes)).Error
 }
 
 // userBindColumns 允许通过 UpdateUserBindColumn 更新的第三方账号绑定列白名单。

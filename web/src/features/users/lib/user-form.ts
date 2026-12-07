@@ -30,6 +30,7 @@ import { ROLE } from '@/lib/roles'
 import { DEFAULT_GROUP } from '../constants'
 import {
   logQueryRateLimitPolicySchema,
+  userStreamUsageSchema,
   type UserFormData,
   type User,
 } from '../types'
@@ -53,6 +54,7 @@ export const userFormSchema = z.object({
     .max(60000, 'Enter a whole number from 0 to 60000')
     .optional(),
   log_query_rate_limit_policy: logQueryRateLimitPolicySchema.optional(),
+  stream_usage: userStreamUsageSchema.optional(),
   admin_permissions: z
     .record(z.string(), z.record(z.string(), z.boolean()))
     .optional(),
@@ -136,6 +138,7 @@ export function transformUserToFormDefaults(user: User): UserFormValues {
     remark: user.remark || '',
     log_query_rate_limit: user.log_query_rate_limit ?? 0,
     log_query_rate_limit_policy: user.log_query_rate_limit_policy,
+    stream_usage: user.stream_usage,
     admin_permissions: user.admin_permissions ?? {},
   }
 }

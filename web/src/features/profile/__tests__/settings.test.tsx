@@ -17,7 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -157,53 +156,16 @@ describe('user settings saves across profile and security', () => {
     })
   })
 
-  it.each([undefined, true])(
-    'saves the streaming usage preference from stored value %s',
-    async (storedValue) => {
-      const user = userEvent.setup()
-      const onUpdate = vi.fn()
-      const savedProfile = {
-        ...profile,
-        setting: JSON.stringify({
-          ...settings,
-          merge_stream_usage_with_finish_reason: storedValue,
-        }),
-      }
-      vi.spyOn(api, 'get').mockResolvedValue({
-        data: { success: true, data: savedProfile },
-      })
-      const put = vi
-        .spyOn(api, 'put')
-        .mockResolvedValue({ data: { success: true } })
-      render(<NotificationTab profile={savedProfile} onUpdate={onUpdate} />)
-
-      const toggle = screen.getByRole('switch', {
-        name: 'Include usage with finish reason',
-      })
-      expect(toggle).toHaveAttribute(
-        'aria-checked',
-        String(storedValue === true)
-      )
-      toggle.focus()
-      await user.keyboard('[Space]')
-      expect(toggle).toHaveAttribute(
-        'aria-checked',
-        String(storedValue !== true)
-      )
-
-      await user.click(screen.getByRole('button', { name: 'Save Settings' }))
-      await waitFor(() => expect(onUpdate).toHaveBeenCalled())
-      expect(put).toHaveBeenCalledWith('/api/user/setting', {
-        ...settings,
-        merge_stream_usage_with_finish_reason: storedValue !== true,
-      })
-    }
-  )
-
-  it('enables and saves first-choice usage after enabling merged usage', async () => {
-    const user = userEvent.setup()
+  it('keeps the streaming usage controls out of customer preferences', async () => {
     const onUpdate = vi.fn()
-    const savedProfile = { ...profile, setting: JSON.stringify(settings) }
+    const savedProfile = {
+      ...profile,
+      setting: JSON.stringify({
+        ...settings,
+        merge_stream_usage_with_finish_reason: true,
+        stream_usage_in_first_choice: true,
+      }),
+    }
     vi.spyOn(api, 'get').mockResolvedValue({
       data: { success: true, data: savedProfile },
     })
@@ -212,25 +174,18 @@ describe('user settings saves across profile and security', () => {
       .mockResolvedValue({ data: { success: true } })
     render(<NotificationTab profile={savedProfile} onUpdate={onUpdate} />)
 
-    const placement = screen.getByRole('switch', {
-      name: 'Put usage inside the first choice',
-    })
-    expect(placement).toHaveAttribute('aria-disabled', 'true')
-    await user.click(
-      screen.getByRole('switch', { name: 'Include usage with finish reason' })
-    )
-    expect(placement).not.toHaveAttribute('aria-disabled', 'true')
-    placement.focus()
-    await user.keyboard('[Space]')
-    expect(placement).toHaveAttribute('aria-checked', 'true')
+    expect(
+      screen.queryByRole('switch', { name: 'Include usage with finish reason' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('switch', {
+        name: 'Put usage inside the first choice',
+      })
+    ).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Save Settings' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
     await waitFor(() => expect(onUpdate).toHaveBeenCalled())
-    expect(put).toHaveBeenCalledWith('/api/user/setting', {
-      ...settings,
-      merge_stream_usage_with_finish_reason: true,
-      stream_usage_in_first_choice: true,
-    })
+    expect(put).toHaveBeenCalledWith('/api/user/setting', settings)
   })
 
   it('saving a stale notification form keeps the current IP setting and the notification edits', async () => {

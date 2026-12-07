@@ -99,6 +99,7 @@ import type { User } from '../types'
 import { UserLogQueryLimit } from './user-log-query-limit'
 import { UserQuotaDialog } from './user-quota-dialog'
 import { UserRequestCapture } from './user-request-capture'
+import { UserStreamUsage } from './user-stream-usage'
 import { useUsers } from './users-provider'
 
 type UsersMutateDrawerProps = {
@@ -149,6 +150,7 @@ export function UsersMutateDrawer({
     resolver: zodResolver(userFormSchema),
     defaultValues: USER_FORM_DEFAULT_VALUES,
   })
+  const { dirtyFields } = form.formState
 
   // Load existing data when updating
   useEffect(() => {
@@ -196,6 +198,9 @@ export function UsersMutateDrawer({
         currentRow?.id,
         canEditAdminPermissions ? permissionCatalog : undefined
       )
+      if (isUpdate && isAdmin && dirtyFields.stream_usage) {
+        payload.stream_usage = data.stream_usage
+      }
       const result = isUpdate
         ? await updateUser(payload as typeof payload & { id: number })
         : await createUser(payload)
@@ -284,6 +289,7 @@ export function UsersMutateDrawer({
               )}
               {/* Basic Information */}
               {isUpdate && isAdmin && <UserLogQueryLimit />}
+              {isUpdate && isAdmin && <UserStreamUsage />}
               <SideDrawerSection>
                 <h3 className='text-sm font-medium'>
                   {t('Basic Information')}

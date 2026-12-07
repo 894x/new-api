@@ -425,18 +425,28 @@ func GetUser(c *gin.Context) {
 		return
 	}
 	user.AdminPermissions = authz.Capabilities(user.Id, user.Role)
+	var streamUsage *dto.UserStreamUsage
+	if myRole >= common.RoleAdminUser {
+		settings := user.GetSetting()
+		streamUsage = &settings.StreamUsage
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
 		"data": struct {
 			*model.User
-			LogQueryRateLimitPolicy gin.H `json:"log_query_rate_limit_policy"`
-		}{user, gin.H{
-			"enabled":        common.LogQueryRateLimitEnable,
-			"default_limit":  common.LogQueryRateLimitNum,
-			"window_seconds": common.LogQueryRateLimitDuration,
-			"max_limit":      common.MaxLogQueryRateLimit,
-		}},
+			LogQueryRateLimitPolicy gin.H                `json:"log_query_rate_limit_policy"`
+			StreamUsage             *dto.UserStreamUsage `json:"stream_usage,omitempty"`
+		}{
+			User: user,
+			LogQueryRateLimitPolicy: gin.H{
+				"enabled":        common.LogQueryRateLimitEnable,
+				"default_limit":  common.LogQueryRateLimitNum,
+				"window_seconds": common.LogQueryRateLimitDuration,
+				"max_limit":      common.MaxLogQueryRateLimit,
+			},
+			StreamUsage: streamUsage,
+		},
 	})
 	return
 }
@@ -681,14 +691,23 @@ func GetUserModels(c *gin.Context) {
 }
 
 func UpdateUser(c *gin.Context) {
-	var updatedUser model.User
-	err := common.DecodeJson(c.Request.Body, &updatedUser)
+	var input struct {
+		model.User
+		StreamUsage *dto.UserStreamUsage `json:"stream_usage"`
+	}
+	err := common.DecodeJson(c.Request.Body, &input)
+	updatedUser := input.User
 	if err != nil || updatedUser.Id == 0 {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
+	myRole := c.GetInt("role")
+	if input.StreamUsage != nil && myRole < common.RoleAdminUser {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege)})
+		return
+	}
 	if updatedUser.LogQueryRateLimit != nil {
-		if c.GetInt("role") < common.RoleAdminUser {
+		if myRole < common.RoleAdminUser {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege)})
 			return
 		}
@@ -716,7 +735,6 @@ func UpdateUser(c *gin.Context) {
 		return
 	}
 	updatedUser.Role = originUser.Role
-	myRole := c.GetInt("role")
 	if !canManageTargetRole(myRole, originUser.Role) {
 		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionHigherLevel)
 		return
@@ -726,6 +744,14 @@ func UpdateUser(c *gin.Context) {
 	if err := model.DB.Transaction(func(tx *gorm.DB) error {
 		if err := updatedUser.EditWithTx(tx, updatePassword); err != nil {
 			return err
+		}
+		if input.StreamUsage != nil {
+			if !canManageTargetRole(myRole, updatedUser.Role) {
+				return errors.New(common.TranslateMessage(c, i18n.MsgUserNoPermissionHigherLevel))
+			}
+			if err := updatedUser.UpdateStreamUsageWithTx(tx, *input.StreamUsage); err != nil {
+				return err
+			}
 		}
 		touched, err := updateAdminPermissionsForUserInTx(c, tx, updatedUser.Id, originUser.Role, updatedUser.AdminPermissions)
 		authzTouched = touched
@@ -750,10 +776,14 @@ func UpdateUser(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	recordManageAuditFor(c, updatedUser.Id, "user.update", map[string]any{
+	details := map[string]any{
 		"username": originUser.Username,
 		"id":       updatedUser.Id,
-	})
+	}
+	if input.StreamUsage != nil {
+		details["stream_usage"] = *input.StreamUsage
+	}
+	recordManageAuditFor(c, updatedUser.Id, "user.update", details)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
@@ -1336,8 +1366,6 @@ type UpdateUserSettingRequest struct {
 	UpstreamModelUpdateNotifyEnabled *bool   `json:"upstream_model_update_notify_enabled,omitempty"`
 	AcceptUnsetModelRatioModel       bool    `json:"accept_unset_model_ratio_model"`
 	RecordIpLog                      bool    `json:"record_ip_log"`
-	MergeStreamUsageWithFinishReason *bool   `json:"merge_stream_usage_with_finish_reason,omitempty"`
-	StreamUsageInFirstChoice         *bool   `json:"stream_usage_in_first_choice,omitempty"`
 }
 
 func UpdateUserSetting(c *gin.Context) {
@@ -1440,17 +1468,9 @@ func UpdateUserSetting(c *gin.Context) {
 		UpstreamModelUpdateNotifyEnabled: upstreamModelUpdateNotifyEnabled,
 		AcceptUnsetRatioModel:            req.AcceptUnsetModelRatioModel,
 		RecordIpLog:                      req.RecordIpLog,
-		MergeStreamUsageWithFinishReason: existingSettings.MergeStreamUsageWithFinishReason,
-		StreamUsageInFirstChoice:         existingSettings.StreamUsageInFirstChoice,
 		SidebarModules:                   existingSettings.SidebarModules,
 		BillingPreference:                existingSettings.BillingPreference,
 		Language:                         existingSettings.Language,
-	}
-	if req.MergeStreamUsageWithFinishReason != nil {
-		settings.MergeStreamUsageWithFinishReason = *req.MergeStreamUsageWithFinishReason
-	}
-	if req.StreamUsageInFirstChoice != nil {
-		settings.StreamUsageInFirstChoice = *req.StreamUsageInFirstChoice
 	}
 
 	// 如果是webhook类型,添加webhook相关设置

@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-redis/redis/v8"
@@ -92,6 +93,56 @@ func performManageUserRequest(t *testing.T, body string) *httptest.ResponseRecor
 	c.Set(common.RequestIdKey, "quota-test-request")
 	ManageUser(c)
 	return recorder
+}
+
+func TestAdminControlsCustomerStreamUsage(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	user := model.User{
+		Username: "stream-customer", Password: "password", Group: "default",
+		Setting: `{"language":"zh","merge_stream_usage_with_finish_reason":true,"stream_usage_in_first_choice":true}`,
+	}
+	require.NoError(t, db.Create(&user).Error)
+	gin.SetMode(gin.TestMode)
+	request := func(handler gin.HandlerFunc, role int, path, body string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Set("id", user.Id)
+		c.Set("role", role)
+		handler(c)
+		return recorder
+	}
+	savedSettings := func() dto.UserSetting {
+		cached, err := model.GetUserCache(user.Id)
+		require.NoError(t, err)
+		return cached.GetSetting()
+	}
+	require.Empty(t, savedSettings().StreamUsage)
+
+	adminBody := fmt.Sprintf(`{"id":%d,"username":"stream-customer","group":"default","stream_usage":{"merge_stream_usage_with_finish_reason":true,"stream_usage_in_first_choice":true}}`, user.Id)
+	resp := request(UpdateUser, common.RoleCommonUser, "/api/user/", adminBody)
+	require.Equal(t, http.StatusForbidden, resp.Code)
+	require.Empty(t, savedSettings().StreamUsage)
+
+	resp = request(UpdateUser, common.RoleAdminUser, "/api/user/", adminBody)
+	require.Equal(t, http.StatusOK, resp.Code)
+	require.Contains(t, resp.Body.String(), `"success":true`)
+	want := dto.UserStreamUsage{MergeStreamUsageWithFinishReason: true, StreamUsageInFirstChoice: true}
+	assert.Equal(t, want, savedSettings().StreamUsage)
+	assert.Equal(t, "zh", savedSettings().Language)
+
+	selfBody := `{"notify_type":"email","quota_warning_threshold":42,"merge_stream_usage_with_finish_reason":false,"stream_usage_in_first_choice":false,"admin_stream_usage":{"merge_stream_usage_with_finish_reason":false,"stream_usage_in_first_choice":false}}`
+	resp = request(UpdateUserSetting, common.RoleCommonUser, "/api/user/setting", selfBody)
+	require.Equal(t, http.StatusOK, resp.Code)
+	require.Contains(t, resp.Body.String(), `"success":true`)
+	assert.Equal(t, want, savedSettings().StreamUsage)
+	assert.EqualValues(t, 42, savedSettings().QuotaWarningThreshold)
+
+	resp = request(UpdateUser, common.RoleAdminUser, "/api/user/", strings.ReplaceAll(adminBody, ":true", ":false"))
+	require.Equal(t, http.StatusOK, resp.Code)
+	require.Contains(t, resp.Body.String(), `"success":true`)
+	assert.Empty(t, savedSettings().StreamUsage)
 }
 
 func TestManageUserDisableAdvancesAuthVersionOnceAndRevokesSession(t *testing.T) {

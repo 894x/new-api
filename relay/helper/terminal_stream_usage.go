@@ -36,7 +36,7 @@ func terminalUsageEnabled(c *gin.Context, path string) bool {
 		return false
 	}
 	settings, _ := common.GetContextKeyType[dto.UserSetting](c, constant.ContextKeyUserSetting)
-	return settings.MergeStreamUsageWithFinishReason
+	return settings.StreamUsage.MergeStreamUsageWithFinishReason
 }
 
 // WriteResponsesStreamUsage sends an opt-in copy after the native terminal event.

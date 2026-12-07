@@ -201,7 +201,9 @@ func TestResponsesSSEIncludesOptInStandaloneUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			body := `data: {"type":"` + tc.eventType + `","sequence_number":8,"response":{"id":"resp_1","object":"response","status":"` + tc.status + `","output":[],"usage":` + tc.usage + `}}` + "\n\n"
 			c, recorder, resp, info := newResponsesSanitizationTestContext(t, body, true)
-			common.SetContextKey(c, constant.ContextKeyUserSetting, dto.UserSetting{MergeStreamUsageWithFinishReason: tc.enabled})
+			common.SetContextKey(c, constant.ContextKeyUserSetting, dto.UserSetting{
+				StreamUsage: dto.UserStreamUsage{MergeStreamUsageWithFinishReason: tc.enabled},
+			})
 			usage, apiErr := OaiResponsesStreamHandler(c, info, resp)
 			require.Nil(t, apiErr)
 			wire := recorder.Body.String()
@@ -232,7 +234,9 @@ func TestMessagesSSEIncludesOptInStandaloneUsage(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
-			common.SetContextKey(c, constant.ContextKeyUserSetting, dto.UserSetting{MergeStreamUsageWithFinishReason: enabled})
+			common.SetContextKey(c, constant.ContextKeyUserSetting, dto.UserSetting{
+				StreamUsage: dto.UserStreamUsage{MergeStreamUsageWithFinishReason: enabled},
+			})
 			require.NoError(t, helper.ClaudeData(c, dto.ClaudeResponse{Type: "message_start"}))
 			terminal := `{"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"input_tokens":10,"output_tokens":4,"billing_usage":{"internal":true}}}`
 			require.NoError(t, helper.ClaudeChunkData(c, dto.ClaudeResponse{Type: "message_delta"}, terminal))
