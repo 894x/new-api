@@ -135,6 +135,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	var toolCount int
 	var usage = &dto.Usage{}
 	var lastStreamData string
+	var lastStreamDataSent bool
 	var secondLastStreamData string // 保留倒数第二个stream data；部分兼容网关把完整usage放在倒数第二个事件
 	seenStreamToolCalls := make(map[string]struct{})
 	var streamFunctionCallNames []string
@@ -148,7 +149,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		// Observe upstream fields before any thinking-to-content conversion.
 		reasoningUsage.Observe(data)
-		if lastStreamData != "" {
+		if lastStreamData != "" && !lastStreamDataSent {
 			frames := []string{lastStreamData}
 			if reasoningUsage.model != "" {
 				var err error
@@ -217,6 +218,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 				clientData = string(clientDataWithCachedTokens)
 			}
 			lastStreamData = clientData
+			lastStreamDataSent = false
 			if service.ValidUsage(&errorResponse.Usage) {
 				usage = dto.MergeUsageNonZero(usage, &errorResponse.Usage)
 				containStreamUsage = true
@@ -225,6 +227,23 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 			if err := processTokenData(info, clientData, &responseTextBuilder, &toolCount); err != nil {
 				logger.LogError(c, "error processing stream token data: "+err.Error())
 				sr.ScannerError(err)
+				return
+			}
+			// The standalone usage completes the buffered finish frame. Send both
+			// now even if the provider hasn't emitted [DONE] yet.
+			if streamErr == nil && reasoningUsage.model == "" && helper.ChatStreamUsageReady(c, clientData) {
+				err := HandleStreamFormat(c, info, clientData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent)
+				if err != nil {
+					if helper.IsDownstreamWriteError(err) {
+						streamErr = markStreamErrorIfCommitted(c, types.NewClientGoneError(err))
+						sr.ClientGone(err)
+					} else {
+						streamErr = markStreamErrorIfCommitted(c, types.NewError(err, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry()))
+						sr.Stop(streamErr)
+					}
+					return
+				}
+				lastStreamDataSent = true
 			}
 		}
 	})
@@ -243,7 +262,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 
 	// 处理最后的响应
 	shouldSendLastResp := true
-	if err := handleLastResponse(lastStreamData, &responseId, &createAt, &systemFingerprint, &model, &usage,
+	if err := handleLastResponse(c, lastStreamData, &responseId, &createAt, &systemFingerprint, &model, &usage,
 		&containStreamUsage, info, &shouldSendLastResp); err != nil {
 		logger.LogError(c, fmt.Sprintf("error handling last response: %s, lastStreamData: [%s]", err.Error(), lastStreamData))
 	}
@@ -313,7 +332,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	if !containStreamUsage && responseTextBuilder.Len() == 0 && toolCount == 0 {
 		disconnectedUsage = nil
 	}
-	if info.RelayFormat == types.RelayFormatOpenAI && shouldSendLastResp {
+	if info.RelayFormat == types.RelayFormatOpenAI && shouldSendLastResp && !lastStreamDataSent {
 		frames := []string{lastStreamData}
 		if reasoningUsage.model != "" {
 			var err error

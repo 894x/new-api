@@ -120,13 +120,7 @@ func ClaudeData(c *gin.Context, resp dto.ClaudeResponse) error {
 	if err != nil {
 		return fmt.Errorf("error sanitizing stream response: %w", err)
 	}
-	if err := writeSSESegment(c, fmt.Sprintf("event: %s\n", resp.Type)); err != nil {
-		return err
-	}
-	if err := writeSSESegment(c, "data: "+string(jsonData)); err != nil {
-		return err
-	}
-	return FlushWriter(c)
+	return writeMessagesStreamEvent(c, resp.Type, jsonData)
 }
 
 func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) error {
@@ -138,13 +132,7 @@ func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) error
 	if err != nil {
 		return fmt.Errorf("error sanitizing stream response: %w", err)
 	}
-	if err := writeSSESegment(c, fmt.Sprintf("event: %s\n", resp.Type)); err != nil {
-		return err
-	}
-	if err := writeSSESegment(c, fmt.Sprintf("data: %s\n", jsonData)); err != nil {
-		return err
-	}
-	return FlushWriter(c)
+	return writeMessagesStreamEvent(c, resp.Type, jsonData)
 }
 
 func ResponseChunkData(c *gin.Context, resp dto.ResponsesStreamResponse, data string) error {
@@ -156,10 +144,17 @@ func ResponseChunkData(c *gin.Context, resp dto.ResponsesStreamResponse, data st
 	if err != nil {
 		return fmt.Errorf("error sanitizing stream response: %w", err)
 	}
-	if err := writeSSESegment(c, fmt.Sprintf("event: %s\n", resp.Type)); err != nil {
+	if err := writeNamedStreamEvent(c, resp.Type, jsonData); err != nil {
 		return err
 	}
-	if err := writeSSESegment(c, fmt.Sprintf("data: %s", jsonData)); err != nil {
+	return WriteResponsesStreamUsage(c, resp.Type, jsonData)
+}
+
+func writeNamedStreamEvent(c *gin.Context, eventType string, data []byte) error {
+	if err := writeSSESegment(c, "event: "+eventType+"\n"); err != nil {
+		return err
+	}
+	if err := writeSSESegment(c, "data: "+string(data)); err != nil {
 		return err
 	}
 	return FlushWriter(c)
@@ -191,13 +186,22 @@ func StringData(c *gin.Context, str string) error {
 		return err
 	}
 
-	if err := writeSSESegment(c, "data: "+str); err != nil {
-		return err
+	frames := []string{str}
+	if format := chatStreamUsageFor(c); format != nil {
+		frames, err = format.frames(str)
+		if err != nil {
+			return err
+		}
 	}
-	if err := FlushWriter(c); err != nil {
-		return err
+	for _, frame := range frames {
+		if err := writeSSESegment(c, "data: "+frame); err != nil {
+			return err
+		}
+		if err := FlushWriter(c); err != nil {
+			return err
+		}
+		service.ObserveChatEarlyChunkData(c, frame, time.Now())
 	}
-	service.ObserveChatEarlyChunkData(c, str, time.Now())
 	return nil
 }
 

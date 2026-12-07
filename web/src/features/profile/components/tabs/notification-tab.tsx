@@ -32,6 +32,7 @@ import { ROLE } from '@/lib/roles'
 
 import { updateUserSettings } from '../../api'
 import { NOTIFICATION_METHODS } from '../../constants'
+import { parseUserSettings } from '../../lib/format'
 import { normalizeUserSettings } from '../../lib/user-settings'
 import type { UserProfile, NotifyType } from '../../types'
 
@@ -56,6 +57,10 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
   const isAdmin = (profile?.role ?? 0) >= ROLE.ADMIN
   const [loading, setLoading] = useState(false)
   const [settings, setSettings] = useState(() => normalizeUserSettings())
+  const [mergeStreamUsage, setMergeStreamUsage] = useState<boolean>()
+  const savedMergeStreamUsage =
+    parseUserSettings(profile?.setting)
+      .merge_stream_usage_with_finish_reason === true
 
   // Update form field helper
   const updateField = useCallback(
@@ -72,13 +77,19 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
     if (profile?.setting) {
       setSettings(normalizeUserSettings(profile.setting))
     }
+    setMergeStreamUsage(undefined)
   }, [profile])
 
   const handleSave = async () => {
     try {
       setLoading(true)
       const { record_ip_log: _recordIpLog, ...notificationSettings } = settings
-      const response = await updateUserSettings(notificationSettings)
+      const response = await updateUserSettings({
+        ...notificationSettings,
+        ...(mergeStreamUsage !== undefined && {
+          merge_stream_usage_with_finish_reason: mergeStreamUsage,
+        }),
+      })
 
       if (response.success) {
         toast.success(t('Settings updated successfully'))
@@ -333,6 +344,27 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
             onCheckedChange={(checked) =>
               updateField('accept_unset_model_ratio_model', checked)
             }
+          />
+        </div>
+        <div className='flex items-start justify-between gap-3 rounded-lg border p-3 sm:items-center sm:p-4'>
+          <div className='space-y-0.5'>
+            <Label htmlFor='mergeStreamUsage'>
+              {t('Include usage with finish reason')}
+            </Label>
+            <p
+              id='mergeStreamUsageDescription'
+              className='text-muted-foreground text-xs sm:text-sm'
+            >
+              {t(
+                'Send usage with the ending event and a separate usage event in Chat Completions, Responses, and Messages streams.'
+              )}
+            </p>
+          </div>
+          <Switch
+            id='mergeStreamUsage'
+            aria-describedby='mergeStreamUsageDescription'
+            checked={mergeStreamUsage ?? savedMergeStreamUsage}
+            onCheckedChange={setMergeStreamUsage}
           />
         </div>
       </div>

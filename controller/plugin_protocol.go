@@ -1266,7 +1266,7 @@ func writeTaskPluginProtocolEvent(c *gin.Context, event dto.PluginResponsesStrea
 		event.Type,
 		event.SequenceNumber,
 	)
-	return nil
+	return helper.WriteResponsesStreamUsage(c, event.Type, encoded)
 }
 
 func respondPluginProtocolSubmissionError(c *gin.Context, taskErr *dto.TaskError) {

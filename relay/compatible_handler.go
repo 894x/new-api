@@ -73,6 +73,9 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 	}
 
 	info.ShouldIncludeUsage = includeUsage
+	if info.RelayMode == relayconstant.RelayModeChatCompletions && info.RelayFormat == types.RelayFormatOpenAI {
+		defer helper.ConfigureChatStreamUsage(c, includeUsage, info.UserSetting.MergeStreamUsageWithFinishReason)()
+	}
 
 	if err := relaycommon.CheckMediaTransformPassThrough(info); err != nil {
 		return newAPIErrorFromRequestPolicy(err)
@@ -193,6 +196,18 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 	}
 
 	usage, newApiErr := adaptor.DoResponse(c, httpResp, info)
+	if newApiErr == nil && info.IsStream &&
+		(info.StreamStatus == nil || info.StreamStatus.IsNormalEnd() && !info.StreamStatus.HasErrors()) {
+		if err := helper.FinishBufferedChatStream(c); err != nil {
+			if !helper.IsDownstreamWriteError(err) {
+				return types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+			}
+			if info.StreamStatus != nil {
+				info.StreamStatus.SetClientGone(err)
+			}
+			newApiErr = types.NewClientGoneError(err)
+		}
+	}
 	if newApiErr != nil {
 		if newApiErr.GetErrorCode() != types.ErrorCodeClientGone {
 			service.ResetStatusCode(newApiErr, statusCodeMappingStr)

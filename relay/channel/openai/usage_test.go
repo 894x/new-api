@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -22,6 +23,118 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
+
+func TestChatStreamUsageWaitsForTheNextChunk(t *testing.T) {
+	writer := &streamFrameNotifyingWriter{
+		ResponseRecorder: httptest.NewRecorder(),
+		match:            `"finish_reason":"tool_calls"`,
+		frames:           make(chan string, 1),
+	}
+	c, _ := gin.CreateTestContext(writer)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(ctx)
+	defer helper.ConfigureChatStreamUsage(c, true, true)()
+	info := &relaycommon.RelayInfo{
+		RelayFormat:        types.RelayFormatOpenAI,
+		ShouldIncludeUsage: true,
+		DisablePing:        true,
+		ChannelMeta:        &relaycommon.ChannelMeta{UpstreamModelName: "gpt-4o"},
+	}
+	reader, upstream := io.Pipe()
+	defer upstream.Close()
+	defer reader.Close()
+	result := make(chan *types.NewAPIError, 1)
+	go func() {
+		_, apiErr := OaiStreamHandler(c, info, &http.Response{StatusCode: http.StatusOK, Body: reader})
+		result <- apiErr
+	}()
+
+	const finish = `{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":null}`
+	const usage = `{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}`
+	_, err := io.WriteString(upstream, "data: "+finish+"\n\ndata: "+usage+"\n\n")
+	require.NoError(t, err)
+	select {
+	case frame := <-writer.frames:
+		assert.Equal(t, int64(14), gjson.Get(strings.TrimPrefix(frame, "data: "), "usage.total_tokens").Int())
+	case <-ctx.Done():
+		t.Fatal("finish frame was held until [DONE]")
+	}
+	_, err = io.WriteString(upstream, "data: [DONE]\n\n")
+	require.NoError(t, err)
+	select {
+	case apiErr := <-result:
+		require.Nil(t, apiErr)
+	case <-ctx.Done():
+		t.Fatal("stream did not finish")
+	}
+}
+
+func TestOpenAIStreamUsageWithFinishReason(t *testing.T) {
+	const finish = `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":null}`
+	const usage = `{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}`
+	const standalone = `{"choices":[],"usage":` + usage + `}`
+	const inline = `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":` + usage + `}`
+	const earlierInline = `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}`
+	const earlierFinish = `{"choices":[{"index":1,"delta":{},"finish_reason":"length"}],"usage":null}`
+	for _, tc := range []struct {
+		name, upstream     string
+		merge, include     bool
+		want               []string
+		wantEstimatedUsage bool
+	}{
+		{name: "default keeps usage separate", upstream: finish + "\n\ndata: " + standalone, include: true, want: []string{finish, standalone}},
+		{name: "default splits inline usage from the finish reason", upstream: inline, include: true, want: []string{finish, standalone}},
+		{name: "default prefers the upstream standalone usage chunk", upstream: earlierInline + "\n\ndata: " + standalone, include: true, want: []string{finish, standalone}},
+		{name: "merges the usage chunk and retains the standalone copy", upstream: finish + "\n\ndata: " + standalone, merge: true, include: true, want: []string{inline, standalone}},
+		{name: "normalizes a standalone usage chunk with omitted choices", upstream: finish + "\n\ndata: {\"usage\":" + usage + "}", merge: true, include: true, want: []string{inline, standalone}},
+		{name: "duplicates inline usage into a standalone chunk", upstream: inline, merge: true, include: true, want: []string{inline, standalone}},
+		{name: "prefers the later usage when both finish and standalone include it", upstream: earlierInline + "\n\ndata: " + standalone, merge: true, include: true, want: []string{inline, standalone}},
+		{name: "keeps finish reason when the request opts out of usage", upstream: inline, merge: true, want: []string{`{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`}},
+		{name: "keeps separate choice endings in order", upstream: earlierFinish + "\n\ndata: " + finish + "\n\ndata: " + standalone, merge: true, include: true, want: []string{earlierFinish, inline, standalone}},
+		{name: "uses the existing usage estimate when upstream omits usage", upstream: finish, merge: true, include: true, wantEstimatedUsage: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writer := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(writer)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			info := &relaycommon.RelayInfo{
+				RelayFormat:        types.RelayFormatOpenAI,
+				ShouldIncludeUsage: tc.include,
+				DisablePing:        true,
+				ChannelMeta:        &relaycommon.ChannelMeta{UpstreamModelName: "gpt-4o"},
+			}
+			defer helper.ConfigureChatStreamUsage(c, tc.include, tc.merge)()
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader("data: " + tc.upstream + "\n\ndata: [DONE]\n\n")),
+			}
+			observedUsage, apiErr := OaiStreamHandler(c, info, resp)
+			require.Nil(t, apiErr)
+			var frames []string
+			for frame := range strings.SplitSeq(writer.Body.String(), "\n\n") {
+				if data, ok := strings.CutPrefix(frame, "data: "); ok {
+					frames = append(frames, data)
+				}
+			}
+			require.NotEmpty(t, frames)
+			assert.Equal(t, "[DONE]", frames[len(frames)-1])
+			if tc.wantEstimatedUsage {
+				require.Len(t, frames, 3)
+				assert.Equal(t, "stop", gjson.Get(frames[0], "choices.0.finish_reason").String())
+				assert.Equal(t, "[]", gjson.Get(frames[1], "choices").Raw)
+				assert.NotEmpty(t, gjson.Get(frames[0], "usage").Raw)
+				assert.JSONEq(t, gjson.Get(frames[0], "usage").Raw, gjson.Get(frames[1], "usage").Raw)
+				return
+			}
+			require.Len(t, frames, len(tc.want)+1)
+			for i, expected := range tc.want {
+				assert.JSONEq(t, expected, frames[i])
+			}
+			assert.Equal(t, 14, observedUsage.TotalTokens)
+		})
+	}
+}
 
 func TestOpenAIStreamUsagePreservesNestedCacheCreationTTL(t *testing.T) {
 	for _, protocol := range []string{"chat", "responses"} {
@@ -290,16 +403,17 @@ func TestK3StreamPreservesUsageSnapshots(t *testing.T) {
 	}
 }
 
-type reasoningUsageNotifyingWriter struct {
+type streamFrameNotifyingWriter struct {
 	*httptest.ResponseRecorder
-	content chan struct{}
+	match  string
+	frames chan string
 }
 
-func (w *reasoningUsageNotifyingWriter) Write(data []byte) (int, error) {
+func (w *streamFrameNotifyingWriter) Write(data []byte) (int, error) {
 	n, err := w.ResponseRecorder.Write(data)
-	if strings.Contains(string(data), `"content":"ok"`) {
+	if strings.Contains(string(data), w.match) {
 		select {
-		case w.content <- struct{}{}:
+		case w.frames <- string(data):
 		default:
 		}
 	}
@@ -311,7 +425,11 @@ func TestK3StreamForwardsTextBeforeTerminalAndPreservesCancelledUsage(t *testing
 		for _, forceFormat := range []bool{false, true} {
 			t.Run(fmt.Sprintf("cancel=%t/format=%t", cancelStream, forceFormat), func(t *testing.T) {
 				c, recorder, resp, info := newChatCompletionResponseIDTestContext(t, "", true)
-				writer := &reasoningUsageNotifyingWriter{ResponseRecorder: recorder, content: make(chan struct{}, 1)}
+				writer := &streamFrameNotifyingWriter{
+					ResponseRecorder: recorder,
+					match:            `"content":"ok"`,
+					frames:           make(chan string, 1),
+				}
 				wrapped, _ := gin.CreateTestContext(writer)
 				wrapped.Request, wrapped.Keys = c.Request, c.Keys
 				ctx, cancel := context.WithCancel(wrapped.Request.Context())
@@ -336,7 +454,7 @@ func TestK3StreamForwardsTextBeforeTerminalAndPreservesCancelledUsage(t *testing
 					`data: {"id":"chatcmpl-live","choices":[]}`+"\n\n")
 				require.NoError(t, err)
 				select {
-				case <-writer.content:
+				case <-writer.frames:
 					// The upstream is still open and has not sent its terminal.
 				case <-time.After(5 * time.Second):
 					t.Fatal("text was held until stream completion")

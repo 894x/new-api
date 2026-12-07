@@ -1336,6 +1336,7 @@ type UpdateUserSettingRequest struct {
 	UpstreamModelUpdateNotifyEnabled *bool   `json:"upstream_model_update_notify_enabled,omitempty"`
 	AcceptUnsetModelRatioModel       bool    `json:"accept_unset_model_ratio_model"`
 	RecordIpLog                      bool    `json:"record_ip_log"`
+	MergeStreamUsageWithFinishReason *bool   `json:"merge_stream_usage_with_finish_reason,omitempty"`
 }
 
 func UpdateUserSetting(c *gin.Context) {
@@ -1438,6 +1439,13 @@ func UpdateUserSetting(c *gin.Context) {
 		UpstreamModelUpdateNotifyEnabled: upstreamModelUpdateNotifyEnabled,
 		AcceptUnsetRatioModel:            req.AcceptUnsetModelRatioModel,
 		RecordIpLog:                      req.RecordIpLog,
+		MergeStreamUsageWithFinishReason: existingSettings.MergeStreamUsageWithFinishReason,
+		SidebarModules:                   existingSettings.SidebarModules,
+		BillingPreference:                existingSettings.BillingPreference,
+		Language:                         existingSettings.Language,
+	}
+	if req.MergeStreamUsageWithFinishReason != nil {
+		settings.MergeStreamUsageWithFinishReason = *req.MergeStreamUsageWithFinishReason
 	}
 
 	// 如果是webhook类型,添加webhook相关设置
