@@ -174,6 +174,101 @@ func TestParamOverrideWildcardBindings(t *testing.T) {
 	}
 }
 
+func TestParamOverrideWildcardFullSkipsDifferentContentType(t *testing.T) {
+	input := []byte(`{
+		"temperature": 0.2,
+		"messages": [
+			{"role":"assistant","content":""},
+			{"role":"assistant","content":[{"type":"text","text":""}]},
+			{"role":"assistant","content":null},
+			{"role":"user","content":""},
+			{"role":"assistant","content":"keep"}
+		]
+	}`)
+	var config map[string]any
+	require.NoError(t, commonjson.UnmarshalJsonStr(`{
+		"operations": [
+			{"mode":"delete","path":"temperature"},
+			{
+				"mode":"set",
+				"path":"messages.*.content",
+				"value":" ",
+				"logic":"AND",
+				"conditions":[
+					{"path":"messages.*.role","mode":"full","value":"assistant"},
+					{"path":"messages.*.content","mode":"full","value":""}
+				]
+			}
+		]
+	}`, &config))
+
+	out, err := ApplyParamOverride(input, config, nil)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"messages": [
+			{"role":"assistant","content":" "},
+			{"role":"assistant","content":[{"type":"text","text":""}]},
+			{"role":"assistant","content":null},
+			{"role":"user","content":""},
+			{"role":"assistant","content":"keep"}
+		]
+	}`, string(out))
+
+	var fixed map[string]any
+	require.NoError(t, commonjson.UnmarshalJsonStr(`{
+		"operations":[{"mode":"set","path":"content","value":" ","conditions":[{"path":"content","mode":"full","value":""}]}]
+	}`, &fixed))
+	_, err = ApplyParamOverride([]byte(`{"content":[{"type":"text","text":""}]}`), fixed, nil)
+	require.ErrorContains(t, err, "compare for different types")
+}
+
+func TestParamOverrideEmptyConditionFillsBlankAssistantContent(t *testing.T) {
+	input := []byte(`{
+		"messages": [
+			{"role":"assistant","content":""},
+			{"role":"assistant","content":" \n"},
+			{"role":"assistant","content":null},
+			{"role":"assistant"},
+			{"role":"assistant","content":[]},
+			{"role":"assistant","content":[{"type":"text","text":""}]},
+			{"role":"assistant","content":[{"type":"text","text":"keep"}]},
+			{"role":"assistant","content":[{"type":"image_url","image_url":{"url":"https://a"}}]},
+			{"role":"assistant","content":"keep","tool_calls":[{"id":"call_1"}]},
+			{"role":"user","content":""}
+		]
+	}`)
+	var config map[string]any
+	require.NoError(t, commonjson.UnmarshalJsonStr(`{
+		"operations": [{
+			"mode": "set",
+			"path": "messages.*.content",
+			"value": " ",
+			"logic": "AND",
+			"conditions": [
+				{"path": "messages.*.role", "mode": "full", "value": "assistant"},
+				{"path": "messages.*.content", "mode": "empty"}
+			]
+		}]
+	}`, &config))
+
+	out, err := ApplyParamOverride(input, config, nil)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"messages": [
+			{"role":"assistant","content":" "},
+			{"role":"assistant","content":" "},
+			{"role":"assistant","content":" "},
+			{"role":"assistant","content":" "},
+			{"role":"assistant","content":" "},
+			{"role":"assistant","content":" "},
+			{"role":"assistant","content":[{"type":"text","text":"keep"}]},
+			{"role":"assistant","content":[{"type":"image_url","image_url":{"url":"https://a"}}]},
+			{"role":"assistant","content":"keep","tool_calls":[{"id":"call_1"}]},
+			{"role":"user","content":""}
+		]
+	}`, string(out))
+}
+
 func TestParamOverrideOverlappingMove(t *testing.T) {
 	for _, tc := range []struct{ name, input, from, to, want string }{
 		{"string to child", `{"a":"https://a"}`, "a", "a.url", `{"a":{"url":"https://a"}}`},
