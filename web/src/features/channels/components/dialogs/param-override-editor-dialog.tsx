@@ -140,6 +140,7 @@ const CONDITION_MODE_OPTIONS = [
   { label: 'In Set', value: 'in' },
   { label: 'Subset Of', value: 'subset' },
   { label: 'Exact Match', value: 'full' },
+  { label: 'Empty', value: 'empty' },
   { label: 'Prefix', value: 'prefix' },
   { label: 'Suffix', value: 'suffix' },
   { label: 'Contains', value: 'contains' },
