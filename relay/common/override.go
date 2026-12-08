@@ -29,6 +29,11 @@ const (
 
 var errSourceHeaderNotFound = errors.New("source header does not exist")
 
+// errParamOverrideTypeMismatch is an exact full-comparison miss: the request
+// value and the condition value are different JSON types. Wildcard matches
+// skip that item. A non-wildcard operation still fails the override.
+var errParamOverrideTypeMismatch = errors.New("compare for different types")
+
 var paramOverrideSensitivePathPrefixes = []string{
 	"model",
 	"original_model",
@@ -56,7 +61,7 @@ type paramOverrideAuditRecorder struct {
 
 type ConditionOperation struct {
 	Path           string `json:"path"`                 // JSON路径
-	Mode           string `json:"mode"`                 // full, prefix, suffix, contains, gt, gte, lt, lte, in, subset
+	Mode           string `json:"mode"`                 // full, empty, prefix, suffix, contains, gt, gte, lt, lte, in, subset
 	Value          any    `json:"value"`                // 匹配的值
 	ValuePath      string `json:"value_path,omitempty"` // Read comparison value from the current request root.
 	Invert         bool   `json:"invert"`               // 反选功能，true表示取反结果
@@ -635,10 +640,10 @@ func tryParseOperations(paramOverride map[string]any) ([]ParamOperation, bool) {
 func checkConditions(data []byte, contextJSON string, conditions []ConditionOperation, logic string) (bool, error) {
 	return checkConditionsWithLookup(func(path string) gjson.Result {
 		return gjson.GetBytes(data, processNegativeIndex(data, path))
-	}, contextJSON, conditions, logic)
+	}, contextJSON, conditions, logic, false)
 }
 
-func checkConditionsWithLookup(lookup func(string) gjson.Result, contextJSON string, conditions []ConditionOperation, logic string) (bool, error) {
+func checkConditionsWithLookup(lookup func(string) gjson.Result, contextJSON string, conditions []ConditionOperation, logic string, skipTypeMismatch bool) (bool, error) {
 	if len(conditions) == 0 {
 		return true, nil // 没有条件，直接通过
 	}
@@ -646,7 +651,11 @@ func checkConditionsWithLookup(lookup func(string) gjson.Result, contextJSON str
 	for _, condition := range conditions {
 		result, err := checkSingleCondition(lookup, contextJSON, condition)
 		if err != nil {
-			return false, err
+			if skipTypeMismatch && errors.Is(err, errParamOverrideTypeMismatch) {
+				result = false
+			} else {
+				return false, err
+			}
 		}
 		if all && !result {
 			return false, nil
@@ -671,6 +680,9 @@ func checkSingleCondition(lookup func(string) gjson.Result, contextJSON string, 
 		value = gjson.Get(contextJSON, condition.Path)
 	}
 	if !value.Exists() {
+		if strings.EqualFold(condition.Mode, "empty") {
+			return !condition.Invert, nil
+		}
 		if condition.PassMissingKey {
 			return true, nil
 		}
@@ -686,7 +698,7 @@ func checkSingleCondition(lookup func(string) gjson.Result, contextJSON string, 
 
 	result, err := compareGjsonValues(value, targetValue, strings.ToLower(condition.Mode))
 	if err != nil {
-		return false, fmt.Errorf("comparison failed for path %s: %v", condition.Path, err)
+		return false, fmt.Errorf("comparison failed for path %s: %w", condition.Path, err)
 	}
 
 	if condition.Invert {
@@ -747,6 +759,8 @@ func compareGjsonValues(jsonValue, targetValue gjson.Result, mode string) (bool,
 		return compareSetValues(jsonValue, targetValue, mode)
 	case "full":
 		return compareEqual(jsonValue, targetValue)
+	case "empty":
+		return paramOverrideValueEmpty(jsonValue), nil
 	case "prefix":
 		return strings.HasPrefix(jsonValue.String(), targetValue.String()), nil
 	case "suffix":
@@ -803,6 +817,53 @@ func compareSetValues(value, target gjson.Result, mode string) (bool, error) {
 	return matched, nil
 }
 
+// paramOverrideValueEmpty reports blank message content. A string is blank
+// when it has no non-space characters. An array is blank when it has no
+// elements or every element is blank, including text parts whose text is blank.
+// Images and other typed parts are content.
+func paramOverrideValueEmpty(value gjson.Result) bool {
+	if !value.Exists() || value.Type == gjson.Null {
+		return true
+	}
+	switch value.Type {
+	case gjson.String:
+		return strings.TrimSpace(value.String()) == ""
+	case gjson.JSON:
+		if value.IsArray() {
+			items := value.Array()
+			if len(items) == 0 {
+				return true
+			}
+			for _, item := range items {
+				if !paramOverrideValueEmpty(item) {
+					return false
+				}
+			}
+			return true
+		}
+		if !value.IsObject() || len(value.Map()) == 0 {
+			return true
+		}
+		partType := value.Get("type")
+		if partType.Exists() && partType.Type == gjson.String {
+			kind := partType.String()
+			if kind != "" && kind != "text" {
+				return false
+			}
+		} else if !value.Get("text").Exists() {
+			return false
+		}
+		text := value.Get("text")
+		if !text.Exists() || text.Type == gjson.Null {
+			return partType.Exists()
+		}
+		return text.Type == gjson.String && strings.TrimSpace(text.String()) == ""
+	default:
+		return false
+	}
+	return false
+}
+
 func compareEqual(jsonValue, targetValue gjson.Result) (bool, error) {
 	// 对null值特殊处理：两个都是null返回true，一个是null另一个不是返回false
 	if jsonValue.Type == gjson.Null || targetValue.Type == gjson.Null {
@@ -815,9 +876,9 @@ func compareEqual(jsonValue, targetValue gjson.Result) (bool, error) {
 		return jsonValue.Bool() == targetValue.Bool(), nil
 	}
 
-	// 如果类型不同，报错
+	// 类型不同不是相等。通配符逐项匹配把这个结果当成未命中；固定路径仍中止覆盖。
 	if jsonValue.Type != targetValue.Type {
-		return false, fmt.Errorf("compare for different types, got %v and %v", jsonValue.Type, targetValue.Type)
+		return false, fmt.Errorf("%w, got %v and %v", errParamOverrideTypeMismatch, jsonValue.Type, targetValue.Type)
 	}
 
 	switch jsonValue.Type {

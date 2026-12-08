@@ -130,7 +130,7 @@ func expandWildcardOperation(data []byte, contextJSON string, op ParamOperation)
 			}
 			conditions[i] = condition
 		}
-		ok, err := checkConditionsWithLookup(lookup, contextJSON, conditions, op.Logic)
+		ok, err := checkConditionsWithLookup(lookup, contextJSON, conditions, op.Logic, true)
 		if err != nil {
 			return nil, true, err
 		}
