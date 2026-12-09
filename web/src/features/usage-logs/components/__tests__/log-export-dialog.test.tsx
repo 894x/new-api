@@ -193,16 +193,29 @@ test('queues the configured administrator export and opens persistent history wi
   expect(
     within(dialog).getByRole('combobox', { name: 'Reconciliation view' })
   ).toBeVisible()
+  for (const name of [
+    'Cache Creation Tokens',
+    'Cache Creation Tokens (5m)',
+    'Cache Creation Tokens (1h)',
+    'Actual Charge (CNY)',
+  ]) {
+    expect(within(dialog).getByRole('checkbox', { name })).toBeChecked()
+  }
   expect(
-    within(dialog).getByRole('checkbox', { name: 'Actual Charge (USD)' })
-  ).toBeChecked()
+    within(dialog).queryByRole('checkbox', { name: 'Actual Charge (USD)' })
+  ).not.toBeInTheDocument()
   await userEvent.click(within(dialog).getByRole('button', { name: 'Export' }))
   await waitFor(() =>
     expect(exporter).toHaveBeenCalledWith(
       expect.objectContaining({
         view: 'upstream',
         request_id: 'client-request',
-        fields: expect.arrayContaining(['actual_amount_usd']),
+        fields: expect.arrayContaining([
+          'cache_creation_tokens',
+          'cache_creation_tokens_5m',
+          'cache_creation_tokens_1h',
+          'actual_amount_cny',
+        ]),
       })
     )
   )
@@ -236,6 +249,11 @@ test('personal exports show only safe selectable columns and keep the self scope
   const dialog = screen.getByRole('dialog', {
     name: 'Export my consumption data',
   })
+  expect(
+    within(dialog).getByText(
+      /Historical CNY amounts are left blank when quota_per_unit is missing or the USD-to-CNY exchange rate is invalid\./
+    )
+  ).toBeVisible()
   expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument()
   expect(within(dialog).getAllByRole('checkbox')).toHaveLength(10)
   for (const name of [
@@ -248,12 +266,22 @@ test('personal exports show only safe selectable columns and keep the self scope
     'Cached Input Tokens',
     'Output Tokens',
     'Charged quota',
-    'Actual Charge (USD)',
+    'Actual Charge (CNY)',
   ]) {
     expect(within(dialog).getByRole('checkbox', { name })).toBeChecked()
   }
+  for (const forbidden of [
+    'Actual Charge (USD)',
+    'Cache Creation Tokens',
+    'Cache Creation Tokens (5m)',
+    'Cache Creation Tokens (1h)',
+  ]) {
+    expect(
+      within(dialog).queryByRole('checkbox', { name: forbidden })
+    ).not.toBeInTheDocument()
+  }
   const amount = within(dialog).getByRole('checkbox', {
-    name: 'Actual Charge (USD)',
+    name: 'Actual Charge (CNY)',
   })
   await userEvent.click(amount)
   expect(amount).not.toBeChecked()
@@ -278,7 +306,7 @@ test('personal exports show only safe selectable columns and keep the self scope
         'cached_input_tokens',
         'output_tokens',
         'charged_quota',
-        'actual_amount_usd',
+        'actual_amount_cny',
       ],
       request_id: 'mine',
     })

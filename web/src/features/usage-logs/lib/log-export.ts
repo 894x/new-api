@@ -61,6 +61,18 @@ const LOG_EXPORT_FIELDS: LogExportField[] = [
     key: 'cached_input_tokens',
     label: 'Cached Input Tokens',
   },
+  {
+    key: 'cache_creation_tokens',
+    label: 'Cache Creation Tokens',
+  },
+  {
+    key: 'cache_creation_tokens_5m',
+    label: 'Cache Creation Tokens (5m)',
+  },
+  {
+    key: 'cache_creation_tokens_1h',
+    label: 'Cache Creation Tokens (1h)',
+  },
   { key: 'output_tokens', label: 'Output Tokens' },
   { key: 'model_price', label: 'Model Price' },
   { key: 'model_ratio', label: 'Model Ratio' },
@@ -76,8 +88,8 @@ const LOG_EXPORT_FIELDS: LogExportField[] = [
     label: 'Original Amount (USD)',
   },
   {
-    key: 'actual_amount_usd',
-    label: 'Actual Charge (USD)',
+    key: 'actual_amount_cny',
+    label: 'Actual Charge (CNY)',
   },
   {
     key: 'error_message',
@@ -96,7 +108,7 @@ const SELF_LOG_EXPORT_FIELDS: LogExportField[] = [
   { key: 'cached_input_tokens', label: 'Cached Input Tokens' },
   { key: 'output_tokens', label: 'Output Tokens' },
   { key: 'charged_quota', label: 'Charged quota' },
-  { key: 'actual_amount_usd', label: 'Actual Charge (USD)' },
+  { key: 'actual_amount_cny', label: 'Actual Charge (CNY)' },
 ]
 
 const DEFAULT_LOG_EXPORT_FIELDS: Record<LogExportView, string[]> = {
@@ -110,11 +122,14 @@ const DEFAULT_LOG_EXPORT_FIELDS: Record<LogExportView, string[]> = {
     'upstream_model_name',
     'input_tokens',
     'cached_input_tokens',
+    'cache_creation_tokens',
+    'cache_creation_tokens_5m',
+    'cache_creation_tokens_1h',
     'output_tokens',
     'model_price',
     'completion_ratio',
     'cache_ratio',
-    'actual_amount_usd',
+    'actual_amount_cny',
     'error_message',
   ],
   downstream: [
@@ -128,12 +143,15 @@ const DEFAULT_LOG_EXPORT_FIELDS: Record<LogExportView, string[]> = {
     'model_name',
     'input_tokens',
     'cached_input_tokens',
+    'cache_creation_tokens',
+    'cache_creation_tokens_5m',
+    'cache_creation_tokens_1h',
     'output_tokens',
     'model_price',
     'completion_ratio',
     'cache_ratio',
     'group_ratio',
-    'actual_amount_usd',
+    'actual_amount_cny',
   ],
 }
 

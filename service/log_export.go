@@ -14,6 +14,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/shopspring/decimal"
 )
 
@@ -26,33 +27,36 @@ const (
 )
 
 type LogExportRow struct {
-	CreatedAt         int64
-	RequestID         string
-	UpstreamRequestID string
-	UserID            int
-	Username          string
-	TokenID           int
-	TokenName         string
-	Group             string
-	ChannelID         int
-	ChannelName       string
-	Status            string
-	ModelName         string
-	UpstreamModelName string
-	InputTokens       int
-	CachedInputTokens int
-	OutputTokens      int
-	ModelPrice        *float64
-	ModelRatio        *float64
-	CompletionRatio   *float64
-	CacheRatio        *float64
-	GroupRatio        *float64
-	QuotaPerUnit      *float64
-	OriginalAmountUSD *float64
-	ActualAmountUSD   *float64
-	ErrorMessage      string
-	ConsumptionType   string
-	ChargedQuota      int64
+	CreatedAt             int64
+	RequestID             string
+	UpstreamRequestID     string
+	UserID                int
+	Username              string
+	TokenID               int
+	TokenName             string
+	Group                 string
+	ChannelID             int
+	ChannelName           string
+	Status                string
+	ModelName             string
+	UpstreamModelName     string
+	InputTokens           int
+	CachedInputTokens     int
+	CacheCreationTokens   int
+	CacheCreationTokens5m int
+	CacheCreationTokens1h int
+	OutputTokens          int
+	ModelPrice            *float64
+	ModelRatio            *float64
+	CompletionRatio       *float64
+	CacheRatio            *float64
+	GroupRatio            *float64
+	QuotaPerUnit          *float64
+	OriginalAmountUSD     *float64
+	ActualAmountCNY       *float64
+	ErrorMessage          string
+	ConsumptionType       string
+	ChargedQuota          int64
 }
 
 type LogExportSummary struct {
@@ -66,6 +70,9 @@ type LogExportSummary struct {
 	FailureCount           int
 	InputTokens            int
 	CachedInputTokens      int
+	CacheCreationTokens    int
+	CacheCreationTokens5m  int
+	CacheCreationTokens1h  int
 	OutputTokens           int
 	PricedRequestCount     int
 	UnpricedRequestCount   int
@@ -74,7 +81,7 @@ type LogExportSummary struct {
 	ViolationFeeCount      int
 	RefundCount            int
 	ChargedQuota           decimal.Decimal
-	KnownActualAmountUSD   float64
+	KnownActualAmountCNY   float64
 }
 
 type logExportField struct {
@@ -84,54 +91,59 @@ type logExportField struct {
 }
 
 var logExportFields = map[string]logExportField{
-	"created_at":          {text: true, value: func(row LogExportRow) string { return time.Unix(row.CreatedAt, 0).UTC().Format(time.RFC3339) }},
-	"request_id":          {text: true, value: func(row LogExportRow) string { return row.RequestID }},
-	"upstream_request_id": {upstreamOnly: true, text: true, value: func(row LogExportRow) string { return row.UpstreamRequestID }},
-	"status":              {text: true, value: func(row LogExportRow) string { return row.Status }},
-	"user_id":             {value: func(row LogExportRow) string { return strconv.Itoa(row.UserID) }},
-	"username":            {text: true, value: func(row LogExportRow) string { return row.Username }},
-	"token_id":            {value: func(row LogExportRow) string { return strconv.Itoa(row.TokenID) }},
-	"token_name":          {text: true, value: func(row LogExportRow) string { return row.TokenName }},
-	"group":               {text: true, value: func(row LogExportRow) string { return row.Group }},
-	"channel_id":          {upstreamOnly: true, value: func(row LogExportRow) string { return strconv.Itoa(row.ChannelID) }},
-	"channel_name":        {upstreamOnly: true, text: true, value: func(row LogExportRow) string { return row.ChannelName }},
-	"model_name":          {text: true, value: func(row LogExportRow) string { return row.ModelName }},
-	"upstream_model_name": {upstreamOnly: true, text: true, value: func(row LogExportRow) string { return row.UpstreamModelName }},
-	"input_tokens":        {value: func(row LogExportRow) string { return strconv.Itoa(row.InputTokens) }},
-	"cached_input_tokens": {value: func(row LogExportRow) string { return strconv.Itoa(row.CachedInputTokens) }},
-	"output_tokens":       {value: func(row LogExportRow) string { return strconv.Itoa(row.OutputTokens) }},
-	"model_price":         {value: func(row LogExportRow) string { return formatOptionalFloat(row.ModelPrice) }},
-	"model_ratio":         {value: func(row LogExportRow) string { return formatOptionalFloat(row.ModelRatio) }},
-	"completion_ratio":    {value: func(row LogExportRow) string { return formatOptionalFloat(row.CompletionRatio) }},
-	"cache_ratio":         {value: func(row LogExportRow) string { return formatOptionalFloat(row.CacheRatio) }},
-	"group_ratio":         {value: func(row LogExportRow) string { return formatOptionalFloat(row.GroupRatio) }},
-	"quota_per_unit":      {value: func(row LogExportRow) string { return formatOptionalFloat(row.QuotaPerUnit) }},
-	"original_amount_usd": {value: func(row LogExportRow) string { return formatLogExportAmount(row.OriginalAmountUSD) }},
-	"actual_amount_usd":   {value: func(row LogExportRow) string { return formatLogExportAmount(row.ActualAmountUSD) }},
-	"error_message":       {upstreamOnly: true, text: true, value: func(row LogExportRow) string { return row.ErrorMessage }},
-	"consumption_type":    {text: true, value: func(row LogExportRow) string { return row.ConsumptionType }},
-	"charged_quota":       {value: func(row LogExportRow) string { return strconv.FormatInt(row.ChargedQuota, 10) }},
+	"created_at":               {text: true, value: func(row LogExportRow) string { return time.Unix(row.CreatedAt, 0).UTC().Format(time.RFC3339) }},
+	"request_id":               {text: true, value: func(row LogExportRow) string { return row.RequestID }},
+	"upstream_request_id":      {upstreamOnly: true, text: true, value: func(row LogExportRow) string { return row.UpstreamRequestID }},
+	"status":                   {text: true, value: func(row LogExportRow) string { return row.Status }},
+	"user_id":                  {value: func(row LogExportRow) string { return strconv.Itoa(row.UserID) }},
+	"username":                 {text: true, value: func(row LogExportRow) string { return row.Username }},
+	"token_id":                 {value: func(row LogExportRow) string { return strconv.Itoa(row.TokenID) }},
+	"token_name":               {text: true, value: func(row LogExportRow) string { return row.TokenName }},
+	"group":                    {text: true, value: func(row LogExportRow) string { return row.Group }},
+	"channel_id":               {upstreamOnly: true, value: func(row LogExportRow) string { return strconv.Itoa(row.ChannelID) }},
+	"channel_name":             {upstreamOnly: true, text: true, value: func(row LogExportRow) string { return row.ChannelName }},
+	"model_name":               {text: true, value: func(row LogExportRow) string { return row.ModelName }},
+	"upstream_model_name":      {upstreamOnly: true, text: true, value: func(row LogExportRow) string { return row.UpstreamModelName }},
+	"input_tokens":             {value: func(row LogExportRow) string { return strconv.Itoa(row.InputTokens) }},
+	"cached_input_tokens":      {value: func(row LogExportRow) string { return strconv.Itoa(row.CachedInputTokens) }},
+	"cache_creation_tokens":    {value: func(row LogExportRow) string { return strconv.Itoa(row.CacheCreationTokens) }},
+	"cache_creation_tokens_5m": {value: func(row LogExportRow) string { return strconv.Itoa(row.CacheCreationTokens5m) }},
+	"cache_creation_tokens_1h": {value: func(row LogExportRow) string { return strconv.Itoa(row.CacheCreationTokens1h) }},
+	"output_tokens":            {value: func(row LogExportRow) string { return strconv.Itoa(row.OutputTokens) }},
+	"model_price":              {value: func(row LogExportRow) string { return formatOptionalFloat(row.ModelPrice) }},
+	"model_ratio":              {value: func(row LogExportRow) string { return formatOptionalFloat(row.ModelRatio) }},
+	"completion_ratio":         {value: func(row LogExportRow) string { return formatOptionalFloat(row.CompletionRatio) }},
+	"cache_ratio":              {value: func(row LogExportRow) string { return formatOptionalFloat(row.CacheRatio) }},
+	"group_ratio":              {value: func(row LogExportRow) string { return formatOptionalFloat(row.GroupRatio) }},
+	"quota_per_unit":           {value: func(row LogExportRow) string { return formatOptionalFloat(row.QuotaPerUnit) }},
+	"original_amount_usd":      {value: func(row LogExportRow) string { return formatLogExportAmount(row.OriginalAmountUSD) }},
+	"actual_amount_cny":        {value: func(row LogExportRow) string { return formatLogExportAmount(row.ActualAmountCNY) }},
+	"error_message":            {upstreamOnly: true, text: true, value: func(row LogExportRow) string { return row.ErrorMessage }},
+	"consumption_type":         {text: true, value: func(row LogExportRow) string { return row.ConsumptionType }},
+	"charged_quota":            {value: func(row LogExportRow) string { return strconv.FormatInt(row.ChargedQuota, 10) }},
 }
 
 func DefaultLogExportFields(view LogExportView) []string {
 	if view == LogExportViewSelf {
 		return []string{
 			"created_at", "request_id", "consumption_type", "token_name", "model_name",
-			"input_tokens", "cached_input_tokens", "output_tokens", "charged_quota", "actual_amount_usd",
+			"input_tokens", "cached_input_tokens", "output_tokens", "charged_quota", "actual_amount_cny",
 		}
 	}
 	commonFields := []string{
 		"created_at", "request_id", "status", "user_id", "username", "token_id", "token_name", "group",
-		"model_name", "input_tokens", "cached_input_tokens", "output_tokens", "model_price", "model_ratio",
-		"completion_ratio", "cache_ratio", "group_ratio", "quota_per_unit", "original_amount_usd", "actual_amount_usd",
+		"model_name", "input_tokens", "cached_input_tokens", "cache_creation_tokens", "cache_creation_tokens_5m", "cache_creation_tokens_1h",
+		"output_tokens", "model_price", "model_ratio",
+		"completion_ratio", "cache_ratio", "group_ratio", "quota_per_unit", "original_amount_usd", "actual_amount_cny",
 	}
 	if view != LogExportViewUpstream {
 		return commonFields
 	}
 	return []string{
 		"created_at", "request_id", "upstream_request_id", "status", "user_id", "username", "token_id", "token_name", "group",
-		"channel_id", "channel_name", "model_name", "upstream_model_name", "input_tokens", "cached_input_tokens", "output_tokens",
-		"model_price", "model_ratio", "completion_ratio", "cache_ratio", "group_ratio", "quota_per_unit", "original_amount_usd", "actual_amount_usd", "error_message",
+		"channel_id", "channel_name", "model_name", "upstream_model_name", "input_tokens", "cached_input_tokens",
+		"cache_creation_tokens", "cache_creation_tokens_5m", "cache_creation_tokens_1h", "output_tokens",
+		"model_price", "model_ratio", "completion_ratio", "cache_ratio", "group_ratio", "quota_per_unit", "original_amount_usd", "actual_amount_cny", "error_message",
 	}
 }
 
@@ -207,15 +219,9 @@ func BuildLogExportRows(view LogExportView, logs []*model.Log) []LogExportRow {
 				row.CachedInputTokens = optionalInt(other, "cache_tokens")
 				row.OutputTokens = log.CompletionTokens
 			}
-			// Historical entries without a valid conversion snapshot have an unknown
-			// USD amount. Current settings cannot reconstruct what was charged then.
-			quotaPerUnit := optionalFloat(other, "quota_per_unit")
-			if quotaPerUnit != nil && *quotaPerUnit > 0 && !math.IsNaN(*quotaPerUnit) && !math.IsInf(*quotaPerUnit, 0) {
-				amount := float64(row.ChargedQuota) / *quotaPerUnit
-				if !math.IsNaN(amount) && !math.IsInf(amount, 0) {
-					row.ActualAmountUSD = &amount
-				}
-			}
+			// Historical entries without a valid quota_per_unit snapshot or with an
+			// invalid USD-to-CNY exchange rate have an unknown CNY amount.
+			row.ActualAmountCNY = logExportActualAmountCNY(row.ChargedQuota, optionalFloat(other, "quota_per_unit"))
 			rows = append(rows, row)
 		}
 		return rows
@@ -307,11 +313,11 @@ func (accumulator *logExportSummaryAccumulator) Add(rows []LogExportRow) {
 			case "refund":
 				summary.RefundCount++
 			}
-			if row.ActualAmountUSD == nil {
+			if row.ActualAmountCNY == nil {
 				summary.UnpricedRequestCount++
 			} else {
 				summary.PricedRequestCount++
-				summary.KnownActualAmountUSD += *row.ActualAmountUSD
+				summary.KnownActualAmountCNY += *row.ActualAmountCNY
 			}
 			continue
 		}
@@ -319,6 +325,9 @@ func (accumulator *logExportSummaryAccumulator) Add(rows []LogExportRow) {
 			summary.SuccessCount++
 			summary.InputTokens += row.InputTokens
 			summary.CachedInputTokens += row.CachedInputTokens
+			summary.CacheCreationTokens += row.CacheCreationTokens
+			summary.CacheCreationTokens5m += row.CacheCreationTokens5m
+			summary.CacheCreationTokens1h += row.CacheCreationTokens1h
 			summary.OutputTokens += row.OutputTokens
 			if row.OriginalAmountUSD == nil {
 				summary.UnpricedRequestCount++
@@ -397,6 +406,9 @@ func buildLogExportRow(log *model.Log, hideUpstream bool) LogExportRow {
 		row.Status = "success"
 		row.InputTokens = log.PromptTokens
 		row.CachedInputTokens = optionalInt(other, "cache_tokens")
+		row.CacheCreationTokens = optionalInt(other, "cache_creation_tokens")
+		row.CacheCreationTokens5m = optionalInt(other, "cache_creation_tokens_5m")
+		row.CacheCreationTokens1h = optionalInt(other, "cache_creation_tokens_1h")
 		row.OutputTokens = log.CompletionTokens
 		row.ModelPrice = optionalFloat(other, "model_price")
 		row.ModelRatio = optionalFloat(other, "model_ratio")
@@ -404,13 +416,12 @@ func buildLogExportRow(log *model.Log, hideUpstream bool) LogExportRow {
 		row.CacheRatio = optionalFloat(other, "cache_ratio")
 		row.GroupRatio = optionalFloat(other, "group_ratio")
 		row.QuotaPerUnit = optionalFloat(other, "quota_per_unit")
-		if row.QuotaPerUnit != nil && *row.QuotaPerUnit > 0 {
-			amount := float64(log.Quota) / *row.QuotaPerUnit
-			row.ActualAmountUSD = &amount
-		}
+		row.ActualAmountCNY = logExportActualAmountCNY(int64(log.Quota), row.QuotaPerUnit)
 		if row.GroupRatio != nil && *row.GroupRatio > 0 && row.QuotaPerUnit != nil && *row.QuotaPerUnit > 0 {
 			amount := float64(log.Quota) / *row.GroupRatio / *row.QuotaPerUnit
-			row.OriginalAmountUSD = &amount
+			if !math.IsNaN(amount) && !math.IsInf(amount, 0) {
+				row.OriginalAmountUSD = &amount
+			}
 		}
 	}
 	if !hideUpstream {
@@ -496,6 +507,28 @@ func formatLogExportAmount(value *float64) string {
 	return strings.TrimRight(formatted, ".")
 }
 
+func logExportActualAmountCNY(chargedQuota int64, quotaPerUnit *float64) *float64 {
+	exchangeRate := operation_setting.USDExchangeRate
+	if quotaPerUnit == nil || *quotaPerUnit <= 0 || math.IsNaN(*quotaPerUnit) || math.IsInf(*quotaPerUnit, 0) {
+		return nil
+	}
+	if exchangeRate <= 0 || math.IsNaN(exchangeRate) || math.IsInf(exchangeRate, 0) {
+		return nil
+	}
+	usdAmount := float64(chargedQuota) / *quotaPerUnit
+	if math.IsNaN(usdAmount) || math.IsInf(usdAmount, 0) {
+		return nil
+	}
+	cnyAmount := usdAmount * exchangeRate
+	if math.IsNaN(cnyAmount) || math.IsInf(cnyAmount, 0) {
+		return nil
+	}
+	if cnyAmount == 0 {
+		cnyAmount = 0
+	}
+	return &cnyAmount
+}
+
 func writeLogExportDetails(writer io.Writer, fields []string, rows []LogExportRow) error {
 	if _, err := writer.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
 		return err
@@ -516,11 +549,16 @@ func writeLogExportSummary(writer io.Writer, view LogExportView, summaries []Log
 		return err
 	}
 	csvWriter := csv.NewWriter(writer)
-	header := []string{"model_name", "request_count", "success_count", "failure_count", "input_tokens", "cached_input_tokens", "output_tokens", "priced_success_count", "unpriced_success_count", "known_original_amount_usd"}
+	header := []string{
+		"model_name", "request_count", "success_count", "failure_count",
+		"input_tokens", "cached_input_tokens",
+		"cache_creation_tokens", "cache_creation_tokens_5m", "cache_creation_tokens_1h",
+		"output_tokens", "priced_success_count", "unpriced_success_count", "known_original_amount_usd",
+	}
 	if view == LogExportViewUpstream {
 		header = append([]string{"channel_id", "channel_name"}, header...)
 	} else if view == LogExportViewSelf {
-		header = []string{"model_name", "entry_count", "consumption_count", "violation_fee_count", "refund_count", "input_tokens", "cached_input_tokens", "output_tokens", "charged_quota", "known_actual_amount_usd", "unknown_amount_count"}
+		header = []string{"model_name", "entry_count", "consumption_count", "violation_fee_count", "refund_count", "input_tokens", "cached_input_tokens", "output_tokens", "charged_quota", "known_actual_amount_cny", "unknown_amount_count"}
 	} else {
 		header = append([]string{"user_id", "username"}, header...)
 	}
@@ -531,7 +569,7 @@ func writeLogExportSummary(writer io.Writer, view LogExportView, summaries []Log
 		if view == LogExportViewSelf {
 			knownActualAmount := ""
 			if summary.PricedRequestCount > 0 {
-				knownActualAmount = formatLogExportAmount(&summary.KnownActualAmountUSD)
+				knownActualAmount = formatLogExportAmount(&summary.KnownActualAmountCNY)
 			}
 			record := []string{
 				safeSpreadsheetText(summary.ModelName),
@@ -562,6 +600,9 @@ func writeLogExportSummary(writer io.Writer, view LogExportView, summaries []Log
 			strconv.Itoa(summary.FailureCount),
 			strconv.Itoa(summary.InputTokens),
 			strconv.Itoa(summary.CachedInputTokens),
+			strconv.Itoa(summary.CacheCreationTokens),
+			strconv.Itoa(summary.CacheCreationTokens5m),
+			strconv.Itoa(summary.CacheCreationTokens1h),
 			strconv.Itoa(summary.OutputTokens),
 			strconv.Itoa(summary.PricedRequestCount),
 			strconv.Itoa(summary.UnpricedRequestCount),
