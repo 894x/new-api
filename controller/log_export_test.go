@@ -7,6 +7,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -405,13 +407,16 @@ func TestExportSelfLogsOwnConsumptionLedgerAndRedaction(t *testing.T) {
 	previousDB, previousLogDB := model.DB, model.LOG_DB
 	previousMainType, previousLogType := common.MainDatabaseType(), common.LogDatabaseType()
 	previousQuotaPerUnit := common.QuotaPerUnit
+	previousExchangeRate := operation_setting.USDExchangeRate
 	model.DB, model.LOG_DB = db, logDB
 	common.SetDatabaseTypes(dialect, logDialect)
 	common.QuotaPerUnit = 1 // Current settings must never reprice historical entries.
+	operation_setting.USDExchangeRate = 7.3
 	t.Cleanup(func() {
 		model.DB, model.LOG_DB = previousDB, previousLogDB
 		common.SetDatabaseTypes(previousMainType, previousLogType)
 		common.QuotaPerUnit = previousQuotaPerUnit
+		operation_setting.USDExchangeRate = previousExchangeRate
 	})
 
 	other := map[string]any{
@@ -451,16 +456,16 @@ func TestExportSelfLogsOwnConsumptionLedgerAndRedaction(t *testing.T) {
 	}
 	files := readSelfLogExportArchive(t, selfLogExportTestRequest(t, 7, request))
 	assert.Equal(t, [][]string{
-		{"created_at", "request_id", "consumption_type", "token_name", "model_name", "input_tokens", "cached_input_tokens", "output_tokens", "charged_quota", "actual_amount_usd"},
-		{"1970-01-01T00:01:40Z", "shared-request", "consumption", "'=token", "'=client-model", "100", "40", "20", "1000", "0.002"},
-		{"1970-01-01T00:01:41Z", "shared-request", "consumption", "'=token", "'=client-model", "10", "0", "5", "250", "0.0005"},
-		{"1970-01-01T00:01:42Z", "shared-request", "violation_fee", "'=token", "'=client-model", "0", "0", "0", "100", "0.0002"},
-		{"1970-01-01T00:01:43Z", "shared-request", "refund", "'=token", "'=client-model", "0", "0", "0", "-200", "-0.0004"},
+		{"created_at", "request_id", "consumption_type", "token_name", "model_name", "input_tokens", "cached_input_tokens", "output_tokens", "charged_quota", "actual_amount_cny"},
+		{"1970-01-01T00:01:40Z", "shared-request", "consumption", "'=token", "'=client-model", "100", "40", "20", "1000", "0.0146"},
+		{"1970-01-01T00:01:41Z", "shared-request", "consumption", "'=token", "'=client-model", "10", "0", "5", "250", "0.00365"},
+		{"1970-01-01T00:01:42Z", "shared-request", "violation_fee", "'=token", "'=client-model", "0", "0", "0", "100", "0.00146"},
+		{"1970-01-01T00:01:43Z", "shared-request", "refund", "'=token", "'=client-model", "0", "0", "0", "-200", "-0.00292"},
 		{"1970-01-01T00:01:44Z", "unknown-snapshot", "consumption", "'=token", "'=client-model", "1", "0", "0", "50", ""},
 	}, files["self-details.csv"])
 	assert.Equal(t, [][]string{
-		{"model_name", "entry_count", "consumption_count", "violation_fee_count", "refund_count", "input_tokens", "cached_input_tokens", "output_tokens", "charged_quota", "known_actual_amount_usd", "unknown_amount_count"},
-		{"'=client-model", "5", "3", "1", "1", "111", "40", "25", "1200", "0.0023", "1"},
+		{"model_name", "entry_count", "consumption_count", "violation_fee_count", "refund_count", "input_tokens", "cached_input_tokens", "output_tokens", "charged_quota", "known_actual_amount_cny", "unknown_amount_count"},
+		{"'=client-model", "5", "3", "1", "1", "111", "40", "25", "1200", "0.01679", "1"},
 	}, files["self-summary.csv"])
 
 	for _, view := range []service.LogExportView{service.LogExportViewSelf, service.LogExportViewDownstream} {
@@ -509,7 +514,9 @@ func TestExportSelfLogsRejectsUnsafeViewsFieldsAndMissingIdentity(t *testing.T) 
 	for _, field := range []string{
 		"user_id", "username", "token_id", "group", "status", "channel", "channel_id", "channel_name",
 		"upstream_request_id", "upstream_model_name", "error_message", "content", "other", "ip",
-		"model_price", "model_ratio", "completion_ratio", "cache_ratio", "group_ratio", "quota_per_unit", "original_amount_usd",
+		"model_price", "model_ratio", "completion_ratio", "cache_ratio", "group_ratio", "quota_per_unit",
+		"original_amount_usd", "actual_amount_usd",
+		"cache_creation_tokens", "cache_creation_tokens_5m", "cache_creation_tokens_1h",
 	} {
 		t.Run(field, func(t *testing.T) {
 			recorder := selfLogExportTestRequest(t, 7, map[string]any{"fields": []string{"request_id", field}})
@@ -558,16 +565,29 @@ func TestExportSelfLogsHistoricalAmountsAndSafeErrors(t *testing.T) {
 			assert.Equal(t, "'"+text, files["self-summary.csv"][1][0])
 		})
 	}
+	previousExchangeRate := operation_setting.USDExchangeRate
+	operation_setting.USDExchangeRate = 7.3
+	t.Cleanup(func() { operation_setting.USDExchangeRate = previousExchangeRate })
 	for _, snapshot := range []string{"", `{}`, `{"quota_per_unit":0}`, `{"quota_per_unit":-1}`, `{"quota_per_unit":"invalid"}`, `{"quota_per_unit":1e309}`, `{"quota_per_unit":1e-320}`} {
 		t.Run(snapshot, func(t *testing.T) {
 			rows := service.BuildLogExportRows(service.LogExportViewSelf, []*model.Log{{Type: model.LogTypeConsume, Quota: 1000, Other: snapshot}})
 			require.Len(t, rows, 1)
-			assert.Nil(t, rows[0].ActualAmountUSD)
+			assert.Nil(t, rows[0].ActualAmountCNY)
 			summary := service.BuildLogExportSummary(service.LogExportViewSelf, rows)
 			require.Len(t, summary, 1)
 			assert.Equal(t, 1, summary[0].UnpricedRequestCount)
 		})
 	}
+	for _, invalidRate := range []float64{0, -7.3, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		operation_setting.USDExchangeRate = invalidRate
+		rows := service.BuildLogExportRows(service.LogExportViewSelf, []*model.Log{{Type: model.LogTypeConsume, Quota: 1000, Other: `{"quota_per_unit":500000}`}})
+		require.Len(t, rows, 1)
+		assert.Nil(t, rows[0].ActualAmountCNY)
+		summary := service.BuildLogExportSummary(service.LogExportViewSelf, rows)
+		require.Len(t, summary, 1)
+		assert.Equal(t, 1, summary[0].UnpricedRequestCount)
+	}
+	operation_setting.USDExchangeRate = 7.3
 	db, _ := openTaskDialectDatabase(t, &model.Log{})
 	previousLogDB := model.LOG_DB
 	model.LOG_DB = db

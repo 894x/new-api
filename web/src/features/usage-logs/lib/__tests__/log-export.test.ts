@@ -41,16 +41,32 @@ describe('usage log export', () => {
       'cached_input_tokens',
       'output_tokens',
       'charged_quota',
-      'actual_amount_usd',
+      'actual_amount_cny',
     ]
     expect(getLogExportFields('self').map((field) => field.key)).toEqual(fields)
     expect(getDefaultLogExportFields('self')).toEqual(fields)
+    const selfKeys = new Set(
+      getLogExportFields('self').map((field) => field.key)
+    )
+    expect(selfKeys.has('actual_amount_usd')).toBe(false)
+    expect(selfKeys.has('cache_creation_tokens')).toBe(false)
+    expect(selfKeys.has('cache_creation_tokens_5m')).toBe(false)
+    expect(selfKeys.has('cache_creation_tokens_1h')).toBe(false)
   })
 
   test('drops identity, channel, upstream and arbitrary parameters in self requests', () => {
     const request = buildLogExportRequest(
       'self',
-      ['request_id', 'channel_id', 'group_ratio', 'charged_quota'],
+      [
+        'request_id',
+        'channel_id',
+        'group_ratio',
+        'cache_creation_tokens',
+        'cache_creation_tokens_5m',
+        'cache_creation_tokens_1h',
+        'actual_amount_usd',
+        'charged_quota',
+      ],
       {
         p: 3,
         page_size: 100,
@@ -112,11 +128,14 @@ describe('usage log export', () => {
       'upstream_model_name',
       'input_tokens',
       'cached_input_tokens',
+      'cache_creation_tokens',
+      'cache_creation_tokens_5m',
+      'cache_creation_tokens_1h',
       'output_tokens',
       'model_price',
       'completion_ratio',
       'cache_ratio',
-      'actual_amount_usd',
+      'actual_amount_cny',
       'error_message',
     ])
   })
@@ -133,20 +152,33 @@ describe('usage log export', () => {
       'model_name',
       'input_tokens',
       'cached_input_tokens',
+      'cache_creation_tokens',
+      'cache_creation_tokens_5m',
+      'cache_creation_tokens_1h',
       'output_tokens',
       'model_price',
       'completion_ratio',
       'cache_ratio',
       'group_ratio',
-      'actual_amount_usd',
+      'actual_amount_cny',
     ])
   })
 
   test('never exposes upstream fields in the downstream field catalog', () => {
-    const downstreamKeys = new Set(
-      getLogExportFields('downstream').map((field) => field.key)
+    const downstreamFields = getLogExportFields('downstream').map(
+      (field) => field.key
     )
+    const downstreamKeys = new Set(downstreamFields)
+    const cachedIndex = downstreamFields.indexOf('cached_input_tokens')
 
+    assert.deepEqual(downstreamFields.slice(cachedIndex, cachedIndex + 4), [
+      'cached_input_tokens',
+      'cache_creation_tokens',
+      'cache_creation_tokens_5m',
+      'cache_creation_tokens_1h',
+    ])
+    assert.equal(downstreamKeys.has('actual_amount_cny'), true)
+    assert.equal(downstreamKeys.has('actual_amount_usd'), false)
     assert.equal(downstreamKeys.has('channel_id'), false)
     assert.equal(downstreamKeys.has('channel_name'), false)
     assert.equal(downstreamKeys.has('upstream_request_id'), false)
