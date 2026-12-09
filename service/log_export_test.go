@@ -5,17 +5,23 @@ import (
 	"bytes"
 	"encoding/csv"
 	"io"
+	"math"
 	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestBuildUpstreamLogExportKeepsEveryChannelAttempt(t *testing.T) {
+	previousExchangeRate := operation_setting.USDExchangeRate
+	operation_setting.USDExchangeRate = 7.3
+	t.Cleanup(func() { operation_setting.USDExchangeRate = previousExchangeRate })
+
 	logs := []*model.Log{
 		{
 			Id:               1,
@@ -28,11 +34,14 @@ func TestBuildUpstreamLogExportKeepsEveryChannelAttempt(t *testing.T) {
 			PromptTokens:     999,
 			CompletionTokens: 888,
 			Quota:            777,
-			Other: common.MapToJsonStr(map[string]interface{}{
-				"upstream_model_name": "provider-model",
-				"cache_tokens":        666,
-				"group_ratio":         2.0,
-				"model_ratio":         3.0,
+			Other: common.MapToJsonStr(map[string]any{
+				"upstream_model_name":      "provider-model",
+				"cache_tokens":             666,
+				"cache_creation_tokens":    555,
+				"cache_creation_tokens_5m": 444,
+				"cache_creation_tokens_1h": 111,
+				"group_ratio":              2.0,
+				"model_ratio":              3.0,
 			}),
 		},
 		{
@@ -47,14 +56,17 @@ func TestBuildUpstreamLogExportKeepsEveryChannelAttempt(t *testing.T) {
 			PromptTokens:      120,
 			CompletionTokens:  30,
 			Quota:             1500,
-			Other: common.MapToJsonStr(map[string]interface{}{
-				"cache_tokens":        20,
-				"model_ratio":         2.0,
-				"completion_ratio":    3.0,
-				"cache_ratio":         0.5,
-				"group_ratio":         1.5,
-				"quota_per_unit":      500000.0,
-				"upstream_model_name": "provider-model",
+			Other: common.MapToJsonStr(map[string]any{
+				"cache_tokens":             20,
+				"cache_creation_tokens":    35,
+				"cache_creation_tokens_5m": 15,
+				"cache_creation_tokens_1h": 20,
+				"model_ratio":              2.0,
+				"completion_ratio":         3.0,
+				"cache_ratio":              0.5,
+				"group_ratio":              1.5,
+				"quota_per_unit":           500000.0,
+				"upstream_model_name":      "provider-model",
 			}),
 		},
 	}
@@ -65,16 +77,25 @@ func TestBuildUpstreamLogExportKeepsEveryChannelAttempt(t *testing.T) {
 	assert.Equal(t, "failed", rows[0].Status)
 	assert.Equal(t, 10, rows[0].ChannelID)
 	assert.Nil(t, rows[0].OriginalAmountUSD)
+	assert.Nil(t, rows[0].ActualAmountCNY)
 	assert.Zero(t, rows[0].InputTokens)
 	assert.Zero(t, rows[0].CachedInputTokens)
+	assert.Zero(t, rows[0].CacheCreationTokens)
+	assert.Zero(t, rows[0].CacheCreationTokens5m)
+	assert.Zero(t, rows[0].CacheCreationTokens1h)
 	assert.Zero(t, rows[0].OutputTokens)
 	assert.Nil(t, rows[0].GroupRatio)
 	assert.Nil(t, rows[0].ModelRatio)
 	assert.Equal(t, "success", rows[1].Status)
 	assert.Equal(t, 12, rows[1].ChannelID)
 	assert.Equal(t, 20, rows[1].CachedInputTokens)
+	assert.Equal(t, 35, rows[1].CacheCreationTokens)
+	assert.Equal(t, 15, rows[1].CacheCreationTokens5m)
+	assert.Equal(t, 20, rows[1].CacheCreationTokens1h)
 	require.NotNil(t, rows[1].OriginalAmountUSD)
 	assert.InDelta(t, 0.002, *rows[1].OriginalAmountUSD, 0.0000001)
+	require.NotNil(t, rows[1].ActualAmountCNY)
+	assert.InDelta(t, 0.0219, *rows[1].ActualAmountCNY, 0.0000001)
 }
 
 func TestBuildLogExportRowsDoesNotUseCurrentQuotaPerUnitForHistoricalPrice(t *testing.T) {
@@ -197,9 +218,23 @@ func TestBuildDownstreamLogExportPrefersSuccessfulTerminalRecordWithinSameSecond
 func TestBuildLogExportSummaryTotalsUsageAndKnownOriginalPrice(t *testing.T) {
 	knownAmount := 0.12
 	rows := []LogExportRow{
-		{ChannelID: 10, ChannelName: "supplier-a", ModelName: "gpt-x", Status: "success", InputTokens: 100, CachedInputTokens: 40, OutputTokens: 20, OriginalAmountUSD: &knownAmount},
-		{ChannelID: 10, ChannelName: "supplier-a", ModelName: "gpt-x", Status: "success", InputTokens: 10},
-		{ChannelID: 10, ChannelName: "supplier-a", ModelName: "gpt-x", Status: "failed"},
+		{
+			UserID: 7, Username: "alice", ChannelID: 10, ChannelName: "supplier-a",
+			ModelName: "gpt-x", UpstreamModelName: "gpt-x", Status: "success",
+			InputTokens: 100, CachedInputTokens: 40,
+			CacheCreationTokens: 35, CacheCreationTokens5m: 15, CacheCreationTokens1h: 20,
+			OutputTokens: 20, OriginalAmountUSD: &knownAmount,
+		},
+		{
+			UserID: 7, Username: "alice", ChannelID: 10, ChannelName: "supplier-a",
+			ModelName: "gpt-x", UpstreamModelName: "gpt-x", Status: "success",
+			InputTokens: 10, CacheCreationTokens: 10, CacheCreationTokens5m: 10,
+		},
+		{
+			UserID: 7, Username: "alice", ChannelID: 10, ChannelName: "supplier-a",
+			ModelName: "gpt-x", UpstreamModelName: "gpt-x", Status: "failed",
+			CacheCreationTokens: 99, CacheCreationTokens5m: 99, CacheCreationTokens1h: 99,
+		},
 	}
 
 	summary := BuildLogExportSummary(LogExportViewUpstream, rows)
@@ -210,10 +245,51 @@ func TestBuildLogExportSummaryTotalsUsageAndKnownOriginalPrice(t *testing.T) {
 	assert.Equal(t, 1, summary[0].FailureCount)
 	assert.Equal(t, 110, summary[0].InputTokens)
 	assert.Equal(t, 40, summary[0].CachedInputTokens)
+	assert.Equal(t, 45, summary[0].CacheCreationTokens)
+	assert.Equal(t, 25, summary[0].CacheCreationTokens5m)
+	assert.Equal(t, 20, summary[0].CacheCreationTokens1h)
 	assert.Equal(t, 20, summary[0].OutputTokens)
 	assert.Equal(t, 1, summary[0].PricedRequestCount)
 	assert.Equal(t, 1, summary[0].UnpricedRequestCount)
 	assert.InDelta(t, 0.12, summary[0].KnownOriginalAmountUSD, 0.0000001)
+
+	for _, tc := range []struct {
+		view   LogExportView
+		header []string
+		row    []string
+	}{
+		{
+			view: LogExportViewUpstream,
+			header: []string{
+				"channel_id", "channel_name", "model_name", "request_count", "success_count", "failure_count",
+				"input_tokens", "cached_input_tokens", "cache_creation_tokens", "cache_creation_tokens_5m", "cache_creation_tokens_1h",
+				"output_tokens", "priced_success_count", "unpriced_success_count", "known_original_amount_usd",
+			},
+			row: []string{"10", "supplier-a", "gpt-x", "3", "2", "1", "110", "40", "45", "25", "20", "20", "1", "1", "0.12"},
+		},
+		{
+			view: LogExportViewDownstream,
+			header: []string{
+				"user_id", "username", "model_name", "request_count", "success_count", "failure_count",
+				"input_tokens", "cached_input_tokens", "cache_creation_tokens", "cache_creation_tokens_5m", "cache_creation_tokens_1h",
+				"output_tokens", "priced_success_count", "unpriced_success_count", "known_original_amount_usd",
+			},
+			row: []string{"7", "alice", "gpt-x", "3", "2", "1", "110", "40", "45", "25", "20", "20", "1", "1", "0.12"},
+		},
+	} {
+		var output bytes.Buffer
+		require.NoError(t, WriteLogExportArchive(&output, tc.view, []string{"request_id"}, rows, BuildLogExportSummary(tc.view, rows)))
+		archive, err := zip.NewReader(bytes.NewReader(output.Bytes()), int64(output.Len()))
+		require.NoError(t, err)
+		summaryFile, err := archive.Open(string(tc.view) + "-summary.csv")
+		require.NoError(t, err)
+		data, err := io.ReadAll(summaryFile)
+		require.NoError(t, err)
+		require.NoError(t, summaryFile.Close())
+		records, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(data), "\uFEFF"))).ReadAll()
+		require.NoError(t, err)
+		assert.Equal(t, [][]string{tc.header, tc.row}, records)
+	}
 }
 
 func TestWriteLogExportArchiveUsesSelectedFieldsAndSafeCSVCells(t *testing.T) {
@@ -261,40 +337,163 @@ func TestValidateLogExportFieldsRejectsUpstreamDataInDownstreamExport(t *testing
 	err = ValidateLogExportFields(LogExportViewDownstream, []string{"request_id", "error_message"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "error_message")
+
+	for _, view := range []LogExportView{LogExportViewUpstream, LogExportViewDownstream} {
+		defaults := DefaultLogExportFields(view)
+		require.NoError(t, ValidateLogExportFields(view, defaults))
+		assert.Contains(t, defaults, "actual_amount_cny")
+		assert.NotContains(t, defaults, "actual_amount_usd")
+		cachedIdx := -1
+		for i, field := range defaults {
+			if field == "cached_input_tokens" {
+				cachedIdx = i
+				break
+			}
+		}
+		require.NotEqual(t, -1, cachedIdx)
+		require.GreaterOrEqual(t, len(defaults), cachedIdx+5)
+		assert.Equal(t, []string{
+			"cached_input_tokens",
+			"cache_creation_tokens",
+			"cache_creation_tokens_5m",
+			"cache_creation_tokens_1h",
+			"output_tokens",
+		}, defaults[cachedIdx:cachedIdx+5])
+	}
+
+	downstreamDefaults := DefaultLogExportFields(LogExportViewDownstream)
+	for _, forbidden := range []string{"channel_id", "channel_name", "upstream_request_id", "upstream_model_name", "error_message"} {
+		assert.NotContains(t, downstreamDefaults, forbidden)
+	}
+
+	selfDefaults := DefaultLogExportFields(LogExportViewSelf)
+	assert.Contains(t, selfDefaults, "actual_amount_cny")
+	for _, forbidden := range []string{"actual_amount_usd", "cache_creation_tokens", "cache_creation_tokens_5m", "cache_creation_tokens_1h"} {
+		assert.NotContains(t, selfDefaults, forbidden)
+		require.Error(t, ValidateLogExportFields(LogExportViewSelf, []string{"request_id", forbidden}))
+	}
+	for _, view := range []LogExportView{LogExportViewUpstream, LogExportViewDownstream} {
+		require.Error(t, ValidateLogExportFields(view, []string{"request_id", "actual_amount_usd"}))
+	}
 }
 
 func TestLogExportActualAmountUsesRecordedChargeWithoutRemovingGroupRatio(t *testing.T) {
 	previousQuotaPerUnit := common.QuotaPerUnit
+	previousExchangeRate := operation_setting.USDExchangeRate
+	generalSetting := operation_setting.GetGeneralSetting()
+	previousGeneralSetting := *generalSetting
 	common.QuotaPerUnit = 1
-	t.Cleanup(func() { common.QuotaPerUnit = previousQuotaPerUnit })
+	operation_setting.USDExchangeRate = 7.3
+	generalSetting.QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
+	generalSetting.CustomCurrencyExchangeRate = 99
+	t.Cleanup(func() {
+		common.QuotaPerUnit = previousQuotaPerUnit
+		operation_setting.USDExchangeRate = previousExchangeRate
+		*generalSetting = previousGeneralSetting
+	})
 
 	tests := []struct {
-		name   string
-		kind   int
-		quota  int
-		other  map[string]any
-		amount string
+		name         string
+		kind         int
+		quota        int
+		exchangeRate float64
+		displayType  string
+		other        map[string]any
+		originalUSD  string
+		actualCNY    string
 	}{
-		{name: "discounted charge", kind: model.LogTypeConsume, quota: 1500, other: map[string]any{"quota_per_unit": 500000, "group_ratio": 0.5}, amount: "0.003"},
-		{name: "missing group ratio", kind: model.LogTypeConsume, quota: 1000, other: map[string]any{"quota_per_unit": 500000}, amount: "0.002"},
-		{name: "free request", kind: model.LogTypeConsume, quota: 0, other: map[string]any{"quota_per_unit": 500000, "group_ratio": 0}, amount: "0"},
-		{name: "different historical conversion", kind: model.LogTypeConsume, quota: 1250, other: map[string]any{"quota_per_unit": 250000}, amount: "0.005"},
-		{name: "small charge", kind: model.LogTypeConsume, quota: 1, other: map[string]any{"quota_per_unit": 500000}, amount: "0.000002"},
-		{name: "missing conversion snapshot", kind: model.LogTypeConsume, quota: 1000, other: map[string]any{"group_ratio": 1}},
-		{name: "zero conversion snapshot", kind: model.LogTypeConsume, quota: 1000, other: map[string]any{"quota_per_unit": 0}},
-		{name: "negative conversion snapshot", kind: model.LogTypeConsume, quota: 1000, other: map[string]any{"quota_per_unit": -1}},
-		{name: "invalid conversion snapshot", kind: model.LogTypeConsume, quota: 1000, other: map[string]any{"quota_per_unit": "invalid"}},
-		{name: "failed attempt has no charge", kind: model.LogTypeError, quota: 1000, other: map[string]any{"quota_per_unit": 500000}},
+		{
+			name: "direct USDExchangeRate when display currency is USD",
+			kind: model.LogTypeConsume, quota: 100, exchangeRate: 7.3, displayType: operation_setting.QuotaDisplayTypeUSD,
+			other: map[string]any{"quota_per_unit": 10, "group_ratio": 2}, originalUSD: "5", actualCNY: "73",
+		},
+		{
+			name: "direct USDExchangeRate when display currency is custom",
+			kind: model.LogTypeConsume, quota: 100, exchangeRate: 7.3, displayType: operation_setting.QuotaDisplayTypeCustom,
+			other: map[string]any{"quota_per_unit": 10, "group_ratio": 2}, originalUSD: "5", actualCNY: "73",
+		},
+		{
+			name: "discounted charge",
+			kind: model.LogTypeConsume, quota: 1500, exchangeRate: 7.3, displayType: operation_setting.QuotaDisplayTypeUSD,
+			other: map[string]any{"quota_per_unit": 500000, "group_ratio": 0.5}, originalUSD: "0.006", actualCNY: "0.0219",
+		},
+		{
+			name: "missing group ratio",
+			kind: model.LogTypeConsume, quota: 1000, exchangeRate: 7.3, displayType: operation_setting.QuotaDisplayTypeUSD,
+			other: map[string]any{"quota_per_unit": 500000}, actualCNY: "0.0146",
+		},
+		{
+			name: "free request",
+			kind: model.LogTypeConsume, quota: 0, exchangeRate: 7.3, displayType: operation_setting.QuotaDisplayTypeUSD,
+			other: map[string]any{"quota_per_unit": 500000, "group_ratio": 0}, actualCNY: "0",
+		},
+		{
+			name: "different historical conversion",
+			kind: model.LogTypeConsume, quota: 1250, exchangeRate: 7.3, displayType: operation_setting.QuotaDisplayTypeUSD,
+			other: map[string]any{"quota_per_unit": 250000}, actualCNY: "0.0365",
+		},
+		{
+			name: "small charge",
+			kind: model.LogTypeConsume, quota: 1, exchangeRate: 7.3, displayType: operation_setting.QuotaDisplayTypeUSD,
+			other: map[string]any{"quota_per_unit": 500000}, actualCNY: "0.0000146",
+		},
+		{
+			name: "missing conversion snapshot",
+			kind: model.LogTypeConsume, quota: 1000, exchangeRate: 7.3, displayType: operation_setting.QuotaDisplayTypeUSD,
+			other: map[string]any{"group_ratio": 1},
+		},
+		{
+			name: "zero conversion snapshot",
+			kind: model.LogTypeConsume, quota: 1000, exchangeRate: 7.3, displayType: operation_setting.QuotaDisplayTypeUSD,
+			other: map[string]any{"quota_per_unit": 0},
+		},
+		{
+			name: "negative conversion snapshot",
+			kind: model.LogTypeConsume, quota: 1000, exchangeRate: 7.3, displayType: operation_setting.QuotaDisplayTypeUSD,
+			other: map[string]any{"quota_per_unit": -1},
+		},
+		{
+			name: "invalid conversion snapshot",
+			kind: model.LogTypeConsume, quota: 1000, exchangeRate: 7.3, displayType: operation_setting.QuotaDisplayTypeUSD,
+			other: map[string]any{"quota_per_unit": "invalid"},
+		},
+		{
+			name: "zero exchange rate leaves CNY blank while original USD remains",
+			kind: model.LogTypeConsume, quota: 100, exchangeRate: 0, displayType: operation_setting.QuotaDisplayTypeCNY,
+			other: map[string]any{"quota_per_unit": 10, "group_ratio": 2}, originalUSD: "5", actualCNY: "",
+		},
+		{
+			name: "negative exchange rate leaves CNY blank while original USD remains",
+			kind: model.LogTypeConsume, quota: 100, exchangeRate: -7.3, displayType: operation_setting.QuotaDisplayTypeCNY,
+			other: map[string]any{"quota_per_unit": 10, "group_ratio": 2}, originalUSD: "5", actualCNY: "",
+		},
+		{
+			name: "NaN exchange rate leaves CNY blank",
+			kind: model.LogTypeConsume, quota: 100, exchangeRate: math.NaN(), displayType: operation_setting.QuotaDisplayTypeCNY,
+			other: map[string]any{"quota_per_unit": 10, "group_ratio": 2}, originalUSD: "5", actualCNY: "",
+		},
+		{
+			name: "Inf exchange rate leaves CNY blank",
+			kind: model.LogTypeConsume, quota: 100, exchangeRate: math.Inf(1), displayType: operation_setting.QuotaDisplayTypeCNY,
+			other: map[string]any{"quota_per_unit": 10, "group_ratio": 2}, originalUSD: "5", actualCNY: "",
+		},
+		{
+			name: "failed attempt has no charge",
+			kind: model.LogTypeError, quota: 1000, exchangeRate: 7.3, displayType: operation_setting.QuotaDisplayTypeUSD,
+			other: map[string]any{"quota_per_unit": 500000},
+		},
 	}
 	for _, view := range []LogExportView{LogExportViewUpstream, LogExportViewDownstream} {
 		t.Run(string(view), func(t *testing.T) {
 			for _, tc := range tests {
 				t.Run(tc.name, func(t *testing.T) {
+					operation_setting.USDExchangeRate = tc.exchangeRate
+					generalSetting.QuotaDisplayType = tc.displayType
 					logs := []*model.Log{{Id: 1, RequestId: "req-1", Type: tc.kind, Quota: tc.quota, Other: common.MapToJsonStr(tc.other)}}
 					rows := BuildLogExportRows(view, logs)
 					require.Len(t, rows, 1)
 					var output bytes.Buffer
-					err := WriteLogExportArchive(&output, view, []string{"request_id", "actual_amount_usd"}, rows, BuildLogExportSummary(view, rows))
+					err := WriteLogExportArchive(&output, view, []string{"request_id", "original_amount_usd", "actual_amount_cny"}, rows, BuildLogExportSummary(view, rows))
 					require.NoError(t, err)
 					archive, err := zip.NewReader(bytes.NewReader(output.Bytes()), int64(output.Len()))
 					require.NoError(t, err)
@@ -305,9 +504,51 @@ func TestLogExportActualAmountUsesRecordedChargeWithoutRemovingGroupRatio(t *tes
 					require.NoError(t, err)
 					records, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(data), "\uFEFF"))).ReadAll()
 					require.NoError(t, err)
-					assert.Equal(t, [][]string{{"request_id", "actual_amount_usd"}, {"req-1", tc.amount}}, records)
+					assert.Equal(t, [][]string{
+						{"request_id", "original_amount_usd", "actual_amount_cny"},
+						{"req-1", tc.originalUSD, tc.actualCNY},
+					}, records)
 				})
 			}
 		})
 	}
+
+	t.Run("self refund negative CNY and summary header", func(t *testing.T) {
+		operation_setting.USDExchangeRate = 7.3
+		generalSetting.QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
+		selfLogs := []*model.Log{
+			{Id: 1, CreatedAt: 1, RequestId: "req-1", Type: model.LogTypeConsume, ModelName: "gpt-x", Quota: 100, Other: `{"quota_per_unit":10}`},
+			{Id: 2, CreatedAt: 2, RequestId: "req-1", Type: model.LogTypeRefund, ModelName: "gpt-x", Quota: 40, Other: `{"quota_per_unit":10}`},
+		}
+		rows := BuildLogExportRows(LogExportViewSelf, selfLogs)
+		var output bytes.Buffer
+		require.NoError(t, WriteLogExportArchive(&output, LogExportViewSelf, []string{"request_id", "consumption_type", "actual_amount_cny"}, rows, BuildLogExportSummary(LogExportViewSelf, rows)))
+		archive, err := zip.NewReader(bytes.NewReader(output.Bytes()), int64(output.Len()))
+		require.NoError(t, err)
+
+		detailFile, err := archive.Open("self-details.csv")
+		require.NoError(t, err)
+		detailData, err := io.ReadAll(detailFile)
+		require.NoError(t, err)
+		require.NoError(t, detailFile.Close())
+		detailRecords, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(detailData), "\uFEFF"))).ReadAll()
+		require.NoError(t, err)
+		assert.Equal(t, [][]string{
+			{"request_id", "consumption_type", "actual_amount_cny"},
+			{"req-1", "consumption", "73"},
+			{"req-1", "refund", "-29.2"},
+		}, detailRecords)
+
+		summaryFile, err := archive.Open("self-summary.csv")
+		require.NoError(t, err)
+		summaryData, err := io.ReadAll(summaryFile)
+		require.NoError(t, err)
+		require.NoError(t, summaryFile.Close())
+		summaryRecords, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(summaryData), "\uFEFF"))).ReadAll()
+		require.NoError(t, err)
+		assert.Equal(t, [][]string{
+			{"model_name", "entry_count", "consumption_count", "violation_fee_count", "refund_count", "input_tokens", "cached_input_tokens", "output_tokens", "charged_quota", "known_actual_amount_cny", "unknown_amount_count"},
+			{"gpt-x", "2", "1", "0", "1", "0", "0", "0", "60", "43.8", "0"},
+		}, summaryRecords)
+	})
 }

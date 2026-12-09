@@ -143,7 +143,7 @@ export function LogExportDialog(props: LogExportDialogProps) {
       description={
         props.scope === 'self'
           ? t(
-              'Exports your consumption, violation fees, and refunds as detail and per-model summary CSV files. Charges are positive and refunds negative. Historical USD amounts may be blank when conversion data is unavailable.'
+              'Exports your consumption, violation fees, and refunds as detail and per-model summary CSV files. Charges are positive and refunds negative. Historical CNY amounts are left blank when quota_per_unit is missing or the USD-to-CNY exchange rate is invalid.'
             )
           : t(
               'Exports matching usage and error logs as detail and summary CSV files. Failed requests keep pricing empty.'
