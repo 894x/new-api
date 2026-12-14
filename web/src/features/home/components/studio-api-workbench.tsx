@@ -18,6 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { CherryStudio } from '@lobehub/icons'
 import { Link } from '@tanstack/react-router'
+import { useMemo, useState, type CSSProperties } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { CopyButton } from '@/components/copy-button'
 import {
   ArrowRight,
   Check,
@@ -26,10 +30,6 @@ import {
   Search,
   Sparkles,
 } from '@/components/icons'
-import { useMemo, useState, type CSSProperties } from 'react'
-import { useTranslation } from 'react-i18next'
-
-import { CopyButton } from '@/components/copy-button'
 import { Input } from '@/components/ui/input'
 import {
   Popover,
@@ -346,9 +346,9 @@ export function StudioApiWorkbench(props: StudioApiWorkbenchProps) {
                   <PopoverContent
                     align='end'
                     sideOffset={8}
-                    className='studio-popover w-[276px] p-2'
+                    className='studio-popover max-h-(--available-height) w-[276px] overflow-hidden p-2'
                   >
-                    <div className='relative mb-2'>
+                    <div className='relative mb-2 shrink-0'>
                       <Search
                         className='pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-[var(--studio-muted-foreground)]'
                         aria-hidden='true'
@@ -361,7 +361,7 @@ export function StudioApiWorkbench(props: StudioApiWorkbenchProps) {
                         className='h-8 rounded-lg border-0 bg-[var(--studio-surface-control)] pl-8 font-mono text-xs shadow-none focus-visible:ring-0'
                       />
                     </div>
-                    <ScrollArea className='max-h-[248px]'>
+                    <ScrollArea className='max-h-[248px] min-h-0'>
                       <div className='flex flex-col gap-0.5 pr-1'>
                         {filteredModels.map((item) => {
                           const prov = getProviderByModelId(item.id)

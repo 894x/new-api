@@ -198,6 +198,34 @@ describe('StudioApiWorkbench', () => {
     ).toBeInTheDocument()
   })
 
+  it('bounds the model picker list inside the popover panel so long lists scroll instead of overflowing', async () => {
+    const user = userEvent.setup()
+    renderWorkbench(false)
+
+    await user.click(screen.getByRole('button', { name: 'Select model' }))
+
+    const searchInput = screen.getByLabelText('Search models...')
+    const popover = searchInput.closest('[data-slot="popover-content"]')
+    const scrollArea = popover?.querySelector('[data-slot="scroll-area"]')
+    const viewport = popover?.querySelector(
+      '[data-slot="scroll-area-viewport"]'
+    )
+
+    expect(popover).toHaveClass('overflow-hidden', 'max-h-(--available-height)')
+    expect(searchInput.parentElement).toHaveClass('shrink-0')
+    expect(scrollArea).toHaveClass(
+      'flex',
+      'flex-col',
+      'overflow-hidden',
+      'min-h-0',
+      'max-h-[248px]'
+    )
+    expect(viewport).toHaveClass('min-h-0', 'flex-auto')
+    expect(
+      viewport?.contains(screen.getByRole('button', { name: /MiniMax-M1/i }))
+    ).toBe(true)
+  })
+
   it('cycles ambient backdrop effect when clicking the ambient toggle button', async () => {
     const user = userEvent.setup()
     renderWorkbench(false)
