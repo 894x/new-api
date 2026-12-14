@@ -65,9 +65,9 @@ export function NumberField(props: {
 
 export function Metric(props: { label: string; value: string }): ReactElement {
   return (
-    <div className='bg-background/60 rounded-lg border px-3 py-2.5'>
+    <div className='rounded-xl bg-[var(--studio-code-tray)] px-3.5 py-3'>
       <p className='text-muted-foreground text-xs'>{props.label}</p>
-      <p className='mt-1 font-medium'>{props.value}</p>
+      <p className='mt-1 font-medium tabular-nums'>{props.value}</p>
     </div>
   )
 }

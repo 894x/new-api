@@ -80,7 +80,7 @@ export function PublicHeader(props: PublicHeaderProps) {
     homeUrl = '/',
     showAuthButtons = true,
     showNotifications = true,
-    variant = 'default',
+    variant = 'studio',
   } = props
   const isStudio = variant === 'studio'
 
@@ -280,7 +280,9 @@ export function PublicHeader(props: PublicHeaderProps) {
             <div className='hidden shrink-0 items-center gap-0.5 lg:flex'>
               <TooltipProvider delay={200}>
                 {links.map((link) => {
-                  const isActive = pathname === link.href
+                  const isActive =
+                    pathname === link.href ||
+                    (link.href !== '/' && pathname.startsWith(`${link.href}/`))
                   const linkLabel = t(link.title)
                   const iconClassName =
                     'transition-transform duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)] group-hover/nav:scale-110 group-hover/nav:-rotate-6'
@@ -424,7 +426,9 @@ export function PublicHeader(props: PublicHeaderProps) {
         <div className='flex h-full flex-col justify-between px-8 pt-20 pb-10'>
           <nav className='flex flex-col gap-1'>
             {links.map((link, i) => {
-              const isActive = pathname === link.href
+              const isActive =
+                pathname === link.href ||
+                (link.href !== '/' && pathname.startsWith(`${link.href}/`))
               const linkClassName = cn(
                 'flex items-center gap-3 py-3 text-base font-medium tracking-tight transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]',
                 mobileOpen

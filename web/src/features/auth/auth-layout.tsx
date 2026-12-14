@@ -19,6 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
+import { LanguageSwitcher } from '@/components/language-switcher'
+import { Footer } from '@/components/layout/components/footer'
+import { HeaderLogo } from '@/components/layout/components/header-logo'
+import { ThemeSwitch } from '@/components/theme-switch'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useSystemConfig } from '@/hooks/use-system-config'
 
@@ -26,38 +30,53 @@ type AuthLayoutProps = {
   children: React.ReactNode
 }
 
-export function AuthLayout({ children }: AuthLayoutProps) {
+export function AuthLayout(props: AuthLayoutProps) {
   const { t } = useTranslation()
-  const { systemName, logo, loading } = useSystemConfig()
+  const { systemName, logo, loading, logoLoaded } = useSystemConfig()
 
   return (
-    <div className='relative grid h-svh max-w-none'>
-      <Link
-        to='/'
-        className='absolute top-4 left-4 z-10 flex items-center gap-2 transition-opacity hover:opacity-80 sm:top-8 sm:left-8'
-      >
-        <div className='relative h-8 w-8'>
-          {loading ? (
-            <Skeleton className='absolute inset-0 rounded-full' />
-          ) : (
-            <img
-              src={logo}
-              alt={t('Logo')}
-              className='h-8 w-8 rounded-full object-cover'
-            />
-          )}
+    <div className='studio-home-shell relative flex min-h-svh flex-col overflow-x-clip'>
+      <header className='relative z-10 w-full'>
+        <div className='studio-header-nav flex h-16 items-center justify-between gap-3'>
+          <Link
+            to='/'
+            className='group flex min-w-0 items-center gap-2.5 transition-opacity hover:opacity-90'
+          >
+            <div className='flex size-7 shrink-0 items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)] group-hover:scale-110 group-hover:-rotate-6'>
+              {loading ? (
+                <Skeleton className='size-full rounded-lg' />
+              ) : (
+                <HeaderLogo
+                  src={logo}
+                  loading={loading}
+                  logoLoaded={logoLoaded}
+                  className='size-full rounded-lg object-contain'
+                />
+              )}
+            </div>
+            {loading ? (
+              <Skeleton className='h-5 w-24 rounded-md' />
+            ) : (
+              <span className='truncate text-[17px] font-bold tracking-[-0.03em] text-[var(--studio-foreground)]'>
+                {systemName || t('Logo')}
+              </span>
+            )}
+          </Link>
+
+          <div className='flex shrink-0 items-center gap-1'>
+            <LanguageSwitcher />
+            <ThemeSwitch />
+          </div>
         </div>
-        {loading ? (
-          <Skeleton className='h-6 w-24' />
-        ) : (
-          <h1 className='text-xl font-medium'>{systemName}</h1>
-        )}
-      </Link>
-      <div className='container flex items-center pt-16 sm:pt-0'>
-        <div className='mx-auto flex w-full flex-col justify-center space-y-2 px-4 py-8 sm:w-[480px] sm:p-8'>
-          {children}
+      </header>
+
+      <main className='relative z-10 flex flex-1 items-center justify-center px-4 py-8 sm:py-12'>
+        <div className='studio-glass-panel studio-motion-enter w-full max-w-[448px] rounded-[22px] p-6 sm:p-8'>
+          {props.children}
         </div>
-      </div>
+      </main>
+
+      <Footer variant='studio' />
     </div>
   )
 }

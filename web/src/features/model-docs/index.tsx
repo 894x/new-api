@@ -116,10 +116,10 @@ export function ModelDocs() {
     <PublicLayout showMainContainer={false}>
       <PageTransition className='mx-auto flex w-full max-w-[1600px] flex-col px-4 pt-20 pb-5 sm:px-6 sm:pt-24 lg:fixed lg:inset-0 lg:overflow-hidden lg:px-8'>
         <header className='mb-5 shrink-0'>
-          <h1 className='text-2xl font-bold tracking-tight sm:text-3xl'>
+          <h1 className='text-2xl font-bold tracking-[-0.03em] text-[var(--studio-foreground)] sm:text-3xl'>
             {t('Model documentation')}
           </h1>
-          <p className='text-muted-foreground mt-1.5 text-sm'>
+          <p className='mt-1.5 text-sm text-[var(--studio-text-secondary)]'>
             {t(
               'Filter by provider or model category. Every result opens an independent HTML document.'
             )}
@@ -127,26 +127,26 @@ export function ModelDocs() {
         </header>
 
         {catalogQuery.isLoading && (
-          <div className='grid min-h-[620px] overflow-hidden rounded-xl border lg:min-h-0 lg:flex-1 lg:grid-cols-[320px_minmax(0,1fr)]'>
-            <div className='border-b p-4 lg:border-r lg:border-b-0'>
-              <Skeleton className='h-9 w-full' />
+          <div className='studio-surface-card grid min-h-[620px] overflow-hidden lg:min-h-0 lg:flex-1 lg:grid-cols-[320px_minmax(0,1fr)]'>
+            <div className='border-b border-[var(--studio-divider)] p-4 lg:border-r lg:border-b-0'>
+              <Skeleton className='h-9 w-full rounded-xl' />
               <div className='mt-4 space-y-3'>
                 {Array.from({ length: 6 }, (_, index) => (
-                  <Skeleton key={index} className='h-20 w-full rounded-lg' />
+                  <Skeleton key={index} className='h-20 w-full rounded-xl' />
                 ))}
               </div>
             </div>
-            <Skeleton className='m-6 h-[560px] rounded-lg' />
+            <Skeleton className='m-6 h-[560px] rounded-xl' />
           </div>
         )}
 
         {catalogQuery.isError && (
-          <div className='border-destructive/30 bg-destructive/5 rounded-xl border p-8 text-center'>
+          <div className='studio-surface-card border-destructive/30 bg-destructive/5 p-8 text-center'>
             <h2 className='font-semibold'>
               {t('Unable to load model documentation')}
             </h2>
             <Button
-              className='mt-4'
+              className='mt-4 rounded-full'
               variant='outline'
               onClick={() => catalogQuery.refetch()}
             >
@@ -156,7 +156,7 @@ export function ModelDocs() {
         )}
 
         {!catalogQuery.isLoading && !catalogQuery.isError && (
-          <div className='bg-card grid overflow-hidden rounded-xl border lg:min-h-0 lg:flex-1 lg:grid-cols-[320px_minmax(0,1fr)]'>
+          <div className='studio-surface-card grid overflow-hidden lg:min-h-0 lg:flex-1 lg:grid-cols-[320px_minmax(0,1fr)]'>
             <ModelDocSidebar
               documents={filteredDocuments}
               vendors={vendors}

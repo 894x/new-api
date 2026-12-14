@@ -19,11 +19,13 @@ For commercial licensing, please contact support@quantumnous.com
 import { cn } from '@/lib/utils'
 
 import type { TopNavLink } from '../types'
+import { Footer } from './footer'
 import { PublicHeader, type PublicHeaderProps } from './public-header'
 
 type PublicLayoutProps = {
   children: React.ReactNode
   showMainContainer?: boolean
+  showFooter?: boolean
   navContent?: React.ReactNode
   headerProps?: Omit<PublicHeaderProps, 'navContent'>
   navLinks?: TopNavLink[]
@@ -37,12 +39,13 @@ type PublicLayoutProps = {
 }
 
 export function PublicLayout(props: PublicLayoutProps) {
-  const isStudio = props.variant === 'studio'
+  const variant = props.variant ?? 'studio'
+  const isStudio = variant === 'studio'
 
   return (
     <div
       className={cn(
-        'relative min-h-svh overflow-x-clip',
+        'relative flex min-h-svh flex-col overflow-x-clip',
         isStudio ? 'studio-home-shell' : 'bg-background text-foreground',
         props.className
       )}
@@ -55,16 +58,20 @@ export function PublicLayout(props: PublicLayoutProps) {
         showNotifications={props.showNotifications}
         logo={props.logo}
         siteName={props.siteName}
-        variant={props.variant}
+        variant={variant}
         {...props.headerProps}
       />
 
       {props.showMainContainer !== false ? (
-        <main className='container px-4 py-6 pt-20 md:px-4'>
+        <main className='container flex-1 px-4 py-6 pt-20 md:px-6'>
           {props.children}
         </main>
       ) : (
-        props.children
+        <div className='flex flex-1 flex-col'>{props.children}</div>
+      )}
+
+      {props.showFooter && (
+        <Footer variant={isStudio ? 'studio' : 'default'} />
       )}
     </div>
   )

@@ -77,8 +77,8 @@ export function ModelDocSidebar(props: ModelDocSidebarProps) {
     props.category !== ALL_FILTER_VALUE
 
   return (
-    <aside className='bg-muted/20 flex min-h-0 flex-col border-b lg:border-r lg:border-b-0'>
-      <div className='space-y-3 border-b p-4'>
+    <aside className='flex min-h-0 flex-col border-b border-[var(--studio-divider)] bg-[var(--studio-code-tray)] lg:border-r lg:border-b-0'>
+      <div className='space-y-3 border-b border-[var(--studio-divider)] p-4'>
         <div className='relative'>
           <SearchIcon
             aria-hidden='true'
@@ -193,10 +193,10 @@ export function ModelDocSidebar(props: ModelDocSidebarProps) {
                 aria-pressed={selected}
                 onClick={() => props.onSelect(document.model)}
                 className={cn(
-                  'group relative w-full rounded-lg border px-3 py-3 text-left transition-colors',
+                  'group relative w-full rounded-xl border px-3 py-3 text-left transition-all duration-150',
                   selected
-                    ? 'border-primary/25 bg-background text-foreground shadow-sm'
-                    : 'border-transparent text-muted-foreground hover:border-border/70 hover:bg-background/70 hover:text-foreground'
+                    ? 'border-[var(--studio-signal)]/25 bg-[var(--studio-surface-pill-active)] text-[var(--studio-foreground)] shadow-[var(--studio-pill-active-shadow)]'
+                    : 'border-transparent text-[var(--studio-text-secondary)] hover:bg-[var(--studio-surface-hover)] hover:text-[var(--studio-foreground)]'
                 )}
               >
                 {selected && (

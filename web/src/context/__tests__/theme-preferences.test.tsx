@@ -29,10 +29,6 @@ import { initializeFrontendCache } from '@/lib/frontend-cache'
 
 const savedPreferences = {
   'newapi:theme:v1:mode': 'dark',
-  'newapi:theme:v1:preset': 'rose-garden',
-  'newapi:theme:v1:font': 'serif',
-  'newapi:theme:v1:radius': 'lg',
-  'newapi:theme:v1:scale': 'sm',
   'newapi:theme:v1:content-layout': 'centered',
 }
 
@@ -43,14 +39,13 @@ function ThemeControls() {
   return (
     <>
       <output aria-label='Theme mode'>{theme.theme}</output>
+      <output aria-label='Content layout'>
+        {customization.customization.contentLayout}
+      </output>
       <button
         type='button'
         onClick={() => {
           theme.setTheme('dark')
-          customization.setPreset('rose-garden')
-          customization.setFont('serif')
-          customization.setRadius('lg')
-          customization.setScale('sm')
           customization.setContentLayout('centered')
         }}
       >
@@ -98,26 +93,28 @@ afterEach(() => {
 })
 
 describe('theme preference persistence', () => {
-  it('starts with defaults when only shared legacy theme cookies exist', () => {
+  it('starts with Studio light/dark defaults and ignores legacy preset attributes or cookies', () => {
     document.cookie = 'theme_preset=ocean-breeze; path=/'
     document.cookie = 'vite-ui-theme=dark; path=/'
-    document.cookie = 'theme_font=serif; path=/'
-    document.cookie = 'theme_radius=xl; path=/'
-    document.cookie = 'theme_scale=lg; path=/'
     document.cookie = 'theme_content_layout=centered; path=/'
+    document.body.setAttribute('data-theme-preset', 'rose-garden')
+    document.body.setAttribute('data-theme-font', 'serif')
+    document.body.setAttribute('data-theme-radius', 'lg')
+    document.body.setAttribute('data-theme-scale', 'sm')
+    localStorage.setItem('newapi:theme:v1:preset', 'rose-garden')
 
     render(<ThemeFixture />)
 
     expect(screen.getByLabelText('Theme mode')).toHaveTextContent('system')
     expect(document.documentElement).toHaveClass('light')
     expect(document.body).not.toHaveAttribute('data-theme-preset')
-    expect(document.body).toHaveAttribute('data-theme-font', 'sans')
+    expect(document.body).not.toHaveAttribute('data-theme-font')
     expect(document.body).not.toHaveAttribute('data-theme-radius')
     expect(document.body).not.toHaveAttribute('data-theme-scale')
     expect(document.body).toHaveAttribute('data-theme-content-layout', 'full')
   })
 
-  it('restores all customized preferences after remounting without writing cookies', async () => {
+  it('restores light/dark mode and content layout after remounting without writing cookies', async () => {
     const user = userEvent.setup()
     const first = render(<ThemeFixture />)
 
@@ -126,11 +123,10 @@ describe('theme preference persistence', () => {
     render(<ThemeFixture />)
 
     expect(screen.getByLabelText('Theme mode')).toHaveTextContent('dark')
+    expect(screen.getByLabelText('Content layout')).toHaveTextContent(
+      'centered'
+    )
     expect(document.documentElement).toHaveClass('dark')
-    expect(document.body).toHaveAttribute('data-theme-preset', 'rose-garden')
-    expect(document.body).toHaveAttribute('data-theme-font', 'serif')
-    expect(document.body).toHaveAttribute('data-theme-radius', 'lg')
-    expect(document.body).toHaveAttribute('data-theme-scale', 'sm')
     expect(document.body).toHaveAttribute(
       'data-theme-content-layout',
       'centered'
@@ -141,10 +137,11 @@ describe('theme preference persistence', () => {
     expect(document.cookie).toBe('')
   })
 
-  it('keeps a reset after remounting even when the legacy ocean cookie remains', async () => {
+  it('keeps a reset after remounting and clears legacy customization keys', async () => {
     for (const [key, value] of Object.entries(savedPreferences)) {
       localStorage.setItem(key, value)
     }
+    localStorage.setItem('newapi:theme:v1:preset', 'rose-garden')
     localStorage.setItem('unrelated-preference', 'keep')
     document.cookie = 'theme_preset=ocean-breeze; path=/'
     const user = userEvent.setup()
@@ -157,13 +154,11 @@ describe('theme preference persistence', () => {
     expect(screen.getByLabelText('Theme mode')).toHaveTextContent('system')
     expect(document.documentElement).toHaveClass('light')
     expect(document.body).not.toHaveAttribute('data-theme-preset')
-    expect(document.body).toHaveAttribute('data-theme-font', 'sans')
-    expect(document.body).not.toHaveAttribute('data-theme-radius')
-    expect(document.body).not.toHaveAttribute('data-theme-scale')
     expect(document.body).toHaveAttribute('data-theme-content-layout', 'full')
     for (const key of Object.keys(savedPreferences)) {
       expect(localStorage.getItem(key)).toBeNull()
     }
+    expect(localStorage.getItem('newapi:theme:v1:preset')).toBeNull()
     expect(localStorage.getItem('unrelated-preference')).toBe('keep')
     expect(document.cookie).toContain('theme_preset=ocean-breeze')
   })
@@ -178,10 +173,6 @@ describe('theme preference persistence', () => {
       render(<ThemeFixture />)
 
       expect(screen.getByLabelText('Theme mode')).toHaveTextContent('system')
-      expect(document.body).not.toHaveAttribute('data-theme-preset')
-      expect(document.body).toHaveAttribute('data-theme-font', 'sans')
-      expect(document.body).not.toHaveAttribute('data-theme-radius')
-      expect(document.body).not.toHaveAttribute('data-theme-scale')
       expect(document.body).toHaveAttribute('data-theme-content-layout', 'full')
     }
   )
@@ -194,7 +185,7 @@ describe('theme preference persistence', () => {
     render(<ThemeFixture />)
 
     expect(screen.getByLabelText('Theme mode')).toHaveTextContent('system')
-    expect(document.body).not.toHaveAttribute('data-theme-preset')
+    expect(document.body).toHaveAttribute('data-theme-content-layout', 'full')
   })
 
   it('still applies and resets preferences when storage writes fail', async () => {
@@ -210,12 +201,15 @@ describe('theme preference persistence', () => {
     await user.click(screen.getByRole('button', { name: 'Customize' }))
 
     expect(screen.getByLabelText('Theme mode')).toHaveTextContent('dark')
-    expect(document.body).toHaveAttribute('data-theme-preset', 'rose-garden')
+    expect(document.body).toHaveAttribute(
+      'data-theme-content-layout',
+      'centered'
+    )
 
     await user.click(screen.getByRole('button', { name: 'Reset' }))
 
     expect(screen.getByLabelText('Theme mode')).toHaveTextContent('system')
-    expect(document.body).not.toHaveAttribute('data-theme-preset')
+    expect(document.body).toHaveAttribute('data-theme-content-layout', 'full')
   })
 
   it('preserves saved theme preferences during frontend cache initialization', () => {
@@ -229,7 +223,10 @@ describe('theme preference persistence', () => {
     render(<ThemeFixture />)
 
     expect(screen.getByLabelText('Theme mode')).toHaveTextContent('dark')
-    expect(document.body).toHaveAttribute('data-theme-preset', 'rose-garden')
+    expect(document.body).toHaveAttribute(
+      'data-theme-content-layout',
+      'centered'
+    )
     for (const [key, value] of Object.entries(savedPreferences)) {
       expect(localStorage.getItem(key)).toBe(value)
     }

@@ -33,20 +33,24 @@ function EmptyAboutState() {
   const currentYear = new Date().getFullYear()
 
   return (
-    <div className='flex min-h-[60vh] items-center justify-center p-8'>
-      <div className='max-w-2xl space-y-6 text-center'>
+    <div className='flex min-h-[60vh] items-center justify-center py-8'>
+      <div className='studio-surface-card w-full max-w-2xl space-y-6 p-8 text-center sm:p-10'>
         <div className='flex justify-center'>
-          <Construction className='text-muted-foreground h-24 w-24' />
+          <div className='flex size-16 items-center justify-center rounded-2xl bg-[var(--studio-surface-control)]'>
+            <Construction className='size-8 text-[var(--studio-muted-foreground)]' />
+          </div>
         </div>
         <div className='space-y-2'>
-          <h2 className='text-2xl font-bold'>{t('No About Content Set')}</h2>
-          <p className='text-muted-foreground'>
+          <h2 className='text-2xl font-bold tracking-[-0.02em]'>
+            {t('No About Content Set')}
+          </h2>
+          <p className='text-sm leading-relaxed text-[var(--studio-text-secondary)]'>
             {t(
               'The administrator has not configured any about content yet. You can set it in the settings page, supporting HTML or URL.'
             )}
           </p>
         </div>
-        <div className='space-y-4 text-sm'>
+        <div className='space-y-3 border-t border-[var(--studio-divider)] pt-5 text-sm'>
           <p>
             {t('New API Project Repository:')}{' '}
             <a
@@ -127,12 +131,12 @@ export function About() {
 
   if (isLoading) {
     return (
-      <PublicLayout>
-        <div className='mx-auto flex max-w-4xl flex-col gap-4 py-12'>
-          <Skeleton className='h-8 w-[45%]' />
-          <Skeleton className='h-4 w-full' />
-          <Skeleton className='h-4 w-[90%]' />
-          <Skeleton className='h-4 w-[80%]' />
+      <PublicLayout showFooter>
+        <div className='studio-surface-card mx-auto my-8 flex max-w-4xl flex-col gap-4 p-8'>
+          <Skeleton className='h-8 w-[45%] rounded-lg' />
+          <Skeleton className='h-4 w-full rounded-lg' />
+          <Skeleton className='h-4 w-[90%] rounded-lg' />
+          <Skeleton className='h-4 w-[80%] rounded-lg' />
         </div>
       </PublicLayout>
     )
@@ -140,7 +144,7 @@ export function About() {
 
   if (!hasContent) {
     return (
-      <PublicLayout>
+      <PublicLayout showFooter>
         <EmptyAboutState />
       </PublicLayout>
     )
@@ -173,8 +177,8 @@ export function About() {
   }
 
   return (
-    <PublicLayout>
-      <div className='mx-auto max-w-6xl px-4 py-8'>
+    <PublicLayout showFooter>
+      <div className='studio-surface-card mx-auto my-6 max-w-4xl p-6 sm:p-10'>
         <RichContent
           mode='markdown'
           content={rawContent}

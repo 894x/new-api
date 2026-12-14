@@ -57,12 +57,12 @@ export function LegalDocument({
 
   if (isLoading) {
     return (
-      <PublicLayout>
-        <div className='mx-auto flex max-w-4xl flex-col gap-4 py-12'>
-          <Skeleton className='h-8 w-[45%]' />
-          <Skeleton className='h-4 w-full' />
-          <Skeleton className='h-4 w-[90%]' />
-          <Skeleton className='h-4 w-[80%]' />
+      <PublicLayout showFooter>
+        <div className='studio-surface-card mx-auto my-8 flex max-w-4xl flex-col gap-4 p-8'>
+          <Skeleton className='h-8 w-[45%] rounded-lg' />
+          <Skeleton className='h-4 w-full rounded-lg' />
+          <Skeleton className='h-4 w-[90%] rounded-lg' />
+          <Skeleton className='h-4 w-[80%] rounded-lg' />
         </div>
       </PublicLayout>
     )
@@ -70,11 +70,11 @@ export function LegalDocument({
 
   if (!success || !hasContent) {
     return (
-      <PublicLayout>
+      <PublicLayout showFooter>
         <div className='mx-auto max-w-2xl py-12'>
           <Card className='border-dashed'>
             <CardHeader className='flex flex-row items-center gap-4'>
-              <div className='bg-muted rounded-lg p-2'>
+              <div className='rounded-xl bg-[var(--studio-surface-control)] p-2.5'>
                 <FileWarning className='text-muted-foreground h-5 w-5' />
               </div>
               <div className='space-y-1'>
@@ -92,7 +92,7 @@ export function LegalDocument({
 
   if (isUrl) {
     return (
-      <PublicLayout>
+      <PublicLayout showFooter>
         <div className='mx-auto max-w-2xl py-12'>
           <Card>
             <CardHeader>
@@ -105,6 +105,7 @@ export function LegalDocument({
                 )}
               </p>
               <Button
+                className='rounded-full'
                 render={
                   <a
                     href={rawContent}
@@ -123,13 +124,15 @@ export function LegalDocument({
   }
 
   return (
-    <PublicLayout showMainContainer={!contentIsHtml}>
+    <PublicLayout showMainContainer={!contentIsHtml} showFooter={!contentIsHtml}>
       {contentIsHtml ? (
         <RichContent mode='html' htmlVariant='isolated' content={rawContent} />
       ) : (
-        <div className='mx-auto max-w-4xl space-y-6 py-12'>
-          <div className='space-y-2'>
-            <h1 className='text-3xl font-semibold tracking-tight'>{title}</h1>
+        <div className='studio-surface-card mx-auto my-6 max-w-4xl space-y-6 p-6 sm:p-10'>
+          <div className='border-b border-[var(--studio-divider)] pb-4'>
+            <h1 className='text-2xl font-bold tracking-[-0.025em] sm:text-3xl'>
+              {title}
+            </h1>
           </div>
 
           <RichContent

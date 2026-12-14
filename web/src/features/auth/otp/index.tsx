@@ -26,19 +26,19 @@ export function Otp() {
   const { t } = useTranslation()
   return (
     <AuthLayout>
-      <div className='w-full space-y-8'>
-        <div className='space-y-3'>
-          <h2 className='text-center text-2xl font-semibold tracking-tight sm:text-left'>
+      <div className='w-full space-y-6'>
+        <div className='space-y-2'>
+          <h2 className='text-2xl font-bold tracking-[-0.025em] text-[var(--studio-foreground)]'>
             {t('Security verification')}
           </h2>
-          <p className='text-muted-foreground text-left text-sm sm:text-base'>
+          <p className='text-sm text-[var(--studio-text-secondary)]'>
             {t('Verify your identity to finish signing in.')}
           </p>
-          <p className='text-muted-foreground text-left text-sm sm:text-base'>
+          <p className='text-sm text-[var(--studio-text-secondary)]'>
             {t('Session expired?')}{' '}
             <Link
               to='/sign-in'
-              className='hover:text-primary font-medium underline underline-offset-4'
+              className='text-[var(--studio-signal)] font-medium underline-offset-4 hover:underline'
             >
               {t('Re-login')}
             </Link>

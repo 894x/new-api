@@ -42,8 +42,19 @@ type EstimateSummaryProps = {
 export function EstimateSummary(props: EstimateSummaryProps): ReactElement {
   const { t } = useTranslation()
 
+  let primaryDisplay = formatTokenCount(props.purchasableTokens)
+  if (props.mode === 'cost') {
+    primaryDisplay = props.estimate.error
+      ? '-'
+      : formatBillingCurrencyFromUSD(props.estimate.customerCostUSD, {
+          digitsLarge: 4,
+          digitsSmall: 6,
+          abbreviate: false,
+        })
+  }
+
   return (
-    <Card className='border-primary/25 bg-primary/[0.03]'>
+    <Card className='studio-glass-panel border-[var(--studio-signal)]/20 ring-0'>
       <CardHeader>
         <CardTitle>
           {props.mode === 'cost'
@@ -58,16 +69,8 @@ export function EstimateSummary(props: EstimateSummaryProps): ReactElement {
       </CardHeader>
       <CardContent className='space-y-5'>
         <div>
-          <div className='text-primary text-4xl font-semibold tracking-tight'>
-            {props.mode === 'cost'
-              ? props.estimate.error
-                ? '-'
-                : formatBillingCurrencyFromUSD(props.estimate.customerCostUSD, {
-                    digitsLarge: 4,
-                    digitsSmall: 6,
-                    abbreviate: false,
-                  })
-              : formatTokenCount(props.purchasableTokens)}
+          <div className='text-[var(--studio-signal)] text-4xl font-semibold tracking-tight tabular-nums'>
+            {primaryDisplay}
           </div>
           <p className='text-muted-foreground mt-1 text-sm'>
             {props.mode === 'cost'

@@ -110,11 +110,13 @@ export function TokenCost(): ReactElement {
   if (isLoading) return <TokenCostLoading />
   if (isError || !model || !data) {
     return (
-      <PublicLayout showMainContainer={false}>
-        <div className='text-muted-foreground mx-auto max-w-3xl px-4 py-24 text-center'>
-          {isError
-            ? t('Unable to load pricing data.')
-            : t('No token-priced models are currently available.')}
+      <PublicLayout showMainContainer={false} showFooter>
+        <div className='mx-auto flex w-full max-w-3xl flex-1 items-center justify-center px-4 py-24'>
+          <div className='studio-surface-card text-muted-foreground w-full px-6 py-12 text-center text-sm'>
+            {isError
+              ? t('Unable to load pricing data.')
+              : t('No token-priced models are currently available.')}
+          </div>
         </div>
       </PublicLayout>
     )
@@ -181,13 +183,13 @@ export function TokenCost(): ReactElement {
   }
 
   return (
-    <PublicLayout showMainContainer={false}>
-      <PageTransition className='mx-auto w-full max-w-6xl space-y-6 px-3 pt-16 pb-10 sm:px-6 sm:pt-20'>
-        <header className='mx-auto max-w-3xl text-center'>
-          <h1 className='text-3xl font-bold tracking-tight sm:text-4xl'>
+    <PublicLayout showMainContainer={false} showFooter>
+      <PageTransition className='mx-auto w-full max-w-6xl space-y-6 px-3 pt-20 pb-12 sm:px-6 sm:pt-24 sm:pb-16'>
+        <header className='mx-auto max-w-3xl pt-2 text-center'>
+          <h1 className='text-[clamp(1.85rem,4vw,2.65rem)] leading-[1.15] font-bold tracking-[-0.03em] text-[var(--studio-foreground)]'>
             {t('Token Cost Calculator')}
           </h1>
-          <p className='text-muted-foreground mt-3 text-sm sm:text-base'>
+          <p className='mt-3 text-sm leading-relaxed text-[var(--studio-text-secondary)] sm:text-[15px]'>
             {t(
               'Estimate customer-facing costs from configured prices, usage scenarios, and cache usage.'
             )}
@@ -198,9 +200,13 @@ export function TokenCost(): ReactElement {
           value={mode}
           onValueChange={(value) => setMode(value as CalculatorMode)}
         >
-          <TabsList className='mx-auto'>
-            <TabsTrigger value='cost'>{t('Cost estimate')}</TabsTrigger>
-            <TabsTrigger value='budget'>{t('Budget estimate')}</TabsTrigger>
+          <TabsList className='mx-auto rounded-full p-1'>
+            <TabsTrigger value='cost' className='rounded-full px-4'>
+              {t('Cost estimate')}
+            </TabsTrigger>
+            <TabsTrigger value='budget' className='rounded-full px-4'>
+              {t('Budget estimate')}
+            </TabsTrigger>
           </TabsList>
         </Tabs>
 
@@ -244,11 +250,11 @@ export function TokenCost(): ReactElement {
 
 function TokenCostLoading(): ReactElement {
   return (
-    <PublicLayout showMainContainer={false}>
-      <div className='mx-auto max-w-6xl space-y-5 px-4 pt-20'>
-        <Skeleton className='mx-auto h-20 max-w-2xl' />
-        <Skeleton className='h-[360px] w-full' />
-        <Skeleton className='h-[180px] w-full' />
+    <PublicLayout showMainContainer={false} showFooter>
+      <div className='mx-auto max-w-6xl space-y-5 px-4 pt-24 pb-12'>
+        <Skeleton className='mx-auto h-20 max-w-2xl rounded-2xl' />
+        <Skeleton className='h-[360px] w-full rounded-2xl' />
+        <Skeleton className='h-[180px] w-full rounded-2xl' />
       </div>
     </PublicLayout>
   )

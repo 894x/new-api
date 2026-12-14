@@ -95,7 +95,7 @@ export function Home({ previewTemplate }: HomeProps) {
       Template = EconomyHome
     }
     return (
-      <PublicLayout showMainContainer={false}>
+      <PublicLayout showMainContainer={false} variant='default'>
         <Suspense
           fallback={
             <main className='flex min-h-screen items-center justify-center'>

@@ -93,11 +93,16 @@ function FilterChip(props: {
   return (
     <Button
       type='button'
-      variant={props.active ? 'secondary' : 'outline'}
+      variant='ghost'
       size='sm'
       onClick={props.onClick}
       aria-pressed={props.active}
-      className='h-auto max-w-full gap-1.5 px-2 py-1 text-xs'
+      className={cn(
+        'h-auto max-w-full gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-all',
+        props.active
+          ? 'bg-[var(--studio-surface-active)] text-[var(--studio-foreground)] shadow-[var(--studio-pill-active-shadow)] ring-1 ring-[var(--studio-signal)]/25 hover:bg-[var(--studio-surface-active)]'
+          : 'bg-[var(--studio-surface-control)] text-[var(--studio-text-secondary)] hover:bg-[var(--studio-surface-hover)] hover:text-[var(--studio-foreground)]'
+      )}
       title={props.option.label}
     >
       {props.option.icon && (
@@ -107,10 +112,10 @@ function FilterChip(props: {
       {(props.option.suffix || props.option.count != null) && (
         <span
           className={cn(
-            'rounded-md px-1.5 py-0.5 text-[12px]',
+            'rounded-full px-1.5 py-0.5 text-[11px] tabular-nums',
             props.active
-              ? 'bg-background text-foreground'
-              : 'bg-muted text-muted-foreground'
+              ? 'bg-[var(--studio-surface-pill-active)] text-[var(--studio-foreground)]'
+              : 'bg-background/60 text-[var(--studio-muted-foreground)]'
           )}
         >
           {props.option.suffix ?? props.option.count}
@@ -124,7 +129,7 @@ function FilterSection(props: FilterSectionProps) {
   return (
     <Collapsible
       defaultOpen
-      className='border-border/70 border-b pb-3 last:border-b-0'
+      className='border-b border-[var(--studio-divider)] pb-3 last:border-b-0'
     >
       <CollapsibleTrigger className='group flex w-full items-center justify-between py-2.5 text-left'>
         <span className='text-foreground text-sm font-semibold'>
@@ -265,7 +270,7 @@ export const PricingSidebar = memo(function PricingSidebar(
   ]
 
   return (
-    <aside className={cn('bg-card rounded-xl border p-3', props.className)}>
+    <aside className={cn('studio-glass-panel p-4', props.className)}>
       <div className='mb-2.5 flex items-center justify-between gap-2'>
         <div>
           <h2 className='text-foreground text-sm font-bold'>{t('Filter')}</h2>

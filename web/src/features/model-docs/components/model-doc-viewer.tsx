@@ -129,7 +129,7 @@ export function ModelDocViewer(props: ModelDocViewerProps) {
 
   if (!props.documentGroup || !activeDocument) {
     return (
-      <section className='bg-background flex min-h-[520px] items-center justify-center p-8 text-center'>
+      <section className='bg-card flex min-h-[520px] items-center justify-center p-8 text-center'>
         <div>
           <FileTextIcon
             aria-hidden='true'
@@ -157,9 +157,9 @@ export function ModelDocViewer(props: ModelDocViewerProps) {
       ref={viewerRef}
       tabIndex={0}
       aria-label={`${t('Model documentation')}: ${props.documentGroup.title}`}
-      className='bg-background focus-visible:ring-ring/50 min-w-0 overflow-y-auto overscroll-contain outline-none [overflow-anchor:none] focus-visible:ring-3 lg:h-full'
+      className='bg-card focus-visible:ring-ring/50 min-w-0 overflow-y-auto overscroll-contain outline-none [overflow-anchor:none] focus-visible:ring-3 lg:h-full'
     >
-      <div className='bg-background/95 sticky top-0 z-20 flex min-h-14 items-center justify-between gap-4 border-b px-4 py-2 backdrop-blur-sm sm:px-6'>
+      <div className='sticky top-0 z-20 flex min-h-14 items-center justify-between gap-4 border-b border-[var(--studio-divider)] bg-[var(--studio-glass-bg)] px-4 py-2 backdrop-blur-xl sm:px-6'>
         <div className='min-w-0'>
           <p className='truncate text-sm font-semibold'>
             {props.documentGroup.title}

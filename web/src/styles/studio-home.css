@@ -17,110 +17,104 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 /* ==========================================================================
-   Studio Homepage Design System
-   Calm borderless neutral studio palette, milled-glass omni-composer,
+   Studio Design System Surfaces & Homepage Stage
+   Shared neutral studio tokens live in `theme.css` (`:root` / `.dark`).
+   This file defines the Studio page shell, glass/tonal surfaces, omni-composer,
    orbiting model provider backdrop, and spring micro-interactions.
-   Scoped to `.studio-home-shell` so dashboard and other templates remain
-   unaffected.
    ========================================================================== */
 
 .studio-home-shell {
   --studio-page-width: min(calc(100% - 64px), 1080px);
   --studio-nav-height: 64px;
 
-  /* Motion physics */
-  --studio-spring: cubic-bezier(0.3, 1.45, 0.5, 1);
-  --studio-spring-soft: cubic-bezier(0.22, 1.24, 0.36, 1);
-  --studio-ease: cubic-bezier(0.16, 1, 0.3, 1);
-  --studio-press-duration: 45ms;
-
-  /* Calm borderless neutral studio palette (Light) */
-  --studio-bg: #f6f7f9;
-  --studio-bg-glow: radial-gradient(
-    ellipse 66% 42% at 50% 14%,
-    rgba(59, 130, 246, 0.085),
-    rgba(99, 102, 241, 0.032) 45%,
-    transparent 72%
-  );
-  --studio-card: #ffffff;
-  --studio-popover: #ffffff;
-  --studio-foreground: #111827;
-  --studio-text-secondary: #4b5563;
-  --studio-muted-foreground: #7c8696;
-  --studio-signal: #2563eb;
-  --studio-surface-control: rgba(15, 23, 42, 0.048);
-  --studio-surface-pill-active: #ffffff;
-  --studio-surface-hover: rgba(15, 23, 42, 0.075);
-  --studio-surface-active: rgba(37, 99, 235, 0.095);
-  --studio-ring: #2563eb;
-  --studio-success: #059669;
-  --studio-success-soft: rgba(5, 150, 105, 0.1);
-  --studio-divider: rgba(15, 23, 42, 0.08);
-
-  --studio-composer-shadow:
-    0 16px 44px -16px rgba(15, 23, 42, 0.1),
-    0 2px 8px -2px rgba(15, 23, 42, 0.04);
-  --studio-glass-bg: rgba(255, 255, 255, 0.62);
-  --studio-glass-focus-bg: rgba(255, 255, 255, 0.78);
-  --studio-glass-sheen:
-    inset 0 1px 0 rgba(255, 255, 255, 0.84),
-    inset 0 -1px 0 rgba(15, 23, 42, 0.035);
-  --studio-popover-glass-bg: rgba(255, 255, 255, 0.86);
-  --studio-popover-shadow:
-    0 20px 48px -12px rgba(15, 23, 42, 0.16),
-    0 4px 14px -4px rgba(15, 23, 42, 0.06);
-  --studio-pill-active-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
-  --studio-card-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 30px -18px rgba(15, 23, 42, 0.1);
-  --studio-cta-bg: #111827;
-  --studio-cta-fg: #ffffff;
-  --studio-cta-hover: #1f2937;
-  --studio-code-tray: rgba(15, 23, 42, 0.036);
-
   background-color: var(--studio-bg);
   background-image: var(--studio-bg-glow);
   color: var(--studio-foreground);
 }
 
-.dark .studio-home-shell {
-  /* Calm velvety studio dark palette (borderless tonal elevation) */
-  --studio-bg: #0c0d10;
-  --studio-bg-glow: radial-gradient(
-    ellipse 64% 40% at 50% 16%,
-    rgba(99, 130, 255, 0.095),
-    rgba(56, 189, 248, 0.045) 45%,
-    transparent 72%
-  );
-  --studio-card: #17181c;
-  --studio-popover: #1e2026;
-  --studio-foreground: #f3f4f6;
-  --studio-text-secondary: #9ca3af;
-  --studio-muted-foreground: #6b7280;
-  --studio-signal: #60a5fa;
-  --studio-surface-control: rgba(255, 255, 255, 0.055);
-  --studio-surface-pill-active: rgba(255, 255, 255, 0.13);
-  --studio-surface-hover: rgba(255, 255, 255, 0.085);
-  --studio-surface-active: rgba(96, 165, 250, 0.14);
-  --studio-ring: #60a5fa;
-  --studio-success: #34d399;
-  --studio-success-soft: rgba(52, 211, 153, 0.13);
-  --studio-divider: rgba(255, 255, 255, 0.08);
+/* Shared Studio surfaces for public site pages and console panels */
+.studio-surface-card {
+  border-radius: 18px;
+  background: var(--studio-card);
+  border: 1px solid var(--studio-divider);
+  box-shadow: var(--studio-card-shadow);
+  transition:
+    background-color 200ms var(--studio-ease),
+    border-color 200ms var(--studio-ease),
+    box-shadow 220ms var(--studio-ease),
+    transform 200ms var(--studio-ease);
+}
 
-  --studio-composer-shadow: 0 24px 64px -20px rgba(0, 0, 0, 0.65);
-  --studio-glass-bg: rgba(24, 26, 32, 0.56);
-  --studio-glass-focus-bg: rgba(24, 26, 32, 0.72);
-  --studio-glass-sheen:
-    inset 0 1px 0 rgba(255, 255, 255, 0.09), inset 0 -1px 0 rgba(0, 0, 0, 0.25);
-  --studio-popover-glass-bg: rgba(28, 30, 38, 0.86);
-  --studio-popover-shadow: 0 24px 56px -12px rgba(0, 0, 0, 0.72);
-  --studio-pill-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
-  --studio-card-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 18px 40px -24px rgba(0, 0, 0, 0.65);
-  --studio-cta-bg: #f3f4f6;
-  --studio-cta-fg: #0c0d10;
-  --studio-cta-hover: #ffffff;
-  --studio-code-tray: rgba(255, 255, 255, 0.032);
+.studio-glass-panel {
+  border-radius: 20px;
+  background: var(--studio-glass-bg);
+  backdrop-filter: blur(22px) saturate(1.48);
+  -webkit-backdrop-filter: blur(22px) saturate(1.48);
+  border: 1px solid var(--studio-divider);
+  box-shadow: var(--studio-card-shadow), var(--studio-glass-sheen);
+  transition:
+    background-color 200ms var(--studio-ease),
+    box-shadow 240ms var(--studio-ease);
+}
+
+.studio-glass-panel:focus-within {
+  background: var(--studio-glass-focus-bg);
+}
+
+.studio-pill-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--studio-surface-control);
+}
+
+.studio-pill-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--studio-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color 180ms var(--studio-ease),
+    color 180ms var(--studio-ease),
+    box-shadow 180ms var(--studio-ease);
+}
+
+.studio-pill-item:hover {
+  color: var(--studio-foreground);
+}
+
+.studio-pill-item[aria-selected='true'],
+.studio-pill-item[aria-pressed='true'],
+.studio-pill-item[data-active] {
+  background: var(--studio-surface-pill-active);
+  color: var(--studio-foreground);
+  font-weight: 600;
+  box-shadow: var(--studio-pill-active-shadow);
+}
+
+.studio-hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--studio-surface-control);
+  color: var(--studio-text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ============================================================

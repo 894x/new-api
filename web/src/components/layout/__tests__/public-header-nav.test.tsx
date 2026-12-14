@@ -22,7 +22,10 @@ import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { PublicHeader } from '../components/public-header'
+import { PublicLayout } from '../components/public-layout'
 import type { TopNavLink } from '../types'
+
+let mockPathname = '/'
 
 const SAMPLE_LINKS: TopNavLink[] = [
   { title: 'Home', href: '/' },
@@ -51,7 +54,7 @@ vi.mock('@tanstack/react-router', () => ({
     </a>
   ),
   useNavigate: () => vi.fn(),
-  useRouterState: () => ({ location: { pathname: '/' } }),
+  useRouterState: () => ({ location: { pathname: mockPathname } }),
 }))
 
 vi.mock('@/hooks/use-top-nav-links', () => ({
@@ -100,13 +103,24 @@ vi.mock('@/components/notification-popover', () => ({
   NotificationPopover: () => <button type='button'>Bell</button>,
 }))
 
-function renderHeader() {
+vi.mock('@/hooks/use-status', () => ({
+  useStatus: () => ({
+    status: {
+      user_agreement_enabled: false,
+      privacy_policy_enabled: false,
+    },
+    loading: false,
+    error: null,
+  }),
+}))
+
+function renderHeader(variant?: 'default' | 'studio') {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   return render(
     <QueryClientProvider client={queryClient}>
-      <PublicHeader variant='studio' />
+      <PublicHeader variant={variant} />
     </QueryClientProvider>
   )
 }
@@ -142,5 +156,36 @@ describe('PublicHeader studio navigation', () => {
     expect(pillWrapper?.className).not.toContain('w-fit')
     expect(pillWrapper?.className).not.toContain('max-w-[54rem]')
     expect(pillWrapper?.className).not.toContain('max-w-[52rem]')
+  })
+
+  it('defaults to Studio variant and highlights parent nav link on nested sub-routes', () => {
+    mockPathname = '/pricing/gpt-4o'
+    try {
+      renderHeader()
+      const header = screen.getByRole('banner')
+      const pricingLink = within(header).getByRole('link', {
+        name: 'Model Square',
+      })
+      expect(pricingLink.className).toContain('bg-[var(--studio-surface-control)]')
+    } finally {
+      mockPathname = '/'
+    }
+  })
+
+  it('uses Studio shell by default in PublicLayout and renders Studio footer when requested', () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <PublicLayout showFooter>
+          <div>Studio page content</div>
+        </PublicLayout>
+      </QueryClientProvider>
+    )
+
+    expect(container.firstElementChild?.className).toContain('studio-home-shell')
+    expect(screen.getByText('Studio page content')).toBeVisible()
+    expect(screen.getByRole('contentinfo')).toBeVisible()
   })
 })
