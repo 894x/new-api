@@ -224,7 +224,8 @@ For commercial licensing, please contact support@quantumnous.com
    STUDIO HEADER (Transparent, Zero Separate Background, Borderless)
    ============================================================ */
 .studio-header-nav {
-  width: min(calc(100% - 48px), 1180px);
+  width: 100%;
+  max-width: min(calc(100% - 48px), 1180px);
   margin-inline: auto;
   color: var(--studio-foreground, var(--foreground));
 }
@@ -670,7 +671,7 @@ For commercial licensing, please contact support@quantumnous.com
   }
 
   .studio-header-nav {
-    width: calc(100% - 28px);
+    max-width: calc(100% - 28px);
   }
 
   .studio-hero-stage {

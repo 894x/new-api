@@ -16,11 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { readFileSync } from 'node:fs'
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { assert, describe, expect, it, vi } from 'vitest'
 
 import { PublicHeader } from '../components/public-header'
 import { PublicLayout } from '../components/public-layout'
@@ -201,24 +203,33 @@ describe('PublicHeader studio navigation', () => {
     }
   })
 
-  it('expands the scrolled pill container to fit all nav links instead of clamping to 54rem', () => {
-    const { container } = renderHeader()
-
-    act(() => {
-      Object.defineProperty(window, 'scrollY', {
-        configurable: true,
-        value: 160,
+  it('keeps the full-width header capped when scrolling down and back to the top', () => {
+    const sheet = document.createElement('style')
+    sheet.textContent = readFileSync('src/styles/studio-home.css', 'utf8')
+    document.head.append(sheet)
+    try {
+      renderHeader()
+      const wrapper = screen.getByRole('banner').firstElementChild
+      assert.isNotNull(wrapper)
+      act(() => {
+        vi.stubGlobal('scrollY', 160)
+        window.dispatchEvent(new Event('scroll'))
       })
-      window.dispatchEvent(new Event('scroll'))
-    })
+      expect(wrapper).toHaveClass('w-full')
+      expect(wrapper.className).toContain('1160px')
 
-    const header = container.querySelector('header')
-    const pillWrapper = header?.firstElementChild
-    expect(pillWrapper?.className).toContain('w-full')
-    expect(pillWrapper?.className).toContain('1160px')
-    expect(pillWrapper?.className).not.toContain('w-fit')
-    expect(pillWrapper?.className).not.toContain('max-w-[54rem]')
-    expect(pillWrapper?.className).not.toContain('max-w-[52rem]')
+      act(() => {
+        vi.stubGlobal('scrollY', 0)
+        window.dispatchEvent(new Event('scroll'))
+      })
+      // Dropping max-width mid-transition briefly expands the nav to the viewport.
+      const style = getComputedStyle(wrapper)
+      expect(style.maxWidth).toContain('1180px')
+      expect(style.width).toBe('100%')
+    } finally {
+      sheet.remove()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('defaults to Studio variant and highlights parent nav link on nested sub-routes', () => {
