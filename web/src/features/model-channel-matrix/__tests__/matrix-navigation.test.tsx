@@ -40,7 +40,7 @@ test('shows the standalone menu only to administrators with channel read access'
   const view = renderHook(() => useSidebarData())
   expect(
     view.result.current.navGroups
-      .flatMap((group) => group.items)
+      .flatMap((group) => group.items.flatMap((item) => item.items ?? []))
       .find((item) => item.url === '/model-channel-matrix')
   ).toBeUndefined()
   view.unmount()
@@ -53,9 +53,9 @@ test('shows the standalone menu only to administrators with channel read access'
     },
   })
   const reader = renderHook(() => useSidebarData())
-  const items = reader.result.current.navGroups.find(
-    (group) => group.id === 'admin'
-  )?.items
+  const items = reader.result.current.navGroups
+    .find((group) => group.id === 'admin')
+    ?.items.find((item) => item.title === 'Channels & Models')?.items
   expect(items).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ url: '/channels' }),
@@ -88,13 +88,13 @@ test('an independent sidebar switch hides the matrix while preserving Channels',
   await waitFor(() =>
     expect(
       view.result.current
-        .flatMap((group) => group.items)
+        .flatMap((group) => group.items.flatMap((item) => item.items ?? []))
         .find((item) => item.url === '/model-channel-matrix')
     ).toBeUndefined()
   )
   expect(
     view.result.current
-      .flatMap((group) => group.items)
+      .flatMap((group) => group.items.flatMap((item) => item.items ?? []))
       .find((item) => item.url === '/channels')
   ).toBeDefined()
 })

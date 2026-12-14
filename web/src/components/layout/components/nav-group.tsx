@@ -161,18 +161,16 @@ function SidebarMenuCollapsible({
   href: string
 }) {
   const { isMobile, setOpenMobile } = useSidebar()
-  // 检查当前路径是否匹配子菜单项
-  const isSubItemActive = checkIsActive(href, item)
-  // 使用受控状态，初始值基于当前路径是否匹配
-  const [isOpen, setIsOpen] = useState(() => isSubItemActive)
+  const activeUrl = item.items.find((link) => checkIsActive(href, link))?.url
+  const [isOpen, setIsOpen] = useState(Boolean(activeUrl))
 
-  // 当路径变化时，如果匹配子菜单项，自动展开父级菜单
+  // Reopen a manually collapsed group when search selects another child.
   useEffect(() => {
-    if (isSubItemActive) {
+    if (activeUrl) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setIsOpen(true)
     }
-  }, [isSubItemActive])
+  }, [activeUrl])
 
   return (
     <Collapsible
@@ -183,7 +181,12 @@ function SidebarMenuCollapsible({
     >
       <CollapsibleTrigger
         className='group/collapsible-trigger'
-        render={<SidebarMenuButton tooltip={item.title} />}
+        render={
+          <SidebarMenuButton
+            tooltip={item.title}
+            isActive={!isOpen && Boolean(activeUrl)}
+          />
+        }
       >
         {item.icon && <item.icon className='shrink-0' />}
         <span className='min-w-0 flex-1 truncate'>{item.title}</span>
@@ -196,7 +199,7 @@ function SidebarMenuCollapsible({
             <SidebarMenuSubItem key={subItem.title}>
               <SidebarMenuSubButton
                 className='[&>svg]:text-[var(--studio-muted-foreground)] data-active:[&>svg]:text-[var(--studio-signal)]'
-                isActive={checkIsActive(href, subItem)}
+                isActive={subItem.url === activeUrl}
                 render={
                   <Link
                     to={subItem.url}

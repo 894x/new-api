@@ -129,7 +129,6 @@ const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   '/redemption-codes': { section: 'admin', module: 'redemption' },
   '/subscriptions': { section: 'admin', module: 'subscription' },
   '/system-settings': { section: 'admin', module: 'setting' },
-  '/system-settings/site': { section: 'admin', module: 'setting' },
 }
 
 /**
@@ -184,9 +183,11 @@ function isModuleEnabled(
   adminConfig: SidebarModulesAdminConfig,
   userConfig: SidebarModulesUserConfig
 ): boolean {
-  const mapping = URL_TO_CONFIG_MAP[url]
+  const mapping =
+    URL_TO_CONFIG_MAP[
+      url.startsWith('/system-settings/') ? '/system-settings' : url
+    ]
   if (!mapping) {
-    // No mapping config, default to visible (e.g. system settings and new features)
     return true
   }
 

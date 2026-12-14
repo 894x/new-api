@@ -16,7 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { Search } from '@/components/search'
@@ -27,7 +33,6 @@ const setThemeMock = vi.fn()
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigateMock,
-  useLocation: () => ({ pathname: '/dashboard' }),
 }))
 
 vi.mock('react-i18next', () => ({
@@ -43,23 +48,28 @@ vi.mock('@/context/theme-provider', () => ({
   }),
 }))
 
-vi.mock('@/hooks/use-sidebar-data', () => ({
-  useSidebarData: () => ({
+vi.mock('@/hooks/use-sidebar-view', () => ({
+  useSidebarView: () => ({
     navGroups: [
       {
         id: 'main',
         title: 'Console',
+        items: [{ title: 'Channels', url: '/channels' }],
+      },
+      {
+        id: 'system-settings',
+        title: 'System Settings',
         items: [
-          { title: 'Channels', url: '/channels' },
-          { title: 'System Settings', url: '/system-settings' },
+          {
+            title: 'Site & Branding',
+            items: [
+              { title: 'System Notice', url: '/system-settings/site/notice' },
+            ],
+          },
         ],
       },
     ],
   }),
-}))
-
-vi.mock('@/components/layout/lib/sidebar-view-registry', () => ({
-  getNavGroupsForPath: () => null,
 }))
 
 function renderSearch() {
@@ -119,10 +129,23 @@ describe('Search searchable dropdown', () => {
 
     fireEvent.change(input, { target: { value: 'Channels' } })
     expect(screen.getByText('Channels')).toBeInTheDocument()
-    expect(screen.queryByText('System Settings')).not.toBeInTheDocument()
+    expect(screen.queryByText('System Notice')).not.toBeInTheDocument()
 
     fireEvent.change(input, { target: { value: 'nonexistent-entry-xyz' } })
     expect(screen.getByText('No results found.')).toBeInTheDocument()
+  })
+
+  it('finds settings by group title and opens the specific page', async () => {
+    renderSearch()
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    const input = await screen.findByPlaceholderText(
+      'Type a command or search...'
+    )
+    fireEvent.change(input, { target: { value: 'System Settings' } })
+    fireEvent.click(screen.getByText('System Notice'))
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: '/system-settings/site/notice',
+    })
   })
 
   it('toggles the dropdown with Cmd/Ctrl+K shortcut', async () => {

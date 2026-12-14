@@ -16,32 +16,25 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useTranslation } from 'react-i18next'
+
 import {
   Activity,
-  Box,
   ChartColumn,
   ClipboardList,
-  CreditCard,
   FileText,
   FlaskConical,
-  Grid2X2,
   Key,
   LayoutDashboard,
   Library,
   ListTodo,
   MessageSquare,
-  PlugZap,
-  Radio,
-  ServerCog,
-  Settings,
   ShieldCheck,
-  Ticket,
   User,
   Users,
   Wallet,
 } from '@/components/icons'
-import { useTranslation } from 'react-i18next'
-
+import { getAdminNavGroups } from '@/components/layout/config/admin.config'
 import type { SidebarData } from '@/components/layout/types'
 import {
   hasPermission,
@@ -51,35 +44,14 @@ import {
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
-/**
- * Root navigation groups for the application sidebar.
- *
- * These are shown when the URL does not match any nested sidebar view
- * registered in `layout/lib/sidebar-view-registry.ts`.
- */
 export function useSidebarData(): SidebarData {
   const { t } = useTranslation()
   const user = useAuthStore((state) => state.auth.user)
-  const canReadChannels =
-    (user?.role ?? 0) >= ROLE.ADMIN &&
-    hasPermission(
-      user,
-      ADMIN_PERMISSION_RESOURCES.CHANNEL,
-      ADMIN_PERMISSION_ACTIONS.READ
-    )
   const canReadManagedUsers = hasPermission(
     user,
     ADMIN_PERMISSION_RESOURCES.USER,
     ADMIN_PERMISSION_ACTIONS.READ
   )
-  const canReadUserMonitoring =
-    (user?.role ?? 0) >= ROLE.ADMIN &&
-    hasPermission(
-      user,
-      ADMIN_PERMISSION_RESOURCES.USER,
-      ADMIN_PERMISSION_ACTIONS.READ
-    )
-
   return {
     navGroups: [
       {
@@ -186,78 +158,7 @@ export function useSidebarData(): SidebarData {
             },
           ]
         : []),
-      {
-        id: 'admin',
-        title: t('Admin'),
-        items: [
-          {
-            title: t('Channels'),
-            url: '/channels',
-            icon: Radio,
-          },
-          {
-            title: t('Channel Monitoring'),
-            url: '/channels/monitoring',
-            icon: Activity,
-          },
-          {
-            title: t('Models'),
-            url: '/models/metadata',
-            icon: Box,
-          },
-          ...(canReadChannels
-            ? [
-                {
-                  title: t('Model routing'),
-                  url: '/model-channel-matrix',
-                  icon: Grid2X2,
-                },
-              ]
-            : []),
-          {
-            title: t('Users'),
-            url: '/users',
-            icon: Users,
-          },
-          ...(canReadUserMonitoring
-            ? [
-                {
-                  title: t('User Monitoring'),
-                  url: '/users/monitoring',
-                  icon: Activity,
-                },
-              ]
-            : []),
-          {
-            title: t('Redemption Codes'),
-            url: '/redemption-codes',
-            icon: Ticket,
-          },
-          {
-            title: t('Subscriptions'),
-            url: '/subscriptions',
-            icon: CreditCard,
-          },
-          {
-            title: t('System Info'),
-            url: '/system-info',
-            icon: ServerCog,
-            requiredRole: ROLE.SUPER_ADMIN,
-          },
-          {
-            title: t('Task Plugins'),
-            url: '/task-plugins',
-            icon: PlugZap,
-            requiredRole: ROLE.SUPER_ADMIN,
-          },
-          {
-            title: t('System Settings'),
-            url: '/system-settings/site',
-            activeUrls: ['/system-settings'],
-            icon: Settings,
-          },
-        ],
-      },
+      ...getAdminNavGroups(t, user),
     ],
   }
 }
