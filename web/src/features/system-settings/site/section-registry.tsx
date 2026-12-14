@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Info, Megaphone, Menu, SidebarLeft } from '@/components/icons'
+import { Info, Link2, Megaphone, Menu, SidebarLeft } from '@/components/icons'
 
 import { SystemInfoSection } from '../general/system-info-section'
 import {
@@ -30,6 +30,7 @@ import { NoticeSection } from '../maintenance/notice-section'
 import { SidebarModulesSection } from '../maintenance/sidebar-modules-section'
 import type { SiteSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+import { FriendLinksSection } from './friend-links-section'
 
 const SITE_SECTIONS = [
   {
@@ -87,6 +88,14 @@ const SITE_SECTIONS = [
         />
       )
     },
+  },
+  {
+    id: 'friend-links',
+    icon: Link2,
+    titleKey: 'Friend links',
+    build: (settings: SiteSettings) => (
+      <FriendLinksSection links={settings.FriendLinks} />
+    ),
   },
   {
     id: 'sidebar-modules',

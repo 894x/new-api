@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { FriendLink } from '@/lib/friend-links'
+
 export type SystemOption = {
   key: string
   value: string
@@ -183,6 +185,7 @@ export type SiteSettings = {
   'legal.user_agreement': string
   'legal.privacy_policy': string
   HeaderNavModules: string
+  FriendLinks: FriendLink[]
   SidebarModulesAdmin: string
 }
 

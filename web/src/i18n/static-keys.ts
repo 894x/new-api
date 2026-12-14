@@ -19,6 +19,9 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  'Enter a tooltip of 1–80 characters.',
+  'Enter a valid HTTP or HTTPS URL.',
+  'Upload an icon or enter an HTTPS image URL.',
   'Gross Profit Analysis',
   'Channel monitoring',
   'Healthy',

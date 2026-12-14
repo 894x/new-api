@@ -30,6 +30,7 @@ import { useTopNavLinks } from '@/hooks/use-top-nav-links'
 
 import { defaultTopNavLinks } from '../config/top-nav.config'
 import type { TopNavLink } from '../types'
+import { FriendLinks } from './friend-links'
 import { Header } from './header'
 import { SystemBrand } from './system-brand'
 import { TopNav } from './top-nav'
@@ -141,7 +142,7 @@ export function AppHeader(props: AppHeaderProps) {
           </div>
           <div
             data-slot='console-header-dock'
-            className='inline-flex items-center gap-0.5 rounded-full bg-[var(--console-surface)] p-1 shadow-[var(--console-pill-active-shadow)]'
+            className='inline-flex items-center gap-0.5 rounded-full bg-[var(--console-surface)] p-1 shadow-[var(--console-pill-active-shadow)] max-[23rem]:has-[[data-slot=friend-links]]:[&_button]:max-w-7'
           >
             {showTopNav && links.length > 0 && (
               <>
@@ -164,6 +165,7 @@ export function AppHeader(props: AppHeaderProps) {
                 loading={notifications.loading}
               />
             )}
+            {showTopNav && <FriendLinks />}
             <LanguageSwitcher />
             <ThemeSwitch />
             {showConfigDrawer && <ConfigDrawer />}

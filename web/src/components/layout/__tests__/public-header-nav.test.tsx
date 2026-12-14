@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -26,6 +27,7 @@ import { PublicLayout } from '../components/public-layout'
 import type { TopNavLink } from '../types'
 
 let mockPathname = '/'
+let friendLinks: unknown = []
 
 const SAMPLE_LINKS: TopNavLink[] = [
   { title: 'Home', href: '/' },
@@ -108,6 +110,7 @@ vi.mock('@/hooks/use-status', () => ({
     status: {
       user_agreement_enabled: false,
       privacy_policy_enabled: false,
+      friend_links: friendLinks,
     },
     loading: false,
     error: null,
@@ -126,6 +129,66 @@ function renderHeader(variant?: 'default' | 'studio') {
 }
 
 describe('PublicHeader studio navigation', () => {
+  it('places ordered friend links between About and language and keeps overflow keyboard accessible', async () => {
+    const user = userEvent.setup()
+    const media = window.matchMedia
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      ...media(query),
+      matches: query.includes('min-width') || media(query).matches,
+    }))
+    friendLinks = ['First', 'Second', 'Third', 'Fourth'].map((tooltip) => ({
+      tooltip,
+      url: `https://example.com/${tooltip}`,
+      icon_url: 'https://example.com/icon.png',
+    }))
+    try {
+      renderHeader()
+      const header = within(screen.getByRole('banner'))
+      const first = header.getByRole('link', { name: 'First' })
+      expect(header.getByRole('link', { name: 'About' })).toAppearBefore(first)
+      expect(first).toAppearBefore(
+        header.getAllByRole('button', { name: 'Lang' })[0]
+      )
+      expect(first).toHaveAttribute('href', 'https://example.com/First')
+      expect(first).toHaveAttribute('rel', 'noopener noreferrer')
+      expect(first).toHaveAttribute('target', '_blank')
+      expect(header.queryByRole('link', { name: 'Third' })).toBeNull()
+      const trigger = header.getByRole('button', { name: 'More friend links' })
+      trigger.focus()
+      await user.keyboard('{Enter}')
+      const menu = within(await screen.findByRole('menu'))
+      expect(menu.getByRole('menuitem', { name: 'Third' })).toHaveAttribute(
+        'href',
+        'https://example.com/Third'
+      )
+      expect(menu.getByText('Third')).toAppearBefore(menu.getByText('Fourth'))
+      await user.keyboard('{Escape}')
+      expect(trigger).toHaveFocus()
+    } finally {
+      friendLinks = []
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('hides empty or unsafe cached links', () => {
+    const empty = renderHeader()
+    expect(screen.queryByRole('group', { name: 'Friend links' })).toBeNull()
+    empty.unmount()
+    friendLinks = [
+      {
+        tooltip: 'Bad',
+        url: 'javascript:alert(1)',
+        icon_url: 'https://example.com/a.png',
+      },
+    ]
+    try {
+      renderHeader()
+      expect(screen.queryByRole('group', { name: 'Friend links' })).toBeNull()
+    } finally {
+      friendLinks = []
+    }
+  })
+
   it('renders a hand-drawn svg icon inside every desktop nav link without truncating text', () => {
     renderHeader()
     const header = screen.getByRole('banner')
@@ -166,7 +229,9 @@ describe('PublicHeader studio navigation', () => {
       const pricingLink = within(header).getByRole('link', {
         name: 'Model Square',
       })
-      expect(pricingLink.className).toContain('bg-[var(--studio-surface-control)]')
+      expect(pricingLink.className).toContain(
+        'bg-[var(--studio-surface-control)]'
+      )
     } finally {
       mockPathname = '/'
     }
@@ -184,7 +249,9 @@ describe('PublicHeader studio navigation', () => {
       </QueryClientProvider>
     )
 
-    expect(container.firstElementChild?.className).toContain('studio-home-shell')
+    expect(container.firstElementChild?.className).toContain(
+      'studio-home-shell'
+    )
     expect(screen.getByText('Studio page content')).toBeVisible()
     expect(screen.getByRole('contentinfo')).toBeVisible()
   })

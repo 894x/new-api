@@ -44,6 +44,7 @@ const STATUS_RELATED_KEYS = new Set([
   'legal.user_agreement',
   'legal.privacy_policy',
   'HeaderNavModules',
+  'FriendLinks',
   'SidebarModulesAdmin',
   'Notice',
   'LogConsumeEnabled',

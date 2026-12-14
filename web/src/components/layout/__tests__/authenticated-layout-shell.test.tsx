@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -30,6 +31,7 @@ const SAMPLE_LINKS: TopNavLink[] = [
   { title: 'Console', href: '/dashboard' },
   { title: 'Model Square', href: '/pricing' },
   { title: 'Docs', href: 'https://docs.newapi.pro', external: true },
+  { title: 'About', href: '/about' },
 ]
 
 vi.mock('@tanstack/react-router', () => ({
@@ -76,7 +78,22 @@ vi.mock('@/hooks/use-sidebar-view', () => ({
 
 vi.mock('@/hooks/use-status', () => ({
   useStatus: () => ({
-    status: { system_name: 'New API', version: 'v1.0.0' },
+    status: {
+      system_name: 'New API',
+      version: 'v1.0.0',
+      friend_links: [
+        {
+          tooltip: 'Alpha',
+          url: 'https://a.example',
+          icon_url: 'https://a.example/i.png',
+        },
+        {
+          tooltip: 'Beta',
+          url: 'https://b.example',
+          icon_url: 'https://b.example/i.png',
+        },
+      ],
+    },
     loading: false,
   }),
 }))
@@ -159,6 +176,23 @@ function renderWithProviders(ui: ReactNode) {
 }
 
 describe('AuthenticatedLayout borderless tonal shell', () => {
+  it('collapses friend links before the language switcher on narrow screens', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<AuthenticatedLayout>Body</AuthenticatedLayout>)
+    const header = within(screen.getByRole('banner'))
+    const menu = header.getByRole('button', { name: 'Friend links' })
+    expect(header.getByRole('link', { name: 'About' })).toAppearBefore(menu)
+    expect(menu).toAppearBefore(header.getByRole('button', { name: 'Lang' }))
+    await user.click(menu)
+    expect(
+      await screen.findByRole('menuitem', { name: 'Alpha' })
+    ).toHaveAttribute('href', 'https://a.example')
+    expect(screen.getByRole('menuitem', { name: 'Beta' })).toHaveAttribute(
+      'href',
+      'https://b.example'
+    )
+  })
+
   it('mounts borderless console shell with full-height sidebar and nested header inside SidebarInset', () => {
     const { container } = renderWithProviders(
       <AuthenticatedLayout>

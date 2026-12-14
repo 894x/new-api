@@ -502,6 +502,11 @@ func UpdateOption(c *gin.Context) {
 			})
 			return
 		}
+	case "FriendLinks":
+		if _, err := parseFriendLinks(option.Value.(string)); err != nil {
+			common.ApiErrorMsg(c, err.Error())
+			return
+		}
 	case "BusinessContactEmail":
 		address, parseErr := mail.ParseAddress(option.Value.(string))
 		if parseErr != nil || address.Address != option.Value {

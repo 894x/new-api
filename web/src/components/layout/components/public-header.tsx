@@ -42,6 +42,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { defaultTopNavLinks } from '../config/top-nav.config'
 import type { TopNavLink } from '../types'
+import { FriendLinks } from './friend-links'
 import { DoodleNavIcon } from './hand-drawn-nav-icons'
 import { HeaderLogo } from './header-logo'
 
@@ -349,7 +350,9 @@ export function PublicHeader(props: PublicHeaderProps) {
                 showNotifications) && (
                 <div className='bg-border/40 mx-2 h-4 w-px' />
               )}
-
+            </div>
+            <FriendLinks />
+            <div className='hidden shrink-0 items-center gap-0.5 lg:flex'>
               {showLanguageSwitcher && <LanguageSwitcher />}
               {showThemeSwitch && <ThemeSwitch />}
               {showNotifications && (
