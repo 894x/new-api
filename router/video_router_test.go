@@ -58,6 +58,207 @@ func setupVideoPluginRoutes(t *testing.T, videoModel string) {
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(fmt.Sprintf("{%q:0.001}", videoModel)))
 }
 
+func TestHuahuoVideoRoutesAndIdempotency(t *testing.T) {
+	const videoModel = "inmind/video/seedance-2-5-qcfl"
+	setupVideoPluginRoutes(t, videoModel)
+
+	const retryKey = "video.Client-1_2"
+	type submission struct {
+		key    string
+		body   map[string]any
+		images []string
+	}
+	submissions := make(chan submission, 8)
+	var attemptedRetry atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer huahuo-upstream-key", r.Header.Get("Authorization"))
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/videos":
+			body := make(map[string]any)
+			var images []string
+			if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+				if !assert.NoError(t, r.ParseMultipartForm(1<<20)) {
+					http.Error(w, "invalid multipart body", http.StatusBadRequest)
+					return
+				}
+				defer r.MultipartForm.RemoveAll()
+				for name, values := range r.MultipartForm.Value {
+					body[name] = values[0]
+				}
+				for _, header := range r.MultipartForm.File["input_reference[]"] {
+					file, err := header.Open()
+					if !assert.NoError(t, err) {
+						http.Error(w, "missing reference image", http.StatusBadRequest)
+						return
+					}
+					data, err := io.ReadAll(file)
+					file.Close()
+					if !assert.NoError(t, err) {
+						http.Error(w, "invalid reference image", http.StatusBadRequest)
+						return
+					}
+					images = append(images, string(data))
+				}
+			} else if err := common.DecodeJson(r.Body, &body); !assert.NoError(t, err) {
+				http.Error(w, "invalid video body", http.StatusBadRequest)
+				return
+			}
+			key := r.Header.Get("Idempotency-Key")
+			submissions <- submission{key: key, body: body, images: images}
+			w.Header().Set("Content-Type", "application/json")
+			if key == retryKey && !attemptedRetry.Swap(true) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"error":{"message":"retry the original submission"}}`)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"id":%q,"status":"queued"}`, "private-"+key)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/videos/private-"):
+			if strings.HasSuffix(r.URL.Path, "/content") {
+				w.Header().Set("Content-Type", "video/mp4")
+				_, _ = io.WriteString(w, "generated video")
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"id":%q,"status":"completed","size":"16:9","seconds":"5","resolution":"720p","video_url":"https://provider.example/private.mp4?signature=example"}`,
+				strings.TrimPrefix(r.URL.Path, "/v1/videos/"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	const tokenKey = "huahuotestkey"
+	user := model.User{Username: "huahuo-video-test", Group: "default", Status: common.UserStatusEnabled, Quota: 100000}
+	require.NoError(t, model.DB.Create(&user).Error)
+	require.NoError(t, model.DB.Create(&model.Token{
+		UserId: user.Id, Key: tokenKey, Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true,
+	}).Error)
+	settings := `{"task_plugin_key":"huahuo","disable_task_polling_sleep":true}`
+	for _, priority := range []int64{10, 1} {
+		channel := model.Channel{
+			Type: constant.ChannelTypeTaskPlugin, Name: fmt.Sprintf("huahuo-%d", priority), Key: "huahuo-upstream-key",
+			Models: videoModel, Group: "default", Status: common.ChannelStatusEnabled, BaseURL: &upstream.URL,
+			Setting: &settings, AutoBan: common.GetPointer(0), Priority: &priority,
+		}
+		require.NoError(t, model.DB.Create(&channel).Error)
+		require.NoError(t, channel.AddAbilities(nil))
+	}
+	model.InitChannelCache()
+	engine := gin.New()
+	SetVideoRouter(engine)
+	SetTaskPluginProtocolRouter(engine)
+
+	for _, test := range []struct {
+		path, fields, key string
+		attempts          int
+	}{
+		{"/v1/videos", `"seconds":"5","size":"16:9","resolution":"720p"`, retryKey, 2},
+		{"/v1/video/generations", `"duration":5,"width":1280,"height":720`, "legacy-video-1", 1},
+		{"/v1/videos", `"size":"16:9"`, "", 1},
+	} {
+		t.Run(test.path+"/"+test.key, func(t *testing.T) {
+			data := fmt.Sprintf(`{"model":%q,"prompt":"sunset",%s}`, videoModel, test.fields)
+			req := httptest.NewRequest(http.MethodPost, test.path, strings.NewReader(data))
+			req.Header.Set("Content-Type", gin.MIMEJSON)
+			req.Header.Set("Authorization", "Bearer "+tokenKey)
+			if test.key != "" {
+				req.Header.Set("Idempotency-Key", test.key)
+			}
+			rec := httptest.NewRecorder()
+			engine.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var receipt struct {
+				ID     string `json:"id"`
+				TaskID string `json:"task_id"`
+			}
+			require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &receipt))
+			require.NotEmpty(t, receipt.ID)
+			if test.path == "/v1/video/generations" {
+				assert.Equal(t, receipt.ID, receipt.TaskID)
+			}
+			wantKey := test.key
+			if wantKey == "" {
+				wantKey = receipt.ID
+			}
+			require.Len(t, submissions, test.attempts)
+			for range test.attempts {
+				actual := <-submissions
+				assert.Equal(t, wantKey, actual.key)
+				assert.Equal(t, map[string]any{
+					"model": videoModel, "prompt": "sunset", "seconds": "5", "size": "16:9", "resolution": "720p",
+				}, actual.body)
+			}
+
+			var task model.Task
+			require.NoError(t, model.DB.Where("task_id = ?", receipt.ID).First(&task).Error)
+			upstreamID := task.GetUpstreamTaskID()
+			require.Equal(t, "private-"+wantKey, upstreamID)
+			require.NoError(t, service.UpdateVideoTasks(t.Context(), task.Platform,
+				map[int][]string{task.ChannelId: {upstreamID}}, map[string]*model.Task{upstreamID: &task}))
+			require.NoError(t, model.DB.First(&task, task.ID).Error)
+			require.EqualValues(t, model.TaskStatusSuccess, task.Status)
+
+			for _, path := range []string{"/v1/videos/", "/v1/video/generations/"} {
+				req = httptest.NewRequest(http.MethodGet, path+receipt.ID, nil)
+				req.Header.Set("Authorization", "Bearer "+tokenKey)
+				rec = httptest.NewRecorder()
+				engine.ServeHTTP(rec, req)
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				assert.Contains(t, rec.Body.String(), receipt.ID)
+				assert.NotContains(t, rec.Body.String(), "provider.example")
+				assert.NotContains(t, rec.Body.String(), upstreamID)
+			}
+
+			req = httptest.NewRequest(http.MethodGet, "/v1/videos/"+receipt.ID+"/content", nil)
+			req.Header.Set("Authorization", "Bearer "+tokenKey)
+			rec = httptest.NewRecorder()
+			engine.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Equal(t, "generated video", rec.Body.String())
+		})
+	}
+
+	t.Run("compatibility endpoint preserves uploaded references", func(t *testing.T) {
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		for name, value := range map[string]string{"model": videoModel, "prompt": "sunset", "size": "16:9"} {
+			require.NoError(t, writer.WriteField(name, value))
+		}
+		for _, name := range []string{"first.png", "second.png"} {
+			part, err := writer.CreateFormFile("input_reference[]", name)
+			require.NoError(t, err)
+			_, err = io.WriteString(part, name)
+			require.NoError(t, err)
+		}
+		require.NoError(t, writer.Close())
+		req := httptest.NewRequest(http.MethodPost, "/v1/video/generations", &body)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		req.Header.Set("Authorization", "Bearer "+tokenKey)
+		req.Header.Set("Idempotency-Key", "reference-video-1")
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.Len(t, submissions, 1)
+		actual := <-submissions
+		assert.Equal(t, "reference-video-1", actual.key)
+		assert.Equal(t, "16:9", actual.body["size"])
+		assert.Equal(t, []string{"first.png", "second.png"}, actual.images)
+	})
+
+	t.Run("ambiguous idempotency key is rejected before submission", func(t *testing.T) {
+		body := fmt.Sprintf(`{"model":%q,"prompt":"sunset","size":"16:9"}`, videoModel)
+		req := httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(body))
+		req.Header.Set("Content-Type", gin.MIMEJSON)
+		req.Header.Set("Authorization", "Bearer "+tokenKey)
+		req.Header.Add("Idempotency-Key", "first")
+		req.Header.Add("Idempotency-Key", "second")
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		assert.Empty(t, submissions)
+	})
+}
+
 func TestManjuVideoRoutes(t *testing.T) {
 	const videoModel = "seedance-2.5"
 	setupVideoPluginRoutes(t, videoModel)
