@@ -24,7 +24,6 @@ import type {
   VisibilityState,
   SortingState,
 } from '@tanstack/react-table'
-import { Copy, Plus } from '@/components/icons'
 import {
   useState,
   useMemo,
@@ -46,6 +45,7 @@ import {
   DataTableView,
   useDataTable,
 } from '@/components/data-table'
+import { Copy, Plus } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { useModelPricing } from '@/features/model-pricing/api'
 import {
@@ -55,6 +55,7 @@ import {
 import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
 import { splitPluginBillingExprKey } from '@/features/pricing/lib/plugin-pricing'
 import { useMediaQuery } from '@/hooks'
+import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { safeJsonParse } from '../utils/json-parser'
@@ -160,9 +161,11 @@ const ModelRatioVisualEditorComponent = forwardRef<
   const priceSummaryCurrencySymbol = isCnyPricing ? '¥' : '$'
   const priceSummaryExchangeRate = isCnyPricing ? configuredUsdExchangeRate : 1
   const { models: pricingModels } = usePricingData(true, 'account')
-  const isMobile = useMediaQuery('(max-width: 767px)')
-  const [sheetOpen, setSheetOpen] = useState(false)
-  const [editorOpen, setEditorOpen] = useState(false)
+  // Leave room for the navigation rail and both pricing panes.
+  const isCompact = useMediaQuery('(width < 80rem)')
+  // Pick the presentation when opening so resizing never remounts a draft.
+  const [editor, setEditor] = useState<'panel' | 'sheet' | null>(null)
+  const editorOpen = editor !== null
   const [editData, setEditData] = useState<ModelRatioData | null>(null)
   const pricingConfig = useModelPricing(
     editData?.name ? [editData.name] : [],
@@ -362,17 +365,15 @@ const ModelRatioVisualEditorComponent = forwardRef<
         pluginBillingExpr: editableModel.pluginBillingExpr,
         requestRuleExpr: editableModel.requestRuleExpr,
       })
-      setEditorOpen(true)
-      if (isMobile) setSheetOpen(true)
+      setEditor(isCompact ? 'sheet' : 'panel')
     },
-    [isMobile]
+    [isCompact]
   )
 
   const handleAdd = useCallback(() => {
     setEditData(null)
-    setEditorOpen(true)
-    if (isMobile) setSheetOpen(true)
-  }, [isMobile])
+    setEditor(isCompact ? 'sheet' : 'panel')
+  }, [isCompact])
 
   const handleGlobalFilterChange = useCallback<OnChangeFn<string>>(
     (updater) => {
@@ -380,8 +381,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
         const next = typeof updater === 'function' ? updater(previous) : updater
         if (next !== previous) {
           setEditData(null)
-          setEditorOpen(false)
-          setSheetOpen(false)
+          setEditor(null)
         }
         return next
       })
@@ -478,8 +478,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
 
       if (editData?.name === name) {
         setEditData(null)
-        setEditorOpen(false)
-        setSheetOpen(false)
+        setEditor(null)
       }
     },
     [
@@ -642,6 +641,16 @@ const ModelRatioVisualEditorComponent = forwardRef<
     [editorOpen, persistPricingData]
   )
 
+  const selectedPricing = pricingConfig.data?.entries.find(
+    (entry) => entry.model_name === editData?.name
+  )
+  const editorProps = {
+    editData,
+    pluginVariants: selectedPricing?.plugin_variants,
+    usageSchema: selectedPricing?.usage_schema,
+    onSave,
+    isSaving,
+  }
   const hasRows = table.getRowModel().rows.length > 0
 
   let emptyStateText = t('No models configured. Use Add model to get started.')
@@ -658,9 +667,17 @@ const ModelRatioVisualEditorComponent = forwardRef<
       <div
         role='region'
         aria-label={t('Model prices')}
-        className='grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-4 md:grid-cols-[minmax(300px,0.72fr)_minmax(520px,1.28fr)] xl:grid-cols-[minmax(320px,0.68fr)_minmax(640px,1.32fr)]'
+        className={cn(
+          'grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] gap-4',
+          editor === 'panel' && !isCompact && 'grid-cols-2'
+        )}
       >
-        <div className='flex min-h-0 min-w-0 flex-col gap-3'>
+        <div
+          className={cn(
+            'flex min-h-0 min-w-0 flex-col gap-3',
+            editor === 'panel' && isCompact && 'hidden'
+          )}
+        >
           <DataTableToolbar
             table={table}
             searchPlaceholder={t('Search models...')}
@@ -712,7 +729,10 @@ const ModelRatioVisualEditorComponent = forwardRef<
               table={table}
               containerClassName='min-h-0 flex-1 rounded-md'
               tableContainerClassName='h-full'
-              tableClassName='min-w-[852px] table-fixed'
+              tableClassName={cn(
+                'table-fixed',
+                editor === 'panel' ? 'min-w-[28rem]' : 'min-w-[40rem]'
+              )}
               tableHeaderClassName='[&_tr]:border-b-0'
               splitHeaderScrollClassName='h-full'
               bodyContainerClassName='[scrollbar-gutter:stable]'
@@ -725,11 +745,16 @@ const ModelRatioVisualEditorComponent = forwardRef<
               ]}
               colgroup={
                 <colgroup>
-                  <col className='w-9' />
-                  <col className='w-[300px]' />
-                  <col className='w-[120px]' />
-                  <col className='w-[300px]' />
-                  <col className='w-auto' />
+                  {table.getVisibleLeafColumns().map((column) => (
+                    <col
+                      key={column.id}
+                      className={cn(
+                        column.id === 'select' && 'w-9',
+                        column.id === 'billingMode' && 'w-32',
+                        column.id === 'actions' && 'w-24'
+                      )}
+                    />
+                  ))}
                 </colgroup>
               }
               renderRow={(row, { getCellClassName }) => (
@@ -760,44 +785,14 @@ const ModelRatioVisualEditorComponent = forwardRef<
           {hasRows && <DataTablePagination table={table} />}
         </div>
 
-        <div className='hidden min-h-0 min-w-0 md:block'>
-          {editorOpen ? (
-            <ModelPricingEditorPanel
-              ref={editorPanelRef}
-              editData={editData}
-              pluginVariants={
-                pricingConfig.data?.entries.find(
-                  (entry) => entry.model_name === editData?.name
-                )?.plugin_variants
-              }
-              usageSchema={
-                pricingConfig.data?.entries.find(
-                  (entry) => entry.model_name === editData?.name
-                )?.usage_schema
-              }
-              onSave={onSave}
-              isSaving={isSaving}
-              className='h-full min-h-0'
-            />
-          ) : (
-            <div className='bg-card text-muted-foreground flex h-full min-h-0 flex-col items-center justify-center gap-3 rounded-xl border border-dashed p-6 text-center'>
-              <div className='text-foreground text-base font-medium'>
-                {t('Select a model to edit pricing')}
-              </div>
-              <p className='max-w-sm text-sm'>
-                {t(
-                  'Use the full-width table to scan prices, then select a row to edit it here.'
-                )}
-              </p>
-              {filterMode !== 'unset' && (
-                <Button variant='outline' onClick={handleAdd}>
-                  <Plus data-icon='inline-start' />
-                  {t('Add model')}
-                </Button>
-              )}
-            </div>
-          )}
-        </div>
+        {editor === 'panel' && (
+          <ModelPricingEditorPanel
+            {...editorProps}
+            ref={editorPanelRef}
+            onClose={() => setEditor(null)}
+            className='bg-card h-full min-h-0'
+          />
+        )}
       </div>
 
       <DataTableBulkActions table={table} entityName={t('model')}>
@@ -809,24 +804,12 @@ const ModelRatioVisualEditorComponent = forwardRef<
         </Button>
       </DataTableBulkActions>
 
-      {isMobile && (
+      {editor !== 'panel' && (
         <ModelPricingSheet
+          {...editorProps}
           ref={editorPanelRef}
-          open={sheetOpen}
-          onOpenChange={setSheetOpen}
-          editData={editData}
-          pluginVariants={
-            pricingConfig.data?.entries.find(
-              (entry) => entry.model_name === editData?.name
-            )?.plugin_variants
-          }
-          usageSchema={
-            pricingConfig.data?.entries.find(
-              (entry) => entry.model_name === editData?.name
-            )?.usage_schema
-          }
-          onSave={onSave}
-          isSaving={isSaving}
+          open={editor === 'sheet'}
+          onOpenChange={(open) => setEditor(open ? 'sheet' : null)}
         />
       )}
     </div>

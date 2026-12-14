@@ -67,6 +67,7 @@ const MODELS_SECTIONS = [
 
   {
     id: 'dynamic-routing',
+    wide: true,
     titleKey: 'Dynamic Routing',
     build: (settings: ModelSettings) => (
       <DynamicRoutingSection

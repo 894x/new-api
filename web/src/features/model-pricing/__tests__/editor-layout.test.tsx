@@ -340,6 +340,7 @@ it.each(['default', 'unset'] as const)(
       'min-h-0',
       'grid-rows-[minmax(0,1fr)]'
     )
+    expect(workspace).toHaveClass('grid-cols-1')
     await waitFor(() => expect(client.isFetching()).toBe(0))
     if (variant === 'default') {
       const toggle = screen.getByRole('switch', { name: 'Expose ratio API' })
@@ -379,10 +380,15 @@ it.each(['default', 'unset'] as const)(
     await user.click(
       screen.getByRole('tab', { name: 'Per-request (deprecated)' })
     )
+    const activeWorkspace = screen.getByRole('region', { name: 'Model prices' })
+    expect(activeWorkspace).toHaveClass('grid-cols-2')
     const price = screen.getByRole('textbox', { name: 'Fixed price' })
     await user.clear(price)
     await user.type(price, '0.25')
     const region = screen.getByRole('region', { name: 'Edit model pricing' })
+    expect(within(region).getByRole('tablist')).toHaveClass(
+      '*:whitespace-normal'
+    )
     const button = screen.getByRole('button', { name: 'Save model prices' })
     expect(region).not.toContainElement(button)
     expect(button.parentElement?.parentElement).toHaveClass('shrink-0')
@@ -392,5 +398,46 @@ it.each(['default', 'unset'] as const)(
       expect.objectContaining({ ExposeRatioEnabled: variant === 'default' }),
       undefined
     )
+    await user.click(screen.getByRole('button', { name: 'Close panel' }))
+    expect(activeWorkspace).toHaveClass('grid-cols-1')
+    expect(
+      screen.queryByRole('region', { name: 'Edit model pricing' })
+    ).not.toBeInTheDocument()
   }
 )
+
+it('opens compact pricing edits in a drawer and returns to the table on Escape', async () => {
+  const user = userEvent.setup()
+  const matchMedia = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) =>
+    query === '(width < 80rem)'
+      ? { ...matchMedia(query), matches: true }
+      : matchMedia(query)
+  )
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: [], vendors: [] },
+  })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  clients.push(client)
+  render(
+    <QueryClientProvider client={client}>
+      <PricingFormFixture variant='default' onSave={vi.fn()} />
+    </QueryClientProvider>
+  )
+  await user.click(await screen.findByRole('button', { name: 'Edit' }))
+  const drawer = await screen.findByRole('dialog', {
+    name: 'Edit model pricing',
+  })
+  expect(
+    within(drawer).getByRole('textbox', { name: 'Fixed price' })
+  ).toBeVisible()
+  await user.keyboard('{Escape}')
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
+  expect(screen.getByRole('region', { name: 'Model prices' })).toHaveClass(
+    'grid-cols-1'
+  )
+})

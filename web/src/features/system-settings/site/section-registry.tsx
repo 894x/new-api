@@ -71,6 +71,7 @@ const SITE_SECTIONS = [
   },
   {
     id: 'header-navigation',
+    wide: true,
     titleKey: 'Header navigation',
     build: (settings: SiteSettings) => {
       const headerNavConfig = parseHeaderNavModules(settings.HeaderNavModules)
@@ -85,6 +86,7 @@ const SITE_SECTIONS = [
   },
   {
     id: 'sidebar-modules',
+    wide: true,
     titleKey: 'Sidebar modules',
     build: (settings: SiteSettings) => {
       const sidebarConfig = parseSidebarModulesAdmin(

@@ -117,6 +117,7 @@ const AUTH_SECTIONS = [
   },
   {
     id: 'custom-oauth',
+    wide: true,
     titleKey: 'Custom OAuth',
     build: (settings: AuthSettings) => (
       <CustomOAuthSection serverAddress={settings.ServerAddress} />

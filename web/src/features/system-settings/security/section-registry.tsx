@@ -26,6 +26,7 @@ import { createSectionRegistry } from '../utils/section-registry'
 const SECURITY_SECTIONS = [
   {
     id: 'rate-limit',
+    wide: true,
     titleKey: 'Rate Limiting',
     build: (settings: SecuritySettings) => (
       <RateLimitSection

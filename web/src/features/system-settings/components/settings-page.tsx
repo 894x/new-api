@@ -42,6 +42,7 @@ type SettingsPageProps<
   ) => ReactNode
   getSectionMeta: (sectionId: TSectionId) => {
     titleKey: string
+    wide?: boolean
   }
   extraArgs?: TExtraArgs
   loadingMessage?: string
@@ -52,6 +53,7 @@ type SettingsPageProps<
 }
 
 type SettingsPageFrameProps = {
+  wide?: boolean
   title: ReactNode
   children: ReactNode
 }
@@ -67,24 +69,24 @@ function SettingsPageFrame(props: SettingsPageFrameProps) {
       actionsContainer={actionsContainer}
       titleStatusContainer={titleStatusContainer}
     >
-      <SectionPageLayout>
+      <SectionPageLayout width={props.wide ? 'wide' : 'standard'}>
         <SectionPageLayout.Title>
-          <span className='inline-flex max-w-full min-w-0 items-center gap-2 align-middle'>
-            <span className='truncate'>{props.title}</span>
+          <span className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1'>
+            <span className='min-w-0'>{props.title}</span>
             <span
               ref={setTitleStatusContainer}
-              className='inline-flex min-w-0 shrink-0 items-center'
+              className='inline-flex max-w-full min-w-0 items-center overflow-x-auto empty:hidden'
             />
           </span>
         </SectionPageLayout.Title>
         <SectionPageLayout.Actions>
           <div
             ref={setActionsContainer}
-            className='flex flex-wrap items-center justify-end gap-2'
+            className='flex min-w-0 flex-wrap items-center gap-2 empty:hidden'
           />
         </SectionPageLayout.Actions>
         <SectionPageLayout.Content>
-          <div className='flex h-full min-h-0 w-full flex-col gap-4'>
+          <div className='@container/settings flex h-full min-h-0 min-w-0 flex-col gap-4'>
             {props.children}
           </div>
         </SectionPageLayout.Content>
@@ -128,9 +130,11 @@ export function SettingsPage<
       : baseSettings
   }, [data?.data, defaultSettings, resolveSettings])
 
+  const frame = { title: t(sectionMeta.titleKey), wide: sectionMeta.wide }
+
   if (isLoading) {
     return (
-      <SettingsPageFrame title={t(sectionMeta.titleKey)}>
+      <SettingsPageFrame {...frame}>
         <div className='text-muted-foreground flex min-h-40 items-center justify-center text-sm'>
           {t(loadingMessage)}
         </div>
@@ -140,7 +144,7 @@ export function SettingsPage<
 
   if (isError && !data) {
     return (
-      <SettingsPageFrame title={t(sectionMeta.titleKey)}>
+      <SettingsPageFrame {...frame}>
         <ErrorState
           title={t('Failed to load settings')}
           onRetry={() => void refetch()}
@@ -155,9 +159,5 @@ export function SettingsPage<
     ...((extraArgs ?? []) as TExtraArgs)
   )
 
-  return (
-    <SettingsPageFrame title={t(sectionMeta.titleKey)}>
-      {sectionContent}
-    </SettingsPageFrame>
-  )
+  return <SettingsPageFrame {...frame}>{sectionContent}</SettingsPageFrame>
 }

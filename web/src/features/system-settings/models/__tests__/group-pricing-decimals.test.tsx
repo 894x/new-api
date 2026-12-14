@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
@@ -58,8 +59,14 @@ test.each([
   '%s preserves typed decimals and accepts them as valid numeric ratios',
   async (key, index) => {
     const user = userEvent.setup()
-    render(<PricingFixture />)
-    const row = screen.getByDisplayValue('default').closest('tr')
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PricingFixture />
+      </QueryClientProvider>
+    )
+    const row = screen
+      .getByRole('textbox', { name: 'Group name' })
+      .closest('tr')
     assert(row)
     const input = within(row).getAllByRole('spinbutton')[
       index

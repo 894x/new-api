@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { memo } from 'react'
+import { memo, useId, type ReactNode } from 'react'
 
 import {
   Card,
@@ -25,9 +25,12 @@ import {
   CardTitle,
   CardDescription,
 } from '@/components/ui/card'
+import { cn } from '@/lib/utils'
 
 type SettingsCardProps = {
   title: string
+  icon?: ReactNode
+  rows?: boolean
   description?: string
   children: React.ReactNode
   className?: string
@@ -35,19 +38,37 @@ type SettingsCardProps = {
 
 export const SettingsCard = memo(function SettingsCard({
   title,
+  icon,
+  rows,
   description,
   children,
   className,
 }: SettingsCardProps) {
+  const titleId = useId()
   return (
-    <Card className={className}>
-      <CardHeader className='pb-1'>
-        <CardTitle className='text-[15px] font-semibold tracking-[-0.015em]'>
+    <Card
+      className={cn(rows && 'gap-0 sm:py-5', className)}
+      role='group'
+      aria-labelledby={titleId}
+    >
+      <CardHeader className={cn('pb-1', rows && 'sm:px-6')}>
+        <CardTitle
+          id={titleId}
+          className='flex items-center gap-2 text-[15px] font-semibold tracking-[-0.015em]'
+        >
+          {icon}
           {title}
         </CardTitle>
         {description && <CardDescription>{description}</CardDescription>}
       </CardHeader>
-      <CardContent>{children}</CardContent>
+      <CardContent
+        className={cn(
+          rows && 'divide-y divide-[var(--studio-divider)] sm:px-6',
+          rows && '*:rounded-none *:py-3 *:last:pb-0'
+        )}
+      >
+        {children}
+      </CardContent>
     </Card>
   )
 })

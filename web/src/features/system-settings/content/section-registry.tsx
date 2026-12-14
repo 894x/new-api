@@ -55,6 +55,7 @@ const CONTENT_SECTIONS = [
   },
   {
     id: 'announcements',
+    wide: true,
     titleKey: 'Announcements',
     build: (settings: ContentSettings) => (
       <AnnouncementsSection
@@ -65,6 +66,7 @@ const CONTENT_SECTIONS = [
   },
   {
     id: 'api-info',
+    wide: true,
     titleKey: 'API Addresses',
     build: (settings: ContentSettings) => (
       <ApiInfoSection
@@ -75,6 +77,7 @@ const CONTENT_SECTIONS = [
   },
   {
     id: 'faq',
+    wide: true,
     titleKey: 'FAQ',
     build: (settings: ContentSettings) => (
       <FAQSection
@@ -85,6 +88,7 @@ const CONTENT_SECTIONS = [
   },
   {
     id: 'uptime-kuma',
+    wide: true,
     titleKey: 'Uptime Kuma',
     build: (settings: ContentSettings) => (
       <UptimeKumaSection

@@ -222,6 +222,7 @@ export function ProviderFormDialog(props: ProviderFormDialogProps) {
     >
       <Form {...form}>
         <SettingsForm
+          plain
           id={PROVIDER_FORM_ID}
           onSubmit={form.handleSubmit(onSubmit)}
         >

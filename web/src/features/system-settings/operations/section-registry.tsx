@@ -80,6 +80,7 @@ const OPERATIONS_SECTIONS = [
   },
   {
     id: 'wecom-bot',
+    wide: true,
     titleKey: 'WeCom Channel Alert Bot',
     build: (settings: OperationsSettings) => (
       <WecomBotSettingsSection
@@ -100,6 +101,7 @@ const OPERATIONS_SECTIONS = [
   },
   {
     id: 'balance-patrol',
+    wide: true,
     titleKey: 'Balance Patrol',
     build: (settings: OperationsSettings) => (
       <BalancePatrolSettingsSection
@@ -184,6 +186,7 @@ const OPERATIONS_SECTIONS = [
   },
   {
     id: 'performance',
+    wide: true,
     titleKey: 'Performance',
     build: (settings: OperationsSettings) => (
       <PerformanceSection

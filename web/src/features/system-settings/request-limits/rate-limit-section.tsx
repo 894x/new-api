@@ -17,12 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Code2, Palette } from '@/components/icons'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
+import { Code2, Palette } from '@/components/icons'
 import { JsonCodeEditor } from '@/components/json-code-editor'
 import { Button } from '@/components/ui/button'
 import {
@@ -135,7 +135,7 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
             )}
           />
 
-          <div className='grid gap-4 md:grid-cols-2 xl:grid-cols-4'>
+          <div className='grid items-start gap-4 @lg/settings:grid-cols-2 @5xl/settings:grid-cols-4'>
             <FormField
               control={form.control}
               name='ModelRequestRateLimitDurationMinutes'
@@ -153,7 +153,7 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
                           field.onChange(Number.parseInt(e.target.value) || 0)
                         }
                       />
-                      <span className='text-muted-foreground text-sm'>
+                      <span className='text-muted-foreground shrink-0 text-sm'>
                         {t('minutes')}
                       </span>
                     </div>
@@ -184,7 +184,7 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
                           field.onChange(Number.parseInt(e.target.value) || 0)
                         }
                       />
-                      <span className='text-muted-foreground text-sm'>
+                      <span className='text-muted-foreground shrink-0 text-sm'>
                         {t('times')}
                       </span>
                     </div>
@@ -215,7 +215,7 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
                           field.onChange(Number.parseInt(e.target.value) || 1)
                         }
                       />
-                      <span className='text-muted-foreground text-sm'>
+                      <span className='text-muted-foreground shrink-0 text-sm'>
                         {t('times')}
                       </span>
                     </div>
@@ -246,7 +246,7 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
                           field.onChange(Number.parseInt(e.target.value) || 0)
                         }
                       />
-                      <span className='text-muted-foreground text-sm'>
+                      <span className='text-muted-foreground shrink-0 text-sm'>
                         {t('tokens')}
                       </span>
                     </div>
@@ -266,8 +266,11 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
             control={form.control}
             name='ModelRequestRateLimitGroup'
             render={({ field }) => (
-              <FormItem>
-                <div className='flex items-center justify-between'>
+              <FormItem
+                data-settings-form-span='full'
+                className='grid-cols-1 wrap-anywhere'
+              >
+                <div className='flex flex-wrap items-center justify-between gap-2'>
                   <FormLabel>{t('Group-based rate limits')}</FormLabel>
                   <Button
                     type='button'

@@ -18,7 +18,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { AlertTriangle, Save } from '@/components/icons'
 import {
   forwardRef,
   useCallback,
@@ -34,6 +33,7 @@ import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import { sideDrawerContentClassName } from '@/components/drawer-layout'
+import { AlertTriangle, Save, X } from '@/components/icons'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -132,6 +132,7 @@ type ModelPricingEditorPanelProps = Omit<
 > & {
   className?: string
   embedded?: boolean
+  onClose?: () => void
   scrollHeader?: ReactNode
 }
 
@@ -198,6 +199,7 @@ export const ModelPricingEditorPanel = forwardRef<
     usageSchema,
     pluginVariants,
     onDirtyChange,
+    onClose,
     embedded = false,
     scrollHeader,
   },
@@ -840,12 +842,22 @@ export const ModelPricingEditorPanel = forwardRef<
     >
       {!embedded && (
         <div className='border-b p-4'>
-          <div className='flex flex-wrap items-start justify-between gap-3'>
-            <div className='min-w-0'>
-              <h3 className='truncate text-base font-medium'>
-                {isEditMode ? t('Edit model pricing') : t('Add model pricing')}
-              </h3>
-            </div>
+          <div className='flex items-center justify-between gap-3'>
+            <h3 className='truncate text-base font-medium'>
+              {isEditMode ? t('Edit model pricing') : t('Add model pricing')}
+            </h3>
+            {onClose && (
+              <Button
+                type='button'
+                size='icon-sm'
+                variant='ghost'
+                aria-label={t('Close panel')}
+                onClick={onClose}
+                disabled={isSaving}
+              >
+                <X aria-hidden='true' />
+              </Button>
+            )}
           </div>
         </div>
       )}
@@ -929,7 +941,7 @@ export const ModelPricingEditorPanel = forwardRef<
                     onValueChange={handleModeChange}
                     className='gap-4'
                   >
-                    <TabsList className='grid w-full grid-cols-3'>
+                    <TabsList className='grid w-full grid-cols-3 *:min-h-8 *:min-w-0 *:px-1 *:py-1 *:leading-tight *:wrap-anywhere *:whitespace-normal group-data-horizontal/tabs:h-auto'>
                       <TabsTrigger value='tiered_expr'>
                         {t('Expression')}
                       </TabsTrigger>

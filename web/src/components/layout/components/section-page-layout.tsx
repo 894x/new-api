@@ -24,6 +24,8 @@ import {
   type ReactNode,
 } from 'react'
 
+import { cn } from '@/lib/utils'
+
 import { Main } from './main'
 import { PageFooterProvider } from './page-footer'
 
@@ -51,6 +53,7 @@ SectionPageLayoutBreadcrumb.displayName = 'SectionPageLayout.Breadcrumb'
 
 export type SectionPageLayoutProps = {
   children: ReactNode
+  width?: 'standard' | 'wide'
   fixedContent?: boolean
   stackActionsOnMobile?: boolean
 }
@@ -59,6 +62,13 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
   const [footerContainer, setFooterContainer] = useState<HTMLDivElement | null>(
     null
   )
+
+  const container = cn(
+    props.width && 'mx-auto w-full min-w-0',
+    props.width === 'standard' && 'max-w-4xl',
+    props.width === 'wide' && 'max-w-7xl'
+  )
+  const inset = 'px-4 sm:px-6 lg:px-8'
 
   let title: ReactNode = null
   let actions: ReactNode = null
@@ -82,19 +92,26 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
   return (
     <PageFooterProvider container={footerContainer}>
       <Main>
-        <div className='shrink-0 px-4 pt-2 pb-3 sm:px-6 sm:pt-3 sm:pb-4 lg:px-8'>
+        <div
+          className={cn(container, inset, 'shrink-0 pt-2 pb-3 sm:pt-3 sm:pb-4')}
+        >
           {breadcrumb != null && (
             <div className='mb-2 sm:mb-2.5'>{breadcrumb}</div>
           )}
           <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-2 sm:gap-x-4'>
             <div
-              className={
-                props.stackActionsOnMobile
-                  ? 'min-w-0 flex-1 max-sm:basis-full'
-                  : 'min-w-0 flex-1'
-              }
+              className={cn(
+                'min-w-0',
+                props.width ? 'flex-auto' : 'flex-1',
+                props.stackActionsOnMobile && 'max-sm:basis-full'
+              )}
             >
-              <h2 className='truncate text-xl font-bold tracking-[-0.025em] text-[var(--studio-foreground)] sm:text-2xl'>
+              <h2
+                className={cn(
+                  'text-xl font-bold tracking-[-0.025em] text-[var(--studio-foreground)] sm:text-2xl',
+                  props.width ? 'wrap-anywhere' : 'truncate'
+                )}
+              >
                 {title}
               </h2>
             </div>
@@ -107,18 +124,28 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
         </div>
 
         <div
-          className={
+          className={cn(
+            'min-h-0 flex-1 pt-1 sm:pt-1.5',
+            !props.width && inset,
             props.fixedContent
-              ? 'min-h-0 flex-1 overflow-hidden px-4 pt-1 pb-4 sm:px-6 sm:pt-1.5 sm:pb-5 lg:px-8'
-              : 'min-h-0 flex-1 overflow-auto px-4 pt-1 pb-6 sm:px-6 sm:pt-1.5 sm:pb-8 lg:px-8'
-          }
+              ? 'overflow-hidden pb-4 sm:pb-5'
+              : 'overflow-auto pb-6 sm:pb-8'
+          )}
         >
-          {content}
+          {props.width ? (
+            <div className={cn(container, inset, 'h-full')}>{content}</div>
+          ) : (
+            content
+          )}
         </div>
 
         <div
           ref={setFooterContainer}
-          className='shrink-0 bg-[var(--console-canvas,var(--background))]/88 px-4 py-2.5 backdrop-blur-md empty:hidden sm:px-6 sm:py-3 lg:px-8'
+          className={cn(
+            container,
+            inset,
+            'shrink-0 bg-[var(--console-canvas,var(--background))]/88 py-2.5 backdrop-blur-md empty:hidden sm:py-3'
+          )}
         />
       </Main>
     </PageFooterProvider>

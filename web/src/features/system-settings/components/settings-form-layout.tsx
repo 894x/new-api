@@ -45,21 +45,21 @@ type SettingsSwitchFieldProps = SettingsSwitchRowProps & {
   disabled?: boolean
 }
 
+const settingsGridClassName = cn(
+  'grid min-w-0 grid-cols-1 items-start gap-x-6 gap-y-5 @2xl/settings:grid-cols-2',
+  '[&>*]:min-w-0 [&>[data-settings-form-span=full]]:col-span-full',
+  '[&>[data-slot=form-item]:has(textarea)]:col-span-full',
+  '[&>[data-slot=form-item]:has([data-slot=switch])]:col-span-full'
+)
+
 const settingsSwitchRowClassName =
-  'flex min-w-0 flex-row items-center justify-between gap-4 py-2.5'
+  'flex min-w-0 flex-row items-center justify-between gap-4 rounded-lg py-1.5 transition-colors hover:bg-[var(--console-row-hover)] focus-within:bg-[var(--console-row-hover)]'
 
 export function SettingsFormGrid(props: SettingsFormGridProps) {
   return (
     <div
       data-settings-form-span='full'
-      className={cn(
-        'grid min-w-0 gap-x-5 gap-y-6 lg:grid-cols-2',
-        'lg:[&>[data-settings-form-span=full]]:col-span-2',
-        '[&>[data-slot=form-item]]:min-w-0',
-        'lg:[&>[data-slot=form-item]:has(textarea)]:col-span-2',
-        'lg:[&>[data-slot=form-item]:has([data-slot=switch])]:col-span-2',
-        props.className
-      )}
+      className={cn(settingsGridClassName, props.className)}
     >
       {props.children}
     </div>
@@ -72,7 +72,7 @@ export function SettingsFormGridItem(props: SettingsFormGridItemProps) {
       data-settings-form-span={props.span === 'full' ? 'full' : undefined}
       className={cn(
         'min-w-0',
-        props.span === 'full' && 'lg:col-span-2',
+        props.span === 'full' && 'col-span-full',
         props.className
       )}
     >
@@ -147,7 +147,12 @@ export function SettingsSwitchField({
 
 export function SettingsSwitchContent(props: SettingsFormGridProps) {
   return (
-    <div className={cn('min-w-0 space-y-0.5', props.className)}>
+    <div
+      className={cn(
+        'flex min-w-0 flex-col gap-1 wrap-anywhere [&_[data-slot=form-label]]:leading-5 [&_[data-slot=form-description]]:text-[13px] [&_[data-slot=form-description]]:leading-5',
+        props.className
+      )}
+    >
       {props.children}
     </div>
   )
@@ -173,25 +178,22 @@ export function SettingsControlChildren({
   className,
   ...props
 }: SettingsControlChildrenProps) {
-  return (
-    <div
-      className={cn('ml-3 min-w-0 pl-3', className)}
-      {...props}
-    />
-  )
+  return <div className={cn('ml-3 min-w-0 pl-3', className)} {...props} />
 }
 
-export function SettingsForm({ className, ...props }: ComponentProps<'form'>) {
+type SettingsFormProps = ComponentProps<'form'> & { plain?: boolean }
+
+export function SettingsForm({
+  className,
+  plain,
+  ...props
+}: SettingsFormProps) {
   return (
     <form
       className={cn(
-        'grid min-w-0 gap-x-5 gap-y-6 lg:grid-cols-2',
-        'lg:[&>*:not([data-slot=form-item])]:col-span-2',
-        'lg:[&>[data-settings-form-span=full]]:col-span-2',
-        'lg:[&>[data-slot=alert]]:col-span-2',
-        '[&>[data-slot=form-item]]:min-w-0',
-        'lg:[&>[data-slot=form-item]:has(textarea)]:col-span-2',
-        'lg:[&>[data-slot=form-item]:has([data-slot=switch])]:col-span-2',
+        settingsGridClassName,
+        '[&>*:not([data-slot=form-item])]:col-span-full',
+        !plain && 'bg-card rounded-2xl p-4 sm:p-6',
         className
       )}
       {...props}
