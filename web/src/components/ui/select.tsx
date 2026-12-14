@@ -18,51 +18,159 @@ For commercial licensing, please contact support@quantumnous.com
 */
 'use client'
 
-import {
-  Check,
-  ChevronDown,
-  ChevronUp,
-  ChevronsUpDown,
-} from '@/components/icons'
-import { Select as SelectPrimitive } from '@base-ui/react/select'
+import { Combobox as ComboboxPrimitive } from '@base-ui/react/combobox'
 import * as React from 'react'
+import { useTranslation } from 'react-i18next'
 
-import { usePortalContainer } from '@/components/ui/portal-container'
-import { useMediaQuery } from '@/hooks'
+import { ChevronsUpDown, Search } from '@/components/icons'
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxGroup,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxLabel,
+  ComboboxList,
+  ComboboxSeparator,
+  ComboboxValue,
+} from '@/components/ui/combobox'
+import { InputGroupAddon } from '@/components/ui/input-group'
 import { cn } from '@/lib/utils'
 
-const Select = SelectPrimitive.Root
+type SelectProps<Value, Multiple extends boolean | undefined> = Omit<
+  ComboboxPrimitive.Root.Props<Value, Multiple>,
+  'items' | 'filter' | 'autoHighlight' | 'itemToStringLabel'
+> & {
+  items?: readonly { value: unknown; label: React.ReactNode }[]
+}
 
-function SelectGroup({ className, ...props }: SelectPrimitive.Group.Props) {
+const SelectLabels = React.createContext<ReadonlyMap<unknown, React.ReactNode>>(
+  new Map()
+)
+const VisibleValues = React.createContext<ReadonlySet<unknown>>(new Set())
+
+function labelText(node: React.ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(labelText).join('')
+  if (
+    React.isValidElement<{ children?: React.ReactNode; label?: string }>(node)
+  ) {
+    return node.props.label ?? labelText(node.props.children)
+  }
+  return ''
+}
+
+// Use the rendered options as the source of truth. Some selects omit items,
+// or conditionally hide choices that are still present in their label map.
+function collectOptions(
+  children: React.ReactNode,
+  labels: Map<unknown, React.ReactNode>
+) {
+  React.Children.forEach(children, (child) => {
+    if (
+      !React.isValidElement<{ value?: unknown; children?: React.ReactNode }>(
+        child
+      )
+    ) {
+      return
+    }
+    // Feature wrappers can forward the same value and children to SelectItem.
+    if (child.type === SelectTrigger) return
+    if ('value' in child.props) {
+      labels.set(child.props.value, child.props.children)
+    } else {
+      collectOptions(child.props.children, labels)
+    }
+  })
+}
+
+function Select<Value, Multiple extends boolean | undefined = false>({
+  items,
+  children,
+  ...props
+}: SelectProps<Value, Multiple>) {
+  const labels = new Map<unknown, React.ReactNode>()
+  collectOptions(children, labels)
+  const values = [...labels.keys()]
+  const itemToStringLabel = (value: Value) =>
+    labelText(labels.get(value)) || String(value)
+  const displayLabels = items
+    ? new Map(items.map((item) => [item.value, item.label]))
+    : labels
   return (
-    <SelectPrimitive.Group
+    <SelectLabels.Provider value={displayLabels}>
+      <Combobox<Value, Multiple>
+        {...props}
+        items={values}
+        autoHighlight
+        itemToStringLabel={itemToStringLabel}
+        filter={(value, query) => {
+          const term = query.trim().toLowerCase()
+          return (
+            (typeof value === 'string' && value.toLowerCase().includes(term)) ||
+            itemToStringLabel(value).toLowerCase().includes(term)
+          )
+        }}
+      >
+        {children}
+      </Combobox>
+    </SelectLabels.Provider>
+  )
+}
+
+function SelectGroup({ className, ...props }: ComboboxPrimitive.Group.Props) {
+  return (
+    <ComboboxGroup
       data-slot='select-group'
-      className={cn('scroll-my-1 p-1', className)}
+      className={cn('scroll-my-1', className)}
       {...props}
     />
   )
 }
 
-function SelectValue({ className, ...props }: SelectPrimitive.Value.Props) {
+function SelectValue({
+  className,
+  children,
+  placeholder,
+  ...props
+}: ComboboxPrimitive.Value.Props &
+  Omit<React.ComponentProps<'span'>, 'children'>) {
+  const labels = React.useContext(SelectLabels)
   return (
-    <SelectPrimitive.Value
+    <span
       data-slot='select-value'
-      className={cn('flex flex-1 text-left', className)}
+      className={cn('flex min-w-0 flex-1 truncate text-left', className)}
       {...props}
-    />
+    >
+      <ComboboxValue>
+        {children ??
+          ((value: unknown) =>
+            labels.get(value) ?? (value == null ? placeholder : String(value)))}
+      </ComboboxValue>
+    </span>
   )
 }
 
 function SelectTrigger({
   className,
   size = 'default',
+  plain = false,
   children,
   ...props
-}: SelectPrimitive.Trigger.Props & {
+}: ComboboxPrimitive.Trigger.Props & {
   size?: 'sm' | 'default'
+  plain?: boolean
 }) {
+  if (plain) {
+    return (
+      <ComboboxPrimitive.Trigger className={className} {...props}>
+        {children}
+      </ComboboxPrimitive.Trigger>
+    )
+  }
   return (
-    <SelectPrimitive.Trigger
+    <ComboboxPrimitive.Trigger
       data-slot='select-trigger'
       data-size={size}
       className={cn(
@@ -72,163 +180,87 @@ function SelectTrigger({
       {...props}
     >
       {children}
-      <SelectPrimitive.Icon
-        render={
-          <ChevronsUpDown
-            className='text-muted-foreground pointer-events-none size-4'
-/>
-        }
+      <ChevronsUpDown
+        aria-hidden='true'
+        className='text-muted-foreground pointer-events-none size-4'
       />
-    </SelectPrimitive.Trigger>
+    </ComboboxPrimitive.Trigger>
   )
 }
 
 function SelectContent({
   className,
   children,
-  side = 'bottom',
-  sideOffset = 4,
   align = 'center',
-  alignOffset = 0,
-  alignItemWithTrigger = true,
+  sideOffset = 4,
+  alignItemWithTrigger: _alignItemWithTrigger,
   ...props
-}: SelectPrimitive.Popup.Props &
-  Pick<
-    SelectPrimitive.Positioner.Props,
-    'align' | 'alignOffset' | 'side' | 'sideOffset' | 'alignItemWithTrigger'
-  >) {
-  const isMobile = useMediaQuery('(max-width: 640px)')
-  const container = usePortalContainer()
-
-  const content = (
-    <SelectPrimitive.Positioner
-      side={side}
-      sideOffset={sideOffset}
+}: React.ComponentProps<typeof ComboboxContent> & {
+  // Kept for existing selects. Searchable popups always sit beside the trigger.
+  alignItemWithTrigger?: boolean
+}) {
+  const { t } = useTranslation()
+  const filtered = ComboboxPrimitive.useFilteredItems<unknown>()
+  return (
+    <ComboboxContent
+      data-slot='select-content'
       align={align}
-      alignOffset={alignOffset}
-      alignItemWithTrigger={alignItemWithTrigger}
-      className='isolate z-50'
-    >
-      <SelectPrimitive.Popup
-        data-slot='select-content'
-        data-align-trigger={alignItemWithTrigger}
-        className={cn(
-          'bg-[var(--studio-popover-glass-bg,var(--popover))] text-popover-foreground ring-[var(--studio-divider)] data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 relative isolate z-50 max-h-(--available-height) w-(--anchor-width) min-w-36 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-2xl shadow-[var(--studio-popover-shadow)] ring-1 backdrop-blur-xl duration-150 data-[align-trigger=true]:animate-none',
-          className
-        )}
-        {...props}
-      >
-        <SelectScrollUpButton />
-        <SelectPrimitive.List>{children}</SelectPrimitive.List>
-        <SelectScrollDownButton />
-      </SelectPrimitive.Popup>
-    </SelectPrimitive.Positioner>
-  )
-
-  if (isMobile) {
-    return content
-  }
-
-  return (
-    <SelectPrimitive.Portal container={container}>
-      {content}
-    </SelectPrimitive.Portal>
-  )
-}
-
-function SelectLabel({
-  className,
-  ...props
-}: SelectPrimitive.GroupLabel.Props) {
-  return (
-    <SelectPrimitive.GroupLabel
-      data-slot='select-label'
-      className={cn('text-muted-foreground px-1.5 py-1 text-xs', className)}
-      {...props}
-    />
-  )
-}
-
-function SelectItem({
-  className,
-  children,
-  ...props
-}: SelectPrimitive.Item.Props) {
-  return (
-    <SelectPrimitive.Item
-      data-slot='select-item'
+      sideOffset={sideOffset}
+      aria-label={t('Search...')}
       className={cn(
-        "focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground relative flex w-full cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
+        'flex min-w-44 flex-col rounded-2xl bg-[var(--studio-popover-glass-bg,var(--popover))] shadow-[var(--studio-popover-shadow)] ring-[var(--studio-divider)] backdrop-blur-xl',
         className
       )}
       {...props}
     >
-      <SelectPrimitive.ItemText
+      <ComboboxInput
+        aria-label={t('Search...')}
+        placeholder={t('Search...')}
+        type='search'
+        showTrigger={false}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+          // A search with no matches must not submit an enclosing form.
+          if (!filtered.length) {
+            event.preventDefault()
+            event.preventBaseUIHandler()
+          }
+        }}
+        className='shrink-0'
+      >
+        <InputGroupAddon align='inline-start' aria-hidden='true'>
+          <Search />
+        </InputGroupAddon>
+      </ComboboxInput>
+      <ComboboxEmpty>{t('No results found')}</ComboboxEmpty>
+      <VisibleValues.Provider value={new Set(filtered)}>
+        <ComboboxList className='min-h-0'>{children}</ComboboxList>
+      </VisibleValues.Provider>
+    </ComboboxContent>
+  )
+}
+
+function SelectLabel(props: ComboboxPrimitive.GroupLabel.Props) {
+  return <ComboboxLabel data-slot='select-label' {...props} />
+}
+
+function SelectItem({ children, ...props }: ComboboxPrimitive.Item.Props) {
+  const visible = React.useContext(VisibleValues)
+  if (!visible.has(props.value)) return null
+  return (
+    <ComboboxItem data-slot='select-item' {...props}>
+      <span
         data-slot='select-item-text'
-        className='flex flex-1 shrink-0 gap-2 whitespace-nowrap'
+        className='flex min-w-0 flex-1 gap-2 wrap-anywhere'
       >
         {children}
-      </SelectPrimitive.ItemText>
-      <SelectPrimitive.ItemIndicator
-        render={
-          <span className='pointer-events-none absolute right-2 flex size-4 items-center justify-center' />
-        }
-      >
-        <Check
-          className='pointer-events-none'
-/>
-      </SelectPrimitive.ItemIndicator>
-    </SelectPrimitive.Item>
+      </span>
+    </ComboboxItem>
   )
 }
 
-function SelectSeparator({
-  className,
-  ...props
-}: SelectPrimitive.Separator.Props) {
-  return (
-    <SelectPrimitive.Separator
-      data-slot='select-separator'
-      className={cn('bg-border pointer-events-none -mx-1 my-1 h-px', className)}
-      {...props}
-    />
-  )
-}
-
-function SelectScrollUpButton({
-  className,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.ScrollUpArrow>) {
-  return (
-    <SelectPrimitive.ScrollUpArrow
-      data-slot='select-scroll-up-button'
-      className={cn(
-        "bg-popover top-0 z-10 flex w-full cursor-default items-center justify-center py-1 [&_svg:not([class*='size-'])]:size-4",
-        className
-      )}
-      {...props}
-    >
-      <ChevronUp />
-    </SelectPrimitive.ScrollUpArrow>
-  )
-}
-
-function SelectScrollDownButton({
-  className,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.ScrollDownArrow>) {
-  return (
-    <SelectPrimitive.ScrollDownArrow
-      data-slot='select-scroll-down-button'
-      className={cn(
-        "bg-popover bottom-0 z-10 flex w-full cursor-default items-center justify-center py-1 [&_svg:not([class*='size-'])]:size-4",
-        className
-      )}
-      {...props}
-    >
-      <ChevronDown />
-    </SelectPrimitive.ScrollDownArrow>
-  )
+function SelectSeparator(props: ComboboxPrimitive.Separator.Props) {
+  return <ComboboxSeparator data-slot='select-separator' {...props} />
 }
 
 export {
@@ -237,8 +269,6 @@ export {
   SelectGroup,
   SelectItem,
   SelectLabel,
-  SelectScrollDownButton,
-  SelectScrollUpButton,
   SelectSeparator,
   SelectTrigger,
   SelectValue,

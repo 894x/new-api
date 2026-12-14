@@ -28,7 +28,13 @@ import { LoadingState } from '@/components/loading-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { ChannelStatusDialog } from '@/features/channels/components/dialogs/channel-status-dialog'
 import { routingPoolKeys } from '@/features/model-routing/api'
 import { toIntlLocale } from '@/i18n/languages'
@@ -201,24 +207,25 @@ export function ChannelPoolPanel(props: {
             {t('Back to pool editor')}
           </Button>
         </div>
-        <NativeSelect
-          aria-label={t('Disable scope')}
+        <Select
           value={scope}
-          onChange={(event) => {
-            setScope(event.target.value as DisableScope)
+          onValueChange={(value) => {
+            if (value === null) return
+            setScope(value)
             setFailures([])
           }}
         >
-          <NativeSelectOption value='monitored'>
-            {t('Current monitored pools')}
-          </NativeSelectOption>
-          <NativeSelectOption value='all'>
-            {t('All manageable pools')}
-          </NativeSelectOption>
-          <NativeSelectOption value='global'>
-            {t('Global channel')}
-          </NativeSelectOption>
-        </NativeSelect>
+          <SelectTrigger aria-label={t('Disable scope')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value='monitored'>
+              {t('Current monitored pools')}
+            </SelectItem>
+            <SelectItem value='all'>{t('All manageable pools')}</SelectItem>
+            <SelectItem value='global'>{t('Global channel')}</SelectItem>
+          </SelectContent>
+        </Select>
         <Button
           variant='destructive'
           size='sm'

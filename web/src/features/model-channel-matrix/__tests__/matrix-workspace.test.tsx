@@ -99,9 +99,8 @@ test('defaults to enabled channels and sends search, group and both page control
   fireEvent.change(screen.getByLabelText('Channel'), {
     target: { value: 'Alpha' },
   })
-  fireEvent.change(screen.getByLabelText('Group'), {
-    target: { value: 'default' },
-  })
+  await userEvent.click(screen.getByLabelText('Group'))
+  await userEvent.click(await screen.findByRole('option', { name: 'default' }))
   fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   await waitFor(() =>
     expect(get).toHaveBeenCalledWith(

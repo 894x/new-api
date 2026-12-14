@@ -23,7 +23,13 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Field, FieldLabel } from '@/components/ui/field'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { ChannelStatusFilter } from '@/features/channels/components/channel-status-filter'
 
 import type { MatrixChannel, MatrixSearch } from '../types'
@@ -38,7 +44,7 @@ export function MatrixFilters(props: {
   onSearchChange: (search: MatrixSearch) => void
 }) {
   const { t } = useTranslation()
-  const { reset, register, handleSubmit, control } = useForm<FilterValues>({
+  const { reset, handleSubmit, control } = useForm<FilterValues>({
     defaultValues: props.search,
   })
   useEffect(() => {
@@ -128,18 +134,34 @@ export function MatrixFilters(props: {
       </Field>
       <Field className='w-auto min-w-32 gap-1.5'>
         <FieldLabel htmlFor='matrix-group'>{t('Group')}</FieldLabel>
-        <NativeSelect
-          id='matrix-group'
-          className='w-full max-w-56'
-          {...register('group')}
-        >
-          <NativeSelectOption value=''>{t('All groups')}</NativeSelectOption>
-          {groups.map((group) => (
-            <NativeSelectOption key={group} value={group}>
-              {group}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
+        <Controller
+          name='group'
+          control={control}
+          render={({ field }) => (
+            <Select
+              value={field.value}
+              onValueChange={field.onChange}
+              name={field.name}
+            >
+              <SelectTrigger
+                id='matrix-group'
+                className='w-full max-w-56'
+                ref={field.ref}
+                onBlur={field.onBlur}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value=''>{t('All groups')}</SelectItem>
+                {groups.map((group) => (
+                  <SelectItem key={group} value={group}>
+                    {group}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        />
       </Field>
       <Button type='submit'>{t('Search')}</Button>
       <ChannelStatusFilter

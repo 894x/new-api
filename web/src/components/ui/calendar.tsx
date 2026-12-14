@@ -16,17 +16,61 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ArrowDown, ArrowLeft, ArrowRight } from '@/components/icons'
+
 import * as React from 'react'
 import {
   DayPicker,
   getDefaultClassNames,
   type DayButton,
+  type DropdownProps,
   type Locale,
 } from 'react-day-picker'
 
+import { ArrowDown, ArrowLeft, ArrowRight } from '@/components/icons'
 import { Button, buttonVariants } from '@/components/ui/button'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { cn } from '@/lib/utils'
+
+function CalendarDropdown(props: DropdownProps) {
+  return (
+    <Select
+      value={Number(props.value)}
+      disabled={props.disabled}
+      onValueChange={(value) => {
+        if (value == null) return
+        // DayPicker's navigation callbacks read the native select's target.value.
+        props.onChange?.({
+          target: { value: String(value) },
+        } as React.ChangeEvent<HTMLSelectElement>)
+      }}
+    >
+      <SelectTrigger
+        size='sm'
+        aria-label={props['aria-label']}
+        className='gap-1 border-0 bg-transparent px-1 font-medium dark:bg-transparent [&_svg]:size-3'
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {props.options?.map((option) => (
+          <SelectItem
+            key={option.value}
+            value={option.value}
+            disabled={option.disabled}
+          >
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
 
 function Calendar({
   className,
@@ -150,6 +194,7 @@ function Calendar({
         ...classNames,
       }}
       components={{
+        Dropdown: CalendarDropdown,
         Root: ({ className, rootRef, ...props }) => {
           return (
             <div
@@ -162,29 +207,14 @@ function Calendar({
         },
         Chevron: ({ className, orientation, ...props }) => {
           if (orientation === 'left') {
-            return (
-              <ArrowLeft
-                className={cn('size-4', className)}
-                {...props}
-/>
-            )
+            return <ArrowLeft className={cn('size-4', className)} {...props} />
           }
 
           if (orientation === 'right') {
-            return (
-              <ArrowRight
-                className={cn('size-4', className)}
-                {...props}
-/>
-            )
+            return <ArrowRight className={cn('size-4', className)} {...props} />
           }
 
-          return (
-            <ArrowDown
-              className={cn('size-4', className)}
-              {...props}
-/>
-          )
+          return <ArrowDown className={cn('size-4', className)} {...props} />
         },
         DayButton: ({ ...props }) => (
           <CalendarDayButton locale={locale} {...props} />

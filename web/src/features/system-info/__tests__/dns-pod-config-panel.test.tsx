@@ -147,6 +147,20 @@ it.each([
   }
 )
 
+it('filters DNSPod record types by the displayed protocol and selects IPv6', async () => {
+  const client = renderConfiguration()
+  const recordType = await screen.findByRole('combobox', {
+    name: 'DNSPod record type',
+  })
+  await userEvent.click(recordType)
+  await userEvent.keyboard('ipv6')
+  await userEvent.click(
+    await screen.findByRole('option', { name: 'AAAA (IPv6)' })
+  )
+  expect(recordType).toHaveTextContent('AAAA (IPv6)')
+  client.clear()
+})
+
 it('saves a credential replacement after verification, keeps the other secrets blank and clears entered credentials', async () => {
   const client = renderConfiguration()
   const user = userEvent.setup()

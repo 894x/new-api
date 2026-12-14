@@ -42,7 +42,13 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import {
@@ -317,16 +323,25 @@ function DNSPodConfigEditor({
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>{t('DNSPod record type')}</FormLabel>
-                    <FormControl>
-                      <NativeSelect {...field}>
-                        <NativeSelectOption value='A'>
-                          A (IPv4)
-                        </NativeSelectOption>
-                        <NativeSelectOption value='AAAA'>
-                          AAAA (IPv6)
-                        </NativeSelectOption>
-                      </NativeSelect>
-                    </FormControl>
+                    <Select
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      name={field.name}
+                    >
+                      <FormControl>
+                        <SelectTrigger
+                          className='w-full'
+                          ref={field.ref}
+                          onBlur={field.onBlur}
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value='A'>A (IPv4)</SelectItem>
+                        <SelectItem value='AAAA'>AAAA (IPv6)</SelectItem>
+                      </SelectContent>
+                    </Select>
                     <FormMessage />
                   </FormItem>
                 )}

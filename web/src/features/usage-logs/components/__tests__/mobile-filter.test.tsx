@@ -179,24 +179,20 @@ it('keeps all quick actions visible without opening a menu', async () => {
     'Export',
     'Filter',
     'Search',
-    'View',
   ]) {
     expect(screen.getByRole('button', { name })).toBeVisible()
   }
+  expect(screen.getByRole('combobox', { name: 'View' })).toBeVisible()
   expect(screen.queryByRole('button', { name: 'More' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Hide' }))
   expect(screen.getByRole('button', { name: 'Show' })).toBeVisible()
   screen.getByRole('button', { name: 'Show' }).focus()
-  for (const name of [
-    'Related billing',
-    'Export',
-    'Filter',
-    'Search',
-    'View',
-  ]) {
+  for (const name of ['Related billing', 'Export', 'Filter', 'Search']) {
     await user.tab()
     expect(screen.getByRole('button', { name })).toHaveFocus()
   }
+  await user.tab()
+  expect(screen.getByRole('combobox', { name: 'View' })).toHaveFocus()
 })
 
 function LoadingFixture(props: { loading: boolean; onSearch: () => void }) {
@@ -262,10 +258,10 @@ it('collapses only date and statistics while keeping the right-hand quick action
     'Export',
     'Filter',
     'Search',
-    'View',
   ]) {
     expect(within(actions).getByRole('button', { name })).toBeVisible()
   }
+  expect(within(actions).getByRole('combobox', { name: 'View' })).toBeVisible()
   expect(
     within(actions).queryByRole('button', { name: 'Expand' })
   ).not.toBeInTheDocument()

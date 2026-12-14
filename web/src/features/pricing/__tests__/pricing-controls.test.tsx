@@ -190,10 +190,10 @@ describe('pricing controls', () => {
     const props = toolbarProps()
     const user = userEvent.setup()
     render(<PricingToolbar {...props} />)
-    await user.click(screen.getByRole('button', { name: 'Name' }))
-    await user.click(
-      screen.getByRole('menuitem', { name: 'Price: Low to High' })
-    )
+    await user.click(screen.getByRole('combobox', { name: 'Sort' }))
+    await user.keyboard('low to')
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+    await user.click(screen.getByRole('option', { name: 'Price: Low to High' }))
     expect(props.onSortChange).toHaveBeenCalledWith('price-low')
   })
 

@@ -16,19 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type Table } from '@tanstack/react-table'
+import type { Table } from '@tanstack/react-table'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+} from '@/components/ui/select'
 
 type DataTableViewOptionsProps<TData> = {
   table: Table<TData>
@@ -51,8 +49,21 @@ export function DataTableViewOptions<TData>({
   )
 
   return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger
+    <Select
+      multiple
+      value={hideableColumns
+        .filter((column) => column.getIsVisible())
+        .map((column) => column.id)}
+      onValueChange={(values) => {
+        const visible = new Set(values)
+        for (const column of hideableColumns) {
+          const next = visible.has(column.id)
+          if (column.getIsVisible() !== next) column.toggleVisibility(next)
+        }
+      }}
+    >
+      <SelectTrigger
+        plain
         render={
           <Button
             variant='outline'
@@ -62,26 +73,16 @@ export function DataTableViewOptions<TData>({
         }
       >
         {t('View')}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align='end' className='w-[150px]'>
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>{t('Toggle columns')}</DropdownMenuLabel>
-          {hideableColumns.map((column) => {
-            return (
-              <DropdownMenuCheckboxItem
-                key={column.id}
-                className='capitalize'
-                checked={column.getIsVisible()}
-                onCheckedChange={(value) => column.toggleVisibility(!!value)}
-              >
-                {typeof column.columnDef.header === 'string'
-                  ? column.columnDef.header
-                  : (column.columnDef.meta?.label ?? column.id)}
-              </DropdownMenuCheckboxItem>
-            )
-          })}
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </SelectTrigger>
+      <SelectContent align='end' aria-label={t('Toggle columns')}>
+        {hideableColumns.map((column) => (
+          <SelectItem key={column.id} value={column.id} className='capitalize'>
+            {typeof column.columnDef.header === 'string'
+              ? column.columnDef.header
+              : (column.columnDef.meta?.label ?? column.id)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   )
 }

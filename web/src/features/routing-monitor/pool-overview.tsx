@@ -26,7 +26,13 @@ import { LoadingState } from '@/components/loading-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
@@ -157,21 +163,22 @@ export function PoolOverview(props: {
           aria-label={t('Search monitoring pools')}
           className='h-8 w-48'
         />
-        <NativeSelect
+        <Select
           value={nodeId}
-          onChange={(event) => setNodeId(event.target.value)}
-          aria-label={t('Monitor node')}
-          className='h-8 text-xs'
+          onValueChange={(value) => setNodeId(value ?? '__all')}
         >
-          <NativeSelectOption value='__all'>
-            {t('All nodes')}
-          </NativeSelectOption>
-          {[...data.nodes].map(([id, name]) => (
-            <NativeSelectOption key={id} value={id}>
-              {name}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
+          <SelectTrigger aria-label={t('Monitor node')} className='h-8 text-xs'>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value='__all'>{t('All nodes')}</SelectItem>
+            {[...data.nodes].map(([id, name]) => (
+              <SelectItem key={id} value={id}>
+                {name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <Button variant='outline' size='sm' onClick={() => setAdding(true)}>
           {t('Add monitoring pool')}
         </Button>

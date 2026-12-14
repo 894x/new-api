@@ -380,8 +380,10 @@ it('combines creation and last login into one column with full dates visible dir
   expect(within(row).getByText('Created')).toBeInTheDocument()
   expect(within(row).getByText('Last Login')).toBeInTheDocument()
   expect(screen.queryByText('No Inviter')).not.toBeInTheDocument()
-  await userEvent.click(screen.getByRole('button', { name: 'View' }))
-  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Time' }))
+  await userEvent.click(screen.getByRole('combobox', { name: 'View' }))
+  await userEvent.keyboard('time')
+  await userEvent.click(screen.getByRole('option', { name: 'Time' }))
+  await userEvent.keyboard('{Escape}')
   expect(
     screen.queryByRole('columnheader', { name: /Time/ })
   ).not.toBeInTheDocument()

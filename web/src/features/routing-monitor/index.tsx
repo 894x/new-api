@@ -39,7 +39,6 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Combobox } from '@/components/ui/combobox'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import {
   Popover,
   PopoverContent,
@@ -478,21 +477,27 @@ export default function RoutingMonitorWorkspace(
         options={data.models.map((value) => ({ value, label: value }))}
         onValueChange={(value) => data.setModel(value ?? '')}
       />
-      <NativeSelect
-        aria-label={t('Monitor group')}
+      <Select
         value={data.group}
-        onChange={(event) => data.setGroup(event.target.value)}
-        className='max-w-full min-w-28 flex-1 sm:max-w-48'
+        onValueChange={(value) => data.setGroup(value ?? '')}
       >
-        {data.groups.length === 0 && (
-          <NativeSelectOption value=''>{t('Select group')}</NativeSelectOption>
-        )}
-        {data.groups.map((group) => (
-          <NativeSelectOption key={group} value={group}>
-            {data.catalog.data?.groups[group] || group}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
+        <SelectTrigger
+          aria-label={t('Monitor group')}
+          className='max-w-full min-w-28 flex-1 sm:max-w-48'
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {data.groups.length === 0 && (
+            <SelectItem value=''>{t('Select group')}</SelectItem>
+          )}
+          {data.groups.map((group) => (
+            <SelectItem key={group} value={group}>
+              {data.catalog.data?.groups[group] || group}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
       {nodePicker}
     </div>
   )

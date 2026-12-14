@@ -303,9 +303,9 @@ test('all-pool scope loads every page, includes unmonitored pools and disables o
     throw new Error(`Unexpected request ${url}`)
   })
   mount(data.pools)
-  await userEvent.selectOptions(
-    screen.getByRole('combobox', { name: 'Disable scope' }),
-    'all'
+  await userEvent.click(screen.getByRole('combobox', { name: 'Disable scope' }))
+  await userEvent.click(
+    await screen.findByRole('option', { name: 'All manageable pools' })
   )
   await screen.findByRole('button', {
     name: 'View Default configuration · vip · unmonitored pool',
@@ -343,9 +343,9 @@ test('all-pool scope loads every page, includes unmonitored pools and disables o
 test('global disabling reuses the channel impact dialog and leaves pool entries unchanged', async () => {
   const data = fixture()
   mount(data.pools)
-  await userEvent.selectOptions(
-    screen.getByRole('combobox', { name: 'Disable scope' }),
-    'global'
+  await userEvent.click(screen.getByRole('combobox', { name: 'Disable scope' }))
+  await userEvent.click(
+    await screen.findByRole('option', { name: 'Global channel' })
   )
   await userEvent.click(
     screen.getByRole('button', { name: 'Disable channel globally' })
@@ -409,9 +409,11 @@ test.each([true, false])(
     expect(
       screen.getByRole('button', { name: 'Disable in all related pools' })
     ).toBeDisabled()
-    await userEvent.selectOptions(
-      screen.getByRole('combobox', { name: 'Disable scope' }),
-      'global'
+    await userEvent.click(
+      screen.getByRole('combobox', { name: 'Disable scope' })
+    )
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'Global channel' })
     )
     expect(
       screen.getByRole('button', { name: 'Disable channel globally' })

@@ -53,10 +53,12 @@ const assets: Asset[] = [
 ]
 
 vi.mock('@tanstack/react-router', () => ({
-  getRouteApi: () => ({
-    useSearch: () => ({}),
-    useNavigate: () => vi.fn(),
-  }),
+  getRouteApi: () => {
+    // Keep the URL state stable across table renders until navigation.
+    const search = {}
+    const navigate = vi.fn()
+    return { useSearch: () => search, useNavigate: () => navigate }
+  },
 }))
 
 vi.mock('../../api', () => ({
