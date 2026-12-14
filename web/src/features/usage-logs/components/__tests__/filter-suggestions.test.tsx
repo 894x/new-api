@@ -44,6 +44,7 @@ import type { LogCategory } from '../../types'
 import { CommonLogsFilterBar } from '../common-logs-filter-bar'
 import { TaskLogsFilterBar } from '../task-logs-filter-bar'
 import { UsageLogsProvider } from '../usage-logs-provider'
+import { UsageLogsTable } from '../usage-logs-table'
 
 const commonLogs: Record<string, unknown>[] = [
   {
@@ -86,14 +87,22 @@ function FilterFixture(props: {
 async function renderFilter(
   logCategory: LogCategory = 'common',
   data: Record<string, unknown>[] = commonLogs,
-  initialEntry = `/usage-logs/${logCategory}`
+  initialEntry = `/usage-logs/${logCategory}`,
+  withTable = false
 ) {
   const root = createRootRoute()
   const auth = createRoute({ getParentRoute: () => root, id: '_authenticated' })
   const logs = createRoute({
     getParentRoute: () => auth,
     path: '/usage-logs/$section',
-    component: () => <FilterFixture logCategory={logCategory} data={data} />,
+    component: () =>
+      withTable ? (
+        <UsageLogsProvider>
+          <UsageLogsTable logCategory={logCategory} />
+        </UsageLogsProvider>
+      ) : (
+        <FilterFixture logCategory={logCategory} data={data} />
+      ),
     validateSearch: UsageLogsRoute.options.validateSearch,
   })
   const router = createRouter({
@@ -125,6 +134,12 @@ beforeEach(() => {
   statusCodes = [200, 429, 503]
   useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 10 })
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url.startsWith('/api/log?')) {
+      return { data: { success: true, data: { items: [], total: 300 } } }
+    }
+    if (url === '/api/subscription/admin/plans') {
+      return { data: { success: true, data: [] } }
+    }
     if (url === '/api/log/status_codes') {
       if (statusCodes === null) throw new Error('Status codes unavailable')
       return { data: { success: true, data: statusCodes } }
@@ -181,6 +196,41 @@ afterEach(() => {
   }
 })
 
+it('loads one page at a time and refreshes only the selected filters', async () => {
+  const router = await renderFilter('common', [], '/usage-logs/common', true)
+  const user = userEvent.setup()
+  const requests = (prefix: string) =>
+    vi
+      .mocked(api.get)
+      .mock.calls.map(([url]) => url)
+      .filter((url) => url.startsWith(prefix))
+  const pages = () => requests('/api/log?')
+  const stats = () => requests('/api/log/stat?')
+  await waitFor(() => expect(pages()).toHaveLength(1))
+  expect(pages()[0]).toContain('page_size=50')
+  await router.history.push('/usage-logs/common?page=2&pageSize=50')
+  await waitFor(() => expect(pages()).toHaveLength(2))
+  expect(pages()[1]).toContain('p=2')
+  expect(stats()).toHaveLength(1)
+  await user.click(screen.getByRole('combobox', { name: 'Model Name' }))
+  await user.click(
+    await screen.findByRole('option', { name: 'available-model' })
+  )
+  const search = screen.getByRole('button', { name: 'Search' })
+  await user.click(search)
+  await waitFor(() =>
+    expect(pages()[2]).toContain('model_name=available-model')
+  )
+  expect(stats()).toHaveLength(2)
+  await user.click(search)
+  await waitFor(() => expect(pages()).toHaveLength(4))
+  expect(stats()).toHaveLength(3)
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  await waitFor(() => expect(pages()).toHaveLength(5))
+  expect(pages()[4]).not.toContain('model_name')
+  expect(stats()).toHaveLength(4)
+})
+
 it('recommends values for every common text filter and submits a selected channel ID', async () => {
   const router = await renderFilter()
   const user = userEvent.setup()
@@ -192,6 +242,9 @@ it('recommends values for every common text filter and submits a selected channe
   expect(screen.getByRole('option', { name: 'recent-model' })).toBeVisible()
   await user.keyboard('{Escape}')
 
+  expect(api.get).not.toHaveBeenCalledWith('/api/token/?p=1&size=100')
+  expect(api.get).not.toHaveBeenCalledWith('/api/channel', expect.anything())
+  expect(api.get).not.toHaveBeenCalledWith('/api/user/', expect.anything())
   await user.click(screen.getByRole('button', { name: 'Expand' }))
   for (const [field, option] of [
     ['Token Name', 'available-token'],
@@ -235,7 +288,7 @@ it('recommends recent task IDs while keeping custom task IDs editable', async ()
   )
 })
 
-it('offers recorded status codes beyond the current page and sends the selection to the log API', async () => {
+it('offers configured status codes beyond the current page and sends the selection to the log API', async () => {
   const router = await renderFilter(
     'common',
     commonLogs,
@@ -243,6 +296,7 @@ it('offers recorded status codes beyond the current page and sends the selection
   )
   const user = userEvent.setup()
   const statusInput = screen.getByRole('combobox', { name: 'Status Code' })
+  expect(api.get).not.toHaveBeenCalledWith('/api/log/status_codes')
   await user.click(statusInput)
   expect(statusInput).toHaveAttribute('aria-expanded', 'true')
   await screen.findByRole('option', { name: 'HTTP 503' })

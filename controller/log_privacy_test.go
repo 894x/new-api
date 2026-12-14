@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -157,7 +159,7 @@ func TestGetAllLogsStatusCodeFilter(t *testing.T) {
 	router.GET("/api/log/", GetAllLogs)
 	router.GET("/api/log/status_codes", GetLogStatusCodes)
 	router.GET("/api/log/status_code_stats", GetLogStatusCodeStats)
-	t.Run("empty history has no status choices", func(t *testing.T) {
+	t.Run("default choices work without any history", func(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/log/status_codes", nil))
 		require.Equal(t, http.StatusOK, recorder.Code)
@@ -167,7 +169,8 @@ func TestGetAllLogsStatusCodeFilter(t *testing.T) {
 		}
 		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 		assert.True(t, response.Success, recorder.Body.String())
-		assert.Equal(t, []int{}, response.Data)
+		assert.Contains(t, response.Data, 200)
+		assert.Contains(t, response.Data, 429)
 	})
 	require.NoError(t, logDB.Create(&rows).Error)
 	const filters = "username=alice&model_name=model-a&token_name=key&channel=7&start_timestamp=100&end_timestamp=200"
@@ -222,8 +225,27 @@ func TestGetAllLogsStatusCodeFilter(t *testing.T) {
 			assert.JSONEq(t, `{"success":false,"message":"Invalid HTTP status code"}`, recorder.Body.String())
 		})
 	}
-	t.Run("recorded status choices cover all pages and refresh for new logs", func(t *testing.T) {
-		for _, want := range [][]int{{200, 429, 500}, {200, 429, 500, 503}} {
+	t.Run("configured choices are independent of recorded status and dashboard totals", func(t *testing.T) {
+		require.NoError(t, mainDB.AutoMigrate(&model.Option{}))
+		common.OptionMapRWMutex.Lock()
+		previous := common.OptionMap
+		common.OptionMap = make(map[string]string)
+		common.OptionMapRWMutex.Unlock()
+		t.Cleanup(func() {
+			common.OptionMapRWMutex.Lock()
+			common.OptionMap = previous
+			common.OptionMapRWMutex.Unlock()
+		})
+		for _, tc := range []struct {
+			rules string
+			want  []int
+		}{
+			{"429，200,418-419,429", []int{200, 418, 419, 429}},
+			{"", []int{}},
+		} {
+			require.NoError(t, model.UpdateOption(model.LogFilterStatusCodesKey, tc.rules))
+			require.Error(t, model.UpdateOption(model.LogFilterStatusCodesKey, "600"))
+
 			recorder := httptest.NewRecorder()
 			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/log/status_codes?status_code=429&type=5&page_size=1&username=nobody", nil))
 			require.Equal(t, http.StatusOK, recorder.Code)
@@ -233,12 +255,10 @@ func TestGetAllLogsStatusCodeFilter(t *testing.T) {
 			}
 			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 			require.True(t, response.Success, recorder.Body.String())
-			assert.Equal(t, want, response.Data)
-			if len(want) == 3 {
-				require.NoError(t, logDB.Create(&model.Log{CreatedAt: 200, RequestId: "new-status", Type: model.LogTypeError, Other: `{"status_code":503}`}).Error)
-			}
+			assert.Equal(t, tc.want, response.Data)
 		}
 	})
+	require.NoError(t, logDB.Create(&model.Log{CreatedAt: 200, RequestId: "new-status", Type: model.LogTypeError, Other: `{"status_code":503}`}).Error)
 	t.Run("dashboard distribution counts log records within the requested scope", func(t *testing.T) {
 		// Non-HTTP activity must not turn into missing HTTP responses.
 		require.NoError(t, logDB.Create(&[]model.Log{
@@ -276,4 +296,207 @@ func TestGetAllLogsStatusCodeFilter(t *testing.T) {
 			assert.Equal(t, http.StatusBadRequest, recorder.Code, query)
 		}
 	})
+}
+
+func TestUsageLogPaginationAndTotals(t *testing.T) {
+	db, dialect := openTaskDialectDatabase(t)
+	t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(&model.Log{}, &model.LogStatusBackfillState{})) })
+	for range 2 {
+		require.NoError(t, model.MigrateLogStatus(db))
+	}
+	statement := &gorm.Statement{DB: db}
+	require.NoError(t, statement.Parse(&model.Log{}))
+	oldLogs, oldDialect := model.LOG_DB, common.LogDatabaseType()
+	model.LOG_DB = db.Table(statement.Schema.Table + " AS logs").Session(&gorm.Session{})
+	common.SetLogDatabaseType(dialect)
+	t.Cleanup(func() { model.LOG_DB = oldLogs; common.SetLogDatabaseType(oldDialect) })
+
+	require.NoError(t, db.Create(&[]model.Log{
+		{UserId: 1, Username: "alice", CreatedAt: 102, Type: model.LogTypeConsume, RequestId: "late", Quota: 7},
+		{UserId: 1, Username: "alice", CreatedAt: 100, Type: model.LogTypeConsume, RequestId: "early", Quota: 5},
+		{UserId: 2, Username: "bob", CreatedAt: 101, Type: model.LogTypeConsume, RequestId: "other", Quota: 11},
+		{UserId: 1, Username: "alice", CreatedAt: 102, Type: model.LogTypeError, RequestId: "error", Quota: 17},
+		{UserId: 1, Username: "alice", CreatedAt: 103, Type: model.LogTypeConsume, RequestId: "outside", Quota: 23},
+	}).Error)
+	for offset, want := range []string{"error", "early", "late"} {
+		rows, total, err := model.GetUserLogs(1, 0, 100, 102, "", "", offset, 1, "", "")
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, int64(3), total)
+		assert.Equal(t, want, rows[0].RequestId)
+		assert.Equal(t, offset+1, rows[0].Id)
+	}
+	rows, total, err := model.GetAllLogs(0, 100, 102, "", "alice", "", 1, 1, 0, "", "", "", 0)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, int64(3), total)
+	assert.Equal(t, "late", rows[0].RequestId)
+	stats, err := model.SumUsedQuota(0, 100, 102, "", "alice", "", 0, "")
+	require.NoError(t, err)
+	assert.Equal(t, model.Stat{Quota: 12}, stats)
+
+	const day = int64(86400)
+	entries := []model.Log{
+		{CreatedAt: day - 1, Type: model.LogTypeConsume, Quota: 3},
+		{CreatedAt: day, Type: model.LogTypeConsume, Quota: 5},
+		{CreatedAt: day + 1, Type: model.LogTypeError, Quota: 99},
+		{CreatedAt: 3 * day, Type: model.LogTypeConsume, Quota: 11},
+		{CreatedAt: 3*day + 1, Type: model.LogTypeConsume, Quota: 99},
+	}
+	require.NoError(t, db.Create(&entries).Error)
+	checkQuota := func(want int) {
+		t.Helper()
+		stats, err := model.SumUsedQuota(0, day-1, 3*day, "", "", "", 0, "")
+		require.NoError(t, err)
+		assert.Equal(t, model.Stat{Quota: want}, stats)
+	}
+	checkQuota(19)
+	checkQuota(19)
+	if dialect == common.DatabaseTypeSQLite {
+		var cached int64
+		require.NoError(t, db.Table(db.NamingStrategy.TableName("LogQuotaDay")).Count(&cached).Error)
+		assert.Equal(t, int64(2), cached)
+	}
+	require.NoError(t, db.Create(&model.Log{CreatedAt: 2 * day, Type: model.LogTypeConsume, Quota: 13}).Error)
+	checkQuota(32)
+	require.NoError(t, db.Model(&entries[1]).Updates(map[string]any{"created_at": 2*day + 1, "quota": 7}).Error)
+	checkQuota(34)
+	require.NoError(t, db.Delete(&entries[1]).Error)
+	checkQuota(27)
+	stats, err = model.SumUsedQuota(0, day-1, 3*day, "", "alice", "", 0, "")
+	require.NoError(t, err)
+	assert.Zero(t, stats.Quota)
+
+	// Live rates use the current minute even when viewing historical costs.
+	now := time.Now().Unix()
+	require.NoError(t, db.Create(&[]model.Log{
+		{CreatedAt: now, Username: "alice", Type: model.LogTypeConsume, PromptTokens: 11, CompletionTokens: 7},
+		{CreatedAt: now + 3600, Username: "alice", Type: model.LogTypeConsume, PromptTokens: 999},
+		{CreatedAt: now, Username: "bob", Type: model.LogTypeConsume, PromptTokens: 999},
+	}).Error)
+	stats, err = model.SumUsedQuota(0, 100, 102, "", "alice", "", 0, "")
+	require.NoError(t, err)
+	assert.Equal(t, model.Stat{Quota: 12, Rpm: 1, Tpm: 18}, stats)
+}
+
+func TestLogStatusUpgradeAndBackfill(t *testing.T) {
+	db, dialect := openTaskDialectDatabase(t)
+	statement := &gorm.Statement{DB: db}
+	require.NoError(t, statement.Parse(&model.Log{}))
+	// The released schema has no numeric status column. Use the log database's
+	// actual table name so this exercises the same migration as a separate DB.
+	legacyDB := db.Table(statement.Schema.Table)
+	require.NoError(t, legacyDB.AutoMigrate(&releasedGrossProfitLog{}))
+	t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(&model.Log{}, &model.LogStatusBackfillState{})) })
+	legacy := []releasedGrossProfitLog{
+		{Id: 1, CreatedAt: 100, Type: model.LogTypeError, Username: "alice", Quota: 123, Other: `{"status_code":429,"client_status_code":200}`},
+		{Id: 2, CreatedAt: 100, Type: model.LogTypeConsume, Username: "alice", Other: `{"quota_per_unit":500000}`},
+		{Id: 3, CreatedAt: 101, Type: model.LogTypeError, Username: "bob", Other: `{"status_code":"503"}`},
+		{Id: 4, CreatedAt: 101, Type: model.LogTypeError, Other: `{"status_code":429.0}`},
+		{Id: 5, CreatedAt: 101, Type: model.LogTypeError, Other: `not-json`},
+	}
+	require.NoError(t, legacyDB.Create(&legacy).Error)
+	previousDB, previousLogDB := model.DB, model.LOG_DB
+	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
+	model.DB, model.LOG_DB = db, db
+	common.SetDatabaseTypes(dialect, dialect)
+	t.Cleanup(func() {
+		model.DB, model.LOG_DB = previousDB, previousLogDB
+		common.SetDatabaseTypes(previousMain, previousLog)
+	})
+	require.NoError(t, model.MigrateLogStatus(db))
+	require.NoError(t, model.MigrateLogStatus(db))
+	for _, index := range []string{"idx_created_at_id", "idx_user_id_id", "idx_logs_request_id", "idx_log_status_time", "idx_log_name_time_id", "idx_log_user_time", "idx_log_type_time_quota"} {
+		assert.True(t, db.Migrator().HasIndex(&model.Log{}, index), index)
+	}
+	require.Error(t, db.Create(&model.Log{Id: 1, RequestId: "duplicate"}).Error)
+	model.LOG_DB = db.Table(statement.Schema.Table + " AS logs").Session(&gorm.Session{})
+
+	t.Run("failed batch leaves both statuses and cursor retryable", func(t *testing.T) {
+		require.NoError(t, db.Callback().Update().Before("gorm:update").Register("status-backfill-failure", func(tx *gorm.DB) {
+			if tx.Statement.Table == statement.Schema.Table {
+				tx.AddError(errors.New("status index unavailable"))
+			}
+		}))
+		err := model.ReconcileLogStatusCodes(context.Background(), 2)
+		require.NoError(t, db.Callback().Update().Remove("status-backfill-failure"))
+		require.ErrorContains(t, err, "status index unavailable")
+		var state model.LogStatusBackfillState
+		require.NoError(t, db.First(&state).Error)
+		assert.Zero(t, state.CursorID)
+		var entry model.Log
+		require.NoError(t, db.First(&entry, 1).Error)
+		assert.Zero(t, entry.StatusCode)
+	})
+
+	for range 4 {
+		require.NoError(t, model.ReconcileLogStatusCodes(context.Background(), 2))
+	}
+	var upgraded []model.Log
+	require.NoError(t, db.Order("id ASC").Find(&upgraded).Error)
+	require.Len(t, upgraded, len(legacy))
+	assert.Equal(t, []int{429, 0, 503, 0, 0}, []int{upgraded[0].StatusCode, upgraded[1].StatusCode, upgraded[2].StatusCode, upgraded[3].StatusCode, upgraded[4].StatusCode})
+	for i := range legacy {
+		assert.Equal(t, legacy[i].Other, upgraded[i].Other)
+		assert.Equal(t, legacy[i].Quota, upgraded[i].Quota)
+	}
+	stats, err := model.GetLogStatusCodeStats(context.Background(), 100, 101, "")
+	require.NoError(t, err)
+	assert.Equal(t, model.LogStatusCodeStats{Items: []model.LogStatusCodeCount{{StatusCode: 429, Count: 1}, {StatusCode: 503, Count: 1}}, Total: 5, Recorded: 2, Unrecorded: 3}, stats)
+
+	// An old peer can still insert after the migration cursor. Only its explicit
+	// status is copied; new statuses already written by this release stay intact.
+	require.NoError(t, legacyDB.Create(&releasedGrossProfitLog{Id: 6, CreatedAt: 102, Type: model.LogTypeError, Other: `{"status_code":502}`}).Error)
+	require.NoError(t, db.Create(&model.Log{Id: 7, CreatedAt: 102, Type: model.LogTypeConsume, StatusCode: 201}).Error)
+	require.NoError(t, model.ReconcileLogStatusCodes(context.Background(), 2))
+	require.NoError(t, model.ReconcileLogStatusCodes(context.Background(), 2))
+	codes, err := model.GetLogStatusCodes(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []int{201, 429, 502, 503}, codes)
+	stats, err = model.GetLogStatusCodeStats(context.Background(), 102, 102, "")
+	require.NoError(t, err)
+	assert.Equal(t, model.LogStatusCodeStats{Items: []model.LogStatusCodeCount{{StatusCode: 201, Count: 1}, {StatusCode: 502, Count: 1}}, Total: 2, Recorded: 2}, stats)
+}
+
+func TestLogStatusClickHouseUpgrade(t *testing.T) {
+	dsn := os.Getenv("TEST_TASK_LOG_CLICKHOUSE_DSN")
+	if dsn == "" {
+		t.Skip("TEST_TASK_LOG_CLICKHOUSE_DSN is not configured")
+	}
+	db, err := gorm.Open(clickhouse.Open(dsn), &gorm.Config{NamingStrategy: schema.NamingStrategy{TablePrefix: fmt.Sprintf("statusupgrade_%d_", time.Now().UnixNano())}})
+	require.NoError(t, err)
+	connection, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, connection.Close()) })
+	statement := &gorm.Statement{DB: db}
+	require.NoError(t, statement.Parse(&model.Log{}))
+	legacy := db.Table(statement.Schema.Table)
+	require.NoError(t, legacy.Set("gorm:table_options", "ENGINE=MergeTree() ORDER BY (created_at, request_id)").AutoMigrate(&releasedGrossProfitLog{}))
+	t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(&model.Log{})) })
+	require.NoError(t, legacy.Create(&[]releasedGrossProfitLog{
+		{CreatedAt: 100, Type: model.LogTypeConsume, Other: `{"status_code":200}`},
+		{CreatedAt: 101, Type: model.LogTypeError, Other: `{"status_code":"429"}`},
+		{CreatedAt: 102, Type: model.LogTypeConsume},
+		{CreatedAt: 103, Type: model.LogTypeError, Other: `not-json`},
+		{CreatedAt: 104, Type: model.LogTypeError, Other: `{"status_code":429.0}`},
+	}).Error)
+	previousDB, previousType := model.LOG_DB, common.LogDatabaseType()
+	model.LOG_DB = db.Table(statement.Schema.Table + " AS logs").Session(&gorm.Session{})
+	common.SetLogDatabaseType(common.DatabaseTypeClickHouse)
+	t.Cleanup(func() { model.LOG_DB = previousDB; common.SetLogDatabaseType(previousType) })
+	require.NoError(t, model.MigrateLogStatus(db))
+	require.NoError(t, model.MigrateLogStatus(db))
+	var version string
+	require.NoError(t, db.Raw("SELECT version()").Scan(&version).Error)
+	t.Logf("log database: clickhouse %s", version)
+	codes, err := model.GetLogStatusCodes(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []int{200, 429}, codes)
+	stats, err := model.GetLogStatusCodeStats(context.Background(), 100, 104, "")
+	require.NoError(t, err)
+	assert.Equal(t, model.LogStatusCodeStats{Items: []model.LogStatusCodeCount{{StatusCode: 200, Count: 1}, {StatusCode: 429, Count: 1}}, Total: 5, Recorded: 2, Unrecorded: 3}, stats)
+	require.NoError(t, db.Create(&model.Log{CreatedAt: 105, Type: model.LogTypeError, Other: `{"status_code":503}`}).Error)
+	codes, err = model.GetLogStatusCodes(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []int{200, 429, 503}, codes)
 }

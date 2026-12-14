@@ -289,12 +289,14 @@ func TestGrossProfitDatabaseMatrix(t *testing.T) {
 			// Upgrade the latest released schema with a retained consume log.
 			require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelModelOverride{}, &model.User{}))
 			require.NoError(t, logDB.AutoMigrate(&releasedGrossProfitLog{}))
-			require.NoError(t, logDB.Create(&model.Log{CreatedAt: vatSource.Unix(), Type: model.LogTypeConsume, ChannelId: 1, Quota: 530000,
+			require.NoError(t, logDB.Create(&releasedGrossProfitLog{CreatedAt: vatSource.Unix(), Type: model.LogTypeConsume, ChannelId: 1, Quota: 530000,
 				Other: `{"quota_per_unit":500000,"root_info":{"gross_profit":{"version":2,"event_id":"utc-vat-retained","output_vat_rate":0.06,"input_vat_rate":0.06,"cost_usd":"0.9"}}}`}).Error)
-			require.NoError(t, logDB.Create(&model.Log{Type: model.LogTypeConsume, CreatedAt: legacyTime.Unix(), ChannelId: 1, Quota: 530000,
+			require.NoError(t, logDB.Create(&releasedGrossProfitLog{Type: model.LogTypeConsume, CreatedAt: legacyTime.Unix(), ChannelId: 1, Quota: 530000,
 				Other: `{"quota_per_unit":500000,"root_info":{"gross_profit":{"version":1,"event_id":"legacy-replayed","cost_usd":"0.53"}}}`}).Error)
 			// A representative released log row predates all rollup tables/snapshots.
 			require.NoError(t, logDB.Create(&releasedGrossProfitLog{CreatedAt: time.Now().Unix(), Type: model.LogTypeConsume, ChannelId: 2, Quota: 100000, Other: `{"quota_per_unit":500000}`}).Error)
+			require.NoError(t, model.MigrateLogStatus(logDB))
+			require.NoError(t, model.MigrateLogStatus(logDB))
 			require.NoError(t, model.MigrateGrossProfit(db))
 			require.NoError(t, model.MigrateGrossProfit(db))
 			var oldState previousGrossProfitState
@@ -345,8 +347,9 @@ func TestGrossProfitDatabaseMatrix(t *testing.T) {
 				channel, quota            int
 				ratio                     any
 				original                  *int
+				httpStatus                int
 			}{
-				{name: "formula", model: "model-a", channel: 1, quota: 400000, ratio: 0.8, cost: "0.3"},
+				{name: "formula", model: "model-a", channel: 1, quota: 400000, ratio: 0.8, cost: "0.3", httpStatus: http.StatusCreated},
 				{name: "model override", model: "model-cheap", channel: 1, quota: 400000, ratio: 0.8, cost: "0.2"},
 				{name: "explicit zero", model: "model-free", channel: 1, quota: 0, ratio: 0, cost: "0"},
 				{name: "normalized model", model: "gpt-4o-gizmo-customer", channel: 1, quota: 400000, ratio: 0.8, cost: "0.1"},
@@ -365,9 +368,16 @@ func TestGrossProfitDatabaseMatrix(t *testing.T) {
 					}
 					ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 					ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+					status := tc.httpStatus
+					if status == 0 {
+						status = http.StatusOK
+					}
+					ctx.Writer.WriteHeader(status)
 					model.RecordConsumeLog(ctx, 1, model.RecordConsumeLogParams{ChannelId: tc.channel, ModelName: tc.model, Quota: tc.quota, Other: other})
 					var entry model.Log
 					require.NoError(t, logDB.Order("id DESC").First(&entry).Error)
+					assert.EqualValues(t, status, gjson.Get(entry.Other, "status_code").Int(), "new consumption logs record the observed HTTP status")
+					assert.Equal(t, status, entry.StatusCode)
 					assert.Equal(t, tc.cost, gjson.Get(entry.Other, "root_info.gross_profit.cost_usd").String())
 					assert.Equal(t, tc.reason, gjson.Get(entry.Other, "root_info.gross_profit.reason").String())
 					assert.Equal(t, 0.06, gjson.Get(entry.Other, "root_info.gross_profit.output_vat_rate").Float())

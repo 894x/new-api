@@ -35,6 +35,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { TFunction } from 'i18next'
+import { useTranslation } from 'react-i18next'
+
+import { Dialog } from '@/components/dialog'
 import {
   Copy,
   Check,
@@ -50,9 +53,6 @@ import {
   Info,
   LogIn,
 } from '@/components/icons'
-import { useTranslation } from 'react-i18next'
-
-import { Dialog } from '@/components/dialog'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -74,7 +74,7 @@ import { cn } from '@/lib/utils'
 import { AuditDetailFields } from '../../audit/components/audit-detail-fields'
 import type { UsageLog } from '../../data/schema'
 import {
-  parseLogOther,
+  getLogOther,
   getParamOverrideActionLabel,
   parseAuditLine,
   decodeBillingExprB64,
@@ -488,7 +488,7 @@ interface DetailsDialogProps {
 export function DetailsDialog(props: DetailsDialogProps) {
   const { t } = useTranslation()
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
-  const other = parseLogOther(props.log.other)
+  const other = getLogOther(props.log)
   const responseModel = props.isAdmin
     ? other?.admin_info?.response_model
     : undefined
@@ -870,10 +870,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
         {/* Quota saturation marker (admin only) */}
         {props.isAdmin && adminInfo?.early_chunk && (
           <DetailSection label={t('Early empty chunk')}>
-            <DetailRow
-              label={t('Mode')}
-              value={earlyChunkModeLabel}
-            />
+            <DetailRow label={t('Mode')} value={earlyChunkModeLabel} />
             <DetailRow
               label={t('Prediction probability')}
               value={`${formatNumber(adminInfo.early_chunk.probability * 100)}%`}

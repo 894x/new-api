@@ -44,9 +44,10 @@ import {
   LOG_TYPE_ALL_VALUE,
   LOG_TYPE_ENUM,
 } from '../constants'
+import type { UsageLog } from '../data/schema'
 import { shouldShowBillingSource } from '../lib/billing-source'
 import { useColumnsByCategory } from '../lib/columns'
-import { parseLogOther } from '../lib/format'
+import { getLogOther } from '../lib/format'
 import { fetchLogsByCategory } from '../lib/utils'
 import type { LogCategory } from '../types'
 import { CommonLogsFilterBar } from './common-logs-filter-bar'
@@ -100,6 +101,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   } = useLogsViewScope()
   const isMobile = useMediaQuery('(max-width: 640px)')
   const searchParams = route.useSearch()
+  const desktopPageSize = logCategory === 'common' ? 50 : 100
   const compactModeKey = `usage-logs:${logCategory}`
   const [compactMode, setCompactMode] = useTableCompactMode(compactModeKey)
   const userId = useAuthStore((state) => state.auth.user?.id)
@@ -134,9 +136,12 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     onPaginationChange,
     ensurePageInRange,
   } = useTableUrlState({
-    search: route.useSearch(),
+    search: searchParams,
     navigate: route.useNavigate(),
-    pagination: { defaultPage: 1, defaultPageSize: isMobile ? 20 : 100 },
+    pagination: {
+      defaultPage: 1,
+      defaultPageSize: isMobile ? 20 : desktopPageSize,
+    },
     globalFilter: { enabled: false },
     columnFilters: [
       {
@@ -170,11 +175,10 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       'logs',
       logCategory,
       viewAccess,
+      userId,
       pagination.pageIndex + 1,
       pagination.pageSize,
-      columnFilters,
       searchParams,
-      t,
     ],
     queryFn: async () => {
       const result = await fetchLogsByCategory({
@@ -183,7 +187,8 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
         page: pagination.pageIndex + 1,
         pageSize: pagination.pageSize,
         searchParams,
-        columnFilters,
+        // Table state follows navigation in an effect and may still contain the previous filters.
+        columnFilters: [],
       })
 
       if (!result?.success) {
@@ -195,7 +200,8 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     placeholderData: (previousData, previousQuery) => {
       if (
         previousQuery?.queryKey[1] === logCategory &&
-        previousQuery.queryKey[2] === viewAccess
+        previousQuery.queryKey[2] === viewAccess &&
+        previousQuery.queryKey[3] === userId
       ) {
         return previousData
       }
@@ -209,7 +215,13 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     isAdmin,
     isRoot,
     canManageScope,
-    showBillingSource
+    showBillingSource,
+    logCategory === 'common' &&
+      (logs as UsageLog[]).some((log) => {
+        if (log.type !== LOG_TYPE_ENUM.CONSUME) return false
+        const other = getLogOther(log)
+        return other?.is_task === true && other.billing_mode === 'tiered_expr'
+      })
   )
   const isLoadingData = isLoading || (isFetching && !data)
 
@@ -285,9 +297,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
         let tintClass =
           isCommon && logType != null ? (logTypeRowTint[logType] ?? '') : ''
         if (isCommon && isAdmin) {
-          const other = parseLogOther(
-            ((row.original as Record<string, unknown>).other as string) ?? ''
-          )
+          const other = getLogOther(row.original as UsageLog)
           if (other?.admin_info?.quota_saturation) {
             tintClass = quotaSaturationRowTint
           }

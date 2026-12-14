@@ -69,7 +69,9 @@ function mergeOptions(
 export function useLogFilterOptions<TData>(
   table: Table<TData>,
   logCategory: LogCategory,
-  isAdmin: boolean
+  isAdmin: boolean,
+  loadAdvanced = true,
+  loadStatusCodes = false
 ) {
   const tableData = table.options.data
   const logs = useMemo(
@@ -83,7 +85,7 @@ export function useLogFilterOptions<TData>(
       const result = requireServerSuccess(await getLogStatusCodes())
       return Array.isArray(result.data) ? result.data : []
     },
-    enabled: isCommon && isAdmin,
+    enabled: isCommon && isAdmin && loadStatusCodes,
     staleTime: FILTER_OPTIONS_STALE_TIME,
     meta: { errorToast: false },
   })
@@ -103,7 +105,7 @@ export function useLogFilterOptions<TData>(
       requireServerSuccess(
         await getApiKeys({ p: 1, size: FILTER_OPTIONS_PAGE_SIZE })
       ).data?.items ?? [],
-    enabled: isCommon,
+    enabled: isCommon && loadAdvanced,
     staleTime: FILTER_OPTIONS_STALE_TIME,
     meta: { errorToast: false },
   })
@@ -118,7 +120,7 @@ export function useLogFilterOptions<TData>(
           sort_order: 'asc',
         })
       ).data?.items ?? [],
-    enabled: isCommon && isAdmin,
+    enabled: isCommon && isAdmin && loadAdvanced,
     staleTime: FILTER_OPTIONS_STALE_TIME,
     meta: { errorToast: false },
   })
@@ -132,7 +134,7 @@ export function useLogFilterOptions<TData>(
           id_sort: true,
         })
       ).data?.items ?? [],
-    enabled: isAdmin,
+    enabled: isAdmin && loadAdvanced,
     staleTime: FILTER_OPTIONS_STALE_TIME,
     meta: { errorToast: false },
   })

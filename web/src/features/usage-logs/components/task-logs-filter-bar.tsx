@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQueryClient, useIsFetching } from '@tanstack/react-query'
+import { hashKey, useQueryClient, useIsFetching } from '@tanstack/react-query'
 import { useNavigate, getRouteApi } from '@tanstack/react-router'
 import type { Table } from '@tanstack/react-table'
 import { useState, useEffect, useCallback, type ReactNode } from 'react'
@@ -122,16 +122,18 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
 
   const handleApply = useCallback(() => {
     const filterParams = buildSearchParams(filters, props.logCategory)
-    navigate({
+    const search = { ...filterParams, page: 1, pageSize: searchParams.pageSize }
+    void queryClient.invalidateQueries({
+      queryKey: ['logs', props.logCategory],
+      refetchType:
+        hashKey([searchParams]) === hashKey([search]) ? 'active' : 'none',
+    })
+    void navigate({
       to: '/usage-logs/$section',
       params: { section: props.logCategory },
-      search: {
-        ...filterParams,
-        page: 1,
-      },
+      search,
     })
-    queryClient.invalidateQueries({ queryKey: ['logs'] })
-  }, [filters, navigate, props.logCategory, queryClient])
+  }, [filters, navigate, props.logCategory, queryClient, searchParams])
 
   const handleReset = useCallback(() => {
     const { start, end } = getDefaultTimeRange()
@@ -147,8 +149,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
         endTime: end.getTime(),
       },
     })
-    queryClient.invalidateQueries({ queryKey: ['logs'] })
-  }, [navigate, props.logCategory, queryClient])
+  }, [navigate, props.logCategory])
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {

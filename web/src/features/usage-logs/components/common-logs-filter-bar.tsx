@@ -16,13 +16,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQueryClient, useIsFetching, useQuery } from '@tanstack/react-query'
+import {
+  hashKey,
+  useQueryClient,
+  useIsFetching,
+  useQuery,
+} from '@tanstack/react-query'
 import { useNavigate, getRouteApi } from '@tanstack/react-router'
 import type { Table } from '@tanstack/react-table'
-import { Eye, EyeOff } from '@/components/icons'
 import { useState, useCallback, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Eye, EyeOff } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
@@ -128,7 +133,15 @@ export function CommonLogsFilterBar<TData>(
   const { isAdminView: isAdmin } = useLogsViewScope()
   const { sensitiveVisible, setSensitiveVisible } = useUsageLogsContext()
   const fetchingLogs = useIsFetching({ queryKey: ['logs'] })
-  const filterOptions = useLogFilterOptions(props.table, 'common', isAdmin)
+  const [loadStatusCodes, setLoadStatusCodes] = useState(false)
+  const [loadAdvanced, setLoadAdvanced] = useState(false)
+  const filterOptions = useLogFilterOptions(
+    props.table,
+    'common',
+    isAdmin,
+    loadAdvanced,
+    loadStatusCodes
+  )
   const { data: adminGroups } = useQuery({
     queryKey: ['groups'],
     queryFn: async () => requireServerSuccess(await getGroups()),
@@ -222,24 +235,38 @@ export function CommonLogsFilterBar<TData>(
   const handleApply = useCallback(
     (nextFilters: CommonLogFilters = filters) => {
       const filterParams = buildSearchParams(nextFilters, 'common')
-      navigate({
+      const next = {
+        ...filterParams,
+        type: [logType],
+        page: 1,
+        pageSize: searchParams.pageSize,
+      }
+      // A changed key fetches on navigation. Only refetch the active query
+      // when the user explicitly searches the same page/filters again.
+      const sameFilters = buildSearchSourceKey(next) === searchState.sourceKey
+      void queryClient.invalidateQueries({
+        queryKey: ['logs', 'common'],
+        refetchType:
+          hashKey([searchParams]) === hashKey([next]) ? 'active' : 'none',
+      })
+      void queryClient.invalidateQueries({
+        queryKey: ['usage-logs-stats'],
+        refetchType: sameFilters ? 'active' : 'none',
+      })
+      void navigate({
         to: '/usage-logs/$section',
         params: { section: 'common' },
-        search: {
-          ...filterParams,
-          type: [logType],
-          page: 1,
-        },
+        search: next,
       })
-      queryClient.invalidateQueries({ queryKey: ['logs'] })
-      queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
-      if (isAdmin) {
-        queryClient.invalidateQueries({
-          queryKey: ['usage-logs', 'filter-options', 'status-codes'],
-        })
-      }
     },
-    [filters, logType, navigate, queryClient, isAdmin]
+    [
+      filters,
+      logType,
+      navigate,
+      queryClient,
+      searchParams,
+      searchState.sourceKey,
+    ]
   )
 
   const handleReset = useCallback(() => {
@@ -262,11 +289,10 @@ export function CommonLogsFilterBar<TData>(
       search: {
         page: 1,
         ...resetSearch,
+        pageSize: searchParams.pageSize,
       },
     })
-    queryClient.invalidateQueries({ queryKey: ['logs'] })
-    queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
-  }, [navigate, queryClient])
+  }, [navigate, searchParams.pageSize])
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -315,10 +341,9 @@ export function CommonLogsFilterBar<TData>(
         page: 1,
         pageSize: 1,
         searchParams,
-        columnFilters: props.table.getState().columnFilters,
         isAdmin: true,
       }),
-    [props.table, searchParams]
+    [searchParams]
   )
   const selectedLogType = logTypeItems.find((type) => type.value === logType)
   const statusCodeItems = useMemo(() => {
@@ -482,6 +507,9 @@ export function CommonLogsFilterBar<TData>(
     <LogsFilterField>
       <Select
         items={statusCodeItems}
+        onOpenChange={(open) => {
+          if (open) setLoadStatusCodes(true)
+        }}
         value={filters.statusCode || '0'}
         onValueChange={(value) =>
           handleChange('statusCode', value && value !== '0' ? value : '')
@@ -610,6 +638,7 @@ export function CommonLogsFilterBar<TData>(
           {statusCodeFilter}
         </>
       }
+      onAdvancedOpen={() => setLoadAdvanced(true)}
       advancedFilters={advancedFilters}
       mobilePinnedFilters={dateRangeFilter}
       mobileFilters={

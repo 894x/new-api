@@ -42,6 +42,7 @@ import {
   FormControl,
   FormDescription,
   FormField,
+  FormItem,
   FormLabel,
   FormMessage,
 } from '@/components/ui/form'
@@ -62,6 +63,7 @@ import { api } from '@/lib/api'
 import dayjs from '@/lib/dayjs'
 import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { parseHttpStatusCodeRules } from '@/lib/http-status-code-rules'
 import {
   requireServerSuccess,
   createServerError,
@@ -82,17 +84,19 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 import type { LogCleanupTask } from '../types'
-import { RequestCaptureSettings } from './request-capture-settings'
 import { LogExportSettings } from './log-export-settings'
+import { RequestCaptureSettings } from './request-capture-settings'
 
 const logSettingsSchema = z.object({
   LogConsumeEnabled: z.boolean(),
+  LogFilterStatusCodes: z.string(),
 })
 
 type LogSettingsFormValues = z.infer<typeof logSettingsSchema>
 
 type LogSettingsSectionProps = {
   defaultEnabled: boolean
+  defaultStatusCodes: string
 }
 
 type ServerLogInfo = {
@@ -148,6 +152,7 @@ function isActiveLogCleanupTask(task: LogCleanupTask | null) {
 
 export function LogSettingsSection({
   defaultEnabled,
+  defaultStatusCodes,
 }: LogSettingsSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
@@ -155,6 +160,7 @@ export function LogSettingsSection({
     resolver: zodResolver(logSettingsSchema),
     defaultValues: {
       LogConsumeEnabled: defaultEnabled,
+      LogFilterStatusCodes: defaultStatusCodes,
     },
   })
 
@@ -182,8 +188,11 @@ export function LogSettingsSection({
   }, [])
 
   useEffect(() => {
-    form.reset({ LogConsumeEnabled: defaultEnabled })
-  }, [defaultEnabled, form])
+    form.reset({
+      LogConsumeEnabled: defaultEnabled,
+      LogFilterStatusCodes: defaultStatusCodes,
+    })
+  }, [defaultEnabled, defaultStatusCodes, form])
 
   useEffect(() => {
     fetchServerLogInfo()
@@ -265,11 +274,27 @@ export function LogSettingsSection({
   }, [logCleanupActive, logCleanupTaskId, t])
 
   const onSubmit = async (values: LogSettingsFormValues) => {
-    if (values.LogConsumeEnabled === defaultEnabled) return
-    await updateOption.mutateAsync({
-      key: 'LogConsumeEnabled',
-      value: values.LogConsumeEnabled,
-    })
+    const codes = parseHttpStatusCodeRules(values.LogFilterStatusCodes)
+    if (!codes.ok) {
+      form.setError(
+        'LogFilterStatusCodes',
+        { message: t('Invalid status code rules') },
+        { shouldFocus: true }
+      )
+      return
+    }
+    if (codes.normalized !== defaultStatusCodes) {
+      await updateOption.mutateAsync({
+        key: 'LogFilterStatusCodes',
+        value: codes.normalized,
+      })
+    }
+    if (values.LogConsumeEnabled !== defaultEnabled) {
+      await updateOption.mutateAsync({
+        key: 'LogConsumeEnabled',
+        value: values.LogConsumeEnabled,
+      })
+    }
   }
 
   const handleRequestCleanLogs = () => {
@@ -374,6 +399,28 @@ export function LogSettingsSection({
                 </FormControl>
                 <FormMessage />
               </SettingsSwitchItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name='LogFilterStatusCodes'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('Usage log status codes')}</FormLabel>
+                <FormControl>
+                  <Input
+                    {...field}
+                    placeholder={t('e.g. 401, 403, 429, 500-599')}
+                  />
+                </FormControl>
+                <FormDescription>
+                  {t(
+                    'Enter comma-separated HTTP codes or ranges for the usage log filter. Leave blank to show only All. This does not affect logging or statistics.'
+                  )}
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
             )}
           />
 

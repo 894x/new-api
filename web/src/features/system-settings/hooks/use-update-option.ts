@@ -74,6 +74,11 @@ export function useUpdateOption(options?: UseUpdateOptionOptions) {
       requireServerSuccess(await updateSystemOption(request)),
     onSuccess: (data, variables) => {
       if (data.success) {
+        if (variables.key === 'LogFilterStatusCodes') {
+          void queryClient.invalidateQueries({
+            queryKey: ['usage-logs', 'filter-options', 'status-codes'],
+          })
+        }
         if (!options?.deferSystemOptionsInvalidation) {
           queryClient.invalidateQueries({ queryKey: ['system-options'] })
         }

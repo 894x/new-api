@@ -21,8 +21,8 @@ import { SystemBehaviorSection } from '../general/system-behavior-section'
 import { BalancePatrolSettingsSection } from '../integrations/balance-patrol-settings-section'
 import { EmailSettingsSection } from '../integrations/email-settings-section'
 import { MonitoringSettingsSection } from '../integrations/monitoring-settings-section'
-import { WecomBotSettingsSection } from '../integrations/wecom-bot-settings-section'
 import { WecomAIBotSettingsSection } from '../integrations/wecom-aibot-settings-section'
+import { WecomBotSettingsSection } from '../integrations/wecom-bot-settings-section'
 import { WorkerSettingsSection } from '../integrations/worker-settings-section'
 import { LogSettingsSection } from '../maintenance/log-settings-section'
 import { PerformanceSection } from '../maintenance/performance-section'
@@ -178,6 +178,7 @@ const OPERATIONS_SECTIONS = [
     build: (settings: OperationsSettings) => (
       <LogSettingsSection
         defaultEnabled={Boolean(settings.LogConsumeEnabled)}
+        defaultStatusCodes={settings.LogFilterStatusCodes}
       />
     ),
   },

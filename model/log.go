@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -60,15 +58,15 @@ func sanitizeClickHouseLikePattern(input string) (string, error) {
 }
 
 type Log struct {
-	Id                int    `json:"id" gorm:"index:idx_created_at_id,priority:2;index:idx_user_id_id,priority:2"`
-	UserId            int    `json:"user_id" gorm:"index;index:idx_user_id_id,priority:1"`
-	CreatedAt         int64  `json:"created_at" gorm:"bigint;index:idx_created_at_id,priority:1;index:idx_created_at_type"`
-	Type              int    `json:"type" gorm:"index:idx_created_at_type"`
+	Id                int    `json:"id" gorm:"index:idx_created_at_id,priority:2;index:idx_user_id_id,priority:2;index:idx_log_name_time_id,priority:3"`
+	UserId            int    `json:"user_id" gorm:"index;index:idx_user_id_id,priority:1;index:idx_log_user_time,priority:1"`
+	CreatedAt         int64  `json:"created_at" gorm:"bigint;index:idx_created_at_id,priority:1;index:idx_created_at_type;index:idx_log_status_time,priority:2;index:idx_log_user_time,priority:2;index:idx_log_name_time_id,priority:2;index:idx_log_type_time_quota,priority:2"`
+	Type              int    `json:"type" gorm:"index:idx_created_at_type;index:idx_log_status_time,priority:3;index:idx_log_type_time_quota,priority:1"`
 	Content           string `json:"content"`
-	Username          string `json:"username" gorm:"index;index:index_username_model_name,priority:2;default:''"`
+	Username          string `json:"username" gorm:"index;index:index_username_model_name,priority:2;default:'';index:idx_log_status_time,priority:4;index:idx_log_name_time_id,priority:1"`
 	TokenName         string `json:"token_name" gorm:"index;default:''"`
 	ModelName         string `json:"model_name" gorm:"index;index:index_username_model_name,priority:1;default:''"`
-	Quota             int    `json:"quota" gorm:"default:0"`
+	Quota             int    `json:"quota" gorm:"default:0;index:idx_log_type_time_quota,priority:3"`
 	PromptTokens      int    `json:"prompt_tokens" gorm:"default:0"`
 	CompletionTokens  int    `json:"completion_tokens" gorm:"default:0"`
 	UseTime           int    `json:"use_time" gorm:"default:0"`
@@ -81,6 +79,7 @@ type Log struct {
 	RequestId         string `json:"request_id,omitempty" gorm:"type:varchar(64);index:idx_logs_request_id;default:''"`
 	UpstreamRequestId string `json:"upstream_request_id,omitempty" gorm:"type:varchar(128);index:idx_logs_upstream_request_id;default:''"`
 	Other             string `json:"other"`
+	StatusCode        int    `json:"status_code" gorm:"index:idx_log_status_time,priority:1"`
 }
 
 // don't use iota, avoid change log type value
@@ -375,6 +374,14 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	if params.Other == nil {
 		params.Other = NewLogOther()
 	}
+	// Record the observed HTTP status independently of billing or SSE outcome.
+	// Async settlement has no response writer and must not invent HTTP success.
+	if _, exists := params.Other.public["status_code"]; !exists && c.Writer != nil {
+		status := c.Writer.Status()
+		if status >= 100 && status <= 599 {
+			params.Other.SetPublic("status_code", status)
+		}
+	}
 	if _, exists := params.Other.public["quota_per_unit"]; !exists {
 		params.Other.SetPublic("quota_per_unit", common.QuotaPerUnit)
 	}
@@ -519,42 +526,30 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 	}
 }
 
-// logStatusCodeExpression reads the recorded top-level status without inferring
-// success for legacy metadata or matching nested/client status codes.
-func logStatusCodeExpression() string {
-	switch common.LogDatabaseType() {
-	case common.DatabaseTypeMySQL:
-		return "JSON_UNQUOTE(JSON_EXTRACT(NULLIF(TRIM(logs.other), ''), '$.status_code'))"
-	case common.DatabaseTypePostgreSQL:
-		return "(CAST(NULLIF(TRIM(logs.other), '') AS json) ->> 'status_code')"
-	case common.DatabaseTypeClickHouse:
-		return "COALESCE(NULLIF(JSONExtractString(logs.other, 'status_code'), ''), JSONExtractRaw(logs.other, 'status_code'))"
-	default:
-		return "CAST(json_extract(NULLIF(TRIM(logs.other), ''), '$.status_code') AS TEXT)"
-	}
-}
-
 // GetLogStatusCodes returns the valid HTTP statuses recorded anywhere in the
 // retained log history, independently of list filters and pagination.
 func GetLogStatusCodes(ctx context.Context) ([]int, error) {
-	var rows []struct{ StatusCode string }
-	err := LOG_DB.WithContext(ctx).Model(&Log{}).Distinct().
-		Select("COALESCE(" + logStatusCodeExpression() + ", '') AS status_code").Scan(&rows).Error
-	if err != nil {
-		return nil, err
+	codes := []int{}
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		err := LOG_DB.WithContext(ctx).Model(&Log{}).Distinct("status_code").
+			Where("status_code >= ? AND status_code <= ?", 100, 599).Order("status_code ASC").Pluck("status_code", &codes).Error
+		return codes, err
 	}
-	seen := make(map[int]struct{})
-	for _, row := range rows {
-		code, err := strconv.Atoi(row.StatusCode)
-		if err == nil && code >= 100 && code <= 599 && strconv.Itoa(code) == row.StatusCode {
-			seen[code] = struct{}{}
+	// Seek to the next distinct value rather than reading every entry in a
+	// low-cardinality index. Reads depend on the number of codes, not log rows.
+	for previous := 99; previous < 599; {
+		var next struct{ Code int }
+		if err := LOG_DB.WithContext(ctx).Model(&Log{}).Select("status_code AS code").
+			Where("status_code > ? AND status_code <= ?", previous, 599).
+			Order("status_code ASC").Limit(1).Scan(&next).Error; err != nil {
+			return nil, err
 		}
+		if next.Code == 0 {
+			break
+		}
+		codes = append(codes, next.Code)
+		previous = next.Code
 	}
-	codes := make([]int, 0, len(seen))
-	for code := range seen {
-		codes = append(codes, code)
-	}
-	slices.Sort(codes)
 	return codes, nil
 }
 
@@ -581,25 +576,47 @@ func GetLogStatusCodeStats(ctx context.Context, startTimestamp, endTimestamp int
 	if err != nil {
 		return stats, err
 	}
-	var rows []struct {
-		StatusCode string
-		Count      int64
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		var rows []LogStatusCodeCount
+		if err := tx.Select("logs.status_code, COUNT(*) AS count").Group("logs.status_code").Order("logs.status_code ASC").Scan(&rows).Error; err != nil {
+			return stats, err
+		}
+		for _, row := range rows {
+			stats.Total += row.Count
+			if row.StatusCode < 100 || row.StatusCode > 599 {
+				stats.Unrecorded += row.Count
+			} else {
+				stats.Recorded += row.Count
+				stats.Items = append(stats.Items, row)
+			}
+		}
+		return stats, nil
 	}
-	expression := "COALESCE(" + logStatusCodeExpression() + ", '')"
-	if err := tx.Select(expression + " AS status_code, COUNT(*) AS count").Group(expression).Scan(&rows).Error; err != nil {
+	// Old rows initially have NULL so adding the column does not rewrite a
+	// large PostgreSQL table, including on versions before fast defaults.
+	if err := tx.Session(&gorm.Session{}).Where("logs.status_code IS NULL").Count(&stats.Unrecorded).Error; err != nil {
 		return stats, err
 	}
-	for _, row := range rows {
-		stats.Total += row.Count
-		code, err := strconv.Atoi(row.StatusCode)
-		if err != nil || code < 100 || code > 599 || strconv.Itoa(code) != row.StatusCode {
-			stats.Unrecorded += row.Count
-			continue
-		}
-		stats.Recorded += row.Count
-		stats.Items = append(stats.Items, LogStatusCodeCount{StatusCode: code, Count: row.Count})
+	stats.Total = stats.Unrecorded
+	codes, err := GetLogStatusCodes(ctx)
+	if err != nil {
+		return stats, err
 	}
-	slices.SortFunc(stats.Items, func(a, b LogStatusCodeCount) int { return a.StatusCode - b.StatusCode })
+	// Each equality opens a bounded, covering index range for this status and
+	// time window; neither JSON payloads nor unrelated history need to be read.
+	for _, code := range append([]int{0}, codes...) {
+		var count int64
+		if err := tx.Session(&gorm.Session{}).Where("logs.status_code = ?", code).Count(&count).Error; err != nil {
+			return stats, err
+		}
+		stats.Total += count
+		if code == 0 {
+			stats.Unrecorded += count
+		} else if count > 0 {
+			stats.Recorded += count
+			stats.Items = append(stats.Items, LogStatusCodeCount{StatusCode: code, Count: count})
+		}
+	}
 	return stats, nil
 }
 
@@ -639,7 +656,7 @@ func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName
 		tx = tx.Where("logs."+logGroupCol+" = ?", group)
 	}
 	if statusCode != 0 {
-		tx = tx.Where(logStatusCodeExpression()+" = ?", strconv.Itoa(statusCode))
+		tx = tx.Where("logs.status_code = ?", statusCode)
 	}
 	err = tx.Model(&Log{}).Count(&total).Error
 	if err != nil {
@@ -845,7 +862,13 @@ func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		order = clickHouseLogOrder("logs.")
 	}
-	err = tx.Order(order).Limit(num).Offset(startIdx).Find(&logs).Error
+	page := tx.Order(order).Limit(num).Offset(startIdx)
+	if common.UsingLogDatabase(common.DatabaseTypeSQLite) && (startTimestamp != 0 || endTimestamp != 0) {
+		// The time index covers rowids, but timestamps can arrive out of order.
+		// Sort just IDs so SQLite only reads large payloads for the selected page.
+		page = LOG_DB.Where("logs.id IN (?)", page.Select("logs.id")).Order(order)
+	}
+	err = page.Find(&logs).Error
 	if err != nil {
 		common.SysError("failed to search user logs: " + err.Error())
 		return nil, 0, errors.New("查询日志失败")
@@ -862,10 +885,10 @@ type Stat struct {
 }
 
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
-	tx := LOG_DB.Table("logs").Select("COALESCE(sum(quota), 0) quota")
+	tx := LOG_DB.Model(&Log{}).Select("COALESCE(sum(quota), 0) quota")
 
 	// 为rpm和tpm创建单独的查询
-	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
+	rpmTpmQuery := LOG_DB.Model(&Log{}).Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
 
 	if tx, err = applyExplicitLogTextFilter(tx, "username", username); err != nil {
 		return stat, err
@@ -902,10 +925,27 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	rpmTpmQuery = rpmTpmQuery.Where("type = ?", LogTypeConsume)
 
 	// 只统计最近60秒的rpm和tpm
-	rpmTpmQuery = rpmTpmQuery.Where("created_at >= ?", time.Now().Add(-60*time.Second).Unix())
+	// A bounded range avoids scanning a user's entire history for live rates.
+	now := time.Now().Unix()
+	rpmTpmQuery = rpmTpmQuery.Where("created_at BETWEEN ? AND ?", now-60, now)
 
-	// 执行查询
-	if err := tx.Scan(&stat).Error; err != nil {
+	// Only the unfiltered common view can reuse whole-day totals. Keep
+	// the live minute and any partial days exact, including both endpoints.
+	var aggregated bool
+	if common.UsingLogDatabase(common.DatabaseTypeSQLite) &&
+		username == "" && tokenName == "" && modelName == "" && channel == 0 && group == "" &&
+		startTimestamp > 0 && endTimestamp > startTimestamp && endTimestamp-startTimestamp >= 2*logDaySeconds &&
+		endTimestamp-startTimestamp <= 366*logDaySeconds && endTimestamp <= time.Now().Unix()+logDaySeconds {
+		quota, cacheErr := sumLogQuotaDays(LOG_DB, startTimestamp, endTimestamp)
+		if cacheErr == nil {
+			stat.Quota = int(quota)
+			aggregated = true
+		}
+	}
+	if !aggregated {
+		err = tx.Scan(&stat).Error
+	}
+	if err != nil {
 		common.SysError("failed to query log stat: " + err.Error())
 		return stat, errors.New("查询统计数据失败")
 	}

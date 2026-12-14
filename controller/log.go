@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
 )
@@ -55,12 +56,22 @@ func GetTaskBillingHistory(c *gin.Context) {
 }
 
 func GetLogStatusCodes(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
-	defer cancel()
-	codes, err := model.GetLogStatusCodes(ctx)
+	common.OptionMapRWMutex.RLock()
+	raw, configured := common.OptionMap[model.LogFilterStatusCodesKey]
+	common.OptionMapRWMutex.RUnlock()
+	if !configured {
+		raw = model.DefaultLogFilterStatusCodes
+	}
+	ranges, err := operation_setting.ParseHTTPStatusCodeRanges(raw)
 	if err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	codes := []int{}
+	for _, r := range ranges {
+		for code := r.Start; code <= r.End; code++ {
+			codes = append(codes, code)
+		}
 	}
 	common.ApiSuccess(c, codes)
 }

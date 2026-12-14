@@ -132,6 +132,7 @@ func main() {
 	// the master scans; per-operation CAS claims keep multi-instance actions safe.
 	service.StartBillingReconciliationWorker()
 	service.StartGrossProfitRollupWorker()
+	service.StartLogStatusBackfillWorker()
 	service.StartAssetStorageMaintenance()
 
 	// Report this process as a system instance so the System Info page can show

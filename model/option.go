@@ -27,6 +27,9 @@ type Option struct {
 	Value string `json:"value"`
 }
 
+const LogFilterStatusCodesKey = "LogFilterStatusCodes"
+const DefaultLogFilterStatusCodes = "200-202,204,400-404,408,409,413,422,429,499,500-504,524"
+
 const DNSPodConfigOptionKey = "DNSPodTrafficConfigSecret"
 
 var groupPricingOptionMutex sync.Mutex
@@ -70,6 +73,7 @@ func InitOptionMap() {
 	common.OptionMap["RegisterEnabled"] = strconv.FormatBool(common.RegisterEnabled)
 	common.OptionMap["AutomaticDisableChannelEnabled"] = strconv.FormatBool(common.AutomaticDisableChannelEnabled)
 	common.OptionMap["AutomaticEnableChannelEnabled"] = strconv.FormatBool(common.AutomaticEnableChannelEnabled)
+	common.OptionMap[LogFilterStatusCodesKey] = DefaultLogFilterStatusCodes
 	common.OptionMap["LogConsumeEnabled"] = strconv.FormatBool(common.LogConsumeEnabled)
 	common.OptionMap["DisplayInCurrencyEnabled"] = strconv.FormatBool(common.DisplayInCurrencyEnabled)
 	common.OptionMap["DisplayTokenStatEnabled"] = strconv.FormatBool(common.DisplayTokenStatEnabled)
@@ -327,6 +331,10 @@ func validateOptionValue(key string, value string) error {
 	}
 	if key == GroupModelAccessOptionKey {
 		return errors.New("group-model access requires its dedicated matrix endpoint")
+	}
+	if key == LogFilterStatusCodesKey {
+		_, err := operation_setting.ParseHTTPStatusCodeRanges(value)
+		return err
 	}
 	if key == LogExportMaxRowsOptionKey {
 		_, err := ParseLogExportMaxRows(value)

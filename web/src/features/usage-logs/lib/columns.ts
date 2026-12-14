@@ -35,10 +35,16 @@ export function useColumnsByCategory(
   isAdmin: boolean,
   isRoot: boolean,
   canViewTaskRawData = false,
-  showBillingSource = false
+  showBillingSource = false,
+  needsTaskPricing = false
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): ColumnDef<any>[] {
-  const commonColumns = useCommonLogsColumns(isAdmin, isRoot, showBillingSource)
+  const commonColumns = useCommonLogsColumns(
+    isAdmin,
+    isRoot,
+    showBillingSource,
+    needsTaskPricing
+  )
   const drawingColumns = useDrawingLogsColumns(isAdmin)
   const taskColumns = useTaskLogsColumns(isAdmin, isRoot, canViewTaskRawData)
 

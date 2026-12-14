@@ -17,7 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { Table } from '@tanstack/react-table'
-import { ChevronDown, Loader2 } from '@/components/icons'
 import { useState, type ComponentProps, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -25,6 +24,7 @@ import {
   DataTableMobileFilterPanel,
   DataTableViewOptions,
 } from '@/components/data-table'
+import { ChevronDown, Loader2 } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -54,6 +54,7 @@ interface LogsFilterToolbarProps<TData> {
   hasAdvancedActiveFilters?: boolean
   advancedFilterCount?: number
   searchLoading?: boolean
+  onAdvancedOpen?: () => void
   onReset: () => void
   onSearch: () => void
   className?: string
@@ -114,7 +115,10 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
     <Button
       type='button'
       variant='ghost'
-      onClick={() => setAdvancedOpen((open) => !open)}
+      onClick={() => {
+        if (!advancedOpen) props.onAdvancedOpen?.()
+        setAdvancedOpen(!advancedOpen)
+      }}
       aria-expanded={advancedOpen}
       className={cn(
         'text-muted-foreground hover:text-foreground gap-1 px-2',
@@ -140,7 +144,13 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
 
   if (isMobile && props.mobilePinnedFilters != null) {
     return (
-      <Drawer open={mobileFiltersOpen} onOpenChange={setMobileFiltersOpen}>
+      <Drawer
+        open={mobileFiltersOpen}
+        onOpenChange={(open) => {
+          if (open) props.onAdvancedOpen?.()
+          setMobileFiltersOpen(open)
+        }}
+      >
         <DataTableMobileFilterPanel
           compact={props.compactMobile}
           className={props.className}

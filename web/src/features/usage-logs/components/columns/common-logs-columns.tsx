@@ -17,11 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
-import { GitBranch, Sparkles, KeyRound } from '@/components/icons'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { GroupBadge } from '@/components/group-badge'
+import { GitBranch, Sparkles, KeyRound } from '@/components/icons'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import {
@@ -60,7 +60,7 @@ import {
   decodeBillingExprB64,
   getTieredBillingSummary,
   hasAnyCacheTokens,
-  parseLogOther,
+  getLogOther,
   isViolationFeeLog,
   renderAuditContent,
 } from '../../lib/format'
@@ -342,11 +342,14 @@ function buildTypeDetailSegments(
 export function useCommonLogsColumns(
   isAdmin: boolean,
   isRoot: boolean,
-  showBillingSource = false
+  showBillingSource = false,
+  needsTaskPricing = false
 ): ColumnDef<UsageLog>[] {
   const { t } = useTranslation()
+  const { models } = usePricingData(needsTaskPricing, 'account')
   const currency = useSystemConfigStore((state) => state.config.currency)
   return useMemo(() => {
+    const byModel = new Map(models.map((model) => [model.model_name, model]))
     const columns: ColumnDef<UsageLog>[] = [
       {
         accessorKey: 'created_at',
@@ -397,7 +400,7 @@ export function useCommonLogsColumns(
 
             if (!isDisplayableLogType(log.type)) return null
 
-            const other = parseLogOther(log.other)
+            const other = getLogOther(log)
             const affinity = other?.admin_info?.channel_affinity
             const rawUseChannel = other?.admin_info?.use_channel ?? []
             const useChannel = Array.isArray(rawUseChannel)
@@ -616,7 +619,7 @@ export function useCommonLogsColumns(
         const tokenName = log.token_name
         if (!tokenName) return null
 
-        const other = parseLogOther(log.other)
+        const other = getLogOther(log)
         const displayName = sensitiveVisible ? tokenName : '••••'
         let group = log.group
         if (!group) group = other?.group || ''
@@ -697,7 +700,7 @@ export function useCommonLogsColumns(
           if (!isTimingLogType(log.type)) return null
 
           const useTime = row.getValue('use_time') as number
-          const other = parseLogOther(log.other)
+          const other = getLogOther(log)
           const tokensPerSecond =
             useTime > 0 && log.completion_tokens > 0
               ? log.completion_tokens / useTime
@@ -725,7 +728,7 @@ export function useCommonLogsColumns(
           const log = row.original
           if (!isDisplayableLogType(log.type)) return null
 
-          const other = parseLogOther(log.other)
+          const other = getLogOther(log)
 
           const promptTokens = log.prompt_tokens || 0
           const completionTokens = log.completion_tokens || 0
@@ -757,7 +760,7 @@ export function useCommonLogsColumns(
           if (!isDisplayableLogType(log.type)) return null
 
           const quota = row.getValue('quota') as number
-          const other = parseLogOther(log.other)
+          const other = getLogOther(log)
           return (
             <LogCostDisplay
               quota={quota}
@@ -776,7 +779,7 @@ export function useCommonLogsColumns(
           if (!isTimingLogType(log.type)) return null
 
           const useTime = row.getValue('use_time') as number
-          const other = parseLogOther(log.other)
+          const other = getLogOther(log)
 
           return (
             <TimingMetricsCell
@@ -796,18 +799,10 @@ export function useCommonLogsColumns(
           const { t, i18n } = useTranslation()
           const [dialogOpen, setDialogOpen] = useState(false)
           const log = row.original
-          const other = parseLogOther(log.other)
+          const other = getLogOther(log)
 
-          const pricingData = usePricingData(
-            log.type === 2 &&
-              other?.is_task === true &&
-              other.billing_mode === 'tiered_expr',
-            'account'
-          )
           const usageSchema = pluginUsageSchema(
-            pricingData.models.find(
-              (model) => model.model_name === log.model_name
-            ),
+            byModel.get(log.model_name),
             other?.admin_info?.task_plugin?.key
           )
           const segments = buildDetailSegments(
@@ -863,13 +858,15 @@ export function useCommonLogsColumns(
               >
                 {detailPreview}
               </button>
-              <DetailsDialog
-                log={log}
-                isAdmin={isAdmin}
-                isRoot={isRoot}
-                open={dialogOpen}
-                onOpenChange={setDialogOpen}
-              />
+              {dialogOpen && (
+                <DetailsDialog
+                  log={log}
+                  isAdmin={isAdmin}
+                  isRoot={isRoot}
+                  open={dialogOpen}
+                  onOpenChange={setDialogOpen}
+                />
+              )}
             </>
           )
         },
@@ -881,5 +878,5 @@ export function useCommonLogsColumns(
     return columns
     // Log formatters read currency settings from the store.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t, isAdmin, isRoot, showBillingSource, currency])
+  }, [t, isAdmin, isRoot, showBillingSource, currency, models])
 }

@@ -169,6 +169,20 @@ export function parseLogOther(other: string): LogOtherData | null {
   }
 }
 
+// React Query shares immutable rows. Discard cached metadata with the row.
+const parsedMetadata = new WeakMap<
+  Pick<UsageLog, 'other'>,
+  LogOtherData | null
+>()
+
+export function getLogOther(log: Pick<UsageLog, 'other'>): LogOtherData | null {
+  const cached = parsedMetadata.get(log)
+  if (cached !== undefined) return cached
+  const other = parseLogOther(log.other)
+  parsedMetadata.set(log, other)
+  return other
+}
+
 export function getReasoningEffortVariant(
   effort: string | undefined
 ): StatusBadgeProps['variant'] {
@@ -264,7 +278,7 @@ export function formatModelName(log: UsageLog): {
   actualModel?: string
   responseModel?: LogOtherData['response_model']
 } {
-  const other = parseLogOther(log.other)
+  const other = getLogOther(log)
   const isMapped = !!(
     other?.is_model_mapped &&
     other?.upstream_model_name &&
