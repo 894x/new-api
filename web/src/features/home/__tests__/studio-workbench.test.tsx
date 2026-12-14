@@ -17,10 +17,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 
 import { TooltipProvider } from '@/components/ui/tooltip'
 
@@ -144,6 +152,114 @@ describe('StudioApiWorkbench', () => {
     if (originalGetAnimations) {
       Element.prototype.getAnimations = originalGetAnimations
     }
+  })
+
+  describe('ambient model rotation', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    })
+
+    function advanceRotation(steps = 1) {
+      act(() => {
+        vi.advanceTimersByTime(steps * 4200)
+      })
+    }
+
+    function renderAnimatedWorkbench() {
+      const matchMedia = window.matchMedia
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        ...matchMedia(query),
+        matches: false,
+      }))
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      return renderWorkbench()
+    }
+
+    it('cycles the highlight and palette every 4.2s without changing the API example', () => {
+      const { container } = renderAnimatedWorkbench()
+      const backdrop = container.querySelector<HTMLElement>('.studio-backdrop')
+      const code = container.querySelector('code')?.textContent
+      expect(code).toContain('gpt-4.1')
+      expect(
+        container.querySelector('.studio-orbit-node.is-active')
+      ).toHaveTextContent('OpenAI')
+      advanceRotation()
+      expect(
+        container.querySelector('.studio-orbit-node.is-active')
+      ).toHaveTextContent('GLM')
+      expect(backdrop?.style.getPropertyValue('--studio-brand-rgb')).toBe(
+        '56, 89, 255'
+      )
+      expect(
+        screen.getByRole('button', { name: 'Select model' })
+      ).toHaveTextContent('gpt-4.1')
+      expect(container.querySelector('code')?.textContent).toBe(code)
+      advanceRotation(7)
+      expect(
+        container.querySelector('.studio-orbit-node.is-active')
+      ).toHaveTextContent('OpenAI')
+    })
+
+    it('locks the background to an explicit model choice, even when reselecting the default', () => {
+      const { container } = renderAnimatedWorkbench()
+      advanceRotation()
+      fireEvent.click(screen.getByRole('button', { name: 'Select model' }))
+      fireEvent.click(screen.getByRole('button', { name: /gpt-4\.1/ }))
+      advanceRotation(3)
+      expect(
+        container.querySelector('.studio-orbit-node.is-active')
+      ).toHaveTextContent('OpenAI')
+    })
+
+    it('pauses when hidden or in minimal mode and resumes from the same provider', () => {
+      const { container } = renderAnimatedWorkbench()
+      const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+      advanceRotation()
+      expect(
+        container.querySelector('.studio-orbit-node.is-active')
+      ).toHaveTextContent('OpenAI')
+      hidden.mockReturnValue(false)
+      const toggle = screen.getByRole('button', { name: 'Ambient: Orbit' })
+      fireEvent.click(toggle)
+      advanceRotation()
+      expect(container.querySelector('.studio-backdrop')).toHaveAttribute(
+        'data-active-provider',
+        'zhipu'
+      )
+      fireEvent.click(toggle)
+      advanceRotation()
+      expect(container.querySelector('.studio-backdrop')).toHaveAttribute(
+        'data-active-provider',
+        'qwen'
+      )
+      fireEvent.click(toggle)
+      expect(container.querySelector('.studio-backdrop')).toBeNull()
+      advanceRotation()
+      fireEvent.click(toggle)
+      expect(
+        container.querySelector('.studio-orbit-node.is-active')
+      ).toHaveTextContent('Qwen')
+      advanceRotation()
+      expect(
+        container.querySelector('.studio-orbit-node.is-active')
+      ).toHaveTextContent('Kimi')
+    })
+
+    it('keeps reduced motion static while still reflecting manual model changes', () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      const { container } = renderWorkbench()
+      advanceRotation(2)
+      expect(
+        container.querySelector('.studio-orbit-node.is-active')
+      ).toHaveTextContent('OpenAI')
+      fireEvent.click(screen.getByRole('button', { name: 'Select model' }))
+      fireEvent.click(screen.getByRole('button', { name: /gemini-2\.5-pro/i }))
+      expect(
+        container.querySelector('.studio-orbit-node.is-active')
+      ).toHaveTextContent('Gemini')
+    })
   })
 
   it('updates endpoint and code snippet when switching protocol, language, and prompt', async () => {

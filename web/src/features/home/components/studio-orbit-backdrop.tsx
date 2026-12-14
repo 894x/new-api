@@ -16,8 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useRef, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { getLobeIcon } from '@/lib/lobe-icon'
 
 import {
@@ -26,42 +27,62 @@ import {
   type StudioProviderId,
 } from '../lib/studio-workbench'
 
+// Alternate contrasting palettes independently of the nodes' orbital positions.
+const CYCLE_ORDER: readonly StudioProviderId[] = [
+  'kimi',
+  'minimax',
+  'gemini',
+  'claude',
+  'deepseek',
+  'openai',
+  'zhipu',
+  'qwen',
+]
+
 interface StudioOrbitBackdropProps {
   effect: StudioBackdropEffect
   activeProviderId: StudioProviderId
+  autoCycle: boolean
   pulseKey: number
 }
 
 export function StudioOrbitBackdrop(props: StudioOrbitBackdropProps) {
+  const reduced = useMediaQuery('(prefers-reduced-motion: reduce)')
+  const [cycleIndex, setCycleIndex] = useState(() =>
+    Math.max(0, CYCLE_ORDER.indexOf(props.activeProviderId))
+  )
+  const cycling = props.autoCycle && props.effect !== 'none' && !reduced
+  useEffect(() => {
+    if (!cycling) return
+    const timer = window.setInterval(() => {
+      if (document.hidden) return
+      setCycleIndex((index) => (index + 1) % CYCLE_ORDER.length)
+    }, 4200)
+    return () => window.clearInterval(timer)
+  }, [cycling])
+
+  const providerId = props.autoCycle
+    ? CYCLE_ORDER[cycleIndex]
+    : props.activeProviderId
   const activeIdx = Math.max(
     0,
-    STUDIO_PROVIDERS.findIndex((item) => item.id === props.activeProviderId)
+    STUDIO_PROVIDERS.findIndex((item) => item.id === providerId)
   )
-  const activeSpec = STUDIO_PROVIDERS[activeIdx] ?? STUDIO_PROVIDERS[0]
+  const activeSpec = STUDIO_PROVIDERS[activeIdx]
 
   const containerRef = useRef<HTMLDivElement>(null)
   const svgRef = useRef<SVGSVGElement>(null)
   const nodeRefs = useRef<(HTMLDivElement | null)[]>([])
 
-  const activeIdxRef = useRef(activeIdx)
-  activeIdxRef.current = activeIdx
-  const specRef = useRef(activeSpec)
-  specRef.current = activeSpec
+  const weights = useRef<number[]>([])
   const pulseRef = useRef(0)
 
   useEffect(() => {
-    if (props.pulseKey > 0) {
-      pulseRef.current = 0.01
-    }
-  }, [props.pulseKey])
+    pulseRef.current = !reduced && props.pulseKey > 0 ? 0.01 : 0
+  }, [props.pulseKey, reduced])
 
   useEffect(() => {
     if (props.effect === 'none') return
-
-    const reduced =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
     let rafId = 0
     let lastNow = performance.now()
@@ -80,11 +101,16 @@ export function StudioOrbitBackdrop(props: StudioOrbitBackdropProps) {
       svg.setAttribute('viewBox', `0 0 ${w} ${h}`)
 
       const isLight = !document.documentElement.classList.contains('dark')
-      const baseStroke = isLight ? 'rgba(15,23,42,' : 'rgba(255,255,255,'
-      const spec = specRef.current
-      const brand = `rgba(${spec.rgb},`
+      const baseStroke = isLight ? '#0f172a' : '#fff'
       const cx = w * 0.5
       const cy = h * (w < 760 ? 0.44 : 0.48)
+
+      const step = reduced ? 1 : Math.min(1, dt * 5)
+      for (let i = 0; i < STUDIO_PROVIDERS.length; i++) {
+        const target = i === activeIdx ? 1 : 0
+        const previous = weights.current[i] ?? target
+        weights.current[i] = previous + (target - previous) * step
+      }
 
       if (pulseRef.current > 0) {
         pulseRef.current += dt * 0.9
@@ -97,11 +123,11 @@ export function StudioOrbitBackdrop(props: StudioOrbitBackdropProps) {
         const rx2 = rx1 * 0.78
         const ry2 = ry1 * 0.78
 
-        let out = `<ellipse cx="${cx}" cy="${cy}" rx="${rx1.toFixed(1)}" ry="${ry1.toFixed(1)}" fill="none" stroke="${brand}0.16)" stroke-width="1" transform="rotate(-9 ${cx} ${cy})"/>`
-        out += `<ellipse cx="${cx}" cy="${cy}" rx="${rx2.toFixed(1)}" ry="${ry2.toFixed(1)}" fill="none" stroke="${baseStroke}0.085)" stroke-width="1" stroke-dasharray="4 7" transform="rotate(8 ${cx} ${cy})"/>`
+        let out = `<ellipse cx="${cx}" cy="${cy}" rx="${rx1.toFixed(1)}" ry="${ry1.toFixed(1)}" fill="none" stroke="currentColor" stroke-opacity="0.16" stroke-width="1" transform="rotate(-9 ${cx} ${cy})"/>`
+        out += `<ellipse cx="${cx}" cy="${cy}" rx="${rx2.toFixed(1)}" ry="${ry2.toFixed(1)}" fill="none" stroke="${baseStroke}" stroke-opacity="0.085" stroke-width="1" stroke-dasharray="4 7" transform="rotate(8 ${cx} ${cy})"/>`
         if (pulseRef.current > 0) {
           const p = pulseRef.current
-          out += `<ellipse cx="${cx}" cy="${cy}" rx="${(rx1 * (0.55 + p * 0.55)).toFixed(1)}" ry="${(ry1 * (0.55 + p * 0.55)).toFixed(1)}" fill="none" stroke="${brand}${((1 - p) * 0.34).toFixed(3)})" stroke-width="1.4" transform="rotate(-9 ${cx} ${cy})"/>`
+          out += `<ellipse cx="${cx}" cy="${cy}" rx="${(rx1 * (0.55 + p * 0.55)).toFixed(1)}" ry="${(ry1 * (0.55 + p * 0.55)).toFixed(1)}" fill="none" stroke="currentColor" stroke-opacity="${((1 - p) * 0.34).toFixed(3)}" stroke-width="1.4" transform="rotate(-9 ${cx} ${cy})"/>`
         }
         svg.innerHTML = out
 
@@ -122,24 +148,17 @@ export function StudioOrbitBackdrop(props: StudioOrbitBackdropProps) {
           const x = cx + lx * Math.cos(tilt) - ly * Math.sin(tilt)
           const y = cy + lx * Math.sin(tilt) + ly * Math.cos(tilt)
           const depth = (Math.sin(ang) + 1) / 2
-          const isActive = i === activeIdxRef.current
-          let scale = 0.78 + depth * 0.2
-          if (w < 680) {
-            scale = isActive ? 0.94 : 0.72
-          } else if (isActive) {
-            scale = 1.06
-          }
-
-          let opacity = 0.3 + depth * 0.32
-          if (w < 680) {
-            opacity = isActive ? 0.52 : 0.12
-          } else if (isActive) {
-            opacity = 0.96
-          }
+          const weight = weights.current[i]
+          const baseScale = w < 680 ? 0.72 : 0.78 + depth * 0.2
+          const baseOpacity = w < 680 ? 0.12 : 0.3 + depth * 0.32
+          const scale =
+            baseScale + ((w < 680 ? 0.94 : 1.06) - baseScale) * weight
+          const opacity =
+            baseOpacity + ((w < 680 ? 0.52 : 0.96) - baseOpacity) * weight
 
           el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%) scale(${scale.toFixed(3)})`
           el.style.opacity = opacity.toFixed(3)
-          el.style.zIndex = isActive ? '2' : '1'
+          el.style.zIndex = i === activeIdx ? '2' : '1'
         }
       } else if (props.effect === 'resonance') {
         const minDim = Math.min(w, h)
@@ -183,29 +202,30 @@ export function StudioOrbitBackdrop(props: StudioOrbitBackdropProps) {
           const mod = STUDIO_PROVIDERS[i]
           const ang =
             (i / STUDIO_PROVIDERS.length) * Math.PI * 2 - Math.PI / 2 + t * 0.03
-          const active = i === activeIdxRef.current
+          const weight = weights.current[i]
+          const active = i === activeIdx
           const x1 = cx + Math.cos(ang) * (tickR - 6)
           const y1 = cy + Math.sin(ang) * (tickR - 6)
-          const x2 = cx + Math.cos(ang) * (tickR + (active ? 16 : 6))
-          const y2 = cy + Math.sin(ang) * (tickR + (active ? 16 : 6))
-          out += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${active ? `${brand}0.72)` : `${baseStroke}0.14)`}" stroke-width="${active ? 2 : 1}" stroke-linecap="round"/>`
+          const x2 = cx + Math.cos(ang) * (tickR + 6 + weight * 10)
+          const y2 = cy + Math.sin(ang) * (tickR + 6 + weight * 10)
+          out += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${active ? 'currentColor' : baseStroke}" stroke-opacity="${0.14 + weight * 0.58}" stroke-width="${1 + weight}" stroke-linecap="round"/>`
           if (w > 680) {
             const tx = cx + Math.cos(ang) * (tickR + 30)
             const ty = cy + Math.sin(ang) * (tickR + 30)
             const labelColor = isLight ? '#64748b' : '#6b7280'
-            out += `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${active ? spec.hex : labelColor}" fill-opacity="${active ? 0.88 : 0.42}" font-size="11" font-family="ui-monospace,monospace">${mod.label}</text>`
+            out += `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${active ? 'currentColor' : labelColor}" fill-opacity="${0.42 + weight * 0.46}" font-size="11" font-family="ui-monospace,monospace">${mod.label}</text>`
           }
         }
         for (const ring of rings) {
-          out += `<circle cx="${cx}" cy="${cy}" r="${ring.r.toFixed(1)}" fill="none" stroke="${ring.brand ? `${brand}${ring.op.toFixed(3)})` : `${baseStroke}${ring.op.toFixed(3)})`}" stroke-width="${ring.sw}" stroke-dasharray="${ring.dash}" stroke-linecap="round" transform="rotate(${ring.rot.toFixed(2)} ${cx} ${cy})"/>`
+          out += `<circle cx="${cx}" cy="${cy}" r="${ring.r.toFixed(1)}" fill="none" stroke="${ring.brand ? 'currentColor' : baseStroke}" stroke-opacity="${ring.op}" stroke-width="${ring.sw}" stroke-dasharray="${ring.dash}" stroke-linecap="round" transform="rotate(${ring.rot.toFixed(2)} ${cx} ${cy})"/>`
         }
         if (pulseRef.current > 0) {
           const p = pulseRef.current
-          out += `<circle cx="${cx}" cy="${cy}" r="${(minDim * (0.14 + p * 0.52)).toFixed(1)}" fill="none" stroke="${brand}${((1 - p) * 0.36).toFixed(3)})" stroke-width="1.6"/>`
+          out += `<circle cx="${cx}" cy="${cy}" r="${(minDim * (0.14 + p * 0.52)).toFixed(1)}" fill="none" stroke="currentColor" stroke-opacity="${((1 - p) * 0.36).toFixed(3)}" stroke-width="1.6"/>`
         }
         svg.innerHTML = out
       } else if (props.effect === 'stream') {
-        let out = `<defs><linearGradient id="studio-fiber-grad" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="${spec.hex}" stop-opacity="0"/><stop offset="30%" stop-color="${spec.hex}" stop-opacity="0.45"/><stop offset="50%" stop-color="${spec.hex2}" stop-opacity="0.65"/><stop offset="70%" stop-color="${spec.hex}" stop-opacity="0.45"/><stop offset="100%" stop-color="${spec.hex}" stop-opacity="0"/></linearGradient></defs>`
+        let out = `<defs><linearGradient id="studio-fiber-grad" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="currentColor" stop-opacity="0"/><stop offset="30%" stop-color="currentColor" stop-opacity="0.45"/><stop offset="50%" stop-color="var(--studio-backdrop-accent)" stop-opacity="0.65"/><stop offset="70%" stop-color="currentColor" stop-opacity="0.45"/><stop offset="100%" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>`
         const fiberCount = 7
         for (let i = 0; i < fiberCount; i++) {
           const norm = i / (fiberCount - 1) - 0.5
@@ -231,8 +251,8 @@ export function StudioOrbitBackdrop(props: StudioOrbitBackdropProps) {
               u * u * u * yEnd
             const fade = Math.sin(u * Math.PI)
             const r = 2.1 + (k === 0 ? 1.1 : 0)
-            out += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${r.toFixed(1)}" fill="${k === 0 ? spec.hex : spec.hex2}" fill-opacity="${(fade * 0.78).toFixed(3)}"/>`
-            out += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${(r * 3.2).toFixed(1)}" fill="${spec.hex}" fill-opacity="${(fade * 0.13).toFixed(3)}"/>`
+            out += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${r.toFixed(1)}" fill="${k === 0 ? 'currentColor' : 'var(--studio-backdrop-accent)'}" fill-opacity="${(fade * 0.78).toFixed(3)}"/>`
+            out += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${(r * 3.2).toFixed(1)}" fill="currentColor" fill-opacity="${(fade * 0.13).toFixed(3)}"/>`
           }
         }
         svg.innerHTML = out
@@ -245,12 +265,13 @@ export function StudioOrbitBackdrop(props: StudioOrbitBackdropProps) {
 
     rafId = window.requestAnimationFrame(draw)
     return () => window.cancelAnimationFrame(rafId)
-  }, [props.effect])
+  }, [props.effect, reduced, activeIdx])
 
   if (props.effect === 'none') return null
 
   const style = {
     '--studio-brand-rgb': activeSpec.rgb,
+    '--studio-backdrop-accent': activeSpec.hex2,
   } as CSSProperties
 
   return (
@@ -258,6 +279,7 @@ export function StudioOrbitBackdrop(props: StudioOrbitBackdropProps) {
       ref={containerRef}
       aria-hidden='true'
       className='studio-backdrop'
+      data-active-provider={activeSpec.id}
       style={style}
     >
       <div className='studio-backdrop-wash' />

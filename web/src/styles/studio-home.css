@@ -140,6 +140,12 @@ For commercial licensing, please contact support@quantumnous.com
 /* ============================================================
    AMBIENT MODEL BACKDROP (Orbit / Resonance / Stream)
    ============================================================ */
+@property --studio-backdrop-accent {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #34d399;
+}
+
 .studio-backdrop {
   position: fixed;
   inset: 0;
@@ -147,6 +153,10 @@ For commercial licensing, please contact support@quantumnous.com
   pointer-events: none;
   overflow: hidden;
   user-select: none;
+  color: rgb(var(--studio-brand-rgb));
+  transition:
+    color 750ms ease,
+    --studio-backdrop-accent 750ms ease;
 }
 
 .studio-backdrop-wash {
@@ -154,16 +164,15 @@ For commercial licensing, please contact support@quantumnous.com
   inset: 0;
   background: radial-gradient(
     ellipse 68% 46% at 50% 48%,
-    rgba(var(--studio-brand-rgb, 59, 130, 246), 0.11),
+    color-mix(in srgb, currentColor 11%, transparent),
     transparent 72%
   );
-  transition: background 500ms ease;
 }
 
 .dark .studio-backdrop-wash {
   background: radial-gradient(
     ellipse 68% 46% at 50% 48%,
-    rgba(var(--studio-brand-rgb, 59, 130, 246), 0.14),
+    color-mix(in srgb, currentColor 14%, transparent),
     transparent 72%
   );
 }

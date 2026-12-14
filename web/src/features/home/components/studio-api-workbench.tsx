@@ -69,9 +69,8 @@ export function StudioApiWorkbench(props: StudioApiWorkbenchProps) {
   const { t } = useTranslation()
   const { status } = useStatus()
 
-  const [selectedModel, setSelectedModel] = useState<string>(
-    STUDIO_MODELS[0].id
-  )
+  const [chosenModel, setChosenModel] = useState<string>()
+  const selectedModel = chosenModel ?? STUDIO_MODELS[0].id
   const [protocol, setProtocol] = useState<StudioProtocolId>('chat')
   const [language, setLanguage] = useState<StudioLanguageId>('curl')
   const [prompt, setPrompt] = useState('')
@@ -124,7 +123,7 @@ export function StudioApiWorkbench(props: StudioApiWorkbenchProps) {
   }, [modelQuery])
 
   const handleSelectModel = (modelId: string) => {
-    setSelectedModel(modelId)
+    setChosenModel(modelId)
     const provider = getProviderByModelId(modelId)
     setProtocol(provider.defaultProtocol)
     setModelQuery('')
@@ -153,6 +152,7 @@ export function StudioApiWorkbench(props: StudioApiWorkbenchProps) {
       <StudioOrbitBackdrop
         effect={backdropEffect}
         activeProviderId={activeProvider.id}
+        autoCycle={chosenModel === undefined}
         pulseKey={pulseKey}
       />
 
