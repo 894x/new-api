@@ -60,8 +60,11 @@ export function TagInput({
     if (e.key === 'Enter' || e.key === ',') {
       e.preventDefault()
       addTag(inputValue)
-    } else if (e.key === 'Backspace' && !inputValue && value.length > 0) {
-      removeTag(value[value.length - 1])
+    } else if (e.key === 'Backspace' && !inputValue) {
+      const lastTag = value.at(-1)
+      if (lastTag !== undefined) {
+        removeTag(lastTag)
+      }
     }
   }
 
@@ -73,6 +76,7 @@ export function TagInput({
 
   return (
     <div
+      data-slot='tag-input'
       className={cn(
         'border-input focus-within:border-ring focus-within:ring-ring/50 flex min-h-9 w-full flex-wrap items-center gap-2 rounded-md border bg-transparent px-3 py-2 text-base shadow-xs transition-[color,box-shadow] outline-none focus-within:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 md:text-sm',
         className

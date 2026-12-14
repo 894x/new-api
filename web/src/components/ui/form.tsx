@@ -224,7 +224,7 @@ function FormControl({
   return useRender({
     render: children,
     props: {
-      'data-slot': 'form-control',
+      'data-form-control': '',
       'data-form-root': formContext?.id,
       id: formItemId,
       'aria-describedby': !error

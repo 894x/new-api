@@ -232,6 +232,7 @@ body:has([data-console-shell='borderless']) {
     body:has([data-console-shell='borderless']) [data-slot='dialog-content'],
     body:has([data-console-shell='borderless']) [data-slot='alert-dialog-content'],
     body:has([data-console-shell='borderless']) [data-slot='sheet-content'],
+    body:has([data-console-shell='borderless']) [data-slot='drawer-content'],
     body:has([data-console-shell='borderless']) [data-slot='popover-content'],
     body:has([data-console-shell='borderless']) [data-slot='dropdown-menu-content']
   )
@@ -239,8 +240,12 @@ body:has([data-console-shell='borderless']) {
     [data-slot='input']:not([data-slot='input-group-control']),
     [data-slot='textarea']:not([data-slot='input-group-control']),
     [data-slot='select-trigger'],
+    [data-slot='native-select'],
     [data-slot='input-group'],
-    [data-slot='combobox-chips']
+    [data-slot='combobox-chips'],
+    [data-slot='tag-input'],
+    [data-slot='json-code-editor'],
+    [data-slot='numeric-spinner']
   ) {
   border-width: 0;
   border-color: transparent;
@@ -253,14 +258,18 @@ body:has([data-console-shell='borderless']) {
     body:has([data-console-shell='borderless']) [data-slot='dialog-content'],
     body:has([data-console-shell='borderless']) [data-slot='alert-dialog-content'],
     body:has([data-console-shell='borderless']) [data-slot='sheet-content'],
+    body:has([data-console-shell='borderless']) [data-slot='drawer-content'],
     body:has([data-console-shell='borderless']) [data-slot='popover-content']
   )
   :is(
     [data-slot='input']:not([data-slot='input-group-control']),
     [data-slot='textarea']:not([data-slot='input-group-control']),
     [data-slot='select-trigger'],
+    [data-slot='native-select'],
     [data-slot='input-group'],
-    [data-slot='combobox-chips']
+    [data-slot='combobox-chips'],
+    [data-slot='tag-input'],
+    [data-slot='numeric-spinner']
   ):hover:not(:disabled) {
   background-color: var(--console-control-hover);
 }
@@ -270,14 +279,19 @@ body:has([data-console-shell='borderless']) {
     body:has([data-console-shell='borderless']) [data-slot='dialog-content'],
     body:has([data-console-shell='borderless']) [data-slot='alert-dialog-content'],
     body:has([data-console-shell='borderless']) [data-slot='sheet-content'],
+    body:has([data-console-shell='borderless']) [data-slot='drawer-content'],
     body:has([data-console-shell='borderless']) [data-slot='popover-content']
   )
   :is(
     [data-slot='input']:not([data-slot='input-group-control']):focus-visible,
     [data-slot='textarea']:not([data-slot='input-group-control']):focus-visible,
     [data-slot='select-trigger']:focus-visible,
+    [data-slot='native-select']:focus-visible,
     [data-slot='input-group']:focus-within,
-    [data-slot='combobox-chips']:focus-within
+    [data-slot='combobox-chips']:focus-within,
+    [data-slot='tag-input']:focus-within,
+    [data-slot='json-code-editor']:focus-within,
+    [data-slot='numeric-spinner']:focus-within
   ) {
   background-color: var(--console-surface);
   box-shadow: var(--console-focus-shadow);
@@ -286,12 +300,20 @@ body:has([data-console-shell='borderless']) {
 :is(
     [data-console-shell='borderless'],
     body:has([data-console-shell='borderless']) [data-slot='dialog-content'],
-    body:has([data-console-shell='borderless']) [data-slot='sheet-content']
+    body:has([data-console-shell='borderless']) [data-slot='alert-dialog-content'],
+    body:has([data-console-shell='borderless']) [data-slot='sheet-content'],
+    body:has([data-console-shell='borderless']) [data-slot='drawer-content'],
+    body:has([data-console-shell='borderless']) [data-slot='popover-content']
   )
   :is(
     [data-slot='input'][aria-invalid='true'],
     [data-slot='textarea'][aria-invalid='true'],
-    [data-slot='select-trigger'][aria-invalid='true']
+    [data-slot='select-trigger'][aria-invalid='true'],
+    [data-slot='native-select'][aria-invalid='true'],
+    [data-slot='input-group']:has([aria-invalid='true']),
+    [data-slot='combobox-chips']:has([aria-invalid='true']),
+    [data-slot='tag-input'][aria-invalid='true'],
+    [data-slot='json-code-editor']:has(textarea[aria-invalid='true'])
   ) {
   box-shadow: var(--console-invalid-shadow);
 }
@@ -301,12 +323,85 @@ body:has([data-console-shell='borderless']) {
     [data-console-shell='borderless'],
     body:has([data-console-shell='borderless']) [data-slot='dialog-content'],
     body:has([data-console-shell='borderless']) [data-slot='sheet-content'],
+    body:has([data-console-shell='borderless']) [data-slot='drawer-content'],
     body:has([data-console-shell='borderless']) [data-slot='popover-content']
   )
   [data-slot='input-group']
   [data-slot='input-group-control'] {
   background-color: transparent;
   box-shadow: none;
+}
+
+/* Keep JsonCodeEditor inner header/body flush with its tonal borderless container */
+:is(
+    [data-console-shell='borderless'],
+    body:has([data-console-shell='borderless']) [data-slot='dialog-content'],
+    body:has([data-console-shell='borderless']) [data-slot='sheet-content'],
+    body:has([data-console-shell='borderless']) [data-slot='drawer-content']
+  )
+  [data-slot='json-code-editor-header'] {
+  border-bottom-color: var(--console-row-hairline);
+  background-color: transparent;
+}
+
+:is(
+    [data-console-shell='borderless'],
+    body:has([data-console-shell='borderless']) [data-slot='dialog-content'],
+    body:has([data-console-shell='borderless']) [data-slot='sheet-content'],
+    body:has([data-console-shell='borderless']) [data-slot='drawer-content']
+  )
+  [data-slot='json-code-editor-body'] {
+  background-color: transparent;
+}
+
+/* Borderless tonal OTP slots */
+:is(
+    [data-console-shell='borderless'],
+    body:has([data-console-shell='borderless']) [data-slot='dialog-content'],
+    body:has([data-console-shell='borderless']) [data-slot='alert-dialog-content'],
+    body:has([data-console-shell='borderless']) [data-slot='sheet-content'],
+    body:has([data-console-shell='borderless']) [data-slot='drawer-content']
+  )
+  [data-slot='input-otp-group'] {
+  gap: 0.375rem;
+}
+
+:is(
+    [data-console-shell='borderless'],
+    body:has([data-console-shell='borderless']) [data-slot='dialog-content'],
+    body:has([data-console-shell='borderless']) [data-slot='alert-dialog-content'],
+    body:has([data-console-shell='borderless']) [data-slot='sheet-content'],
+    body:has([data-console-shell='borderless']) [data-slot='drawer-content']
+  )
+  [data-slot='input-otp-slot'] {
+  border-width: 0;
+  border-color: transparent;
+  border-radius: 0.5rem;
+  background-color: var(--console-control);
+  box-shadow: none;
+}
+
+:is(
+    [data-console-shell='borderless'],
+    body:has([data-console-shell='borderless']) [data-slot='dialog-content'],
+    body:has([data-console-shell='borderless']) [data-slot='alert-dialog-content'],
+    body:has([data-console-shell='borderless']) [data-slot='sheet-content'],
+    body:has([data-console-shell='borderless']) [data-slot='drawer-content']
+  )
+  [data-slot='input-otp-slot'][data-active='true'] {
+  background-color: var(--console-surface);
+  box-shadow: var(--console-focus-shadow);
+}
+
+:is(
+    [data-console-shell='borderless'],
+    body:has([data-console-shell='borderless']) [data-slot='dialog-content'],
+    body:has([data-console-shell='borderless']) [data-slot='alert-dialog-content'],
+    body:has([data-console-shell='borderless']) [data-slot='sheet-content'],
+    body:has([data-console-shell='borderless']) [data-slot='drawer-content']
+  )
+  [data-slot='input-otp-slot'][aria-invalid='true'] {
+  box-shadow: var(--console-invalid-shadow);
 }
 
 /* ── Outline Buttons & Badges -> Borderless Tonal Fill inside Console ───── */
@@ -316,10 +411,14 @@ body:has([data-console-shell='borderless']) {
     body:has([data-console-shell='borderless']) [data-slot='dialog-content'],
     body:has([data-console-shell='borderless']) [data-slot='alert-dialog-content'],
     body:has([data-console-shell='borderless']) [data-slot='sheet-content'],
+    body:has([data-console-shell='borderless']) [data-slot='drawer-content'],
     body:has([data-console-shell='borderless']) [data-slot='popover-content'],
     body:has([data-console-shell='borderless']) [data-slot='dropdown-menu-content']
   )
-  [data-slot='button'][data-variant='outline'] {
+  :is(
+    [data-slot='button'][data-variant='outline'],
+    [data-slot='toggle'][data-variant='outline']
+  ) {
   border-color: transparent;
   background-color: var(--console-control);
   box-shadow: none;
@@ -330,14 +429,19 @@ body:has([data-console-shell='borderless']) {
     body:has([data-console-shell='borderless']) [data-slot='dialog-content'],
     body:has([data-console-shell='borderless']) [data-slot='alert-dialog-content'],
     body:has([data-console-shell='borderless']) [data-slot='sheet-content'],
+    body:has([data-console-shell='borderless']) [data-slot='drawer-content'],
     body:has([data-console-shell='borderless']) [data-slot='popover-content'],
     body:has([data-console-shell='borderless']) [data-slot='dropdown-menu-content']
   )
-  [data-slot='button'][data-variant='outline']:hover:not(:disabled),
+  :is(
+    [data-slot='button'][data-variant='outline'],
+    [data-slot='toggle'][data-variant='outline']
+  ):hover:not(:disabled),
 :is(
     [data-console-shell='borderless'],
     body:has([data-console-shell='borderless']) [data-slot='dialog-content'],
     body:has([data-console-shell='borderless']) [data-slot='sheet-content'],
+    body:has([data-console-shell='borderless']) [data-slot='drawer-content'],
     body:has([data-console-shell='borderless']) [data-slot='popover-content']
   )
   [data-slot='button'][data-variant='outline'][aria-expanded='true'] {
@@ -350,6 +454,7 @@ body:has([data-console-shell='borderless']) {
     body:has([data-console-shell='borderless']) [data-slot='dialog-content'],
     body:has([data-console-shell='borderless']) [data-slot='alert-dialog-content'],
     body:has([data-console-shell='borderless']) [data-slot='sheet-content'],
+    body:has([data-console-shell='borderless']) [data-slot='drawer-content'],
     body:has([data-console-shell='borderless']) [data-slot='popover-content'],
     body:has([data-console-shell='borderless']) [data-slot='dropdown-menu-content']
   )
@@ -380,6 +485,7 @@ body:has([data-console-shell='borderless']) {
     [data-console-shell='borderless'],
     body:has([data-console-shell='borderless']) [data-slot='dialog-content'],
     body:has([data-console-shell='borderless']) [data-slot='sheet-content'],
+    body:has([data-console-shell='borderless']) [data-slot='drawer-content'],
     body:has([data-console-shell='borderless']) [data-slot='popover-content']
   )
   [data-slot='badge'][data-variant='outline'] {
@@ -391,7 +497,11 @@ body:has([data-console-shell='borderless']) {
 
 [data-console-shell='borderless'] [data-slot='alert'],
 body:has([data-console-shell='borderless'])
-  :is([data-slot='dialog-content'], [data-slot='sheet-content'])
+  :is(
+    [data-slot='dialog-content'],
+    [data-slot='sheet-content'],
+    [data-slot='drawer-content']
+  )
   [data-slot='alert'] {
   border-width: 0;
   border-radius: 1rem;
@@ -426,7 +536,8 @@ body:has([data-console-shell='borderless'])
   background-color: var(--console-surface-subtle);
 }
 
-body:has([data-console-shell='borderless']) [data-slot='sheet-content'] {
+body:has([data-console-shell='borderless'])
+  :is([data-slot='sheet-content'], [data-slot='drawer-content']) {
   border-width: 0;
   background-color: var(--console-surface);
   box-shadow: var(--console-float-shadow);
