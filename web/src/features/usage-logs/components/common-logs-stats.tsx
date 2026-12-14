@@ -38,10 +38,10 @@ export function StatBadge(props: {
   accent: string
 }) {
   return (
-    <span className='border-border/60 bg-muted/25 inline-flex h-7 items-center gap-2 rounded-md border px-2.5 text-xs shadow-xs'>
-      <span className={cn('h-3.5 w-0.5 rounded-full', props.accent)} />
-      <span className='text-muted-foreground'>{props.label}</span>
-      <span className='text-foreground/85 font-mono font-semibold tabular-nums'>
+    <span className='inline-flex h-7 items-center gap-2 rounded-full border border-[var(--studio-divider)] bg-[var(--studio-surface-control)] px-3 text-xs'>
+      <span className={cn('size-1.5 rounded-full', props.accent)} />
+      <span className='text-[var(--studio-text-secondary)]'>{props.label}</span>
+      <span className='font-mono font-semibold text-[var(--studio-foreground)] tabular-nums'>
         {props.value}
       </span>
     </span>
@@ -79,9 +79,9 @@ export function CommonLogsStats() {
   if (isLoading) {
     return (
       <div className='flex items-center gap-2'>
-        <Skeleton className='h-7 w-[150px] rounded-md' />
-        <Skeleton className='h-7 w-[100px] rounded-md' />
-        <Skeleton className='h-7 w-[120px] rounded-md' />
+        <Skeleton className='h-7 w-[150px] rounded-full' />
+        <Skeleton className='h-7 w-[100px] rounded-full' />
+        <Skeleton className='h-7 w-[120px] rounded-full' />
       </div>
     )
   }

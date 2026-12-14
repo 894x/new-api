@@ -63,7 +63,9 @@ export function ApiKeysPrimaryButtons() {
   return (
     <div className='flex flex-wrap gap-2'>
       <Popover>
-        <PopoverTrigger render={<Button variant='outline' size='sm' />}>
+        <PopoverTrigger
+          render={<Button variant='outline' size='sm' className='rounded-xl' />}
+        >
           <Globe aria-hidden='true' />
           {t('API Addresses')}
           <ChevronDown aria-hidden='true' />
@@ -112,7 +114,11 @@ export function ApiKeysPrimaryButtons() {
           )}
         </PopoverContent>
       </Popover>
-      <Button size='sm' onClick={() => setOpen('create')}>
+      <Button
+        size='sm'
+        className='rounded-xl'
+        onClick={() => setOpen('create')}
+      >
         <Plus className='h-4 w-4' />
         {t('Create API Key')}
       </Button>

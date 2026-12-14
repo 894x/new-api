@@ -249,10 +249,10 @@ export function RechargeFormCard({
                           key={preset.value}
                           variant='outline'
                           className={cn(
-                            'flex min-h-16 flex-col items-start rounded-lg px-3 py-2.5 text-left whitespace-normal sm:min-h-[72px] sm:p-4',
+                            'flex min-h-16 flex-col items-start rounded-xl px-3 py-2.5 text-left whitespace-normal transition-all sm:min-h-[72px] sm:p-4',
                             selectedPreset === preset.value
-                              ? 'border-foreground bg-foreground/5 dark:border-foreground dark:bg-foreground/10'
-                              : 'border-muted'
+                              ? 'border-[var(--studio-signal)]/40 bg-[var(--studio-surface-active)] shadow-[var(--studio-pill-active-shadow)]'
+                              : 'border-[var(--studio-divider)] bg-[var(--studio-code-tray)] hover:bg-[var(--studio-surface-hover)]'
                           )}
                           onClick={() => onSelectPreset(preset)}
                         >
@@ -299,7 +299,7 @@ export function RechargeFormCard({
                     placeholder={`Minimum ${minTopup}`}
                     className='h-9 text-base sm:h-10 sm:text-lg'
                   />
-                  <div className='bg-muted/30 flex min-h-9 items-center justify-between gap-2 rounded-md border px-3 lg:min-w-52'>
+                  <div className='flex min-h-10 items-center justify-between gap-2 rounded-xl border border-[var(--studio-divider)] bg-[var(--studio-code-tray)] px-3.5 lg:min-w-52'>
                     <span className='text-muted-foreground truncate text-xs'>
                       {t('Amount to pay:')}
                     </span>
