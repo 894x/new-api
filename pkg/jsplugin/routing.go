@@ -112,6 +112,10 @@ var hostProtocols = []HostProtocolDefinition{
 		{Name: "retrieve", Methods: []string{http.MethodGet}, Path: "/v1/videos/:task_id", BodyKinds: []BodyKind{BodyNone}, RequiredProtocolMembers: []string{"render"}},
 		{Name: "content", Methods: []string{http.MethodGet, http.MethodHead}, Path: "/v1/videos/:task_id/content", BodyKinds: []BodyKind{BodyNone}, RequiredDriverHooks: []string{"listArtifacts", "buildContentRequest"}},
 	}},
+	{Name: ProtocolVideoGenerations, Operations: []HostProtocolOperation{
+		{Name: "create", Methods: []string{http.MethodPost}, Path: "/v1/video/generations", BodyKinds: []BodyKind{BodyJSON, BodyMultipart}, ModelField: "model", RequiredProtocolMembers: []string{"decodeRequest"}},
+		{Name: "retrieve", Methods: []string{http.MethodGet}, Path: "/v1/video/generations/:task_id", BodyKinds: []BodyKind{BodyNone}},
+	}},
 	// The OpenAI Images API is synchronous: both operations create a task and
 	// the host answers with the rendered image response once the task is
 	// terminal, so there is no retrieve operation and no request modes.
@@ -127,6 +131,9 @@ const ProtocolOpenAIImage = "openai_image"
 
 // ProtocolWanVideo serves the official Wan video submit and task query API.
 const ProtocolWanVideo = "wan_video"
+
+// ProtocolVideoGenerations lets plugins opt into the shared video generations API.
+const ProtocolVideoGenerations = "video_generations"
 
 func HostProtocol(name string) (HostProtocolDefinition, bool) {
 	for _, definition := range hostProtocols {

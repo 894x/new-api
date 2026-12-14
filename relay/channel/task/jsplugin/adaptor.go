@@ -856,10 +856,14 @@ func (a *TaskAdaptor) FetchBatchTasks(baseURL, key string, tasks []*model.Task, 
 	if err != nil {
 		return nil, err
 	}
-	return a.doFetchDescriptor(baseURL, proxy, value)
+	return a.doFetchDescriptor(baseURL, proxy, value, false)
 }
 
 func (a *TaskAdaptor) FetchTask(baseURL, key string, task *model.Task, proxy string) (*http.Response, error) {
+	return a.fetchTask(baseURL, key, task, proxy, false)
+}
+
+func (a *TaskAdaptor) fetchTask(baseURL, key string, task *model.Task, proxy string, artifactRefresh bool) (*http.Response, error) {
 	ctx, err := a.queryContext(task, key, baseURL, proxy)
 	if err != nil {
 		return nil, err
@@ -868,10 +872,10 @@ func (a *TaskAdaptor) FetchTask(baseURL, key string, task *model.Task, proxy str
 	if err != nil {
 		return nil, err
 	}
-	return a.doFetchDescriptor(baseURL, proxy, value)
+	return a.doFetchDescriptor(baseURL, proxy, value, artifactRefresh)
 }
 
-func (a *TaskAdaptor) doFetchDescriptor(baseURL, proxy string, value any) (*http.Response, error) {
+func (a *TaskAdaptor) doFetchDescriptor(baseURL, proxy string, value any, artifactRefresh bool) (*http.Response, error) {
 	var descriptor requestDescriptor
 	if err := convert(value, &descriptor); err != nil {
 		return nil, err
@@ -905,6 +909,15 @@ func (a *TaskAdaptor) doFetchDescriptor(baseURL, proxy string, value any) (*http
 	client, err := service.GetHttpClientWithProxy(proxy)
 	if err != nil {
 		return nil, err
+	}
+	if artifactRefresh {
+		if method != http.MethodGet || descriptor.Body != nil {
+			return nil, fmt.Errorf("artifact refresh requires a GET query without a body")
+		}
+		bounded := *client
+		bounded.Timeout = 15 * time.Second
+		bounded.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &bounded
 	}
 	started := time.Now()
 	resp, err := client.Do(req)
@@ -1281,9 +1294,39 @@ func (a *TaskAdaptor) BuildContentRequest(task *model.Task, artifactKey string, 
 	if err != nil {
 		return nil, err
 	}
+	intent, _ := value.(map[string]any)
+	refresh := intent["refreshTask"] == true
+	if refresh {
+		if len(intent) != 1 || task.Status != model.TaskStatusSuccess || a.plugin.Meta.FetchMode != "per_task" ||
+			!slices.Contains(a.plugin.Meta.RequiredCapabilities, pluginruntime.CapabilityArtifactRefresh) {
+			return nil, fmt.Errorf("invalid artifact refresh request")
+		}
+		key, baseURL, proxy := a.queryCredentials()
+		resp, err := a.fetchTask(baseURL, key, task, proxy, true)
+		if err != nil {
+			return nil, fmt.Errorf("artifact refresh query failed")
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("artifact refresh returned HTTP %d", resp.StatusCode)
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxTaskPluginPersistedJSONBytes+1))
+		var data any
+		if err != nil || len(body) > maxTaskPluginPersistedJSONBytes || common.Unmarshal(body, &data) != nil || data == nil {
+			return nil, fmt.Errorf("invalid artifact refresh response")
+		}
+		ctx["refreshedData"] = data
+		value, err = a.plugin.Engine.Call(context.Background(), "buildContentRequest", ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var descriptor requestDescriptor
 	if err = convert(value, &descriptor); err != nil {
 		return nil, err
+	}
+	if refresh && !descriptor.Credentialless {
+		return nil, fmt.Errorf("refreshed artifact must be credentialless")
 	}
 	method := strings.ToUpper(strings.TrimSpace(descriptor.Method))
 	if method == "" {

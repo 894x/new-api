@@ -1,21 +1,243 @@
 package router
 
 import (
+	"bytes"
+	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func setupVideoPluginRoutes(t *testing.T, videoModel string) {
+	t.Helper()
+	setupRelayRouterTestDB(t)
+	require.NoError(t, i18n.Init())
+	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.ChannelModelOverride{}, &model.ChannelAssetConfig{}, &model.Task{}, &model.Log{}, &model.UserSubscription{}))
+	require.NoError(t, model.MigrateGrossProfit(model.DB))
+
+	previousPrices := ratio_setting.ModelPrice2JSONString()
+	previousRetries, previousBatch, previousCache := common.RetryTimes, common.BatchUpdateEnabled, common.MemoryCacheEnabled
+	previousFactory := service.GetTaskAdaptorFunc
+	previousSecret, previousAddress := common.CryptoSecret, system_setting.TaskPublicAddress
+	previousFetch := *system_setting.GetFetchSetting()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(previousPrices))
+		common.RetryTimes, common.BatchUpdateEnabled, common.MemoryCacheEnabled = previousRetries, previousBatch, previousCache
+		service.GetTaskAdaptorFunc = previousFactory
+		common.CryptoSecret, system_setting.TaskPublicAddress = previousSecret, previousAddress
+		*system_setting.GetFetchSetting() = previousFetch
+		service.InitHttpClient()
+	})
+	common.RetryTimes, common.BatchUpdateEnabled, common.MemoryCacheEnabled = 1, false, true
+	common.CryptoSecret, system_setting.TaskPublicAddress = "video-test-secret", "https://gateway.example"
+	system_setting.GetFetchSetting().EnableSSRFProtection = false
+	service.GetTaskAdaptorFunc = func(platform constant.TaskPlatform) service.TaskPollingAdaptor {
+		return relay.GetTaskAdaptor(platform)
+	}
+	service.InitHttpClient()
+	t.Setenv("ASSET_STORAGE_ENABLED", "false")
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(fmt.Sprintf("{%q:0.001}", videoModel)))
+}
+
+func TestManjuVideoRoutes(t *testing.T) {
+	const videoModel = "seedance-2.5"
+	setupVideoPluginRoutes(t, videoModel)
+	require.NoError(t, model.ValidateModelPricing(videoModel, model.PricingValues{
+		"billing_setting.billing_mode": "ratio", "ModelPrice": 0.001,
+	}))
+	media := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Empty(t, r.Header.Get("Authorization"))
+		assert.Equal(t, "fresh", r.URL.Query().Get("sig"))
+		_, _ = io.WriteString(w, r.URL.Path)
+	}))
+	t.Cleanup(media.Close)
+	submissions := make(chan map[string]any, 4)
+	var submitted, polls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer manju-upstream-key", r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", gin.MIMEJSON)
+		switch r.Method + " " + r.URL.Path {
+		case "POST /v1/videos":
+			assert.Contains(t, r.Header.Get("Content-Type"), gin.MIMEJSON)
+			var body map[string]any
+			if !assert.NoError(t, common.DecodeJson(r.Body, &body)) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			submissions <- body
+			_, _ = fmt.Fprintf(w, `{"id":"private-%d","status":"queued","progress":0}`, submitted.Add(1))
+		case "GET /v1/videos/private-1":
+			switch polls.Add(1) {
+			case 1:
+				_, _ = io.WriteString(w, `{"id":"private-1","status":"in_progress","progress":42}`)
+			case 2:
+				_, _ = fmt.Fprintf(w, `{"id":"private-1","status":"completed","progress":100,"metadata":{"order":123},"url":"%s/old?exp=1&sig=expired","poster_url":"%s/poster?sig=fresh"}`, media.URL, media.URL)
+			case 4:
+				http.Redirect(w, r, media.URL+"/redirect", http.StatusFound)
+			case 5:
+				_, _ = fmt.Fprintf(w, `{"id":"other","status":"completed","url":"%s/wrong?sig=fresh"}`, media.URL)
+			default:
+				_, _ = fmt.Fprintf(w, `{"id":"private-1","status":"completed","url":"%s/video?exp=4102444800&sig=fresh"}`, media.URL)
+			}
+		case "GET /v1/videos/private-2":
+			_, _ = io.WriteString(w, `{"id":"private-2","status":"failed","error":{"message":"Reference expired"}}`)
+		case "GET /v1/videos/private-3":
+			_, _ = fmt.Fprintf(w, `{"id":"private-3","status":"completed","url":"%s/video?sig=fresh"}`, media.URL)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	user := model.User{Username: "manju-user", Group: "default", Status: common.UserStatusEnabled, Quota: 100000}
+	require.NoError(t, model.DB.Create(&user).Error)
+	require.NoError(t, model.DB.Create(&model.Token{
+		UserId: user.Id, Key: "manjutestkey", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true,
+	}).Error)
+	settings := `{"task_plugin_key":"manju","disable_task_polling_sleep":true}`
+	channel := model.Channel{
+		Type: constant.ChannelTypeTaskPlugin, Name: "manju", Key: "manju-upstream-key",
+		Models: videoModel, Group: "default", Status: common.ChannelStatusEnabled, BaseURL: &upstream.URL, Setting: &settings,
+	}
+	require.NoError(t, model.DB.Create(&channel).Error)
+	require.NoError(t, channel.AddAbilities(nil))
+	model.InitChannelCache()
+	engine := gin.New()
+	SetVideoRouter(engine)
+	SetTaskPluginProtocolRouter(engine)
+	SetTaskRouter(engine)
+	request := func(method, path, contentType string, body io.Reader, status int) string {
+		t.Helper()
+		req := httptest.NewRequest(method, path, body)
+		req.Header.Set("Authorization", "Bearer manjutestkey")
+		req.Header.Set("Content-Type", contentType)
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		assert.NotContains(t, rec.Body.String(), "private-")
+		assert.NotContains(t, rec.Body.String(), "sig=")
+		return rec.Body.String()
+	}
+	for _, fields := range []string{`"seconds":3`, `"duration":31`, `"seconds":4.5`, `"n":2`, `"ratio":"auto"`,
+		`"resolution":"4k"`, `"callback_url":"https://example.com"`, `"video_refs":["data:video/mp4;base64,AAAA"]`,
+		`"input_reference":{"file_id":"file-unsupported"}`, `"metadata":{"__fileRef":"request_file:input_reference"}`} {
+		body := `{"model":"seedance-2.5","prompt":"sunset",` + fields + "}"
+		request(http.MethodPost, "/v1/videos", gin.MIMEJSON, strings.NewReader(body), http.StatusBadRequest)
+	}
+	request(http.MethodPost, "/v1/tasks/manju", gin.MIMEJSON,
+		strings.NewReader(`{"model":"seedance-2.5","prompt":"sunset","seconds":31}`), http.StatusBadRequest)
+	require.Empty(t, submissions)
+	poll := func(receipt string) model.Task {
+		t.Helper()
+		var result struct{ ID string }
+		require.NoError(t, common.UnmarshalJsonStr(receipt, &result))
+		require.NotEmpty(t, result.ID)
+		var task model.Task
+		require.NoError(t, model.DB.Where("task_id = ?", result.ID).First(&task).Error)
+		upstreamID := task.GetUpstreamTaskID()
+		require.NoError(t, service.UpdateVideoTasks(t.Context(), task.Platform,
+			map[int][]string{task.ChannelId: {upstreamID}}, map[string]*model.Task{upstreamID: &task}))
+		require.NoError(t, model.DB.First(&task, task.ID).Error)
+		return task
+	}
+	input := `{"model":"seedance-2.5","prompt":"一只橘猫在窗台上晒太阳","duration":30,"width":720,"height":1280,
+		"input_reference":{"image_url":"https://example.com/a.png"},"images":["data:image/png;base64,Y2F0"],
+		"video_refs":["https://example.com/b.mp4"],"audio_refs":["https://example.com/c.wav"],"metadata":{"order":123}}`
+	receipt := request(http.MethodPost, "/v1/video/generations", gin.MIMEJSON, strings.NewReader(input), http.StatusOK)
+	require.Len(t, submissions, 1)
+	assert.Equal(t, map[string]any{
+		"model": videoModel, "prompt": "一只橘猫在窗台上晒太阳", "seconds": float64(30), "ratio": "9:16", "resolution": "720p",
+		"reference_images": []any{"https://example.com/a.png", "data:image/png;base64,Y2F0"}, "reference_videos": []any{"https://example.com/b.mp4"},
+		"reference_audios": []any{"https://example.com/c.wav"}, "metadata": map[string]any{"order": float64(123)},
+	}, <-submissions)
+	pending := poll(receipt)
+	assert.Equal(t, "42%", pending.Progress)
+	assert.Contains(t, receipt, `"task_id":"`+pending.TaskID+`"`)
+	task := poll(receipt)
+	require.EqualValues(t, model.TaskStatusSuccess, task.Status)
+	assert.Equal(t, common.QuotaFromFloat(common.QuotaPerUnit*0.001), task.Quota)
+	openAI := request(http.MethodGet, "/v1/videos/"+task.TaskID, "", nil, http.StatusOK)
+	assert.Contains(t, openAI, `"status":"completed"`)
+	assert.Contains(t, openAI, `"order":123`)
+	assert.Contains(t, openAI, "/artifacts/video/content")
+	legacy := request(http.MethodGet, "/v1/video/generations/"+task.TaskID, "", nil, http.StatusOK)
+	assert.Contains(t, legacy, "/v1/videos/"+task.TaskID+"/content")
+	assert.Equal(t, "/poster", request(http.MethodGet, "/v1/tasks/"+task.TaskID+"/artifacts/poster/content", "", nil, http.StatusOK))
+	assert.Equal(t, int32(2), polls.Load())
+	assert.Equal(t, "/video", request(http.MethodGet, "/v1/videos/"+task.TaskID+"/content", "", nil, http.StatusOK))
+	assert.Equal(t, int32(3), polls.Load())
+	// A redirect or another task's media must never be served as this task's refreshed result.
+	for range 2 {
+		request(http.MethodGet, "/v1/tasks/"+task.TaskID+"/artifacts/video/content", "", nil, http.StatusInternalServerError)
+	}
+	assert.Equal(t, int32(5), polls.Load())
+
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	for k, v := range map[string]string{"model": videoModel, "prompt": "sunset", "seconds": "4", "size": "1280x720"} {
+		require.NoError(t, form.WriteField(k, v))
+	}
+	part, err := form.CreateFormFile("input_reference", "cat.png")
+	require.NoError(t, err)
+	_, err = io.WriteString(part, "cat")
+	require.NoError(t, err)
+	require.NoError(t, form.Close())
+	receipt = request(http.MethodPost, "/v1/videos", form.FormDataContentType(), &body, http.StatusOK)
+	require.Len(t, submissions, 1)
+	assert.Equal(t, map[string]any{
+		"model": videoModel, "prompt": "sunset", "seconds": float64(4), "ratio": "16:9", "resolution": "720p",
+		"reference_images": []any{"data:image/png;base64,Y2F0"},
+	}, <-submissions)
+	failed := poll(receipt)
+	require.EqualValues(t, model.TaskStatusFailure, failed.Status)
+	assert.Equal(t, "Reference expired", failed.FailReason)
+	assert.Contains(t, request(http.MethodGet, "/v1/videos/"+failed.TaskID, "", nil, http.StatusOK), `"status":"failed"`)
+	var account model.User
+	require.NoError(t, model.DB.First(&account, user.Id).Error)
+	assert.Equal(t, user.Quota-task.Quota, account.Quota)
+
+	// The visual editor's per-video expression must also charge one unit, even
+	// when the legacy ModelPrice is still configured at a different price.
+	const expr = `tier("base", u("video_count") * 0.002)`
+	require.NoError(t, model.ValidateModelPricing(videoModel, model.PricingValues{
+		"billing_setting.billing_mode": "tiered_expr", "billing_setting.billing_expr": expr,
+	}))
+	saved := map[string]string{}
+	require.NoError(t, config.GlobalConfig.SaveToDB(func(k, v string) error { saved[k] = v; return nil }))
+	t.Cleanup(func() { require.NoError(t, config.GlobalConfig.LoadFromDB(saved)) })
+	encoded, err := common.Marshal(map[string]string{videoModel: expr})
+	require.NoError(t, err)
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode": `{"seedance-2.5":"tiered_expr"}`, "billing_setting.billing_expr": string(encoded),
+	}))
+	receipt = request(http.MethodPost, "/v1/videos", gin.MIMEJSON,
+		strings.NewReader(`{"model":"seedance-2.5","prompt":"sunset"}`), http.StatusOK)
+	require.Len(t, submissions, 1)
+	assert.Equal(t, float64(5), (<-submissions)["seconds"])
+	expressionTask := poll(receipt)
+	require.EqualValues(t, model.TaskStatusSuccess, expressionTask.Status)
+	assert.Equal(t, common.QuotaFromFloat(common.QuotaPerUnit*0.002), expressionTask.Quota)
+	require.NoError(t, model.DB.First(&account, user.Id).Error)
+	assert.Equal(t, user.Quota-task.Quota-expressionTask.Quota, account.Quota)
+}
 
 func TestSeedanceMediaRouteServesOnlyOpaqueMediaFiles(t *testing.T) {
 	directory := t.TempDir()

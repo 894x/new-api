@@ -13,7 +13,7 @@ import (
 func SetTaskPluginProtocolRouter(router *gin.Engine) {
 	for _, protocol := range pluginruntime.HostProtocols() {
 		// Protocols using the existing task relay are registered by SetVideoRouter.
-		if protocol.TaskResponseFormat != "" {
+		if protocol.TaskResponseFormat != "" || protocol.Name == pluginruntime.ProtocolVideoGenerations {
 			continue
 		}
 		registerTaskPluginProtocol(router, protocol)
@@ -60,7 +60,7 @@ func taskPluginProtocolHandlers(protocol, operation string) ([]gin.HandlerFunc, 
 				controller.RelayTaskPluginEndpoint(c, func(c *gin.Context) { controller.Relay(c, types.RelayFormatOpenAIImage) })
 			},
 		}, nil
-	case "openai_video.create":
+	case "openai_video.create", pluginruntime.ProtocolVideoGenerations + ".create":
 		return []gin.HandlerFunc{
 			middleware.RouteTag("relay"), middleware.TokenAuth(), middleware.SystemPerformanceCheck(),
 			middleware.PinTaskPluginEndpoint(), middleware.TaskPluginEndpointOnly(middleware.ModelRequestRateLimit()), middleware.AssetLibraryRouting(), middleware.PrepareTaskPluginEndpoint(), middleware.Distribute(),
@@ -70,6 +70,8 @@ func taskPluginProtocolHandlers(protocol, operation string) ([]gin.HandlerFunc, 
 		return []gin.HandlerFunc{middleware.RouteTag("relay"), middleware.TokenAuth(), controller.RetrieveTaskPluginResponse}, nil
 	case "openai_video.retrieve":
 		return []gin.HandlerFunc{middleware.RouteTag("relay"), middleware.TokenAuth(), middleware.Distribute(), controller.RelayTaskFetch}, nil
+	case pluginruntime.ProtocolVideoGenerations + ".retrieve":
+		return []gin.HandlerFunc{middleware.RouteTag("relay"), middleware.TokenAuth(), middleware.AssetLibraryRouting(), middleware.Distribute(), controller.RelayTaskFetch}, nil
 	case "openai_video.content":
 		return []gin.HandlerFunc{middleware.RouteTag("relay"), middleware.TokenOrUserAuth(), controller.VideoProxy}, nil
 	default:

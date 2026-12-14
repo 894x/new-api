@@ -190,6 +190,17 @@ describe('PluginDetailSheet host protocol endpoints', () => {
     expect(screen.queryByText('background')).toBeNull()
   })
 
+  test('given both video protocol claims, both submission and query paths are shown', async () => {
+    renderSheet({ protocols: ['openai_video', 'video_generations'] })
+
+    expect(await screen.findByText('/v1/video/generations')).toBeInTheDocument()
+    expect(endpointRow('/v1/video/generations').textContent).toContain('POST')
+    expect(endpointRow('/v1/video/generations/{task_id}').textContent).toContain(
+      'GET'
+    )
+    expect(screen.getByText('/v1/videos')).toBeInTheDocument()
+  })
+
   test('given an openai_image string claim, both synchronous image endpoints render as submit rows without mode chips', async () => {
     renderSheet({ protocols: ['openai_image'] })
 

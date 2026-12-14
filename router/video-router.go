@@ -10,7 +10,7 @@ import (
 
 func SetVideoRouter(router *gin.Engine) {
 	for _, protocol := range pluginruntime.HostProtocols() {
-		if protocol.TaskResponseFormat != "" {
+		if protocol.TaskResponseFormat != "" || protocol.Name == pluginruntime.ProtocolVideoGenerations {
 			registerTaskPluginProtocol(router, protocol)
 		}
 	}
@@ -33,27 +33,10 @@ func SetVideoRouter(router *gin.Engine) {
 		doubaoVideoRouter.GET("/tasks/:task_id", controller.RelayTaskFetch)
 	}
 
-	videoSharedRouter := router.Group("/v1")
-	videoSharedRouter.Use(middleware.RouteTag("relay"))
-	videoSharedRouter.Use(middleware.TokenAuth())
-	videoSharedRouter.Use(middleware.SystemPerformanceCheck())
-	videoSharedRouter.POST(
-		"/video/generations",
-		middleware.PinTaskPluginEndpoint(),
-		middleware.TaskPluginEndpointOnly(middleware.ModelRequestRateLimit()),
-		middleware.AssetLibraryRouting(),
-		middleware.PrepareTaskPluginEndpoint(),
-		middleware.Distribute(),
-		func(c *gin.Context) {
-			controller.RelayTaskPluginEndpoint(c, controller.RelayTask)
-		},
-	)
-
 	videoV1Router := router.Group("/v1")
 	videoV1Router.Use(middleware.RouteTag("relay"))
 	videoV1Router.Use(middleware.TokenAuth(), middleware.AssetLibraryRouting(), middleware.Distribute())
 	{
-		videoV1Router.GET("/video/generations/:task_id", controller.RelayTaskFetch)
 		videoV1Router.POST("/videos/:video_id/remix", controller.RelayTask)
 	}
 }

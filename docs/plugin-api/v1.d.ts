@@ -1,5 +1,5 @@
 export type JSONValue = null | boolean | number | string | readonly JSONValue[] | {readonly [key: string]: JSONValue};
-export type HostCapability = "json-clone@1" | "submit-sse-delta@1";
+export type HostCapability = "json-clone@1" | "submit-sse-delta@1" | "artifact-refresh@1";
 /** Kinds of upstream a driver can address: the vendor API itself, or another New API gateway with the same plugin installed. */
 export type UpstreamKind = "vendor" | "new_api";
 /** Host-injected on every driver hook context. With "new_api" the driver uses its own native-route prefix and the host already set Bearer credentials. */
@@ -33,15 +33,17 @@ export type SubmitIntent = {kind: "submit"; model: string; action?: string; requ
 export type QueryIntent = {kind: "query"; taskIds: readonly string[]};
 export type TaskIntent = SubmitIntent | QueryIntent;
 export interface NativeRoute {method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; path: string; type: "submit" | "query" | "dynamic"; action?: string; taskIdParam?: string; decode?: string; render: string; models?: readonly string[]; retainResult?: boolean}
-export type ProtocolName = "openai_responses" | "openai_video" | "openai_image" | "wan_video";
+export type ProtocolName = "openai_responses" | "openai_video" | "video_generations" | "openai_image" | "wan_video";
 export type ResponsesMode = "stream" | "sync" | "background";
 export type ProtocolClaim =
   | "wan_video"
   | {name: "wan_video"; models?: readonly string[]}
   | "openai_video"
+  | "video_generations"
   | "openai_image"
   | {name: "openai_responses"; supports: readonly ResponsesMode[]; models?: readonly string[]}
   | {name: "openai_video"; models?: readonly string[]}
+  | {name: "video_generations"; models?: readonly string[]}
   | {name: "openai_image"; models?: readonly string[]};
 /** One entry of the OpenAI ImageResponse `data` array rendered by protocols.openai_image.render. */
 export type ImageResponseEntry = {url?: string; b64_json?: string; revised_prompt?: string};
@@ -73,6 +75,7 @@ export declare const protocols: {
   wan_video?: {decodeRequest(ctx: ProtocolDecodeContext): SubmitIntent; renderSubmitted(ctx: NativeDecodeContext, task: TaskView): unknown; render(ctx: NativeDecodeContext, task: TaskView): unknown};
   openai_responses?: {decodeRequest(ctx: ProtocolDecodeContext): SubmitIntent; renderEvents?(ctx: unknown, task: TaskView, previousState: unknown): unknown; renderFinal?(ctx: unknown, task: TaskView): unknown};
   openai_video?: {decodeRequest(ctx: ProtocolDecodeContext): SubmitIntent; render(ctx: unknown, task: TaskView): unknown};
+  video_generations?: {decodeRequest(ctx: ProtocolDecodeContext): SubmitIntent};
   /** render returns the OpenAI ImageResponse; the host adds `created` when absent and resolves response_format b64_json. */
   openai_image?: {decodeRequest(ctx: ProtocolDecodeContext): SubmitIntent; render(ctx: unknown, task: TaskView): {created?: number; data: readonly ImageResponseEntry[]} & Record<string, unknown>};
 };
@@ -107,4 +110,4 @@ export declare function extractBillingOnComplete(task: TaskView, result: Complet
 /** resultUrl is a private legacy fallback, populated only for successful tasks. Never expose it directly to clients. */
 export interface ArtifactTaskContext {taskId: string; status: string; action: string; data: unknown; state: unknown; producerVersion: string; resultUrl: string}
 export declare function listArtifacts(task: ArtifactTaskContext): readonly TaskArtifact[];
-export declare function buildContentRequest(ctx: FetchContext & ArtifactTaskContext & {artifactKey: string; upstreamTaskId: string; clientRequest: {method: "GET" | "HEAD"; headers: Readonly<Record<string, string>>}}): RequestDescriptor;
+export declare function buildContentRequest(ctx: FetchContext & ArtifactTaskContext & {artifactKey: string; upstreamTaskId: string; refreshedData?: unknown; clientRequest: {method: "GET" | "HEAD"; headers: Readonly<Record<string, string>>}}): RequestDescriptor | {refreshTask: true};
