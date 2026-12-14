@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { Link, useLocation } from '@tanstack/react-router'
 import { Menu } from '@/components/icons'
 import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -47,6 +48,7 @@ type TopNavProps = React.HTMLAttributes<HTMLElement> & {
  * 桌面端以图标为主的紧凑无边框胶囊形式展示（配 Tooltip 文案），小屏幕折叠为下拉菜单
  */
 export function TopNav(props: TopNavProps) {
+  const { t } = useTranslation()
   const { className, links, ...rest } = props
   const pathname = useLocation({ select: (location) => location.pathname })
 
@@ -78,13 +80,18 @@ export function TopNav(props: TopNavProps) {
               <Button
                 size='icon'
                 variant='ghost'
+                aria-label={t('Open menu')}
                 className='size-8 rounded-full hover:bg-[var(--console-control)]'
               />
             }
           >
             <Menu className='size-4' />
           </DropdownMenuTrigger>
-          <DropdownMenuContent side='bottom' align='end'>
+          <DropdownMenuContent
+            side='bottom'
+            align='end'
+            className='w-max max-w-(--available-width)'
+          >
             {normalizedLinks.map(
               ({ title, href, isActive, disabled, external }) => (
                 <DropdownMenuItem
@@ -126,12 +133,10 @@ export function TopNav(props: TopNavProps) {
         <TooltipProvider delay={150}>
           {normalizedLinks.map(
             ({ title, href, isActive, disabled, external }) => {
-              const showCompactLabel = href === '/'
               const iconClassName =
                 'size-[17px] shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)] group-hover/topnav:scale-110 group-hover/topnav:-rotate-6'
               const itemClassName = cn(
-                'group/topnav inline-flex h-8 items-center justify-center gap-1.5 rounded-full text-[13px] font-medium whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-[var(--studio-ring)]/40',
-                showCompactLabel ? 'px-2.5' : 'w-8',
+                'group/topnav inline-flex size-8 items-center justify-center rounded-full transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-[var(--studio-ring)]/40',
                 isActive
                   ? 'bg-[var(--console-control-hover)] text-[var(--studio-foreground)]'
                   : 'text-[var(--studio-text-secondary)] hover:bg-[var(--console-control)] hover:text-[var(--studio-foreground)]',
@@ -147,9 +152,6 @@ export function TopNav(props: TopNavProps) {
                   className={itemClassName}
                 >
                   <DoodleNavIcon href={href} external className={iconClassName} />
-                  {showCompactLabel && (
-                    <span className='hidden xl:inline'>{title}</span>
-                  )}
                 </a>
               ) : (
                 <Link
@@ -159,9 +161,6 @@ export function TopNav(props: TopNavProps) {
                   className={itemClassName}
                 >
                   <DoodleNavIcon href={href} className={iconClassName} />
-                  {showCompactLabel && (
-                    <span className='hidden xl:inline'>{title}</span>
-                  )}
                 </Link>
               )
 

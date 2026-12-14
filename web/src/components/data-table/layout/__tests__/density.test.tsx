@@ -79,7 +79,7 @@ const columns: ColumnDef<FixtureRow>[] = [
   { accessorKey: 'name', header: 'Name' },
 ]
 
-function DensityFixture() {
+function DensityFixture(props: { enableCompactMode?: boolean }) {
   const table = useReactTable({
     data: [{ name: 'Kimi' }],
     columns,
@@ -90,7 +90,7 @@ function DensityFixture() {
     <DataTablePage
       table={table}
       columns={columns}
-      enableCompactMode
+      enableCompactMode={props.enableCompactMode}
       compactModeStorageKey='models'
       showPagination={false}
       fixedHeight={false}
@@ -109,6 +109,27 @@ describe('DataTablePage density', () => {
     domWindow.close()
   })
 
+  test('desktop tables without a density control default to compact rows', async () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <DensityFixture />
+        </I18nextProvider>
+      )
+    })
+    const table = container.querySelector('table')
+    assert.ok(table?.classList.contains('[&_td]:py-1'))
+    assert.equal(
+      container.querySelector('button[aria-label="Comfortable"]'),
+      null
+    )
+    await act(async () => root.unmount())
+    container.remove()
+  })
+
   test('starts compact and lets the user switch to comfortable rows', async () => {
     const container = document.createElement('div')
     document.body.append(container)
@@ -117,7 +138,7 @@ describe('DataTablePage density', () => {
     await act(async () => {
       root.render(
         <I18nextProvider i18n={i18n}>
-          <DensityFixture />
+          <DensityFixture enableCompactMode />
         </I18nextProvider>
       )
     })

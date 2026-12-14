@@ -123,12 +123,12 @@ export function AppHeader(props: AppHeaderProps) {
 
   return (
     <Header>
-      <div className='@container/system-brand flex min-w-0 items-center gap-1 md:hidden'>
+      <div className='flex min-w-8 md:hidden'>
         <SystemBrand variant='inline' />
       </div>
 
       {showSearch && (
-        <Search className='w-8 flex-none [&>span]:hidden sm:w-52 sm:[&>span]:inline lg:w-64' />
+        <Search className='w-8 flex-none sm:w-52 lg:w-64 [&>span]:hidden sm:[&>span]:inline' />
       )}
 
       {props.leftContent ? (
@@ -136,41 +136,39 @@ export function AppHeader(props: AppHeaderProps) {
       ) : null}
 
       {props.rightContent ?? (
-        <div className='ms-auto flex shrink-0 items-center gap-2'>
-          <div className='@container/system-brand hidden sm:flex sm:items-center'>
+        <div
+          data-slot='console-header-dock'
+          className='ms-auto inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--console-surface)] p-1 shadow-[var(--console-pill-active-shadow)] max-[23rem]:has-[[data-slot=friend-links]]:[&_button]:max-w-7'
+        >
+          <div className='hidden sm:contents'>
             <SystemUpdateAction presentation='version' />
           </div>
-          <div
-            data-slot='console-header-dock'
-            className='inline-flex items-center gap-0.5 rounded-full bg-[var(--console-surface)] p-1 shadow-[var(--console-pill-active-shadow)] max-[23rem]:has-[[data-slot=friend-links]]:[&_button]:max-w-7'
-          >
-            {showTopNav && links.length > 0 && (
-              <>
-                <TopNav links={links} />
-                <span
-                  aria-hidden='true'
-                  className='mx-1 hidden h-4 w-px rounded-full bg-[var(--console-row-hairline)] lg:block'
-                />
-              </>
-            )}
-            {showNotifications && (
-              <NotificationPopover
-                open={notifications.popoverOpen}
-                onOpenChange={notifications.setPopoverOpen}
-                unreadCount={notifications.unreadCount}
-                activeTab={notifications.activeTab}
-                onTabChange={notifications.setActiveTab}
-                notice={notifications.notice}
-                announcements={notifications.announcements}
-                loading={notifications.loading}
+          {showTopNav && links.length > 0 && (
+            <>
+              <TopNav links={links} />
+              <span
+                aria-hidden='true'
+                className='mx-1 hidden h-4 w-px rounded-full bg-[var(--console-row-hairline)] lg:block'
               />
-            )}
-            {showTopNav && <FriendLinks />}
-            <LanguageSwitcher />
-            <ThemeSwitch />
-            {showConfigDrawer && <ConfigDrawer />}
-            {showHeaderProfile && <ProfileDropdown />}
-          </div>
+            </>
+          )}
+          {showNotifications && (
+            <NotificationPopover
+              open={notifications.popoverOpen}
+              onOpenChange={notifications.setPopoverOpen}
+              unreadCount={notifications.unreadCount}
+              activeTab={notifications.activeTab}
+              onTabChange={notifications.setActiveTab}
+              notice={notifications.notice}
+              announcements={notifications.announcements}
+              loading={notifications.loading}
+            />
+          )}
+          {showTopNav && <FriendLinks />}
+          <LanguageSwitcher />
+          <ThemeSwitch />
+          {showConfigDrawer && <ConfigDrawer />}
+          {showHeaderProfile && <ProfileDropdown />}
         </div>
       )}
     </Header>

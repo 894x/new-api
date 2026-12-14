@@ -30,6 +30,7 @@ const SAMPLE_LINKS: TopNavLink[] = [
   { title: 'Home', href: '/' },
   { title: 'Console', href: '/dashboard' },
   { title: 'Model Square', href: '/pricing' },
+  { title: 'Token Cost Calculator', href: '/token-cost' },
   { title: 'Docs', href: 'https://docs.newapi.pro', external: true },
   { title: 'About', href: '/about' },
 ]
@@ -142,8 +143,8 @@ vi.mock('@/stores/auth-store', () => ({
   },
 }))
 
-vi.mock('@/features/system-update/system-update-action', () => ({
-  SystemUpdateAction: () => null,
+vi.mock('@/features/system-update/use-system-update', () => ({
+  useSystemUpdate: () => ({ currentVersion: 'v1.0.0', online: true }),
 }))
 
 vi.mock('@/components/language-switcher', () => ({
@@ -156,10 +157,6 @@ vi.mock('@/components/theme-switch', () => ({
 
 vi.mock('@/components/config-drawer', () => ({
   ConfigDrawer: () => <button type='button'>Config</button>,
-}))
-
-vi.mock('@/components/search', () => ({
-  Search: () => <button type='button'>Search</button>,
 }))
 
 vi.mock('@/components/notification-popover', () => ({
@@ -207,7 +204,9 @@ describe('AuthenticatedLayout borderless tonal shell', () => {
 
     const shell = container.querySelector('[data-console-shell="borderless"]')
     expect(shell).not.toBeNull()
-    expect((shell as HTMLElement).style.getPropertyValue('--app-header-height')).toBe('0px')
+    expect(
+      (shell as HTMLElement).style.getPropertyValue('--app-header-height')
+    ).toBe('0px')
 
     const sidebar = container.querySelector('[data-slot="sidebar"]')
     const inset = container.querySelector('[data-slot="sidebar-inset"]')
@@ -219,13 +218,57 @@ describe('AuthenticatedLayout borderless tonal shell', () => {
     expect(header).not.toBeNull()
 
     // Sidebar footer hosts the user profile account card on desktop
-    const sidebarFooter = container.querySelector('[data-slot="sidebar-footer"]')
+    const sidebarFooter = container.querySelector(
+      '[data-slot="sidebar-footer"]'
+    )
     expect(sidebarFooter).not.toBeNull()
     expect(
       within(sidebarFooter as HTMLElement).getByRole('button', {
         name: 'Root Admin',
       })
     ).toBeInTheDocument()
+  })
+
+  it('gives the admin version button its own space before Home in the header dock', () => {
+    const { container } = renderWithProviders(
+      <AuthenticatedLayout>
+        <div>Body</div>
+      </AuthenticatedLayout>
+    )
+
+    const dock = container.querySelector('[data-slot="console-header-dock"]')
+    const version = screen.getByRole('button', { name: /System updates/ })
+    const home = screen.getByRole('link', { name: 'Home' })
+    expect(dock).toContainElement(version)
+    expect(version).toAppearBefore(home)
+    expect(version).toHaveClass('size-8', 'shrink-0')
+    expect(version.parentElement).toHaveClass('hidden', 'sm:contents')
+  })
+
+  it('reserves space for the mobile logo beside the compact search button', () => {
+    renderWithProviders(<AuthenticatedLayout>Body</AuthenticatedLayout>)
+
+    const header = within(screen.getByRole('banner'))
+    const brand = header.getByRole('link', { name: 'Go to home' })
+    expect(brand.parentElement).toHaveClass('min-w-8', 'md:hidden')
+    expect(within(brand).getByText('New API')).toHaveClass(
+      'hidden',
+      'sm:inline'
+    )
+    expect(header.getByRole('button', { name: 'Search' })).toHaveClass(
+      'w-8',
+      'flex-none'
+    )
+  })
+
+  it('sizes the mobile menu to the longest link within the available width', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<AuthenticatedLayout>Body</AuthenticatedLayout>)
+
+    await user.click(screen.getByRole('button', { name: 'Open menu' }))
+    const menu = await screen.findByRole('menu')
+    expect(within(menu).getByText('Token Cost Calculator')).toBeVisible()
+    expect(menu).toHaveClass('w-max', 'max-w-(--available-width)')
   })
 
   it('renders Studio nav icons inside the floating console header dock', () => {
@@ -244,6 +287,7 @@ describe('AuthenticatedLayout borderless tonal shell', () => {
       })
       expect(anchor).toBeInTheDocument()
       expect(anchor.querySelector('svg')).not.toBeNull()
+      expect(within(anchor).queryByText(link.title)).not.toBeInTheDocument()
     }
 
     expect(screen.getByRole('button', { name: 'Theme' })).toBeInTheDocument()

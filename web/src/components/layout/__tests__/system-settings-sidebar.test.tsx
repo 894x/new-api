@@ -380,6 +380,16 @@ it('shows a decorative icon beside every settings link when its group opens', as
   }
 })
 
+it('tightens group spacing only for expanded desktop navigation', async () => {
+  renderSettingsSidebar()
+  const label = await screen.findByText('System Settings')
+  expect(label).toHaveClass('h-8', 'md:group-data-[state=expanded]:h-6')
+  const menu = screen
+    .getByRole('button', { name: 'Models & Routing' })
+    .closest('[data-sidebar="menu"]')
+  expect(menu).toHaveClass('gap-1', 'md:group-data-[state=expanded]:gap-0.5')
+})
+
 it('keeps a single small indent for expanded settings links', async () => {
   renderSettingsSidebar()
   fireEvent.click(

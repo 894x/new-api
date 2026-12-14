@@ -247,7 +247,8 @@ export type DataTablePageProps<TData> = {
   tableHeaderClassName?: string
 
   /**
-   * Show a table-density toggle and default the table to compact rows.
+   * Show a table-density toggle. Desktop rows are compact by default.
+   * Pass false to keep comfortable rows without a toggle.
    */
   enableCompactMode?: boolean
 
@@ -382,7 +383,9 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
     showMobile,
     cardViewActive,
     viewMode,
-    compactModeEnabled && compactMode
+    compactModeEnabled
+      ? compactMode
+      : !isMobile && props.enableCompactMode !== false
   )
   const paginationNode = renderPagination(props)
 
@@ -391,8 +394,8 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
       <div
         className={cn(
           props.fixedHeight !== false
-            ? 'flex h-full min-h-0 flex-col gap-2.5 sm:gap-3'
-            : 'space-y-2.5 sm:space-y-3',
+            ? 'flex h-full min-h-0 flex-col gap-2.5 sm:gap-2'
+            : 'space-y-2.5 sm:space-y-2',
           props.className
         )}
       >

@@ -45,6 +45,14 @@ it.each([false, true])(
         'max-w-[1600px]'
       )
     }
+    expect(screen.getByRole('heading')).toHaveClass('text-xl')
+    expect(screen.getByRole('heading').closest('.mx-auto')).toHaveClass(
+      'sm:pt-1',
+      'sm:pb-2'
+    )
+    expect(screen.getByText('Pagination').closest('.mx-auto')).toHaveClass(
+      'sm:py-2'
+    )
     const content = screen.getByText('Records')
     if (fixedContent) {
       expect(content.closest('.mx-auto')).toHaveClass('h-full')

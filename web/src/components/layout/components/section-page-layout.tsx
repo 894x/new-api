@@ -96,7 +96,7 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
     <PageFooterProvider container={footerContainer}>
       <Main>
         <div
-          className={cn(container, inset, 'shrink-0 pt-2 pb-3 sm:pt-3 sm:pb-4')}
+          className={cn(container, inset, 'shrink-0 pt-2 pb-3 sm:pt-1 sm:pb-2')}
         >
           {breadcrumb != null && (
             <div className='mb-2 sm:mb-2.5'>{breadcrumb}</div>
@@ -111,7 +111,7 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
             >
               <h2
                 className={cn(
-                  'text-xl font-bold tracking-[-0.025em] text-[var(--studio-foreground)] sm:text-2xl',
+                  'text-xl font-bold tracking-[-0.025em] text-[var(--studio-foreground)]',
                   centered ? 'wrap-anywhere' : 'truncate'
                 )}
               >
@@ -128,11 +128,11 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
 
         <div
           className={cn(
-            'min-h-0 flex-1 pt-1 sm:pt-1.5',
+            'min-h-0 flex-1 pt-1 sm:pt-0.5',
             !centered && inset,
             props.fixedContent
-              ? 'overflow-hidden pb-4 sm:pb-5'
-              : 'overflow-auto pb-6 sm:pb-8'
+              ? 'overflow-hidden pb-4 sm:pb-2'
+              : 'overflow-auto pb-6 sm:pb-4'
           )}
         >
           {centered ? (
@@ -147,7 +147,7 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
           className={cn(
             container,
             inset,
-            'shrink-0 bg-[var(--console-canvas,var(--background))]/88 py-2.5 backdrop-blur-md empty:hidden sm:py-3'
+            'studio-glass-bar shrink-0 py-2.5 empty:hidden sm:py-2'
           )}
         />
       </Main>
