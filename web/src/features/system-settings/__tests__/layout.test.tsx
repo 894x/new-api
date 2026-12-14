@@ -83,16 +83,17 @@ async function showSettings(section: string) {
 }
 
 it.each([
-  ['auth/basic-auth', 'Basic Authentication', 'max-w-4xl'],
-  ['auth/custom-oauth', 'Custom OAuth', 'max-w-7xl'],
+  ['auth/basic-auth', 'Basic Authentication'],
+  ['auth/custom-oauth', 'Custom OAuth'],
+  ['security/rate-limit', 'Rate Limiting'],
 ])(
   'centers the %s heading and panel within the same width limit',
-  async (section, title, width) => {
+  async (section, title) => {
     await showSettings(section)
     const heading = await screen.findByRole('heading', { name: title })
     const panel = screen.getByRole('main').querySelector('section')
-    expect(heading.closest('.mx-auto')).toHaveClass(width)
-    expect(panel?.closest('.mx-auto')).toHaveClass(width)
+    expect(heading.closest('.mx-auto')).toHaveClass('max-w-[1600px]')
+    expect(panel?.closest('.mx-auto')).toHaveClass('max-w-[1600px]')
     expect(panel?.closest('.overflow-auto')).not.toContainElement(heading)
   }
 )

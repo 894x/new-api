@@ -78,7 +78,6 @@ const MODELS_SECTIONS = [
   {
     id: 'dynamic-routing',
     icon: GitBranch,
-    wide: true,
     titleKey: 'Dynamic Routing',
     build: (settings: ModelSettings) => (
       <DynamicRoutingSection

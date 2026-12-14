@@ -16,10 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Link2 } from '@/components/icons'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Link2 } from '@/components/icons'
 import { SectionPageLayout } from '@/components/layout/components/section-page-layout'
 import { Button } from '@/components/ui/button'
 import {
@@ -152,13 +152,11 @@ export function Security() {
   }
 
   return (
-    <SectionPageLayout>
+    <SectionPageLayout width='wide'>
       <SectionPageLayout.Title>
         {t('Security & Access')}
       </SectionPageLayout.Title>
-      <SectionPageLayout.Content>
-        <div className='mx-auto w-full max-w-7xl'>{content}</div>
-      </SectionPageLayout.Content>
+      <SectionPageLayout.Content>{content}</SectionPageLayout.Content>
     </SectionPageLayout>
   )
 }

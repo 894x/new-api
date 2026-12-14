@@ -53,7 +53,7 @@ SectionPageLayoutBreadcrumb.displayName = 'SectionPageLayout.Breadcrumb'
 
 export type SectionPageLayoutProps = {
   children: ReactNode
-  width?: 'standard' | 'wide'
+  width?: 'standard' | 'wide' | 'extra-wide' | 'full'
   fixedContent?: boolean
   stackActionsOnMobile?: boolean
 }
@@ -63,10 +63,13 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
     null
   )
 
+  const width = props.width ?? 'extra-wide'
+  const centered = width !== 'full'
   const container = cn(
-    props.width && 'mx-auto w-full min-w-0',
-    props.width === 'standard' && 'max-w-4xl',
-    props.width === 'wide' && 'max-w-7xl'
+    centered && 'mx-auto w-full min-w-0',
+    width === 'standard' && 'max-w-4xl',
+    width === 'wide' && 'max-w-7xl',
+    width === 'extra-wide' && 'max-w-[1600px]'
   )
   const inset = 'px-4 sm:px-6 lg:px-8'
 
@@ -102,14 +105,14 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
             <div
               className={cn(
                 'min-w-0',
-                props.width ? 'flex-auto' : 'flex-1',
+                centered ? 'flex-auto' : 'flex-1',
                 props.stackActionsOnMobile && 'max-sm:basis-full'
               )}
             >
               <h2
                 className={cn(
                   'text-xl font-bold tracking-[-0.025em] text-[var(--studio-foreground)] sm:text-2xl',
-                  props.width ? 'wrap-anywhere' : 'truncate'
+                  centered ? 'wrap-anywhere' : 'truncate'
                 )}
               >
                 {title}
@@ -126,13 +129,13 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
         <div
           className={cn(
             'min-h-0 flex-1 pt-1 sm:pt-1.5',
-            !props.width && inset,
+            !centered && inset,
             props.fixedContent
               ? 'overflow-hidden pb-4 sm:pb-5'
               : 'overflow-auto pb-6 sm:pb-8'
           )}
         >
-          {props.width ? (
+          {centered ? (
             <div className={cn(container, inset, 'h-full')}>{content}</div>
           ) : (
             content

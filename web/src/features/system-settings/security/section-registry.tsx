@@ -29,7 +29,6 @@ const SECURITY_SECTIONS = [
   {
     id: 'rate-limit',
     icon: Timer,
-    wide: true,
     titleKey: 'Rate Limiting',
     build: (settings: SecuritySettings) => (
       <RateLimitSection

@@ -166,6 +166,12 @@ describe('security page migration', () => {
     })
     expect(
       screen
+        .getByRole('heading', { name: 'Security & Access' })
+        .closest('.mx-auto')
+    ).toHaveClass('max-w-7xl')
+    expect(login.closest('.mx-auto')).toHaveClass('max-w-7xl')
+    expect(
+      screen
         .getAllByRole('region')
         .map((region) => within(region).getAllByRole('heading')[0].textContent)
     ).toEqual([

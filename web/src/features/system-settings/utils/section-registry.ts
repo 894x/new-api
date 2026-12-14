@@ -28,7 +28,6 @@ export type SectionDefinition<TSettings, TExtraArgs extends unknown[] = []> = {
   id: string
   titleKey: string
   icon?: StudioIcon
-  wide?: boolean
   build: (settings: TSettings, ...extraArgs: TExtraArgs) => ReactNode
 }
 

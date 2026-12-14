@@ -130,7 +130,6 @@ const AUTH_SECTIONS = [
   {
     id: 'custom-oauth',
     icon: Puzzle,
-    wide: true,
     titleKey: 'Custom OAuth',
     build: (settings: AuthSettings) => (
       <CustomOAuthSection serverAddress={settings.ServerAddress} />

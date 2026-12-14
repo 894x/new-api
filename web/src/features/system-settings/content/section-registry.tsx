@@ -67,7 +67,6 @@ const CONTENT_SECTIONS = [
   {
     id: 'announcements',
     icon: Bell,
-    wide: true,
     titleKey: 'Announcements',
     build: (settings: ContentSettings) => (
       <AnnouncementsSection
@@ -79,7 +78,6 @@ const CONTENT_SECTIONS = [
   {
     id: 'api-info',
     icon: ApiGateway,
-    wide: true,
     titleKey: 'API Addresses',
     build: (settings: ContentSettings) => (
       <ApiInfoSection
@@ -91,7 +89,6 @@ const CONTENT_SECTIONS = [
   {
     id: 'faq',
     icon: CircleHelp,
-    wide: true,
     titleKey: 'FAQ',
     build: (settings: ContentSettings) => (
       <FAQSection
@@ -103,7 +100,6 @@ const CONTENT_SECTIONS = [
   {
     id: 'uptime-kuma',
     icon: Activity,
-    wide: true,
     titleKey: 'Uptime Kuma',
     build: (settings: ContentSettings) => (
       <UptimeKumaSection

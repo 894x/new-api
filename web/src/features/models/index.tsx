@@ -18,10 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { Plus } from '@/components/icons'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Plus } from '@/components/icons'
 import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -121,6 +121,7 @@ function ModelsContent() {
   return (
     <>
       <SectionPageLayout
+        width={activeSection === 'metadata' ? 'full' : 'extra-wide'}
         fixedContent
         stackActionsOnMobile={activeSection === 'metadata'}
       >

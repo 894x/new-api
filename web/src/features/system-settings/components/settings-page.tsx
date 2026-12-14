@@ -40,10 +40,7 @@ type SettingsPageProps<
     settings: TSettings,
     ...extraArgs: TExtraArgs
   ) => ReactNode
-  getSectionMeta: (sectionId: TSectionId) => {
-    titleKey: string
-    wide?: boolean
-  }
+  getSectionMeta: (sectionId: TSectionId) => { titleKey: string }
   extraArgs?: TExtraArgs
   loadingMessage?: string
   resolveSettings?: (
@@ -53,7 +50,6 @@ type SettingsPageProps<
 }
 
 type SettingsPageFrameProps = {
-  wide?: boolean
   title: ReactNode
   children: ReactNode
 }
@@ -69,7 +65,7 @@ function SettingsPageFrame(props: SettingsPageFrameProps) {
       actionsContainer={actionsContainer}
       titleStatusContainer={titleStatusContainer}
     >
-      <SectionPageLayout width={props.wide ? 'wide' : 'standard'}>
+      <SectionPageLayout>
         <SectionPageLayout.Title>
           <span className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1'>
             <span className='min-w-0'>{props.title}</span>
@@ -118,7 +114,7 @@ export function SettingsPage<
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const params = useParams({ from: routePath as any })
   const activeSection = (params?.section ?? defaultSection) as TSectionId
-  const sectionMeta = getSectionMeta(activeSection)
+  const title = t(getSectionMeta(activeSection).titleKey)
 
   const settings = useMemo(() => {
     const baseSettings = getOptionValue(
@@ -130,11 +126,9 @@ export function SettingsPage<
       : baseSettings
   }, [data?.data, defaultSettings, resolveSettings])
 
-  const frame = { title: t(sectionMeta.titleKey), wide: sectionMeta.wide }
-
   if (isLoading) {
     return (
-      <SettingsPageFrame {...frame}>
+      <SettingsPageFrame title={title}>
         <div className='text-muted-foreground flex min-h-40 items-center justify-center text-sm'>
           {t(loadingMessage)}
         </div>
@@ -144,7 +138,7 @@ export function SettingsPage<
 
   if (isError && !data) {
     return (
-      <SettingsPageFrame {...frame}>
+      <SettingsPageFrame title={title}>
         <ErrorState
           title={t('Failed to load settings')}
           onRetry={() => void refetch()}
@@ -159,5 +153,5 @@ export function SettingsPage<
     ...((extraArgs ?? []) as TExtraArgs)
   )
 
-  return <SettingsPageFrame {...frame}>{sectionContent}</SettingsPageFrame>
+  return <SettingsPageFrame title={title}>{sectionContent}</SettingsPageFrame>
 }

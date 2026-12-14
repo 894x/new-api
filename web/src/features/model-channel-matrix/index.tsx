@@ -133,7 +133,7 @@ export function ModelChannelMatrix() {
     )
   }
   return (
-    <SectionPageLayout fixedContent>
+    <SectionPageLayout width='full' fixedContent>
       <SectionPageLayout.Title>{t('Model routing')}</SectionPageLayout.Title>
       <SectionPageLayout.Content>
         <div className='flex h-full min-h-0 flex-col gap-3'>

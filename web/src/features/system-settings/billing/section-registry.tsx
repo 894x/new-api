@@ -111,7 +111,6 @@ const BILLING_SECTIONS = [
   {
     id: 'model-pricing',
     icon: Tag,
-    wide: true,
     titleKey: 'Model Pricing',
     build: (settings: BillingSettings) => (
       <RatioSettingsCard
@@ -126,7 +125,6 @@ const BILLING_SECTIONS = [
   {
     id: 'group-pricing',
     icon: Users,
-    wide: true,
     titleKey: 'Group Pricing',
     build: (settings: BillingSettings) => (
       <RatioSettingsCard
@@ -141,7 +139,6 @@ const BILLING_SECTIONS = [
   {
     id: 'payment',
     icon: Landmark,
-    wide: true,
     titleKey: 'Payment Gateway',
     build: (settings: BillingSettings) => (
       <PaymentSettingsSection

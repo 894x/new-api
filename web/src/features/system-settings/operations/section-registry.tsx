@@ -98,7 +98,6 @@ const OPERATIONS_SECTIONS = [
   {
     id: 'wecom-bot',
     icon: MessageCircleWarning,
-    wide: true,
     titleKey: 'WeCom Channel Alert Bot',
     build: (settings: OperationsSettings) => (
       <WecomBotSettingsSection
@@ -120,7 +119,6 @@ const OPERATIONS_SECTIONS = [
   {
     id: 'balance-patrol',
     icon: CircleDollarSign,
-    wide: true,
     titleKey: 'Balance Patrol',
     build: (settings: OperationsSettings) => (
       <BalancePatrolSettingsSection
@@ -210,7 +208,6 @@ const OPERATIONS_SECTIONS = [
   {
     id: 'performance',
     icon: Gauge,
-    wide: true,
     titleKey: 'Performance',
     build: (settings: OperationsSettings) => (
       <PerformanceSection
