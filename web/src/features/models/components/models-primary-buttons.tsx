@@ -56,7 +56,12 @@ export function ModelsPrimaryButtons() {
 
   return (
     <div className='flex flex-wrap items-center gap-2'>
-      <Button onClick={handleSync} variant='outline' size='sm'>
+      <Button
+        onClick={handleSync}
+        variant='outline'
+        size='sm'
+        className='rounded-xl'
+      >
         {t('Sync metadata')}
       </Button>
       {canPrice && (
@@ -64,12 +69,13 @@ export function ModelsPrimaryButtons() {
           onClick={() => setOpen('price-sync')}
           variant='outline'
           size='sm'
+          className='rounded-xl'
         >
           {t('Sync pricing')}
         </Button>
       )}
       {/* Create Model */}
-      <Button onClick={handleCreateModel} size='sm'>
+      <Button onClick={handleCreateModel} size='sm' className='rounded-xl'>
         <Plus className='h-4 w-4' />
         {t('Add Model')}
       </Button>
@@ -78,7 +84,12 @@ export function ModelsPrimaryButtons() {
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
-            <Button variant='outline' size='sm' aria-label={t('Open menu')} />
+            <Button
+              variant='outline'
+              size='sm'
+              className='rounded-xl'
+              aria-label={t('Open menu')}
+            />
           }
         >
           <MoreHorizontal className='h-4 w-4' />

@@ -39,10 +39,15 @@ export function SettingsAccordion({
   keepMounted,
 }: SettingsAccordionProps) {
   return (
-    <AccordionItem value={value} className={cn(className)}>
+    <AccordionItem
+      value={value}
+      className={cn('border-[var(--studio-divider)]', className)}
+    >
       <AccordionTrigger className='hover:no-underline'>
         <div className='flex flex-col gap-1 text-left'>
-          <div className='text-base font-semibold'>{title}</div>
+          <div className='text-base font-semibold tracking-[-0.015em]'>
+            {title}
+          </div>
         </div>
       </AccordionTrigger>
       <AccordionContent className='pt-4' keepMounted={keepMounted}>

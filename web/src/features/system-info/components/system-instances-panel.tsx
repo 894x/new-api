@@ -630,11 +630,11 @@ export function SystemInstancesPanel() {
 
   return (
     <>
-      <section className='bg-card overflow-hidden rounded-lg border shadow-xs'>
-        <div className='flex flex-col gap-3 border-b px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5'>
+      <section className='studio-surface-card overflow-hidden'>
+        <div className='flex flex-col gap-3 border-b border-[var(--studio-divider)] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5'>
           <div className='min-w-0'>
-            <div className='flex items-center gap-2'>
-              <span className='bg-muted text-muted-foreground inline-flex size-7 items-center justify-center rounded-md'>
+            <div className='flex items-center gap-2.5'>
+              <span className='inline-flex size-8 items-center justify-center rounded-xl bg-[var(--studio-surface-control)] text-[var(--studio-text-secondary)]'>
                 <ServerCog className='size-4' aria-hidden='true' />
               </span>
               <div className='min-w-0'>

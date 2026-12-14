@@ -78,7 +78,7 @@ export function GrossProfitAnalysis() {
   if (!isRoot) return null
   return (
     <div className='space-y-4'>
-      <div className='flex flex-wrap items-end gap-3'>
+      <div className='studio-surface-card flex flex-wrap items-end gap-3 p-4'>
         <div className='space-y-1.5'>
           <Label htmlFor='gross-profit-start'>{t('Start date')}</Label>
           <DateTimePicker
@@ -100,6 +100,7 @@ export function GrossProfitAnalysis() {
           />
         </div>
         <Button
+          className='rounded-xl'
           disabled={!valid || query.isFetching}
           onClick={() => {
             if (!draft.start || !draft.end) return
@@ -119,6 +120,7 @@ export function GrossProfitAnalysis() {
           <Button
             key={days}
             variant='outline'
+            className='rounded-xl'
             onClick={() => {
               const next = grossProfitDateRange(days)
               setDraft(next)

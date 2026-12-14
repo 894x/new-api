@@ -58,7 +58,7 @@ export function PerformanceChartHeader(props: {
             return (
               <div
                 key={label}
-                className='bg-muted/60 min-w-0 rounded-md px-0.5 py-1'
+                className='min-w-0 rounded-lg bg-[var(--studio-code-tray)] px-1.5 py-1'
               >
                 <dt className='text-muted-foreground text-[10px]'>{label}</dt>
                 <dd

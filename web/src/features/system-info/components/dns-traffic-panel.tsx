@@ -117,7 +117,7 @@ export function DNSTrafficPanel() {
 
   return (
     <section
-      className='space-y-4 rounded-xl border p-4'
+      className='studio-surface-card space-y-4 p-4 sm:p-5'
       aria-label={t('DNS traffic allocation')}
     >
       <div className='flex items-center justify-between gap-3'>
