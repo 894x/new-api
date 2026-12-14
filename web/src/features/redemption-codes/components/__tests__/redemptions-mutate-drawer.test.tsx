@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   fireEvent,
   render,
@@ -126,7 +127,14 @@ async function renderDrawer(
     },
   })
 
-  renderedDrawer = { result: render(drawerTree(currentRow)) }
+  const client = new QueryClient()
+  renderedDrawer = {
+    result: render(drawerTree(currentRow), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    }),
+  }
 }
 
 async function rerenderDrawer(currentRow: Redemption): Promise<void> {

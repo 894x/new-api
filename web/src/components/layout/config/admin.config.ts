@@ -32,54 +32,115 @@ import {
   User,
   Users,
 } from '@/components/icons'
+import { getChannels } from '@/features/channels/api'
+import { channelsQueryKeys } from '@/features/channels/lib/channel-actions'
+import { listRoutingPools, routingPoolKeys } from '@/features/model-routing/api'
+import { getModels } from '@/features/models/api'
+import { modelsQueryKeys } from '@/features/models/lib/query-keys'
+import { adminListCountQuery } from '@/hooks/use-admin-list'
 import {
   ADMIN_PERMISSION_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
   hasPermission,
 } from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
+import { requireServerSuccess } from '@/lib/server-error-message'
 import type { AuthUser } from '@/stores/auth-store'
 
-import type { NavGroup } from '../types'
+import type { NavCollapsible, NavCount, NavGroup } from '../types'
 import { getSystemSettingsNavGroup } from './system-settings.config'
 
 export function getAdminNavGroups(
   t: TFunction,
   user: AuthUser | null
 ): NavGroup[] {
-  if ((user?.role ?? ROLE.GUEST) < ROLE.ADMIN) return []
+  if (!user || user.role < ROLE.ADMIN) return []
 
-  const channels = [
-    { title: t('Channels'), url: '/channels', icon: Radio },
+  const canReadChannels = hasPermission(
+    user,
+    ADMIN_PERMISSION_RESOURCES.CHANNEL,
+    ADMIN_PERMISSION_ACTIONS.READ
+  )
+  const channelCount = (status?: 'enabled'): NavCount | undefined => {
+    if (!canReadChannels) return
+    return {
+      label: status ? t('Enabled channels') : t('All channels'),
+      queryKey: [...channelsQueryKeys.lists(), 'sidebar', user.id, status],
+      queryFn: async () => {
+        const result = await getChannels({ p: 1, page_size: 1, status })
+        return requireServerSuccess(result).data?.total ?? null
+      },
+    }
+  }
+  const channels: NavCollapsible['items'] = [
+    {
+      title: t('Channels'),
+      url: '/channels',
+      icon: Radio,
+      count: channelCount(),
+    },
     {
       title: t('Channel Monitoring'),
       url: '/channels/monitoring',
       icon: Activity,
+      count: channelCount('enabled'),
     },
-    { title: t('Models'), url: '/models/metadata', icon: Box },
+    {
+      title: t('Models'),
+      url: '/models/metadata',
+      icon: Box,
+      count: {
+        label: t('All models'),
+        queryKey: [...modelsQueryKeys.lists(), 'sidebar', user.id],
+        queryFn: async () => {
+          const result = await getModels({
+            include_channel_models: true,
+            p: 1,
+            page_size: 1,
+          })
+          return requireServerSuccess(result).data?.total ?? null
+        },
+      },
+    },
   ]
-  if (
-    hasPermission(
-      user,
-      ADMIN_PERMISSION_RESOURCES.CHANNEL,
-      ADMIN_PERMISSION_ACTIONS.READ
-    )
-  ) {
+  if (canReadChannels) {
     channels.push({
       title: t('Model routing'),
       url: '/model-channel-matrix',
       icon: Grid2X2,
+      count: {
+        label: t('Routing pools'),
+        queryKey: [...routingPoolKeys.all, 'sidebar', user.id],
+        queryFn: async () => {
+          const result = await listRoutingPools({
+            model: '',
+            routing_group: '',
+            mode: '',
+            page: 1,
+            page_size: 1,
+          })
+          return result.total
+        },
+      },
     })
   }
 
-  const users = [{ title: t('Users'), url: '/users', icon: User }]
-  if (
-    hasPermission(
-      user,
-      ADMIN_PERMISSION_RESOURCES.USER,
-      ADMIN_PERMISSION_ACTIONS.READ
-    )
-  ) {
+  const canReadUsers = hasPermission(
+    user,
+    ADMIN_PERMISSION_RESOURCES.USER,
+    ADMIN_PERMISSION_ACTIONS.READ
+  )
+  const users: NavCollapsible['items'] = [
+    {
+      title: t('Users'),
+      url: '/users',
+      icon: User,
+      count: canReadUsers
+        ? { label: t('All users'), ...adminListCountQuery('users', user.id) }
+        : undefined,
+    },
+  ]
+  if (canReadUsers) {
     users.push({
       title: t('User Monitoring'),
       url: '/users/monitoring',
@@ -87,8 +148,24 @@ export function getAdminNavGroups(
     })
   }
   users.push(
-    { title: t('Redemption Codes'), url: '/redemption-codes', icon: Ticket },
-    { title: t('Subscriptions'), url: '/subscriptions', icon: CreditCard }
+    {
+      title: t('Redemption Codes'),
+      url: '/redemption-codes',
+      icon: Ticket,
+      count: {
+        label: t('Redemption Codes'),
+        ...adminListCountQuery('redemptions', user.id),
+      },
+    },
+    {
+      title: t('Subscriptions'),
+      url: '/subscriptions',
+      icon: CreditCard,
+      count: {
+        label: t('Subscription Plans'),
+        ...adminListCountQuery('admin-subscription-plans', user.id),
+      },
+    }
   )
 
   const admin: NavGroup = {

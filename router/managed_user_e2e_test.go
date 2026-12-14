@@ -276,6 +276,37 @@ func itemIDs(t *testing.T, items []any, key string) []int {
 	return ids
 }
 
+func TestAdminListCountsExcludeRecordsAndRespectVisibility(t *testing.T) {
+	f := setupManagedUserE2E(t)
+	grantManagedUserPermissions(t, f, f.managerA)
+	require.NoError(t, model.DB.AutoMigrate(&model.Redemption{}, &model.SubscriptionPlan{}))
+	require.NoError(t, model.DB.Create(&model.Redemption{Key: "private-code"}).Error)
+	require.NoError(t, model.DB.Create(&model.SubscriptionPlan{Title: "Starter"}).Error)
+	require.NoError(t, model.DB.Create(&model.SubscriptionPlan{Title: "Pro"}).Error)
+
+	for _, tc := range []struct {
+		path  string
+		user  int
+		total float64
+	}{
+		{"/api/user/", f.root.Id, 4},
+		{"/api/user/", f.managerA.Id, 0},
+		{"/api/redemption/", f.root.Id, 1},
+		{"/api/subscription/admin/plans", f.root.Id, 2},
+	} {
+		status, response := f.request(t, http.MethodGet, tc.path+"?count_only=true&p=1&page_size=1", tc.user, nil)
+		require.Equal(t, http.StatusOK, status, tc.path)
+		require.Equal(t, true, response["success"], tc.path)
+		assert.Equal(t, map[string]any{"total": tc.total}, response["data"], tc.path)
+	}
+
+	status, response := f.request(t, http.MethodGet, "/api/redemption/?p=1&page_size=1", f.root.Id, nil)
+	require.Equal(t, http.StatusOK, status)
+	items := pageItems(t, response)
+	require.Len(t, items, 1)
+	assert.Equal(t, "private-code", items[0].(map[string]any)["key"])
+}
+
 func TestManagedUserPermissionsEndToEnd(t *testing.T) {
 	f := setupManagedUserE2E(t)
 	grantManagedUserPermissions(t, f, f.managerA)

@@ -22,9 +22,10 @@ import {
   getOptionValue,
   useSystemOptions,
 } from '@/features/system-settings/hooks/use-system-options'
+import { useAdminListRefresh } from '@/hooks/use-admin-list'
 import useDialogState from '@/hooks/use-dialog'
 
-import { type PlanRecord, type SubscriptionsDialogType } from '../types'
+import type { PlanRecord, SubscriptionsDialogType } from '../types'
 
 const CURRENT_COMPLIANCE_TERMS_VERSION = 'v1'
 
@@ -48,7 +49,9 @@ export function SubscriptionsProvider({
 }) {
   const [open, setOpen] = useDialogState<SubscriptionsDialogType>(null)
   const [currentRow, setCurrentRow] = useState<PlanRecord | null>(null)
-  const [refreshTrigger, setRefreshTrigger] = useState(0)
+  const { refreshTrigger, triggerRefresh } = useAdminListRefresh(
+    'admin-subscription-plans'
+  )
   const { data } = useSystemOptions()
   const complianceOptions = getOptionValue(data?.data, {
     'payment_setting.compliance_confirmed': false,
@@ -58,8 +61,6 @@ export function SubscriptionsProvider({
     complianceOptions['payment_setting.compliance_confirmed'] &&
     complianceOptions['payment_setting.compliance_terms_version'] ===
       CURRENT_COMPLIANCE_TERMS_VERSION
-
-  const triggerRefresh = () => setRefreshTrigger((prev) => prev + 1)
 
   return (
     <SubscriptionsContext

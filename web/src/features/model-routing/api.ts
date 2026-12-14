@@ -146,6 +146,7 @@ export interface PoolFilters {
   routing_group: string
   mode: RoutingMode | ''
   page: number
+  page_size?: number
 }
 
 export const routingPoolKeys = {

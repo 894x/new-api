@@ -29,14 +29,21 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { SidebarProvider } from '@/components/ui/sidebar'
+import {
+  RedemptionsProvider,
+  useRedemptions,
+} from '@/features/redemption-codes/components/redemptions-provider'
+import { api } from '@/lib/api'
 import { ROLE, type RoleValue } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -50,17 +57,18 @@ afterEach(() => {
 })
 
 function renderSettingsSidebar({
+  client = new QueryClient(),
   open = true,
   path = '/',
   role = ROLE.SUPER_ADMIN,
   admin = {},
 }: {
+  client?: QueryClient
   open?: boolean
   path?: string
   role?: RoleValue
   admin?: Record<string, boolean>
 } = {}) {
-  const client = new QueryClient()
   client.setQueryData(['status'], {
     SidebarModulesAdmin: JSON.stringify({ admin }),
   })
@@ -88,6 +96,7 @@ function renderSettingsSidebar({
 }
 
 it('keeps the main navigation when opening a settings page and returning to channels', async () => {
+  vi.spyOn(api, 'get').mockRejectedValue(new Error('Offline'))
   const user = userEvent.setup()
   renderSettingsSidebar()
   const channels = await screen.findByRole('button', {
@@ -110,6 +119,179 @@ it('keeps the main navigation when opening a settings page and returning to chan
     await screen.findByRole('link', { name: 'Channels', current: 'page' })
   ).toBeVisible()
   expect(screen.getByText('System Settings')).toBeVisible()
+})
+
+it('loads counts when expanded and distinguishes enabled channels from all channels', async () => {
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
+    const params = config?.params
+    let total = 0
+    if (url === '/api/channel') {
+      total = params.status === 'enabled' ? 8 : 12
+    } else if (url === '/api/models/' && params.include_channel_models) {
+      total = 12345
+    }
+    return { data: { success: true, data: { items: [], total } } }
+  })
+  renderSettingsSidebar()
+  const group = await screen.findByRole('button', { name: 'Channels & Models' })
+  expect(get).not.toHaveBeenCalled()
+  fireEvent.click(group)
+
+  const channels = await screen.findByRole('link', {
+    name: /^Channels.*All channels 12/,
+  })
+  expect(within(channels).getByText('Channels')).toHaveClass(
+    'flex-1',
+    'truncate'
+  )
+  expect(within(channels).getByTitle('All channels')).toHaveClass(
+    'ms-auto',
+    'shrink-0'
+  )
+  expect(
+    screen.getByRole('link', {
+      name: /^Channel Monitoring.*Enabled channels 8/,
+    })
+  ).toBeVisible()
+  expect(
+    screen.getByRole('link', { name: /^Model routing.*Routing pools 0/ })
+  ).toBeVisible()
+  expect(get).toHaveBeenCalledWith('/api/channel/routing-pools', {
+    params: expect.objectContaining({ page: 1, page_size: 1 }),
+  })
+  expect(
+    screen.getByRole('link', { name: /^Models.*All models 12,345/ })
+  ).toBeVisible()
+})
+
+it('reformats the model count when the interface language changes', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { total: 12345 } },
+  })
+  renderSettingsSidebar({ role: ROLE.ADMIN, path: '/models/metadata' })
+  await screen.findByTitle('All models')
+  const previousLanguage = i18next.language
+  try {
+    for (const [language, total] of [
+      ['en', '12,345'],
+      ['zhCN', '12,345'],
+      ['zhTW', '12,345'],
+      ['fr', '12\u202f345'],
+      ['ru', '12\u00a0345'],
+      ['ja', '12,345'],
+      ['vi', '12.345'],
+      ['invalid_locale', new Intl.NumberFormat().format(12345)],
+    ] as const) {
+      await act(() => i18next.changeLanguage(language))
+      expect(
+        within(screen.getByRole('link', { name: /^Models/ })).getByText(total, {
+          normalizer: (text) => text,
+        })
+      ).toBeVisible()
+    }
+  } finally {
+    await act(() => i18next.changeLanguage(previousLanguage))
+  }
+})
+
+it('keeps the collapsed menu usable when one count fails and skips hidden modules', async () => {
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/channel') {
+      return { data: { success: false, data: { total: 0 } } }
+    }
+    return { data: { success: true, data: { total: 1 } } }
+  })
+  renderSettingsSidebar({
+    open: false,
+    admin: { channel_monitoring: false, model_channel_matrix: false },
+  })
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Channels & Models' })
+  )
+  expect(
+    await screen.findByRole('menuitem', { name: /^Models.*All models 1/ })
+  ).toBeVisible()
+  expect(screen.getByRole('menuitem', { name: 'Channels' })).toHaveAttribute(
+    'href',
+    '/channels'
+  )
+  expect(get).toHaveBeenCalledTimes(2)
+})
+
+it('only requests model totals for an administrator without channel read access', async () => {
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValue({ data: { success: true, data: { total: 5 } } })
+  renderSettingsSidebar({ role: ROLE.ADMIN, path: '/models/metadata' })
+  expect(
+    await screen.findByRole('link', { name: /^Models.*All models 5/ })
+  ).toBeVisible()
+  expect(get.mock.calls.map(([url]) => url)).toEqual(['/api/models/'])
+})
+
+it('shows user, redemption and plan totals only when their group opens', async () => {
+  const totals: Record<string, number> = {
+    '/api/user/': 1234,
+    '/api/redemption/': 0,
+    '/api/subscription/admin/plans': 2,
+  }
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: { success: true, data: { total: totals[url] } },
+  }))
+  renderSettingsSidebar()
+  const group = await screen.findByRole('button', {
+    name: 'Users & Subscriptions',
+  })
+  expect(get).not.toHaveBeenCalled()
+  fireEvent.click(group)
+  expect(
+    await screen.findByRole('link', { name: /^Users.*All users 1,234/ })
+  ).toBeVisible()
+  expect(
+    screen.getByRole('link', { name: /^Redemption Codes.* 0/ })
+  ).toBeVisible()
+  expect(
+    screen.getByRole('link', { name: /^Subscriptions.*Subscription Plans 2/ })
+  ).toBeVisible()
+  for (const url of Object.keys(totals)) {
+    expect(get).toHaveBeenCalledWith(url, {
+      params: expect.objectContaining({ count_only: true }),
+    })
+  }
+})
+
+it('updates the redemption count after a refresh without requesting restricted or hidden counts', async () => {
+  let total = 7
+  const get = vi.spyOn(api, 'get').mockImplementation(async () => ({
+    data: { success: true, data: { total } },
+  }))
+  const client = new QueryClient()
+  renderSettingsSidebar({
+    client,
+    path: '/redemption-codes',
+    role: ROLE.ADMIN,
+    admin: { subscription: false },
+  })
+  const { result } = renderHook(useRedemptions, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>
+        <RedemptionsProvider>{children}</RedemptionsProvider>
+      </QueryClientProvider>
+    ),
+  })
+  expect(
+    await screen.findByRole('link', { name: /^Redemption Codes.* 7/ })
+  ).toBeVisible()
+  total = 6
+  act(() => result.current.triggerRefresh())
+  expect(
+    await screen.findByRole('link', { name: /^Redemption Codes.* 6/ })
+  ).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Users' })).toBeVisible()
+  expect(get.mock.calls.map(([url]) => url)).toEqual([
+    '/api/redemption/',
+    '/api/redemption/',
+  ])
 })
 
 it('opens the matching settings category on a direct link without hiding admin groups', async () => {

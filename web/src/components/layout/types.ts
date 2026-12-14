@@ -42,9 +42,15 @@ export type NavLink = BaseNavItem & {
  * Navigation collapsible type - collapsible navigation with sub-items
  */
 export type NavCollapsible = BaseNavItem & {
-  items: (BaseNavItem & { url: LinkProps['to'] | (string & {}) })[]
+  items: (NavLink & { count?: NavCount })[]
   url?: never
   type?: never
+}
+
+export type NavCount = {
+  label: string
+  queryKey: readonly unknown[]
+  queryFn: () => Promise<number | null>
 }
 
 /**

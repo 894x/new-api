@@ -349,6 +349,10 @@ func GetAllUsers(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if c.Query("count_only") == "true" {
+		common.ApiSuccess(c, gin.H{"total": total})
+		return
+	}
 
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(users)

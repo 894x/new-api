@@ -16,8 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
 import { Link, useLocation } from '@tanstack/react-router'
 import { type ReactNode, useState, useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { ChevronRight } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
@@ -46,10 +48,13 @@ import {
   SidebarMenuSubItem,
   useSidebar,
 } from '@/components/ui/sidebar'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 
 import { checkIsActive } from '../lib/url-utils'
 import type {
   NavCollapsible,
+  NavCount,
   NavChatPresets,
   NavLink,
   NavGroup as NavGroupProps,
@@ -113,14 +118,39 @@ export function NavGroup({ title, items }: NavGroupProps) {
 /**
  * Navigation badge component
  */
-function NavBadge({ children }: { children: ReactNode }) {
+function NavBadge(props: { children: ReactNode; label?: string }) {
   return (
     <Badge
       variant='secondary'
-      className='shrink-0 rounded-full px-1.5 py-0 text-[11px] font-medium'
+      title={props.label}
+      className='ms-auto min-w-5 shrink-0 rounded-full px-1.5 py-0 text-[11px] font-medium tabular-nums'
     >
-      {children}
+      {props.children}
     </Badge>
+  )
+}
+
+function NavCountBadge(props: { count: NavCount }) {
+  const { i18n } = useTranslation()
+  const { data, isError } = useQuery({
+    queryKey: props.count.queryKey,
+    queryFn: props.count.queryFn,
+    staleTime: 60_000,
+    retry: false,
+    meta: { errorToast: false, redirectOnServerError: false },
+  })
+  if (isError || data == null || !Number.isSafeInteger(data) || data < 0) {
+    return null
+  }
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const total = formatNumber(data, locale)
+  return (
+    <NavBadge label={props.count.label}>
+      <span className='sr-only'>
+        ({props.count.label} {total})
+      </span>
+      <span aria-hidden='true'>{total}</span>
+    </NavBadge>
   )
 }
 
@@ -211,6 +241,7 @@ function SidebarMenuCollapsible({
                 {subItem.icon && <subItem.icon className='shrink-0' />}
                 <span className='min-w-0 flex-1 truncate'>{subItem.title}</span>
                 {subItem.badge && <NavBadge>{subItem.badge}</NavBadge>}
+                {subItem.count && <NavCountBadge count={subItem.count} />}
               </SidebarMenuSubButton>
             </SidebarMenuSubItem>
           ))}
@@ -268,6 +299,7 @@ function SidebarMenuCollapsedDropdown({
                 {sub.badge && (
                   <span className='ms-auto text-xs'>{sub.badge}</span>
                 )}
+                {sub.count && <NavCountBadge count={sub.count} />}
               </DropdownMenuItem>
             ))}
           </DropdownMenuGroup>

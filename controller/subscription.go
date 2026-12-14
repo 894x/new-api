@@ -124,6 +124,10 @@ func AdminListSubscriptionPlans(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if c.Query("count_only") == "true" {
+		common.ApiSuccess(c, gin.H{"total": len(plans)})
+		return
+	}
 	result := make([]SubscriptionPlanDTO, 0, len(plans))
 	for _, p := range plans {
 		p.NormalizeDefaults()
