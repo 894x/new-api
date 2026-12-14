@@ -27,6 +27,12 @@ import { ProfileDropdown } from '@/components/profile-dropdown'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { SystemUpdateAction } from '@/features/system-update/system-update-action'
 import { useNotifications } from '@/hooks/use-notifications'
 import { useSystemConfig } from '@/hooks/use-system-config'
@@ -36,6 +42,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { defaultTopNavLinks } from '../config/top-nav.config'
 import type { TopNavLink } from '../types'
+import { DoodleNavIcon } from './hand-drawn-nav-icons'
 import { HeaderLogo } from './header-logo'
 
 const AUTH_PROMPT_SECONDS = 5
@@ -59,6 +66,7 @@ export interface PublicHeaderProps {
   showNavigation?: boolean
   showAuthButtons?: boolean
   showNotifications?: boolean
+  variant?: 'default' | 'studio'
   className?: string
 }
 
@@ -72,7 +80,9 @@ export function PublicHeader(props: PublicHeaderProps) {
     homeUrl = '/',
     showAuthButtons = true,
     showNotifications = true,
+    variant = 'default',
   } = props
+  const isStudio = variant === 'studio'
 
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -113,7 +123,12 @@ export function PublicHeader(props: PublicHeaderProps) {
   let authContent = (
     <Button
       size='sm'
-      className='h-8 rounded-lg px-3.5 text-xs font-medium'
+      variant={isStudio ? 'ghost' : 'default'}
+      className={cn(
+        isStudio
+          ? 'h-[34px] rounded-full bg-[var(--studio-surface-control,var(--muted))] px-3.5 text-[13.5px] font-medium text-[var(--studio-foreground,var(--foreground))] hover:bg-[var(--studio-surface-hover,var(--accent))]'
+          : 'h-8 rounded-lg px-3.5 text-xs font-medium'
+      )}
       render={<Link to='/sign-in' />}
     >
       {t('Sign in')}
@@ -203,28 +218,45 @@ export function PublicHeader(props: PublicHeaderProps) {
         <div
           className={cn(
             'pointer-events-auto mx-auto transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
-            scrolled ? 'max-w-[52rem] px-3 pt-3' : 'max-w-7xl px-4 pt-0 md:px-6'
+            isStudio &&
+              (scrolled
+                ? 'w-fit max-w-[calc(100%-24px)] px-2 pt-3'
+                : 'studio-header-nav pt-0'),
+            !isStudio &&
+              (scrolled
+                ? 'w-fit max-w-[calc(100%-24px)] px-2 pt-3'
+                : 'max-w-7xl px-4 pt-0 md:px-6')
           )}
         >
           <nav
             className={cn(
               'flex items-center justify-between gap-2 transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
-              scrolled
-                ? 'bg-background/60 ring-border/50 h-12 rounded-2xl pr-1.5 pl-4 shadow-[0_2px_16px_-6px_rgba(0,0,0,0.08),0_0_0_0.5px_rgba(0,0,0,0.02)] ring-[0.5px] backdrop-blur-2xl dark:shadow-[0_2px_16px_-6px_rgba(0,0,0,0.4)]'
-                : 'h-16 px-2'
+              isStudio &&
+                (scrolled
+                  ? 'studio-header-scrolled h-12 rounded-2xl pr-2 pl-3.5'
+                  : 'h-16 bg-transparent px-0'),
+              !isStudio &&
+                (scrolled
+                  ? 'bg-background/75 ring-border/50 h-12 rounded-2xl pr-2 pl-3.5 shadow-[0_2px_16px_-6px_rgba(0,0,0,0.08),0_0_0_0.5px_rgba(0,0,0,0.02)] ring-[0.5px] backdrop-blur-2xl dark:shadow-[0_2px_16px_-6px_rgba(0,0,0,0.4)]'
+                  : 'h-16 px-2')
             )}
           >
             {/* Logo */}
-            <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1 lg:min-w-36'>
+            <div className='@container/system-brand flex shrink-0 items-center gap-1'>
               <Link
                 to={homeUrl}
-                className='group flex min-w-0 items-center gap-2.5'
+                className='group flex shrink-0 items-center gap-2.5'
               >
                 <div className='flex size-7 shrink-0 items-center justify-center transition-all duration-300 group-hover:scale-105'>
                   {logoContent}
                 </div>
                 <span
-                  className='max-w-48 truncate text-sm font-semibold tracking-tight'
+                  className={cn(
+                    'max-w-40 truncate',
+                    isStudio
+                      ? 'text-[17px] font-bold tracking-[-0.03em]'
+                      : 'text-sm font-semibold tracking-tight'
+                  )}
                   title={displaySiteName}
                 >
                   {loading ? (
@@ -238,48 +270,70 @@ export function PublicHeader(props: PublicHeaderProps) {
             </div>
 
             {/* Desktop nav */}
-            <div className='hidden min-w-0 items-center gap-0.5 lg:flex'>
-              {links.map((link) => {
-                const isActive = pathname === link.href
-                if (link.external) {
-                  return (
+            <div className='hidden shrink-0 items-center gap-0.5 lg:flex'>
+              <TooltipProvider delay={200}>
+                {links.map((link) => {
+                  const isActive = pathname === link.href
+                  const linkLabel = t(link.title)
+                  const iconClassName =
+                    'transition-transform duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)] group-hover/nav:scale-110 group-hover/nav:-rotate-6'
+                  const commonClassName = cn(
+                    'group/nav inline-flex shrink-0 items-center gap-1.5 rounded-[9px] px-2.5 py-1.5 text-[13.5px] font-medium whitespace-nowrap transition-colors duration-200',
+                    isStudio &&
+                      (isActive
+                        ? 'bg-[var(--studio-surface-control)] text-[var(--studio-foreground,var(--foreground))]'
+                        : 'text-[var(--studio-text-secondary,var(--muted-foreground))] hover:bg-[var(--studio-surface-hover,var(--muted))] hover:text-[var(--studio-foreground,var(--foreground))]'),
+                    !isStudio &&
+                      (isActive
+                        ? 'bg-muted/60 text-foreground rounded-lg'
+                        : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground rounded-lg'),
+                    link.disabled && 'pointer-events-none opacity-50'
+                  )
+
+                  const navAnchor = link.external ? (
                     <a
-                      key={`${link.title}:${link.href}`}
                       href={link.href}
-                      title={t(link.title)}
+                      aria-label={linkLabel}
                       target='_blank'
                       rel='noopener noreferrer'
                       aria-disabled={link.disabled}
                       tabIndex={link.disabled ? -1 : undefined}
                       onClick={(event) => handleNavLinkClick(event, link)}
-                      className={cn(
-                        'text-muted-foreground hover:text-foreground min-w-0 truncate rounded-lg px-3 py-1.5 text-sm font-medium transition-colors duration-200',
-                        link.disabled && 'pointer-events-none opacity-50'
-                      )}
+                      className={commonClassName}
                     >
-                      {t(link.title)}
+                      <DoodleNavIcon
+                        href={link.href}
+                        external
+                        className={iconClassName}
+                      />
+                      <span className='hidden xl:inline'>{linkLabel}</span>
                     </a>
+                  ) : (
+                    <Link
+                      to={link.href}
+                      aria-label={linkLabel}
+                      disabled={link.disabled}
+                      onClick={(event) => handleNavLinkClick(event, link)}
+                      className={commonClassName}
+                    >
+                      <DoodleNavIcon
+                        href={link.href}
+                        className={iconClassName}
+                      />
+                      <span className='hidden xl:inline'>{linkLabel}</span>
+                    </Link>
                   )
-                }
-                return (
-                  <Link
-                    key={`${link.title}:${link.href}`}
-                    to={link.href}
-                    title={t(link.title)}
-                    disabled={link.disabled}
-                    onClick={(event) => handleNavLinkClick(event, link)}
-                    className={cn(
-                      'min-w-0 truncate rounded-lg px-3 py-1.5 text-sm font-medium transition-colors duration-200',
-                      isActive
-                        ? 'text-foreground'
-                        : 'text-muted-foreground hover:text-foreground',
-                      link.disabled && 'pointer-events-none opacity-50'
-                    )}
-                  >
-                    {t(link.title)}
-                  </Link>
-                )
-              })}
+
+                  return (
+                    <Tooltip key={`${link.title}:${link.href}`}>
+                      <TooltipTrigger render={navAnchor} />
+                      <TooltipContent className='xl:hidden'>
+                        {linkLabel}
+                      </TooltipContent>
+                    </Tooltip>
+                  )
+                })}
+              </TooltipProvider>
 
               {(showLanguageSwitcher ||
                 showThemeSwitch ||
@@ -387,7 +441,12 @@ export function PublicHeader(props: PublicHeaderProps) {
                     className={linkClassName}
                     style={transitionStyle}
                   >
-                    {t(link.title)}
+                    <DoodleNavIcon
+                      href={link.href}
+                      external
+                      className='size-5'
+                    />
+                    <span>{t(link.title)}</span>
                   </a>
                 )
               }
@@ -400,7 +459,8 @@ export function PublicHeader(props: PublicHeaderProps) {
                   className={linkClassName}
                   style={transitionStyle}
                 >
-                  {t(link.title)}
+                  <DoodleNavIcon href={link.href} className='size-5' />
+                  <span>{t(link.title)}</span>
                 </Link>
               )
             })}
