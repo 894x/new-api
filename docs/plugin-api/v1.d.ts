@@ -1,5 +1,5 @@
 export type JSONValue = null | boolean | number | string | readonly JSONValue[] | {readonly [key: string]: JSONValue};
-export type HostCapability = "json-clone@1" | "submit-sse-delta@1" | "artifact-refresh@1";
+export type HostCapability = "json-clone@1" | "submit-sse-delta@1" | "request-idempotency-key@1" | "artifact-refresh@1";
 /** Kinds of upstream a driver can address: the vendor API itself, or another New API gateway with the same plugin installed. */
 export type UpstreamKind = "vendor" | "new_api";
 /** Host-injected on every driver hook context. With "new_api" the driver uses its own native-route prefix and the host already set Bearer credentials. */
@@ -58,6 +58,7 @@ export type UsageProfile = {models: readonly string[]; schema: Readonly<Record<s
 export interface Meta {requiredCapabilities?: readonly HostCapability[]; submitResponseTypes?: readonly ("json" | "sse")[]; usageProfiles?: readonly UsageProfile[]; sortPriority?: number; website?: string; baseUrl?: string;apiVersion: 1; key: string; name: string; icon?: string; description?: LocalizedText; version: string; author: {name: string; url?: string}; channelTypes?: readonly number[]; models: readonly string[]; fetchMode: "per_task" | "batch"; allowedHosts?: readonly string[]; upstreams?: readonly UpstreamKind[]; routes?: readonly NativeRoute[]; protocols?: readonly ProtocolClaim[]; usageSchema?: Readonly<Record<string, UsageFieldSchema>>; usageExamples?: readonly UsageExample[]; auth?: "none" | "api_key" | "vertex_oauth" | "oauth2_jwt" | {type: "none" | "api_key" | "vertex_oauth" | "oauth2_jwt"}}
 export interface TaskView {task_id: string; platform: string; model?: string; result_url?: string; status: string; progress: string; fail_reason: string; created_at: number; updated_at?: number; finished_at?: number; data?: unknown; properties?: Record<string, unknown>}
 export interface TaskChannelSettings {doubao_video_api_mode?: "" | "v3" | "video_generations" | "custom"; doubao_video_submit_path?: string; doubao_video_fetch_path?: string}
+/** requestHeaders exposes Content-Type, Accept and, when supplied by the client, Idempotency-Key. */
 export interface DriverContext {requestBody: unknown; preparedRequestBody?: unknown; requestHeaders: Readonly<Record<string, string>>; action: string; model: string; upstreamModel: string; modelMappingResolved?: boolean; upstream: UpstreamContext; baseUrl: string; channelSettings?: Readonly<TaskChannelSettings>; apiKey?: string; authHeader: string; files: readonly FileReference[]; publicTaskId: string; originTasks?: readonly {taskId: string; upstreamTaskId: string; action: string; status: string; data: unknown}[]}
 export interface TaskQueryContext extends FetchContext {taskId: string; publicTaskId: string; action: string; model: string; upstreamModel: string; data: unknown; state: unknown}
 export interface BatchQueryContext extends FetchContext {tasks: readonly TaskQueryContext[]}

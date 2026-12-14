@@ -1737,6 +1737,9 @@ func (a *TaskAdaptor) submitContext(c *gin.Context, info *relaycommon.RelayInfo)
 			}
 			requestHeaders["Content-Type"] = c.GetHeader("Content-Type")
 			requestHeaders["Accept"] = c.GetHeader("Accept")
+			if keys := c.Request.Header.Values("Idempotency-Key"); len(keys) > 0 {
+				requestHeaders["Idempotency-Key"] = strings.Join(keys, ",")
+			}
 			if strings.Contains(c.GetHeader("Content-Type"), "multipart/form-data") {
 				if form, err := common.ParseMultipartFormReusable(c); err == nil {
 					defer form.RemoveAll()
