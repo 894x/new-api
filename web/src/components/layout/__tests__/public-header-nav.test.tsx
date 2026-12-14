@@ -137,7 +137,9 @@ describe('PublicHeader studio navigation', () => {
 
     const header = container.querySelector('header')
     const pillWrapper = header?.firstElementChild
-    expect(pillWrapper?.className).toContain('w-fit')
+    expect(pillWrapper?.className).toContain('w-full')
+    expect(pillWrapper?.className).toContain('1160px')
+    expect(pillWrapper?.className).not.toContain('w-fit')
     expect(pillWrapper?.className).not.toContain('max-w-[54rem]')
     expect(pillWrapper?.className).not.toContain('max-w-[52rem]')
   })

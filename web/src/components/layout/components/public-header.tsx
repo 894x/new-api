@@ -220,11 +220,11 @@ export function PublicHeader(props: PublicHeaderProps) {
             'pointer-events-auto mx-auto transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
             isStudio &&
               (scrolled
-                ? 'w-fit max-w-[calc(100%-24px)] px-2 pt-3'
+                ? 'w-full max-w-[calc(100%-24px)] pt-3 lg:max-w-[min(calc(100%-32px),1160px)]'
                 : 'studio-header-nav pt-0'),
             !isStudio &&
               (scrolled
-                ? 'w-fit max-w-[calc(100%-24px)] px-2 pt-3'
+                ? 'w-full max-w-[calc(100%-24px)] pt-3 lg:max-w-[min(calc(100%-32px),1160px)]'
                 : 'max-w-7xl px-4 pt-0 md:px-6')
           )}
         >
@@ -234,18 +234,18 @@ export function PublicHeader(props: PublicHeaderProps) {
               isStudio &&
                 (scrolled
                   ? 'studio-header-scrolled h-12 rounded-2xl pr-2 pl-3.5'
-                  : 'h-16 bg-transparent px-0'),
+                  : 'h-14 bg-transparent px-0 sm:h-16'),
               !isStudio &&
                 (scrolled
                   ? 'bg-background/75 ring-border/50 h-12 rounded-2xl pr-2 pl-3.5 shadow-[0_2px_16px_-6px_rgba(0,0,0,0.08),0_0_0_0.5px_rgba(0,0,0,0.02)] ring-[0.5px] backdrop-blur-2xl dark:shadow-[0_2px_16px_-6px_rgba(0,0,0,0.4)]'
-                  : 'h-16 px-2')
+                  : 'h-14 px-2 sm:h-16')
             )}
           >
             {/* Logo */}
-            <div className='@container/system-brand flex shrink-0 items-center gap-1'>
+            <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1'>
               <Link
                 to={homeUrl}
-                className='group flex shrink-0 items-center gap-2.5'
+                className='group flex min-w-0 items-center gap-2.5'
               >
                 <div
                   className={cn(
@@ -372,7 +372,8 @@ export function PublicHeader(props: PublicHeaderProps) {
             </div>
 
             {/* Mobile: compact actions + hamburger */}
-            <div className='flex shrink-0 items-center gap-2 lg:hidden'>
+            <div className='flex shrink-0 items-center gap-1.5 lg:hidden'>
+              {showLanguageSwitcher && <LanguageSwitcher />}
               {showThemeSwitch && <ThemeSwitch />}
               {showAuthButtons && !loading && isAuthenticated && (
                 <ProfileDropdown />

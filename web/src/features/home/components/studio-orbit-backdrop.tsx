@@ -132,7 +132,7 @@ export function StudioOrbitBackdrop(props: StudioOrbitBackdropProps) {
 
           let opacity = 0.3 + depth * 0.32
           if (w < 680) {
-            opacity = isActive ? 0.72 : 0.16
+            opacity = isActive ? 0.52 : 0.12
           } else if (isActive) {
             opacity = 0.96
           }

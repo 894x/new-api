@@ -663,30 +663,40 @@ For commercial licensing, please contact support@quantumnous.com
 @media (max-width: 759px) {
   .studio-home-shell {
     --studio-nav-height: 56px;
-    --studio-page-width: calc(100% - 32px);
+    --studio-page-width: calc(100% - 28px);
+  }
+
+  .studio-header-nav {
+    width: calc(100% - 28px);
   }
 
   .studio-hero-stage {
     min-height: auto;
-    padding: clamp(76px, 10dvh, 108px) 0 28px;
+    padding: calc(var(--studio-nav-height) + 28px) 0 24px;
   }
 
   .studio-composer-hero {
-    margin-bottom: 20px;
+    margin-bottom: 18px;
   }
 
   .studio-composer-hero h1 {
-    font-size: clamp(23px, 6.2vw, 30px);
+    font-size: clamp(22px, 6vw, 28px);
   }
 
   .studio-composer-hero p {
     font-size: 13.5px;
+    line-height: 1.6;
   }
 
   .studio-composer-box {
-    padding: 14px 14px 12px;
+    padding: 13px 13px 12px;
     border-radius: 18px;
-    gap: 12px;
+    gap: 11px;
+  }
+
+  .studio-code-tray {
+    padding: 11px 12px;
+    border-radius: 13px;
   }
 
   .studio-composer-toolbar {
@@ -696,13 +706,29 @@ For commercial licensing, please contact support@quantumnous.com
 
   .studio-toolbar-left {
     width: 100%;
-    justify-content: flex-start;
+    justify-content: space-between;
+  }
+
+  .studio-toolbar-left .studio-mod-capsule {
+    max-width: calc(100% - 38px);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .studio-toolbar-left .studio-mod-capsule::-webkit-scrollbar {
+    display: none;
   }
 
   .studio-toolbar-right {
     width: 100%;
     margin-left: 0;
     justify-content: space-between;
+  }
+
+  .studio-picker-trigger {
+    min-width: 0;
+    max-width: 58%;
+    padding: 0 8px;
   }
 
   .studio-mod-toggle {
@@ -717,9 +743,31 @@ For commercial licensing, please contact support@quantumnous.com
     font-size: 12.5px;
   }
 
+  .studio-composer-under {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 0 4px;
+    gap: 8px;
+  }
+
+  .studio-composer-stats {
+    justify-content: center;
+    gap: 4px 12px;
+    font-size: 12px;
+  }
+
+  .studio-guide {
+    padding: 28px 0 20px;
+  }
+
   .studio-guide-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 18px;
+  }
+
+  .studio-bento-card {
+    padding: 18px;
   }
 }
 

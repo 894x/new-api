@@ -208,20 +208,22 @@ export function StudioApiWorkbench(props: StudioApiWorkbenchProps) {
 
             {/* Recessed Tonal Code Preview Tray */}
             <div className='studio-code-tray'>
-              <div className='mb-2.5 flex flex-wrap items-center justify-between gap-2'>
-                <div className='flex min-w-0 flex-1 items-center gap-2 font-mono text-[12px]'>
-                  <span
-                    className='inline-block size-2 shrink-0 rounded-full'
-                    style={{ backgroundColor: activeProvider.hex }}
-                    aria-hidden='true'
-                  />
-                  <div className='min-w-0 truncate'>
-                    <span className='font-medium text-[var(--studio-foreground)]/90'>
-                      {baseOrigin}
-                    </span>
-                    <span className='text-[var(--studio-muted-foreground)] opacity-80'>
-                      {endpointSuffix}
-                    </span>
+              <div className='mb-2.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
+                <div className='flex min-w-0 flex-1 items-center justify-between gap-2 font-mono text-[12px] sm:justify-start'>
+                  <div className='flex min-w-0 items-center gap-2'>
+                    <span
+                      className='inline-block size-2 shrink-0 rounded-full'
+                      style={{ backgroundColor: activeProvider.hex }}
+                      aria-hidden='true'
+                    />
+                    <div className='min-w-0 truncate'>
+                      <span className='font-medium text-[var(--studio-foreground)]/90'>
+                        {baseOrigin}
+                      </span>
+                      <span className='text-[var(--studio-muted-foreground)] opacity-80'>
+                        {endpointSuffix}
+                      </span>
+                    </div>
                   </div>
                   <CopyButton
                     value={fullEndpoint}
@@ -234,7 +236,7 @@ export function StudioApiWorkbench(props: StudioApiWorkbenchProps) {
                     aria-label={t('Copy endpoint URL')}
                   />
                 </div>
-                <div className='flex shrink-0 items-center gap-1.5'>
+                <div className='flex shrink-0 items-center justify-between gap-1.5 sm:justify-end'>
                   <div
                     className='studio-mod-capsule'
                     role='group'
@@ -265,11 +267,11 @@ export function StudioApiWorkbench(props: StudioApiWorkbenchProps) {
                     successTooltip={t('Copied!')}
                     aria-label={t('Copy code snippet')}
                   >
-                    <span className='hidden sm:inline'>{t('Copy')}</span>
+                    <span>{t('Copy')}</span>
                   </CopyButton>
                 </div>
               </div>
-              <pre className='no-scrollbar max-h-[168px] overflow-auto font-mono text-[12px] leading-[1.6] text-[var(--studio-foreground)]/90 sm:text-[12.5px]'>
+              <pre className='no-scrollbar max-h-[176px] overflow-x-auto overflow-y-auto font-mono text-[11.5px] leading-[1.6] text-[var(--studio-foreground)]/90 sm:max-h-[168px] sm:text-[12.5px]'>
                 <code>{codeSnippet}</code>
               </pre>
             </div>
