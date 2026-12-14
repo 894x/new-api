@@ -64,7 +64,7 @@ function TableHeader({ className, ...props }: React.ComponentProps<'thead'>) {
   return (
     <thead
       data-slot='table-header'
-      className={cn('[&_tr]:border-b', className)}
+      className={cn('[&_tr]:border-b [&_tr]:border-[var(--studio-divider)]', className)}
       {...props}
     />
   )
@@ -98,7 +98,7 @@ function TableRow({ className, ...props }: React.ComponentProps<'tr'>) {
     <tr
       data-slot='table-row'
       className={cn(
-        'group data-[state=selected]:bg-muted border-b transition-colors hover:[background-color:color-mix(in_oklch,var(--muted)_50%,var(--background))] has-aria-expanded:[background-color:color-mix(in_oklch,var(--muted)_50%,var(--background))]',
+        'group data-[state=selected]:bg-[var(--studio-surface-active)] border-b border-[var(--studio-divider)] transition-colors hover:bg-[var(--studio-surface-control)] has-aria-expanded:bg-[var(--studio-surface-control)]',
         className
       )}
       {...props}
@@ -111,7 +111,7 @@ function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
     <th
       data-slot='table-head'
       className={cn(
-        'text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap [&:has([role=checkbox])]:pr-0',
+        'h-10 px-2.5 text-left align-middle text-xs font-semibold tracking-wide whitespace-nowrap text-[var(--studio-text-secondary)] [&:has([role=checkbox])]:pr-0',
         className
       )}
       {...props}
