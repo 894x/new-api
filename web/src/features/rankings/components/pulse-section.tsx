@@ -16,15 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useTranslation } from 'react-i18next'
+
 import {
   ArrowDownRight,
   ArrowUpRight,
   TrendingDown,
   TrendingUp,
 } from '@/components/icons'
-import { useTranslation } from 'react-i18next'
-
-import { getLobeIcon } from '@/lib/lobe-icon'
+import { getModelIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
 import type { RankingMover } from '../types'
@@ -111,7 +111,7 @@ function PulseEmpty(props: { label: string }) {
 function MoverRow(props: { row: RankingMover; intent: 'up' | 'down' }) {
   return (
     <li className='flex items-center gap-3 rounded-xl px-3 py-2 transition-colors hover:bg-[var(--studio-surface-control)]'>
-      <span className='shrink-0'>{getLobeIcon(props.row.vendor_icon, 20)}</span>
+      <span className='shrink-0'>{getModelIcon(props.row, 20, '?')}</span>
       <div className='min-w-0 flex-1'>
         <ModelLink
           modelName={props.row.model_name}

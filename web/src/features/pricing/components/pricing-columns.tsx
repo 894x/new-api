@@ -26,7 +26,7 @@ import {
 } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge } from '@/components/status-badge'
-import { getLobeIcon } from '@/lib/lobe-icon'
+import { getLobeIcon, getModelIcon } from '@/lib/lobe-icon'
 
 import { parseTags } from '../lib/filters'
 import type { PricingModel } from '../types'
@@ -55,12 +55,10 @@ export function usePricingColumns(
       ),
       cell: ({ row }) => {
         const model = row.original
-        const modelIconKey = model.icon || model.vendor_icon
-        const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 14) : null
 
         return (
           <div className='flex max-w-full min-w-0 items-center gap-2'>
-            {modelIcon}
+            {getModelIcon(model, 14)}
             <span className='truncate font-mono text-sm font-medium'>
               {model.model_name}
             </span>

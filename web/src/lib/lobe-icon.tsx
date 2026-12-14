@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 /**
  * LobeHub Icon Loader
- * Dynamically load and render icons from @lobehub/icons
+ * Prefer local provider artwork and load other variants from @lobehub/icons.
  *
  * Supports:
  * - Basic: "OpenAI", "OpenAI.Color"
@@ -37,6 +37,8 @@ import {
 import sglangLogo from '@/assets/brand-icons/sglang.svg'
 import { IconSub2api } from '@/assets/custom/icon-sub2api'
 import { IconWan } from '@/assets/custom/icon-wan'
+import { getProviderSvg, providerIcons } from '@/assets/model-providers'
+import { resolveModelProvider } from '@/lib/model-provider'
 
 const CUSTOM_ICONS: Record<string, ComponentType<{ size?: number }>> = {
   SGLang: (props) => (
@@ -133,16 +135,33 @@ export function getLobeIcon(
   size: number = 20
 ): ReactNode {
   const trimmedName = typeof iconName === 'string' ? iconName.trim() : ''
-  const fallback = renderLobeIconFallback(trimmedName, size)
-  if (!trimmedName) return fallback
+  if (!trimmedName) return renderLobeIconFallback(trimmedName, size)
 
   const segments = trimmedName.split('.')
   const baseKey = segments[0]
+  // Chained props and special variants keep the full Lobe component API.
+  if (
+    segments.length === 1 ||
+    (segments.length === 2 && segments[1] === 'Color')
+  ) {
+    const svg = getProviderSvg(baseKey)
+    if (svg) {
+      return (
+        <span
+          aria-hidden='true'
+          className='inline-flex shrink-0 dark:drop-shadow-[0_0_0.8px_#fff] [&>svg]:size-full'
+          style={{ width: size, height: size }}
+          dangerouslySetInnerHTML={{ __html: svg }}
+        />
+      )
+    }
+  }
+
   const CustomIcon = CUSTOM_ICONS[baseKey]
   if (CustomIcon) return <CustomIcon size={size} />
 
   const metadata = ICON_METADATA.get(baseKey)
-  if (!metadata) return fallback
+  if (!metadata) return renderLobeIconFallback(trimmedName, size)
 
   const variantKey = segments[1] as keyof typeof ICON_VARIANTS
   const variantFlag = ICON_VARIANTS[variantKey]
@@ -216,10 +235,31 @@ export function getLobeIcon(
   )
 }
 
+export function getModelIcon(
+  model: { model_name: string; icon?: string; vendor_icon?: string },
+  size: number,
+  fallbackInitial?: string
+): ReactNode {
+  const key =
+    model.icon?.trim() ||
+    model.vendor_icon?.trim() ||
+    resolveModelProvider(model.model_name)?.icon
+  if (key) return getLobeIcon(key, size)
+  return fallbackInitial === undefined
+    ? null
+    : renderLobeIconFallback(fallbackInitial, size)
+}
+
 // The selector uses the same installed icon registry as the renderer.
 export function getLobeIconNames(): string[] {
   const names = toc.flatMap((icon) =>
     icon.param.hasColor ? [icon.id, `${icon.id}.Color`] : [icon.id]
   )
-  return [...new Set([...names, ...Object.keys(CUSTOM_ICONS)])].sort()
+  return [
+    ...new Set([
+      ...names,
+      ...Object.keys(CUSTOM_ICONS),
+      ...Object.keys(providerIcons),
+    ]),
+  ].sort()
 }

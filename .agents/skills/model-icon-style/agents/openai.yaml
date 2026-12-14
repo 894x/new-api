@@ -1,0 +1,4 @@
+interface:
+  display_name: "模型与界面图标风格"
+  short_description: "按 Agent 工具侧栏的深蓝描边与柔彩手绘风格重绘和检查模型 SVG"
+  default_prompt: "使用 $model-icon-style 参照 Agent 工具侧栏重绘模型图标，检查明暗主题与小尺寸辨识度。"

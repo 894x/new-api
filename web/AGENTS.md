@@ -153,6 +153,7 @@
 
 ### 3.10 样式
 
+- 新增、替换或审查模型、厂商、Agent、导航和操作图标时，先读 [model-icon-style](../.agents/skills/model-icon-style/SKILL.md)。模型与厂商使用 Agent 工具侧栏风格的本地 SVG，统一深蓝圆角描边、柔彩填充与简洁表情。导航与操作沿用 Studio 手绘图标库。
 - 以 Tailwind 工具类为主，动态类名用 `cn()` 合并；非动态场景避免内联样式。
 - 响应式采用移动优先与 Tailwind 断点（`sm:`、`md:`、`lg:` 等）；主题与暗色用 CSS 变量与 `dark:`，自定义样式集中在 `src/styles/`，组件内尽量少写自定义 CSS。
 

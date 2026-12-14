@@ -23,13 +23,62 @@ import { runInNewContext } from 'node:vm'
 import { act, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { providerIcons } from '@/assets/model-providers'
+
 import { getLobeIcon, getLobeIconNames } from '../lobe-icon'
 
-vi.mock('@lobehub/icons/es/Mistral/components/Color.js', () => {
+vi.mock('@lobehub/icons/es/HuggingFace/components/Color.js', () => {
   throw new Error('Icon chunk unavailable')
 })
 
 describe('Lobe icons', () => {
+  it('keeps inline provider artwork self-contained and safe to repeat in lists', () => {
+    const parser = new DOMParser()
+    for (const svg of new Set(Object.values(providerIcons))) {
+      const doc = parser.parseFromString(svg, 'image/svg+xml')
+      const root = doc.documentElement
+      expect(root.localName).toBe('svg')
+      expect(root.getAttribute('viewBox')).toBe('0 0 24 24')
+      expect(root.getAttribute('stroke')).toBe('#26334a')
+      expect(root.getAttribute('stroke-width')).toBe('1.55')
+      expect(root.getAttribute('stroke-linecap')).toBe('round')
+      expect(root.getAttribute('stroke-linejoin')).toBe('round')
+      expect(root.querySelector('[fill^="#"]')).not.toBeNull()
+      expect(root.querySelector('title')?.textContent).toBeTruthy()
+      expect(root.querySelector('path, rect, circle, ellipse')).not.toBeNull()
+      for (const element of doc.querySelectorAll('*')) {
+        expect(element.localName).toMatch(
+          /^(svg|title|path|rect|circle|ellipse|g|polygon|polyline|line)$/
+        )
+        for (const attr of element.attributes) {
+          expect(attr.localName).not.toMatch(/^(on.*|href|id)$/i)
+          expect(attr.value).not.toMatch(/url\s*\(/i)
+        }
+      }
+    }
+  })
+
+  it.each([
+    ['OpenAI', 'OpenAI'],
+    [' Gemini.Color ', 'Gemini'],
+    ['Moonshot.Color', 'Kimi'],
+    ['Grok', 'xAI'],
+    ['Wenxin.Color', 'Baidu'],
+    ['Hunyuan', 'Tencent Hunyuan'],
+    ['VolcEngine.Color', 'ByteDance'],
+    ['Wan', 'Wan'],
+    ['Kling.Color', 'Kling'],
+  ])(
+    'renders %s immediately as a decorative local SVG at the requested size',
+    (key, title) => {
+      const { container } = render(getLobeIcon(key, 16))
+      const mark = container.querySelector('[aria-hidden="true"]')
+      expect(mark).toHaveStyle({ width: '16px', height: '16px' })
+      expect(mark).toHaveClass('dark:drop-shadow-[0_0_0.8px_#fff]')
+      expect(mark?.querySelector('svg title')).toHaveTextContent(title)
+    }
+  )
+
   it.each([
     '/build/web/node_modules/@lobehub/icons/es/',
     'D:\\a\\new-api\\web\\node_modules\\@lobehub\\icons\\es\\',
@@ -112,13 +161,13 @@ describe('Lobe icons', () => {
   )
 
   it('keeps a sized placeholder when a chunk fails and accepts later size changes', async () => {
-    const { rerender } = render(getLobeIcon('Mistral.Color', 18))
+    const { rerender } = render(getLobeIcon('HuggingFace.Color', 18))
     await act(async () => {
       await vi.dynamicImportSettled()
     })
-    expect(screen.getByText('M')).toHaveStyle({ width: '18px', height: '18px' })
-    rerender(getLobeIcon('Mistral.Color', 36))
-    expect(screen.getByText('M')).toHaveStyle({ width: '36px', height: '36px' })
+    expect(screen.getByText('H')).toHaveStyle({ width: '18px', height: '18px' })
+    rerender(getLobeIcon('HuggingFace.Color', 36))
+    expect(screen.getByText('H')).toHaveStyle({ width: '36px', height: '36px' })
   })
 
   it('keeps placeholders for missing names and preserves custom icons', () => {

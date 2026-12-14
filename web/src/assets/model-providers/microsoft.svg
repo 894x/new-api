@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="#26334a" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+  <title>Microsoft</title>
+  <path fill="#ff9e94" d="M3 3h9v9H3Z"/>
+  <path fill="#b5dfa0" d="M12 3h9v9h-9Z"/>
+  <path fill="#8bcaff" d="M3 12h9v9H3Z"/>
+  <path fill="#ffe37c" d="M12 12h9v9h-9Z"/>
+  <path d="M8 7v1m8-1v1m-7 7q3 4 6 0"/>
+</svg>

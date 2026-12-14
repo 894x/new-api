@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="#26334a" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+  <title>Doubao</title>
+  <path fill="#bea7ff" d="M3 16V8Q4 0 12 3l8 7Z"/>
+  <path fill="#90b9ff" d="M3 16q2-8 11-8 7 0 7 5-2 7-12 9-7 0-6-6Z"/>
+  <path fill="#87e1c6" d="M14 8q0 10-6 14 11-2 13-9 0-4-7-5Z"/>
+  <path d="M7 13v1m4-2v1m-3 3q1 1 2 0"/>
+</svg>

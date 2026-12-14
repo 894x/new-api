@@ -88,6 +88,21 @@ afterEach(() => {
 })
 
 describe('model cards', () => {
+  it('uses the model family when metadata is absent and honors vendor and model overrides', () => {
+    const model = pricingModel({ model_name: 'vendor/kimi-k2' })
+    const { container, rerender } = render(
+      <ModelCard model={model} onClick={vi.fn()} />
+    )
+    expect(container.querySelector('svg title')).toHaveTextContent('Kimi')
+    const inherited = { ...model, vendor_icon: 'Qwen.Color' }
+    rerender(<ModelCard model={inherited} onClick={vi.fn()} />)
+    expect(container.querySelector('svg title')).toHaveTextContent('Qwen')
+    rerender(
+      <ModelCard model={{ ...inherited, icon: 'Kling' }} onClick={vi.fn()} />
+    )
+    expect(container.querySelector('svg title')).toHaveTextContent('Kling')
+  })
+
   it('shows separate generic and image cache prices including a free image cache', () => {
     render(
       <CachedPriceCell
