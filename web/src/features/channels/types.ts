@@ -130,6 +130,8 @@ export interface ChannelSettings {
   pass_through_body_enabled?: boolean
   responses_websocket_enabled?: boolean
   stream_response_headers?: string[]
+  response_header_override?: Record<string, string | null>
+  response_body_override?: Record<string, unknown>
   system_prompt?: string
   system_prompt_override?: boolean
   http_protocol?: 'auto' | 'http1' | string

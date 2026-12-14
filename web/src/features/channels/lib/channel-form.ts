@@ -162,6 +162,86 @@ function isOptionalJsonObject(value: string | undefined): boolean {
   }
 }
 
+function isOptionalResponseHeaderOverride(value: string | undefined): boolean {
+  if (!isOptionalJsonObject(value)) return false
+  const entries = Object.entries(parseOptionalJson(value) ?? {})
+  const names = new Set<string>()
+  if (entries.length > 64) return false
+  for (const [name, header] of entries) {
+    const key = name.toLowerCase()
+    if (
+      !/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/.test(name) ||
+      key === '*' ||
+      key === 'x-oneapi-request-id' ||
+      GATEWAY_MANAGED_STREAM_HEADERS.has(key) ||
+      names.has(key)
+    ) {
+      return false
+    }
+    if (
+      header !== null &&
+      (typeof header !== 'string' ||
+        [...header].some((char) => {
+          const code = char.charCodeAt(0)
+          return (code < 32 && code !== 9) || code === 127
+        }))
+    ) {
+      return false
+    }
+    names.add(key)
+  }
+  return true
+}
+
+export const RESPONSE_BODY_MODES = new Set([
+  'set',
+  'delete',
+  'append',
+  'prepend',
+  'copy',
+  'move',
+  'replace',
+  'regex_replace',
+  'trim_prefix',
+  'trim_suffix',
+  'ensure_prefix',
+  'ensure_suffix',
+  'trim_space',
+  'to_lower',
+  'to_upper',
+  'prune_objects',
+])
+
+function isOptionalResponseBodyOverride(value: string | undefined): boolean {
+  if (!isOptionalJsonObject(value)) return false
+  const body = parseOptionalJson(value)
+  if (!isJsonObjectValue(body) || !('operations' in body)) return true
+  return (
+    Array.isArray(body.operations) &&
+    body.operations.every((op: unknown) => {
+      if (
+        !isJsonObjectValue(op) ||
+        typeof op.mode !== 'string' ||
+        !RESPONSE_BODY_MODES.has(op.mode)
+      ) {
+        return false
+      }
+      if (op.mode === 'copy' || op.mode === 'move') {
+        return (
+          typeof op.from === 'string' &&
+          op.from.trim() &&
+          typeof op.to === 'string' &&
+          op.to.trim()
+        )
+      }
+      return (
+        op.mode === 'prune_objects' ||
+        (typeof op.path === 'string' && op.path.trim())
+      )
+    })
+  )
+}
+
 function isOptionalModelMapping(value: string | undefined): boolean {
   try {
     const parsed = parseOptionalJson(value)
@@ -295,6 +375,20 @@ export const channelFormSchema = z
       .string()
       .optional()
       .refine(isOptionalJsonObject, ERROR_MESSAGES.INVALID_JSON),
+    response_header_override: z
+      .string()
+      .optional()
+      .refine(
+        isOptionalResponseHeaderOverride,
+        'Use up to 64 unique, non-reserved header names with string or null values.'
+      ),
+    response_body_override: z
+      .string()
+      .optional()
+      .refine(
+        isOptionalResponseBodyOverride,
+        'Enter a JSON object with valid response body rules.'
+      ),
     settings: z
       .string()
       .optional()
@@ -613,6 +707,8 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   cache_write_simulation_percentage: 100,
   cache_write_simulation_ttl: '5m',
   stream_response_headers: '',
+  response_header_override: '',
+  response_body_override: '',
   system_prompt: '',
   system_prompt_override: false,
   // Type-specific settings
@@ -665,6 +761,8 @@ export function transformChannelToFormDefaults(
     pass_through_body_enabled: false,
     responses_websocket_enabled: false,
     stream_response_headers: '',
+    response_header_override: '',
+    response_body_override: '',
     system_prompt: '',
     system_prompt_override: false,
   }
@@ -695,6 +793,12 @@ export function transformChannelToFormDefaults(
         pass_through_body_enabled: parsed.pass_through_body_enabled || false,
         responses_websocket_enabled:
           parsed.responses_websocket_enabled === true,
+        response_header_override: parsed.response_header_override
+          ? JSON.stringify(parsed.response_header_override, null, 2)
+          : '',
+        response_body_override: parsed.response_body_override
+          ? JSON.stringify(parsed.response_body_override, null, 2)
+          : '',
         stream_response_headers: Array.isArray(parsed.stream_response_headers)
           ? parsed.stream_response_headers
               .filter((name: unknown) => typeof name === 'string')
@@ -885,6 +989,10 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     responses_websocket_enabled:
       (formData.type === 1 || formData.type === 57) &&
       formData.responses_websocket_enabled === true,
+    response_header_override: parseOptionalJson(
+      formData.response_header_override
+    ),
+    response_body_override: parseOptionalJson(formData.response_body_override),
     stream_response_headers: formData.stream_response_headers?.trim()
       ? parseStreamResponseHeaders(formData.stream_response_headers)
       : undefined,

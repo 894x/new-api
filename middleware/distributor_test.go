@@ -13,13 +13,144 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestChannelResponseOverride(t *testing.T) {
+	originalBlocks := operation_setting.GetErrorSetting().BlockedResponseHeaders
+	require.NoError(t, operation_setting.UpdateBlockedResponseHeaders([]string{"X-Blocked"}))
+	t.Cleanup(func() {
+		require.NoError(t, operation_setting.UpdateBlockedResponseHeaders(originalBlocks))
+	})
+	channel := &model.Channel{Id: 1}
+	channel.SetSetting(dto.ChannelSettings{
+		ResponseHeaderOverride: map[string]any{"X-Public": "new", "x-private": nil, "X-Blocked": "hidden"},
+		ResponseBodyOverride: map[string]any{
+			"model": "alias",
+			"operations": []any{
+				map[string]any{"mode": "delete", "path": "choices.*.internal"},
+				map[string]any{"mode": "set", "path": "usage.total_tokens", "value": 0, "conditions": map[string]any{"model": "alias"}},
+			},
+		},
+	})
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	bindResponseOverride(c, channel.GetSetting())
+	original := `{"model":"provider","choices":[{"internal":true,"index":0}],"usage":{"total_tokens":42}}`
+	data := []byte(original)
+	upstream := &http.Response{StatusCode: http.StatusOK, Header: http.Header{
+		"Content-Type": {"application/json; charset=utf-8"}, "X-Public": {"old"},
+		"X-Private": {"private"}, "Etag": {"stale"},
+	}}
+	service.IOCopyBytesGracefully(c, upstream, data)
+	result := recorder.Result()
+	assert.JSONEq(t, `{"model":"alias","choices":[{"index":0}],"usage":{"total_tokens":0}}`, recorder.Body.String())
+	assert.Equal(t, int64(recorder.Body.Len()), result.ContentLength)
+	assert.Equal(t, "new", result.Header.Get("X-Public"))
+	assert.Empty(t, result.Header.Get("X-Private"))
+	assert.Empty(t, result.Header.Get("X-Blocked"))
+	assert.Empty(t, result.Header.Get("ETag"))
+	assert.Equal(t, original, string(data))
+	assert.Equal(t, "old", upstream.Header.Get("X-Public"))
+}
+
+func TestChannelResponseOverrideKeepsOriginalEventOnRuleFailure(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	bindResponseOverride(c, dto.ChannelSettings{ResponseBodyOverride: map[string]any{
+		"operations": []any{
+			map[string]any{"mode": "delete", "path": "debug"},
+			map[string]any{"mode": "move", "from": "text", "to": "output"},
+		},
+	}})
+	require.NoError(t, helper.StringData(c, `{"debug":true}`))
+	require.NoError(t, helper.StringData(c, `{"debug":true,"text":"hello"}`))
+	assert.Equal(t, "data: {\"debug\":true}\n\ndata: {\"output\":\"hello\"}\n\n", recorder.Body.String())
+}
+
+func TestChannelResponseOverrideSSEAfterRetry(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	channel := &model.Channel{Id: 1}
+	channel.SetSetting(dto.ChannelSettings{
+		ResponseHeaderOverride: map[string]any{"X-First": "wrong"},
+		ResponseBodyOverride:   map[string]any{"first": true},
+	})
+	bindResponseOverride(c, channel.GetSetting())
+	second := &model.Channel{Id: 2}
+	second.SetSetting(dto.ChannelSettings{
+		ResponseHeaderOverride: map[string]any{"X-Second": "yes"},
+		ResponseBodyOverride: map[string]any{"operations": []any{
+			map[string]any{"mode": "replace", "path": "delta", "from": "hello", "to": "welcome", "conditions": map[string]any{"type": "response.output_text.delta"}},
+		}},
+	})
+	bindResponseOverride(c, second.GetSetting())
+	helper.SetEventStreamHeaders(c)
+	require.NoError(t, helper.PingData(c))
+	require.NoError(t, helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: "response.output_text.delta"}, `{"type":"response.output_text.delta","delta":"hello"}`))
+	assert.Equal(t, ": PING\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"welcome\"}\n\n", recorder.Body.String())
+	require.NoError(t, helper.Done(c))
+	assert.True(t, strings.HasSuffix(recorder.Body.String(), "data: [DONE]\n\n"))
+	assert.Empty(t, recorder.Result().Header.Get("X-First"))
+	assert.Equal(t, "yes", recorder.Result().Header.Get("X-Second"))
+}
+
+func TestChannelResponseOverrideBypass(t *testing.T) {
+	for _, tc := range []struct {
+		name, media, body string
+		status            int
+		retry             bool
+	}{
+		{"binary", "audio/mpeg", `{"id":1}`, 200, false},
+		{"public error", "application/json", `{"error":"failed"}`, 400, false},
+		{"retry without rules", "application/json", `{"id":1}`, 200, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/completions", nil)
+			channel := &model.Channel{Id: 1}
+			channel.SetSetting(dto.ChannelSettings{ResponseBodyOverride: map[string]any{"extra": true}})
+			bindResponseOverride(c, channel.GetSetting())
+			if tc.retry {
+				bindResponseOverride(c, dto.ChannelSettings{})
+			}
+			c.Data(tc.status, tc.media, []byte(tc.body))
+			assert.Equal(t, tc.body, recorder.Body.String())
+		})
+	}
+}
+
+func TestChannelResponseOverrideValidation(t *testing.T) {
+	for _, raw := range []string{
+		`{"response_header_override":{"X-Test":"one\r\ntwo"}}`,
+		`{"response_header_override":{"Content-Length":"10"}}`,
+		`{"response_header_override":{"Set-Cookie":"bad"}}`,
+		`{"response_header_override":{"X-Oneapi-Request-Id":null}}`,
+		`{"response_header_override":{"X-Test":false}}`,
+		`{"response_header_override":{"X-Test":"one","x-test":"two"}}`,
+		`{"response_body_override":{"operations":"invalid"}}`,
+		`{"response_body_override":{"operations":[{"mode":"set_header","path":"X-Test"}]}}`,
+		`{"response_body_override":{"operations":[{"mode":"set"}]}}`,
+		`{"response_body_override":{"operations":[{"mode":"regex_replace","path":"model","from":"["}]}}`,
+	} {
+		var setting dto.ChannelSettings
+		require.NoError(t, common.UnmarshalJsonStr(raw, &setting))
+		_, err := relaycommon.CompileResponseOverride(setting)
+		assert.Error(t, err, raw)
+	}
+}
 
 func TestChannelProbeRequiresActiveAdministrator(t *testing.T) {
 	for _, tc := range []struct {

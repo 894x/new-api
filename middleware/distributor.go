@@ -691,7 +691,8 @@ func setupSelectedChannelContext(c *gin.Context, channel *model.Channel, modelNa
 	common.SetContextKey(c, constant.ContextKeyChannelCreateTime, channel.CreatedTime)
 	c.Set("channel_monitor_config", channel.MonitorConfig)
 	c.Set("channel_monitor_models", channel.Models)
-	common.SetContextKey(c, constant.ContextKeyChannelSetting, channel.GetSetting())
+	setting := channel.GetSetting()
+	common.SetContextKey(c, constant.ContextKeyChannelSetting, setting)
 	otherSettings := channel.GetOtherSettings()
 	if upstreamModel, _, err := channel.ResolveUpstreamModelName(modelName); err == nil {
 		otherSettings.ParameterCapabilities = model.EffectiveModelParameterCapabilities(modelName, upstreamModel, otherSettings.ParameterCapabilities)
@@ -699,7 +700,7 @@ func setupSelectedChannelContext(c *gin.Context, channel *model.Channel, modelNa
 	common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, otherSettings)
 	switch channel.Type {
 	case constant.ChannelTypeTaskPlugin:
-		c.Set("task_plugin_key", channel.GetSetting().TaskPluginKey)
+		c.Set("task_plugin_key", setting.TaskPluginKey)
 	case constant.ChannelTypeNewAPI:
 		// The bound plugin verified above executes; ordinary requests through
 		// the same gateway channel carry no pinned plugin.
@@ -760,6 +761,9 @@ func setupSelectedChannelContext(c *gin.Context, channel *model.Channel, modelNa
 		c.Set("bot_id", channel.Other)
 	}
 	service.BindChatPrefixChannel(c, channel)
+	if enforceRouting {
+		bindResponseOverride(c, setting)
+	}
 	return nil
 }
 

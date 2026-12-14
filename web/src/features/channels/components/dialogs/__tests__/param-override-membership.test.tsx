@@ -24,6 +24,27 @@ import { expect, test } from 'vitest'
 
 import { ParamOverrideEditorDialog } from '../param-override-editor-dialog'
 
+test('opening the response editor preserves literal fields alongside conditional operations', () => {
+  const saved: string[] = []
+  const rules = {
+    model: 'public-model',
+    operations: [
+      { mode: 'delete', path: 'debug', conditions: { type: 'message' } },
+    ],
+  }
+  render(
+    <ParamOverrideEditorDialog
+      open
+      responseBody
+      value={JSON.stringify(rules)}
+      onOpenChange={() => undefined}
+      onSave={(value) => saved.push(value)}
+    />
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(JSON.parse(saved[0])).toEqual(rules)
+})
+
 test('saving the Kimi conversion in the visual editor preserves dynamic conditions', async () => {
   const fixture = readFileSync(
     resolve('../docs/examples/kimi-k3-allowed-tools.json'),

@@ -61,6 +61,8 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 
+import { RESPONSE_BODY_MODES } from '../../lib/channel-form'
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -89,6 +91,7 @@ type ParamOverrideOperation = {
 }
 
 export type ParamOverrideEditorDialogProps = {
+  responseBody?: boolean
   open: boolean
   value: string
   onOpenChange: (open: boolean) => void
@@ -409,6 +412,19 @@ type TemplatePresetConfig = {
   label: string
   kind: 'operations' | 'legacy'
   payload: Record<string, unknown>
+}
+
+const RESPONSE_TEMPLATES: Record<string, TemplatePresetConfig> = {
+  operations_default: {
+    label: 'New Format Template',
+    kind: 'operations',
+    payload: { operations: [{ mode: 'delete', path: 'system_fingerprint' }] },
+  },
+  legacy_default: {
+    label: 'Legacy Format Template',
+    kind: 'legacy',
+    payload: { model: 'public-model' },
+  },
 }
 
 const TEMPLATE_PRESET_CONFIG: Record<string, TemplatePresetConfig> = {
@@ -1034,6 +1050,28 @@ type EditorState = {
   jsonError: string
 }
 
+// Keep mixed literal fields and shorthand conditions in the JSON editor.
+// Converting them to visual rows would silently drop parts of the rule.
+function canEditAsRows(parsed: Record<string, unknown>): boolean {
+  return (
+    Object.keys(parsed).length === 1 &&
+    Array.isArray(parsed.operations) &&
+    parsed.operations.every((op: unknown) => {
+      if (!op || typeof op !== 'object' || !('mode' in op)) return false
+      if (typeof op.mode !== 'string' || !OPERATION_MODE_VALUES.has(op.mode)) {
+        return false
+      }
+      if (!('conditions' in op)) return true
+      return (
+        Array.isArray(op.conditions) &&
+        op.conditions.every(
+          (condition: unknown) => condition && typeof condition === 'object'
+        )
+      )
+    })
+  )
+}
+
 const parseInitialState = (rawValue: string): EditorState => {
   const text = typeof rawValue === 'string' ? rawValue : ''
   const trimmed = text.trim()
@@ -1066,7 +1104,7 @@ const parseInitialState = (rawValue: string): EditorState => {
     parsed &&
     typeof parsed === 'object' &&
     !Array.isArray(parsed) &&
-    Array.isArray(parsed.operations)
+    canEditAsRows(parsed)
   ) {
     return {
       editMode: 'visual',
@@ -1218,14 +1256,16 @@ export function ParamOverrideEditorDialog(
     }
   }, [operations, selectedOperationId])
 
-  // Template preset options filtered by group
+  const templates = props.responseBody
+    ? RESPONSE_TEMPLATES
+    : TEMPLATE_PRESET_CONFIG
   const templatePresetOptions = useMemo(
     () =>
-      Object.entries(TEMPLATE_PRESET_CONFIG).map(([value, config]) => ({
+      Object.entries(templates).map(([value, config]) => ({
         value,
         label: config.label,
       })),
-    []
+    [templates]
   )
 
   const operationCount = useMemo(
@@ -1576,7 +1616,7 @@ export function ParamOverrideEditorDialog(
       parsed &&
       typeof parsed === 'object' &&
       !Array.isArray(parsed) &&
-      Array.isArray(parsed.operations)
+      canEditAsRows(parsed)
     ) {
       const nextOps =
         (parsed.operations as Record<string, unknown>[]).length > 0
@@ -1610,8 +1650,7 @@ export function ParamOverrideEditorDialog(
   const fillTemplate = useCallback(
     (mode: 'fill' | 'append') => {
       const preset =
-        TEMPLATE_PRESET_CONFIG[templatePresetKey] ||
-        TEMPLATE_PRESET_CONFIG.operations_default
+        templates[templatePresetKey] || templates.operations_default
       const payload = preset.payload as Record<string, unknown>
 
       if (preset.kind === 'legacy') {
@@ -1674,7 +1713,7 @@ export function ParamOverrideEditorDialog(
         setEditMode('visual')
       }
     },
-    [legacyValue, operations, templatePresetKey, visualMode, t]
+    [legacyValue, operations, templatePresetKey, templates, visualMode, t]
   )
 
   const resetEditorState = useCallback(() => {
@@ -1758,10 +1797,20 @@ export function ParamOverrideEditorDialog(
     <Dialog
       open={props.open}
       onOpenChange={props.onOpenChange}
-      title={t('Parameter Override')}
-      description={t(
-        'Create request parameter override rules with a visual editor or raw JSON.'
-      )}
+      title={
+        props.responseBody
+          ? t('Response Body Override')
+          : t('Parameter Override')
+      }
+      description={
+        props.responseBody
+          ? t(
+              'Apply rules to successful JSON responses and each JSON event in an SSE stream. Billing is unchanged.'
+            )
+          : t(
+              'Create request parameter override rules with a visual editor or raw JSON.'
+            )
+      }
       contentClassName='flex max-h-[min(90dvh,var(--dialog-available-height))] flex-col gap-0 p-0 sm:max-w-5xl'
       headerClassName='border-b px-6 py-4'
       footerClassName='border-t px-6 py-4'
@@ -1858,7 +1907,11 @@ export function ParamOverrideEditorDialog(
               <JsonCodeEditor
                 value={legacyValue}
                 onChange={setLegacyValue}
-                placeholder={JSON.stringify(LEGACY_TEMPLATE, null, 2)}
+                placeholder={JSON.stringify(
+                  templates.legacy_default.payload,
+                  null,
+                  2
+                )}
                 heightClassName='h-72 min-h-72 max-h-72'
                 ariaLabel={t('Legacy Format (JSON Object)')}
               />
@@ -2024,6 +2077,7 @@ export function ParamOverrideEditorDialog(
               <div className='flex min-w-0 flex-1 flex-col overflow-y-auto'>
                 {selectedOperation ? (
                   <RuleEditor
+                    responseBody={props.responseBody}
                     operation={selectedOperation}
                     operationIndex={selectedOperationIndex}
                     operations={operations}
@@ -2074,7 +2128,11 @@ export function ParamOverrideEditorDialog(
             <JsonCodeEditor
               value={jsonText}
               onChange={handleJsonChange}
-              placeholder={JSON.stringify(OPERATION_TEMPLATE, null, 2)}
+              placeholder={JSON.stringify(
+                templates.operations_default.payload,
+                null,
+                2
+              )}
               heightClassName='h-[420px] min-h-[420px] max-h-[420px]'
               aria-invalid={Boolean(jsonError)}
               ariaLabel={t('Advanced text editing')}
@@ -2098,6 +2156,7 @@ export function ParamOverrideEditorDialog(
 // ---------------------------------------------------------------------------
 
 type RuleEditorProps = {
+  responseBody?: boolean
   operation: ParamOverrideOperation
   operationIndex: number
   operations: ParamOverrideOperation[]
@@ -2197,7 +2256,11 @@ function RuleEditor(ruleEditorProps: RuleEditorProps) {
           <div className='space-y-1.5'>
             <label className='text-xs font-medium'>{t('Operation Type')}</label>
             <Combobox
-              options={OPERATION_MODE_OPTIONS.map((o) => ({
+              options={OPERATION_MODE_OPTIONS.filter(
+                (o) =>
+                  !ruleEditorProps.responseBody ||
+                  RESPONSE_BODY_MODES.has(o.value)
+              ).map((o) => ({
                 value: o.value,
                 label: t(o.label),
               }))}
@@ -2223,7 +2286,11 @@ function RuleEditor(ruleEditorProps: RuleEditorProps) {
                     path: e.target.value,
                   })
                 }
-                placeholder={getModePathPlaceholder(mode)}
+                placeholder={
+                  ruleEditorProps.responseBody
+                    ? 'model'
+                    : getModePathPlaceholder(mode)
+                }
                 className='h-9'
               />
             </div>

@@ -25,6 +25,9 @@ type ChannelSettings struct {
 	// StreamResponseHeaders adds exact upstream header names to the default SSE
 	// response header allowlist. Global response-header blocks still take priority.
 	StreamResponseHeaders []string `json:"stream_response_headers,omitempty"`
+	// Response overrides affect only the client-facing representation.
+	ResponseHeaderOverride map[string]any `json:"response_header_override,omitempty"`
+	ResponseBodyOverride   map[string]any `json:"response_body_override,omitempty"`
 	// TaskExtendPluginKeys lists the task plugins a New API channel (type 60)
 	// is extended with. The upstream gateway may host many plugins, so the
 	// channel serves every listed plugin's models while the request still pins

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useForm } from 'react-hook-form'
 import { describe, expect, it, vi } from 'vitest'
@@ -32,6 +32,7 @@ import {
   type ChannelFormValues,
 } from '../../lib/channel-form'
 import { channelSchema } from '../../types'
+import { ResponseOverrideSettings } from '../response-override-settings'
 import { StreamResponseHeaderSetting } from '../stream-response-header-setting'
 
 const defaults: ChannelFormValues = {
@@ -58,11 +59,121 @@ function SettingsForm(props: {
         )}
       >
         <StreamResponseHeaderSetting disabled={props.disabled} />
+        <ResponseOverrideSettings disabled={props.disabled} />
         <button type='submit'>Save</button>
       </form>
     </Form>
   )
 }
+
+describe('channel response overrides', () => {
+  it('saves response header and body templates without changing stream passthrough', async ({
+    onTestFinished,
+  }) => {
+    if (!HTMLElement.prototype.getAnimations) {
+      Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+        configurable: true,
+        value: () => [],
+      })
+      onTestFinished(() => {
+        Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations')
+      })
+    }
+    const user = userEvent.setup()
+    const saved = vi.fn()
+    render(
+      <SettingsForm
+        values={{ ...defaults, stream_response_headers: 'X-Existing' }}
+        onSave={saved}
+      />
+    )
+    const templates = screen.getAllByRole('button', { name: 'Fill Template' })
+    await user.click(templates[0])
+    await user.click(screen.getByRole('button', { name: 'Visual edit' }))
+    const editor = within(
+      await screen.findByRole('dialog', { name: 'Response Body Override' })
+    )
+    await user.click(editor.getByRole('button', { name: 'Fill Template' }))
+    await user.click(editor.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(saved).toHaveBeenCalledOnce()
+    expect(JSON.parse(saved.mock.calls[0][0])).toMatchObject({
+      stream_response_headers: ['X-Existing'],
+      response_header_override: { 'X-Source': 'gateway', 'X-Debug': null },
+      response_body_override: {
+        operations: [{ mode: 'delete', path: 'system_fingerprint' }],
+      },
+    })
+  })
+
+  it('restores both overrides and omits cleared settings', async () => {
+    const user = userEvent.setup()
+    const saved = vi.fn()
+    const channel = channelSchema.parse({
+      ...defaults,
+      group: 'default',
+      id: 1,
+      created_time: 0,
+      test_time: 0,
+      response_time: 0,
+      balance_updated_time: 0,
+      setting: JSON.stringify({
+        response_header_override: { 'X-Old': null },
+        response_body_override: { model: 'alias' },
+      }),
+    })
+    render(
+      <SettingsForm
+        values={transformChannelToFormDefaults(channel)}
+        onSave={saved}
+      />
+    )
+    expect(
+      screen.getByRole('textbox', { name: 'Response Header Override' })
+    ).toHaveValue(JSON.stringify({ 'X-Old': null }, null, 2))
+    expect(
+      screen.getByRole('textbox', { name: 'Response Body Override' })
+    ).toHaveValue(JSON.stringify({ model: 'alias' }, null, 2))
+    for (const button of screen.getAllByRole('button', { name: 'Clear' })) {
+      await user.click(button)
+    }
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(saved).toHaveBeenCalledOnce()
+    const setting = JSON.parse(saved.mock.calls[0][0])
+    expect(setting).not.toHaveProperty('response_header_override')
+    expect(setting).not.toHaveProperty('response_body_override')
+  })
+
+  it('locks the JSON editors, templates and visual editor together', () => {
+    render(<SettingsForm disabled onSave={vi.fn()} />)
+    for (const input of screen.getAllByRole('textbox', {
+      name: /Response (Header|Body) Override/,
+    })) {
+      expect(input).toBeDisabled()
+    }
+    for (const button of screen.getAllByRole('button', {
+      name: /Visual edit|Fill Template|Clear/,
+    })) {
+      expect(button).toBeDisabled()
+    }
+  })
+
+  it.each([
+    ['response_header_override', '{"Set-Cookie":"bad"}'],
+    ['response_header_override', '{"X-Test":false}'],
+    ['response_header_override', '{"X-Test":"a","x-test":"b"}'],
+    ['response_header_override', JSON.stringify({ 'X-Test': 'a\r\nb' })],
+    ['response_body_override', '[]'],
+    [
+      'response_body_override',
+      '{"operations":[{"mode":"set_header","path":"X-Test"}]}',
+    ],
+    ['response_body_override', '{"operations":[{"mode":"delete"}]}'],
+  ])('rejects invalid %s %s', (field, value) => {
+    const result = channelFormSchema.safeParse({ ...defaults, [field]: value })
+    expect(result.error?.issues.map((issue) => issue.path[0])).toContain(field)
+  })
+})
 
 describe('channel stream response headers', () => {
   it('saves exact header names and removes blank lines and case-insensitive duplicates', async () => {

@@ -237,6 +237,7 @@ import {
 } from '../model-mapping-editor'
 import { ModelRedirectPanel } from '../model-redirect-panel'
 import { ModelRoutingOverridesEditor } from '../model-routing-overrides-editor'
+import { ResponseOverrideSettings } from '../response-override-settings'
 import { ResponsesWebSocketSetting } from '../responses-websocket-setting'
 import { StreamResponseHeaderSetting } from '../stream-response-header-setting'
 import { UpstreamModelSelection } from '../upstream-model-selection'
@@ -298,6 +299,8 @@ const SENSITIVE_FORM_FIELDS = [
   'parameter_capabilities',
   'header_override',
   'stream_response_headers',
+  'response_header_override',
+  'response_body_override',
   'settings',
   'setting',
   'advanced_custom',
@@ -3013,6 +3016,7 @@ export function ChannelMutateDrawer({
         <StreamResponseHeaderSetting
           disabled={sensitiveLocked || isSubmitting}
         />
+        <ResponseOverrideSettings disabled={sensitiveLocked || isSubmitting} />
       </fieldset>
     </div>
   )
