@@ -33,7 +33,7 @@ import {
   Trash2,
   RefreshCw,
   Loader2,
-} from 'lucide-react'
+} from '@/components/icons'
 import { useContext, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 

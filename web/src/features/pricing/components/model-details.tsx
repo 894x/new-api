@@ -29,7 +29,7 @@ import {
   Maximize2,
   Sparkles,
   Timer,
-} from 'lucide-react'
+} from '@/components/icons'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 

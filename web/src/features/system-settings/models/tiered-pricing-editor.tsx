@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Copy, Plus, Trash2 } from 'lucide-react'
+import { Copy, Plus, Trash2 } from '@/components/icons'
 import {
   memo,
   useCallback,

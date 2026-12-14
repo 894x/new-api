@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Filter, X } from 'lucide-react'
+import { Filter, X } from '@/components/icons'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 

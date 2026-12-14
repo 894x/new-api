@@ -35,7 +35,7 @@ import {
   TerminalSquare,
   Timer,
   type LucideIcon,
-} from 'lucide-react'
+} from '@/components/icons'
 import { motion, useReducedMotion } from 'motion/react'
 import { useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'

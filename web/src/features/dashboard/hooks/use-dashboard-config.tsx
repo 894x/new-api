@@ -26,7 +26,7 @@ import {
   TrendingUp,
   Activity,
   type LucideIcon,
-} from 'lucide-react'
+} from '@/components/icons'
 import { useTranslation } from 'react-i18next'
 
 import type { IconBadgeTone } from '@/components/ui/icon-badge'

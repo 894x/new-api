@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { VChart } from '@visactor/react-vchart'
-import { BarChart3, Trophy } from 'lucide-react'
+import { BarChart3, Trophy } from '@/components/icons'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 

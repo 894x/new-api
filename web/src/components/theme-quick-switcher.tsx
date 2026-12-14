@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Monitor, Sun, MoonStar } from 'lucide-react'
+import { Monitor, Sun, MoonStar } from '@/components/icons'
 import { motion } from 'motion/react'
 import { useTranslation } from 'react-i18next'
 

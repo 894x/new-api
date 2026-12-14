@@ -31,7 +31,7 @@ import {
   Loader2,
   Settings,
   Trash2,
-} from 'lucide-react'
+} from '@/components/icons'
 import {
   type ChangeEvent,
   useCallback,

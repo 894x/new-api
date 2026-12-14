@@ -35,7 +35,7 @@ import {
   ChevronRightIcon,
   CopyIcon,
   DownloadIcon,
-} from 'lucide-react'
+} from '@/components/icons'
 import {
   type ComponentProps,
   createContext,

@@ -25,7 +25,7 @@ import {
   MessageSquare,
   Search,
   Sparkles,
-} from 'lucide-react'
+} from '@/components/icons'
 import { useMemo, useState, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 

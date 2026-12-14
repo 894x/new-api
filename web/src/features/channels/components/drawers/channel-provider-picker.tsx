@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Puzzle } from 'lucide-react'
+import { Puzzle } from '@/components/icons'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 

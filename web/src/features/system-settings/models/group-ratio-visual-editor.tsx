@@ -24,7 +24,7 @@ import {
   Info,
   Plus,
   Trash2,
-} from 'lucide-react'
+} from '@/components/icons'
 import { Reorder } from 'motion/react'
 import {
   useState,

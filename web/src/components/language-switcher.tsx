@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Languages, Check } from 'lucide-react'
+import { Languages, Check } from '@/components/icons'
 import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 

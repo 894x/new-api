@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
 import type { Row } from '@tanstack/react-table'
-import { Eye, EyeOff, FileCode2, Network, Trash2 } from 'lucide-react'
+import { Eye, EyeOff, FileCode2, Network, Trash2 } from '@/components/icons'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 

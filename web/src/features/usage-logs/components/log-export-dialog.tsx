@@ -16,14 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Download02Icon, Loading03Icon } from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
+import { Download, Loader2 } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldLabel, FieldSet, FieldTitle } from '@/components/ui/field'
@@ -151,7 +150,7 @@ export function LogExportDialog(props: LogExportDialogProps) {
       }
       trigger={
         <Button variant='outline' size='sm' data-icon='inline-start'>
-          <HugeiconsIcon icon={Download02Icon} strokeWidth={2} />
+          <Download />
           {t('Export')}
         </Button>
       }
@@ -174,11 +173,11 @@ export function LogExportDialog(props: LogExportDialogProps) {
               }
               data-icon='inline-start'
             >
-              <HugeiconsIcon
-                icon={exporting ? Loading03Icon : Download02Icon}
-                strokeWidth={2}
-                className={exporting ? 'animate-spin' : undefined}
-              />
+              {exporting ? (
+                <Loader2 className='animate-spin' />
+              ) : (
+                <Download />
+              )}
               {exporting ? t('Exporting...') : t('Export')}
             </Button>
           )}

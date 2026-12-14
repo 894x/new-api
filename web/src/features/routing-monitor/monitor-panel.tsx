@@ -16,8 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Exchange01Icon } from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
+import { ArrowLeftRight } from '@/components/icons'
 import { useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -157,7 +156,7 @@ export function MonitorPanel(props: {
                 />
               }
             >
-              <HugeiconsIcon icon={Exchange01Icon} aria-hidden='true' />
+              <ArrowLeftRight aria-hidden='true' />
             </TooltipTrigger>
             <TooltipContent>{t('Change monitoring pool')}</TooltipContent>
           </Tooltip>

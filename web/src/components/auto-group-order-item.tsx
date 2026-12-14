@@ -17,13 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
-  ArrowDown01Icon,
-  ArrowUp01Icon,
-  Cancel01Icon,
-  Drag01Icon,
-  Settings02Icon,
-} from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
+  ChevronDown,
+  ChevronUp,
+  GripVertical,
+  Settings,
+  X,
+} from '@/components/icons'
 import { motion, Reorder, useDragControls } from 'motion/react'
 import {
   useEffect,
@@ -122,7 +121,7 @@ export function AutoGroupOrderItem(props: AutoGroupOrderItemProps) {
           onKeyDown={handleDragKeyDown}
           disabled={props.disabled}
         >
-          <HugeiconsIcon icon={Drag01Icon} strokeWidth={2} aria-hidden='true' />
+          <GripVertical aria-hidden='true' />
         </Button>
       )}
 
@@ -159,11 +158,9 @@ export function AutoGroupOrderItem(props: AutoGroupOrderItemProps) {
               aria-label={t('Move {{group}} up', { group: reorderLabel })}
               onClick={() => props.onMove(props.index, 'up')}
             >
-              <HugeiconsIcon
-                icon={ArrowUp01Icon}
-                strokeWidth={2}
+              <ChevronUp
                 aria-hidden='true'
-              />
+/>
             </Button>
             <Button
               type='button'
@@ -173,11 +170,9 @@ export function AutoGroupOrderItem(props: AutoGroupOrderItemProps) {
               aria-label={t('Move {{group}} down', { group: reorderLabel })}
               onClick={() => props.onMove(props.index, 'down')}
             >
-              <HugeiconsIcon
-                icon={ArrowDown01Icon}
-                strokeWidth={2}
+              <ChevronDown
                 aria-hidden='true'
-              />
+/>
             </Button>
           </div>
         )}
@@ -191,11 +186,9 @@ export function AutoGroupOrderItem(props: AutoGroupOrderItemProps) {
             disabled={props.disabled}
             onClick={() => props.onRemove?.(props.group)}
           >
-            <HugeiconsIcon
-              icon={Cancel01Icon}
-              strokeWidth={2}
+            <X
               aria-hidden='true'
-            />
+/>
           </Button>
         )}
         {props.settings && (
@@ -222,11 +215,9 @@ export function AutoGroupOrderItem(props: AutoGroupOrderItemProps) {
                 />
               }
             >
-              <HugeiconsIcon
-                icon={Settings02Icon}
-                strokeWidth={2}
+              <Settings
                 aria-hidden='true'
-              />
+/>
             </PopoverTrigger>
             <PopoverContent
               keepMounted

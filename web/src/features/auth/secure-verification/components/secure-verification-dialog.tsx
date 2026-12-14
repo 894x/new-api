@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { KeyRound, Loader2, ShieldCheck } from 'lucide-react'
+import { KeyRound, Loader2, ShieldCheck } from '@/components/icons'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 

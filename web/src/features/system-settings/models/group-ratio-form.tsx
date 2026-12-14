@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { AlertTriangle, Code2, Eye, HelpCircle } from 'lucide-react'
+import { AlertTriangle, Code2, Eye, HelpCircle } from '@/components/icons'
 import {
   memo,
   useCallback,

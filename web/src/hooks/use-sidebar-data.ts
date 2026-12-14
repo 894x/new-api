@@ -39,7 +39,7 @@ import {
   User,
   Users,
   Wallet,
-} from 'lucide-react'
+} from '@/components/icons'
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarData } from '@/components/layout/types'

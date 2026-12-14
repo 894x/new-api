@@ -17,11 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
-  ArrowExpand02Icon,
-  ArrowShrink02Icon,
-} from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
-import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -32,6 +27,7 @@ import {
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
+import { Maximize2, Minimize2 } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { PortalContainerContext } from '@/components/ui/portal-container'
 import { cn } from '@/lib/utils'
@@ -231,11 +227,11 @@ export function RoutingWorkspaceDisplay(props: {
                     aria-pressed={fullscreen}
                     onClick={() => changeFullscreen(!fullscreen)}
                   >
-                    <HugeiconsIcon
-                      icon={fullscreen ? ArrowShrink02Icon : ArrowExpand02Icon}
-                      data-icon='inline-start'
-                      aria-hidden='true'
-                    />
+                    {fullscreen ? (
+                      <Minimize2 data-icon='inline-start' aria-hidden='true' />
+                    ) : (
+                      <Maximize2 data-icon='inline-start' aria-hidden='true' />
+                    )}
                     {fullscreen
                       ? (props.exitFullscreenLabel ?? t('Exit fullscreen'))
                       : t('Fullscreen')}

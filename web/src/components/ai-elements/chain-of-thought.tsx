@@ -23,7 +23,7 @@ import {
   ChevronDownIcon,
   DotIcon,
   type LucideIcon,
-} from 'lucide-react'
+} from '@/components/icons'
 import {
   type ComponentProps,
   createContext,

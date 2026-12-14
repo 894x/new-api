@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { AlertCircle, Braces, CheckCircle2, Code2, Copy } from 'lucide-react'
+import { AlertCircle, Braces, CheckCircle2, Code2, Copy } from '@/components/icons'
 import {
   useEffect,
   useMemo,

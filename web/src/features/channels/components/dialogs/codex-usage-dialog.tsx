@@ -42,7 +42,7 @@ import {
   ChevronUp,
   RotateCcw,
   AlertTriangle,
-} from 'lucide-react'
+} from '@/components/icons'
 import { type ReactNode, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 

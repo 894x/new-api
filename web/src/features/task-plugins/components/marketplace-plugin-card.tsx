@@ -22,7 +22,7 @@ import {
   CheckCircle2,
   Download,
   TriangleAlert,
-} from 'lucide-react'
+} from '@/components/icons'
 import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'

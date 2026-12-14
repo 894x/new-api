@@ -23,7 +23,7 @@ import {
   ScrollText,
   Sigma,
   Zap,
-} from 'lucide-react'
+} from '@/components/icons'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { BundledLanguage } from 'shiki/bundle/web'

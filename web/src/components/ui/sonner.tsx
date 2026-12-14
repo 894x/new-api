@@ -19,13 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 'use client'
 
 import {
-  CheckmarkCircle02Icon,
-  InformationCircleIcon,
-  Alert02Icon,
-  MultiplicationSignCircleIcon,
-  Loading03Icon,
-} from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
+  AlertTriangle,
+  CheckCircle2,
+  Info,
+  Loader2,
+  XCircle,
+} from '@/components/icons'
 import { Toaster as Sonner, type ToasterProps } from 'sonner'
 
 import { useTheme } from '@/context/theme-provider'
@@ -39,39 +38,29 @@ const Toaster = (props: ToasterProps) => {
       className='toaster group'
       icons={{
         success: (
-          <HugeiconsIcon
-            icon={CheckmarkCircle02Icon}
-            strokeWidth={2}
+          <CheckCircle2
             className='size-4'
-          />
+/>
         ),
         info: (
-          <HugeiconsIcon
-            icon={InformationCircleIcon}
-            strokeWidth={2}
+          <Info
             className='size-4'
-          />
+/>
         ),
         warning: (
-          <HugeiconsIcon
-            icon={Alert02Icon}
-            strokeWidth={2}
+          <AlertTriangle
             className='size-4'
-          />
+/>
         ),
         error: (
-          <HugeiconsIcon
-            icon={MultiplicationSignCircleIcon}
-            strokeWidth={2}
+          <XCircle
             className='size-4'
-          />
+/>
         ),
         loading: (
-          <HugeiconsIcon
-            icon={Loading03Icon}
-            strokeWidth={2}
+          <Loader2
             className='size-4 animate-spin'
-          />
+/>
         ),
       }}
       style={

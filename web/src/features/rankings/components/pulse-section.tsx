@@ -21,7 +21,7 @@ import {
   ArrowUpRight,
   TrendingDown,
   TrendingUp,
-} from 'lucide-react'
+} from '@/components/icons'
 import { useTranslation } from 'react-i18next'
 
 import { getLobeIcon } from '@/lib/lobe-icon'

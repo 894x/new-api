@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 'use client'
 
-import { type LucideIcon, XIcon } from 'lucide-react'
+import { type LucideIcon, XIcon } from '@/components/icons'
 import type { ComponentProps, HTMLAttributes } from 'react'
 import { useTranslation } from 'react-i18next'
 

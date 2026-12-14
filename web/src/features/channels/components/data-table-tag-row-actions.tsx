@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { Row } from '@tanstack/react-table'
-import { Power, PowerOff, Pencil, Edit } from 'lucide-react'
+import { Power, PowerOff, Pencil, Edit } from '@/components/icons'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 

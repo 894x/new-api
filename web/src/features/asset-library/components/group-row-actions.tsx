@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { Row } from '@tanstack/react-table'
-import { Eye, MoreHorizontal, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import { Eye, MoreHorizontal, Pencil, RefreshCw, Trash2 } from '@/components/icons'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'

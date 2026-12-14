@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { ExternalLink, History } from 'lucide-react'
+import { ExternalLink, History } from '@/components/icons'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'

@@ -22,7 +22,7 @@ import {
   ChevronRight as ChevronRightIcon,
   ChevronsLeft as DoubleArrowLeftIcon,
   ChevronsRight as DoubleArrowRightIcon,
-} from 'lucide-react'
+} from '@/components/icons'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'

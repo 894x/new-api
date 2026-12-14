@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { AlertTriangle, Route } from 'lucide-react'
+import { AlertTriangle, Route } from '@/components/icons'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'

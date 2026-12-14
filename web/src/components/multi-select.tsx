@@ -16,9 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Add01Icon } from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
-import { ArrowRightLeft } from 'lucide-react'
+import { ArrowRightLeft, Plus } from '@/components/icons'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -433,12 +431,10 @@ export function MultiSelect(props: MultiSelectProps) {
                 >
                   {isCreate ? (
                     <>
-                      <HugeiconsIcon
-                        icon={Add01Icon}
-                        strokeWidth={2}
+                      <Plus
                         className='text-muted-foreground'
                         aria-hidden='true'
-                      />
+/>
                       <span className='truncate'>
                         {props.createLabel
                           ? t(props.createLabel, { value: item })

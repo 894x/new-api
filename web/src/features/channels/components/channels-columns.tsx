@@ -26,7 +26,7 @@ import {
   ListOrdered,
   Shuffle,
   SlidersHorizontal,
-} from 'lucide-react'
+} from '@/components/icons'
 import { useState, useMemo, useContext, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'

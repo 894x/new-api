@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { FileCode2, FolderOpen, Upload } from 'lucide-react'
+import { FileCode2, FolderOpen, Upload } from '@/components/icons'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 

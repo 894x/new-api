@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 'use client'
 
-import { ChevronDownIcon, PaperclipIcon } from 'lucide-react'
+import { ChevronDownIcon, PaperclipIcon } from '@/components/icons'
 import type { ComponentProps } from 'react'
 
 import { Button } from '@/components/ui/button'

@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { AlertTriangle, CheckCircle2, ChevronDown, Info } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ChevronDown, Info } from '@/components/icons'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'

@@ -16,9 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Route, Settings } from '@/components/icons'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Route02Icon, Settings02Icon } from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useEffectEvent, useId, useState } from 'react'
 import { useForm, type FieldErrors } from 'react-hook-form'
@@ -373,11 +372,9 @@ export function PoolCard(props: {
                     />
                   }
                 >
-                  <HugeiconsIcon
-                    icon={Settings02Icon}
-                    strokeWidth={2}
+                  <Settings
                     aria-hidden='true'
-                  />
+/>
                 </PopoverTrigger>
                 <PopoverContent
                   keepMounted
@@ -460,12 +457,10 @@ export function PoolCard(props: {
               </span>
             </Badge>
             <span className='text-muted-foreground ml-auto inline-flex shrink-0 items-center gap-1.5 text-xs'>
-              <HugeiconsIcon
-                icon={Route02Icon}
+              <Route
                 className='size-3.5 shrink-0'
-                strokeWidth={2}
                 aria-hidden='true'
-              />
+/>
               {t(ROUTING_MODE_LABELS[values.mode])}
             </span>
           </div>

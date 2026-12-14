@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import { BarChart3, Code2, Route, ShieldCheck } from 'lucide-react'
+import { BarChart3, Code2, Route, ShieldCheck } from '@/components/icons'
 import { useTranslation } from 'react-i18next'
 
 import { AnimateInView } from '@/components/animate-in-view'

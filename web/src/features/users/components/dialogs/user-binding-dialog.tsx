@@ -27,7 +27,7 @@ import {
   Loader2,
   Eye,
   EyeOff,
-} from 'lucide-react'
+} from '@/components/icons'
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SiGithub, SiDiscord } from 'react-icons/si'

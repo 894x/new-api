@@ -16,22 +16,21 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import {
-  ApiGatewayIcon,
-  BadgeCheckIcon,
-  BubbleChatIcon,
-  CheckmarkCircle02Icon,
-  CustomerService02Icon,
-  Mail02Icon,
-  Minimize02Icon,
-  Route02Icon,
-  SecurityCheckIcon,
-  Target02Icon,
-} from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import {
+  ApiGateway,
+  BadgeCheck,
+  CheckCircle2,
+  Headphones,
+  Mail,
+  MessageCircle,
+  Minimize2,
+  Route,
+  ShieldCheck,
+  Target,
+} from '@/components/icons'
 import { Button } from '@/components/ui/button'
 
 import { TemplateActions } from './template-actions'
@@ -131,11 +130,7 @@ function ContactSection(props: {
           className='pointer-events-none absolute inset-x-0 -top-48 h-80 bg-[radial-gradient(ellipse_at_center,rgba(59,130,246,0.12),transparent_70%)]'
         />
         <div className='relative flex items-center justify-center gap-3'>
-          <HugeiconsIcon
-            icon={CustomerService02Icon}
-            className='text-primary size-8'
-            strokeWidth={1.8}
-          />
+          <Headphones className='text-primary size-8' />
           <h2 className='text-3xl font-bold tracking-tight md:text-4xl'>
             {t('Contact us')}
           </h2>
@@ -146,11 +141,7 @@ function ContactSection(props: {
         <div className='border-border/70 bg-background/60 relative mx-auto mt-10 grid max-w-4xl overflow-hidden rounded-3xl border md:grid-cols-2'>
           <div className='flex min-h-72 flex-col items-center justify-center p-8 md:p-10'>
             <div className='bg-primary/10 text-primary flex size-12 items-center justify-center rounded-2xl'>
-              <HugeiconsIcon
-                icon={Mail02Icon}
-                className='size-7'
-                strokeWidth={1.8}
-              />
+              <Mail className='size-7' />
             </div>
             <h3 className='text-primary/80 mt-5 font-semibold'>
               {t('Business email')}
@@ -164,11 +155,7 @@ function ContactSection(props: {
           </div>
           <div className='border-border/70 flex min-h-72 flex-col items-center justify-center border-t p-8 md:border-t-0 md:border-l md:p-10'>
             <div className='bg-primary/10 text-primary flex size-12 items-center justify-center rounded-2xl'>
-              <HugeiconsIcon
-                icon={BubbleChatIcon}
-                className='size-7'
-                strokeWidth={1.8}
-              />
+              <MessageCircle className='size-7' />
             </div>
             <h3 className='text-primary/80 mt-5 font-semibold'>
               {t('Business WeChat')}
@@ -236,11 +223,7 @@ function FloatingQrCode(props: { businessContactQrCode: string }) {
           onClick={() => setIsCollapsed(true)}
           aria-label={t('Collapse')}
         >
-          <HugeiconsIcon
-            icon={Minimize02Icon}
-            className='size-3.5'
-            strokeWidth={2}
-          />
+          <Minimize2 className='size-3.5' />
         </Button>
         <BusinessWechatQrCode imageSource={props.businessContactQrCode} />
         <h2 className='mt-3 text-sm font-semibold'>{t('Business WeChat')}</h2>
@@ -268,11 +251,7 @@ export default function BusinessHome(props: BusinessHomeProps) {
         />
         <div className='mx-auto max-w-5xl'>
           <span className='border-primary/20 bg-primary/10 text-primary inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-xs font-semibold tracking-wide uppercase'>
-            <HugeiconsIcon
-              icon={BadgeCheckIcon}
-              className='size-4'
-              strokeWidth={2}
-            />
+            <BadgeCheck className='size-4' />
             {t('Official-grade access. No diluted routes.')}
           </span>
           <h1 className='from-foreground via-foreground mx-auto mt-7 max-w-4xl bg-gradient-to-r to-sky-500 bg-clip-text text-[clamp(2.6rem,6vw,4.4rem)] leading-[1.06] font-bold tracking-[-0.045em] text-transparent'>
@@ -292,29 +271,25 @@ export default function BusinessHome(props: BusinessHomeProps) {
           <div className='border-border/70 mx-auto mt-12 grid max-w-5xl gap-5 border-t pt-8 text-left md:grid-cols-3'>
             {[
               {
-                icon: SecurityCheckIcon,
+                icon: ShieldCheck,
                 title: t('Official upstream quality'),
                 text: t('Clear sourcing and accountable delivery'),
               },
               {
-                icon: Route02Icon,
+                icon: Route,
                 title: t('Transparent service'),
                 text: t(
                   'Quality-first routing instead of opaque substitutions'
                 ),
               },
               {
-                icon: CustomerService02Icon,
+                icon: Headphones,
                 title: t('After-sales support'),
                 text: t('Real people follow up when an issue occurs'),
               },
             ].map((item) => (
               <div key={item.title} className='flex gap-3'>
-                <HugeiconsIcon
-                  icon={item.icon}
-                  className='mt-0.5 size-5 shrink-0 text-emerald-500'
-                  strokeWidth={1.8}
-                />
+                <item.icon className='mt-0.5 size-5 shrink-0 text-emerald-500' />
                 <div>
                   <h2 className='text-sm font-semibold'>{item.title}</h2>
                   <p className='text-muted-foreground mt-1 text-xs leading-6'>
@@ -342,21 +317,21 @@ export default function BusinessHome(props: BusinessHomeProps) {
           <div className='mt-10 grid gap-6 md:grid-cols-3'>
             {[
               {
-                icon: Target02Icon,
+                icon: Target,
                 title: t('Quality-first routing'),
                 text: t(
                   'Routing policies prioritize dependable delivery and make service boundaries explicit.'
                 ),
               },
               {
-                icon: ApiGatewayIcon,
+                icon: ApiGateway,
                 title: t('Claims customers can verify'),
                 text: t(
                   'Pricing, model availability, and service rules stay visible instead of relying on vague promises.'
                 ),
               },
               {
-                icon: CustomerService02Icon,
+                icon: Headphones,
                 title: t('Support that closes the loop'),
                 text: t(
                   'Issues are followed through with clear ownership, updates, and a practical resolution path.'
@@ -368,11 +343,7 @@ export default function BusinessHome(props: BusinessHomeProps) {
                 className='border-border/70 bg-card/60 rounded-3xl border p-8 shadow-sm transition-transform duration-200 hover:-translate-y-1 motion-reduce:transform-none'
               >
                 <div className='bg-primary/10 text-primary flex size-11 items-center justify-center rounded-2xl'>
-                  <HugeiconsIcon
-                    icon={item.icon}
-                    className='size-6'
-                    strokeWidth={1.8}
-                  />
+                  <item.icon className='size-6' />
                 </div>
                 <h3 className='mt-6 text-lg font-semibold'>{item.title}</h3>
                 <p className='text-muted-foreground mt-3 text-sm leading-7'>
@@ -436,11 +407,7 @@ export default function BusinessHome(props: BusinessHomeProps) {
 
       <section className='border-border/70 border-t px-6 py-20 text-center'>
         <div className='mx-auto max-w-3xl'>
-          <HugeiconsIcon
-            icon={CheckmarkCircle02Icon}
-            className='mx-auto size-9 text-emerald-500'
-            strokeWidth={1.8}
-          />
+          <CheckCircle2 className='mx-auto size-9 text-emerald-500' />
           <h2 className='mt-5 text-3xl font-bold tracking-tight md:text-4xl'>
             {t('Choose quality you can stand behind.')}
           </h2>

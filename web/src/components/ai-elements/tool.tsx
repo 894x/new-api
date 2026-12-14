@@ -26,7 +26,7 @@ import {
   ClockIcon,
   WrenchIcon,
   XCircleIcon,
-} from 'lucide-react'
+} from '@/components/icons'
 import { type ComponentProps, isValidElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 

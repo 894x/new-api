@@ -40,7 +40,7 @@ import {
   Settings,
   SlidersHorizontal,
   Wand2,
-} from 'lucide-react'
+} from '@/components/icons'
 import {
   type ComponentProps,
   type ReactNode,

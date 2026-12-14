@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Activity, ChartNoAxesCombined, Clock3, RefreshCw } from 'lucide-react'
+import { Activity, ChartNoAxesCombined, Clock3, RefreshCw } from '@/components/icons'
 import {
   type ReactNode,
   useCallback,

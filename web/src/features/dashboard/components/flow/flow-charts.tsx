@@ -30,7 +30,7 @@ import {
   Loader2,
   Route,
   WalletCards,
-} from 'lucide-react'
+} from '@/components/icons'
 import {
   Fragment,
   useCallback,

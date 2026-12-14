@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { FolderPlus, Plus, Ungroup, Trash2 } from 'lucide-react'
+import { FolderPlus, Plus, Ungroup, Trash2 } from '@/components/icons'
 import { useTranslation } from 'react-i18next'
 
 import { DataTableRowActionMenu } from '@/components/data-table'

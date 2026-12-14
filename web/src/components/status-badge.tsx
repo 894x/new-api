@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { LucideIcon } from 'lucide-react'
+import type { LucideIcon } from '@/components/icons'
 /*
 Copyright (C) 2023-2026 QuantumNous
 

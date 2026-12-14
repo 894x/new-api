@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Code, ListPlus, Plus, Table, Trash2 } from 'lucide-react'
+import { Code, ListPlus, Plus, Table, Trash2 } from '@/components/icons'
 import {
   useEffect,
   useEffectEvent,

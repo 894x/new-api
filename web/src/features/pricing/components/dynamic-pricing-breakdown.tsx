@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Tag as TagIcon } from 'lucide-react'
+import { Tag as TagIcon } from '@/components/icons'
 import { useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 

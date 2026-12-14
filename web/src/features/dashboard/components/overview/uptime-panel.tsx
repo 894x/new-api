@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Activity, RotateCw } from 'lucide-react'
+import { Activity, RotateCw } from '@/components/icons'
 import { memo, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 

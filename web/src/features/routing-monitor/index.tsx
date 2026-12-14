@@ -16,18 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import {
-  AnalyticsUpIcon,
-  Clock01Icon,
-  Database01Icon,
-  Flowchart01Icon,
-  InformationCircleIcon,
-  RefreshIcon,
-  ServerStack01Icon,
-  Table01Icon,
-  UserIcon,
-} from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -35,6 +23,17 @@ import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
+import {
+  Clock3,
+  Database,
+  GitBranch,
+  Info,
+  RefreshCw,
+  Server,
+  Table,
+  TrendingUp,
+  User,
+} from '@/components/icons'
 import { LoadingState } from '@/components/loading-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -266,10 +265,7 @@ export default function RoutingMonitorWorkspace(
                     className={props.panel ? 'w-7 flex-none px-0' : undefined}
                   >
                     {props.panel ? (
-                      <HugeiconsIcon
-                        icon={Flowchart01Icon}
-                        aria-hidden='true'
-                      />
+                      <GitBranch aria-hidden='true' />
                     ) : (
                       t('Dynamic flow')
                     )}
@@ -286,7 +282,7 @@ export default function RoutingMonitorWorkspace(
                     className={props.panel ? 'w-7 flex-none px-0' : undefined}
                   >
                     {props.panel ? (
-                      <HugeiconsIcon icon={Table01Icon} aria-hidden='true' />
+                      <Table aria-hidden='true' />
                     ) : (
                       t('Channel details')
                     )}
@@ -304,10 +300,7 @@ export default function RoutingMonitorWorkspace(
                         render={<TooltipTrigger />}
                         className='w-7 flex-none px-0'
                       >
-                        <HugeiconsIcon
-                          icon={AnalyticsUpIcon}
-                          aria-hidden='true'
-                        />
+                        <TrendingUp aria-hidden='true' />
                       </TabsTrigger>
                       <TooltipContent>
                         {t('Traffic share history')}
@@ -320,7 +313,7 @@ export default function RoutingMonitorWorkspace(
                         render={<TooltipTrigger />}
                         className='w-7 flex-none px-0'
                       >
-                        <HugeiconsIcon icon={Clock01Icon} aria-hidden='true' />
+                        <Clock3 aria-hidden='true' />
                       </TabsTrigger>
                       <TooltipContent>{t('Routing changes')}</TooltipContent>
                     </Tooltip>
@@ -443,7 +436,7 @@ export default function RoutingMonitorWorkspace(
           )}
         >
           {props.panel ? (
-            <HugeiconsIcon icon={ServerStack01Icon} aria-hidden='true' />
+            <Server aria-hidden='true' />
           ) : (
             <SelectValue>{selectedNodeLabel}</SelectValue>
           )}
@@ -537,7 +530,7 @@ export default function RoutingMonitorWorkspace(
               />
             }
           >
-            <HugeiconsIcon icon={RefreshIcon} aria-hidden='true' />
+            <RefreshCw aria-hidden='true' />
           </TooltipTrigger>
           <TooltipContent>{t('Refresh')}</TooltipContent>
         </Tooltip>
@@ -689,10 +682,11 @@ export default function RoutingMonitorWorkspace(
             title={identityLabel}
             className='gap-1 px-1.5'
           >
-            <HugeiconsIcon
-              icon={props.userId ? UserIcon : Database01Icon}
-              aria-hidden='true'
-            />
+            {props.userId ? (
+              <User aria-hidden='true' />
+            ) : (
+              <Database aria-hidden='true' />
+            )}
             {props.userId && (
               <span className='hidden @min-[20rem]/monitor-panel:inline'>
                 #{props.userId}
@@ -733,10 +727,7 @@ export default function RoutingMonitorWorkspace(
                   />
                 }
               >
-                <HugeiconsIcon
-                  icon={InformationCircleIcon}
-                  aria-hidden='true'
-                />
+                <Info aria-hidden='true' />
               </PopoverTrigger>
               <TooltipContent>{t('Routing observations')}</TooltipContent>
             </Tooltip>

@@ -16,15 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import {
-  ArrowUp01Icon,
-  InformationCircleIcon,
-  RefreshIcon,
-} from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ChevronUp, Info, RefreshCw } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
@@ -79,31 +74,33 @@ function AdminSystemUpdateAction(props: SystemUpdateActionProps) {
         : versionDescription
   }
 
+  let actionIcon = <RefreshCw data-icon='inline-start' aria-hidden='true' />
+  if (update.checking) {
+    actionIcon = <Spinner data-icon='inline-start' aria-hidden='true' />
+  } else if (update.shouldNotify) {
+    actionIcon = <ChevronUp data-icon='inline-start' aria-hidden='true' />
+  }
+
   let triggerContent = (
     <>
-      {update.checking ? (
-        <Spinner data-icon='inline-start' aria-hidden='true' />
-      ) : (
-        <HugeiconsIcon
-          icon={update.shouldNotify ? ArrowUp01Icon : RefreshIcon}
-          data-icon='inline-start'
-          aria-hidden='true'
-        />
-      )}
+      {actionIcon}
       <span className={cn(compact && 'hidden lg:inline')}>{label}</span>
     </>
   )
   if (versionPresentation) {
     triggerContent = (
       <>
-        <HugeiconsIcon
-          icon={update.shouldNotify ? ArrowUp01Icon : InformationCircleIcon}
-          className={cn(
-            '@min-[22rem]/system-brand:hidden',
-            update.shouldNotify && 'text-primary'
-          )}
-          aria-hidden='true'
-        />
+        {update.shouldNotify ? (
+          <ChevronUp
+            className='text-primary @min-[22rem]/system-brand:hidden'
+            aria-hidden='true'
+          />
+        ) : (
+          <Info
+            className='@min-[22rem]/system-brand:hidden'
+            aria-hidden='true'
+          />
+        )}
         <span className='hidden max-w-32 truncate font-mono text-xs @min-[22rem]/system-brand:inline'>
           {version}
         </span>

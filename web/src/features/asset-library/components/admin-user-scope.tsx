@@ -16,8 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
+import { ChevronDown } from '@/components/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -125,11 +124,9 @@ export function AdminAssetLibraryUserScope({
         }
       >
         <span className='truncate'>{selectedLabel}</span>
-        <HugeiconsIcon
-          icon={ArrowDown01Icon}
-          strokeWidth={2}
+        <ChevronDown
           className='size-4 shrink-0 opacity-50'
-        />
+/>
       </PopoverTrigger>
       <PopoverContent
         align='start'

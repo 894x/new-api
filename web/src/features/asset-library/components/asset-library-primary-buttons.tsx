@@ -21,7 +21,7 @@ import {
   useMutation,
   useQueryClient,
 } from '@tanstack/react-query'
-import { FolderPlus, Loader2, Plus, RefreshCw } from 'lucide-react'
+import { FolderPlus, Loader2, Plus, RefreshCw } from '@/components/icons'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 

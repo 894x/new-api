@@ -29,7 +29,7 @@ import {
   SortAsc,
   RefreshCw,
   ArrowUpFromLine,
-} from 'lucide-react'
+} from '@/components/icons'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 

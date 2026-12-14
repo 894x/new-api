@@ -24,7 +24,7 @@ import {
   ChevronRight,
   ChevronUp,
   Sparkles,
-} from 'lucide-react'
+} from '@/components/icons'
 import { useEffect, useState, useMemo, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'

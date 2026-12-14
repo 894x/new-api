@@ -22,7 +22,7 @@ import {
   ChevronUp,
   Plus,
   Trash2,
-} from 'lucide-react'
+} from '@/components/icons'
 import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 

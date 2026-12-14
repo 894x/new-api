@@ -16,9 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ArrowExpand02Icon } from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
-import { ChevronsUpDown, GripHorizontal, X } from 'lucide-react'
+import {
+  ChevronsUpDown,
+  GripHorizontal,
+  X,
+  Maximize2,
+} from '@/components/icons'
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -489,11 +492,10 @@ export function FloatingWindow(props: FloatingWindowProps) {
           onPointerCancel={handleResizeEnd}
         >
           {direction === 'se' && (
-            <HugeiconsIcon
-              icon={ArrowExpand02Icon}
+            <Maximize2
               className='pointer-events-none size-4'
               aria-hidden='true'
-            />
+/>
           )}
         </div>
       ))}
