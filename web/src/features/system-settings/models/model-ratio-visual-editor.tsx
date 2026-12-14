@@ -793,7 +793,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
             {...editorProps}
             ref={editorPanelRef}
             onClose={() => setEditor(null)}
-            className='bg-card h-full min-h-0'
+            className='studio-surface-card h-full min-h-0'
           />
         )}
       </div>

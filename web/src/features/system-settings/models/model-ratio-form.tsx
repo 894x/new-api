@@ -17,11 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { Code2, Eye, RotateCcw, Save } from '@/components/icons'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import type { UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
+import { Code2, Eye, RotateCcw, Save } from '@/components/icons'
 import { JsonCodeEditor } from '@/components/json-code-editor'
 import { LearnMore } from '@/components/learn-more'
 import { Button } from '@/components/ui/button'
@@ -234,7 +234,7 @@ export const ModelRatioForm = memo(function ModelRatioForm({
 
   return (
     <Form {...form}>
-      <div className='flex min-h-0 flex-1 flex-col gap-6'>
+      <div className='flex min-h-0 flex-1 flex-col gap-2'>
         {!isUnsetVariant && (
           <div className='flex shrink-0 flex-wrap items-center justify-end gap-2'>
             <SettingsPageActionsPortal>
@@ -352,7 +352,7 @@ export const ModelRatioForm = memo(function ModelRatioForm({
           </div>
         ) : (
           <SettingsForm onSubmit={form.handleSubmit(onSave)}>
-            <div className='grid min-w-0 gap-x-5 gap-y-8 lg:grid-cols-2 2xl:grid-cols-3'>
+            <div className='grid min-w-0 gap-4 lg:grid-cols-2 2xl:grid-cols-3'>
               {modelJsonFields.map((config) => (
                 <ModelJsonTextareaField
                   key={config.name}

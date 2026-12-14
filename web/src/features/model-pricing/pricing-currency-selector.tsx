@@ -16,11 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { HelpCircle } from '@/components/icons'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
+import { HelpCircle } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Field, FieldLabel } from '@/components/ui/field'
 import {
@@ -54,7 +54,7 @@ export function PricingCurrencySelector(props: {
   }
 
   return (
-    <Field className='mb-4 gap-2'>
+    <Field className='min-w-0 gap-1'>
       <div className='flex items-center gap-1'>
         <FieldLabel htmlFor={id}>{t('Pricing currency')}</FieldLabel>
         <Dialog
@@ -97,7 +97,7 @@ export function PricingCurrencySelector(props: {
       >
         <SelectTrigger
           id={id}
-          className='w-full sm:w-64'
+          className='w-full min-w-0'
           aria-describedby={
             props.siteCurrency && !available ? `${id}-error` : undefined
           }

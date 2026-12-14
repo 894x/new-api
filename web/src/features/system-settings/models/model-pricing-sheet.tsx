@@ -107,7 +107,11 @@ import {
   type ModelRatioData,
   type PricingMode,
 } from './model-pricing-core'
-import { PriceInput, PriceLane } from './model-pricing-inputs'
+import {
+  PriceInput,
+  PriceLane,
+  priceRowClassName,
+} from './model-pricing-inputs'
 import { formatPricingNumber } from './pricing-format'
 import { TaskPluginPricingEditor } from './task-plugin-pricing-editor'
 import { TaskUsagePricingEditor } from './task-usage-pricing-editor'
@@ -180,7 +184,7 @@ export const ModelPricingSheet = forwardRef<
           onDirtyChange={onDirtyChange}
           onSave={onSave}
           isSaving={isSaving}
-          className='h-full rounded-none border-0'
+          className='h-full rounded-none'
         />
       </SheetContent>
     </Sheet>
@@ -832,16 +836,19 @@ export const ModelPricingEditorPanel = forwardRef<
   )
 
   const showActions = Boolean(onSave)
+  const conversionNote = t(
+    'After conversion, expression reservation and rounding rules apply. Effective unit prices are preserved; individual rounded charges may differ.'
+  )
 
   return (
     <div
       className={cn(
-        'bg-background flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border',
+        'bg-background flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl',
         className
       )}
     >
       {!embedded && (
-        <div className='border-b p-4'>
+        <div className='px-4 py-2'>
           <div className='flex items-center justify-between gap-3'>
             <h3 className='truncate text-base font-medium'>
               {isEditMode ? t('Edit model pricing') : t('Add model pricing')}
@@ -874,13 +881,13 @@ export const ModelPricingEditorPanel = forwardRef<
             aria-label={
               isEditMode ? t('Edit model pricing') : t('Add model pricing')
             }
-            className='@container/pricing-editor min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-6'
+            className='@container/pricing-editor min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:px-4'
           >
             {scrollHeader && (
               <div className='mb-4 space-y-3'>{scrollHeader}</div>
             )}
             <div className='grid min-w-0 items-start gap-4 @min-[960px]/pricing-editor:grid-cols-[minmax(0,1fr)_260px]'>
-              <FieldGroup className='min-w-0'>
+              <FieldGroup className='min-w-0 gap-3'>
                 {warnings.length > 0 && (
                   <Alert variant='destructive'>
                     <AlertTriangle data-icon='inline-start' />
@@ -894,32 +901,38 @@ export const ModelPricingEditorPanel = forwardRef<
                   </Alert>
                 )}
 
-                {!embedded && (
-                  <FormField
-                    control={form.control}
-                    name='name'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t('Model name')}</FormLabel>
-                        <FormControl>
-                          <Input
-                            placeholder={t('gpt-4')}
-                            {...field}
-                            disabled={isEditMode}
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          {t(
-                            'The exact model identifier as used in API requests.'
-                          )}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                )}
+                <div className='grid min-w-0 grid-cols-1 items-start gap-2 @min-[340px]/pricing-editor:grid-cols-2 @min-[340px]/pricing-editor:gap-3'>
+                  {!embedded && (
+                    <FormField
+                      control={form.control}
+                      name='name'
+                      render={({ field }) => (
+                        <FormItem className='min-w-0 content-start gap-1'>
+                          <FormLabel className='min-h-7'>
+                            {t('Model name')}
+                          </FormLabel>
+                          <FormControl>
+                            <Input
+                              placeholder={t('gpt-4')}
+                              {...field}
+                              disabled={isEditMode}
+                            />
+                          </FormControl>
+                          <FormDescription
+                            className={isEditMode ? 'sr-only' : 'text-xs'}
+                          >
+                            {t(
+                              'The exact model identifier as used in API requests.'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
 
-                <PricingCurrencySelector siteCurrency={siteCurrency} />
+                  <PricingCurrencySelector siteCurrency={siteCurrency} />
+                </div>
 
                 <TaskPluginPricingEditor
                   key={`${editorReloadToken}:${watchedValues.name}`}
@@ -939,7 +952,7 @@ export const ModelPricingEditorPanel = forwardRef<
                     key={editorReloadToken}
                     value={pricingMode}
                     onValueChange={handleModeChange}
-                    className='gap-4'
+                    className='gap-2'
                   >
                     <TabsList className='grid w-full grid-cols-3 *:min-h-8 *:min-w-0 *:px-1 *:py-1 *:leading-tight *:wrap-anywhere *:whitespace-normal group-data-horizontal/tabs:h-auto'>
                       <TabsTrigger value='tiered_expr'>
@@ -954,17 +967,23 @@ export const ModelPricingEditorPanel = forwardRef<
                     </TabsList>
 
                     {pricingMode !== 'tiered_expr' && (
-                      <Alert className='border-amber-500/40 bg-amber-500/10 p-4 text-amber-900 dark:text-amber-100'>
-                        <AlertTriangle aria-hidden='true' className='size-5' />
-                        <AlertDescription className='space-y-3 text-sm text-inherit'>
-                          <p className='font-medium'>
-                            {t(
-                              'Legacy pricing is deprecated. Convert the current prices to an expression draft, then save to apply it.'
-                            )}
-                          </p>
+                      <Alert className='border-amber-500/40 bg-amber-500/10 px-3 py-2 text-amber-900 dark:text-amber-100'>
+                        <AlertTriangle aria-hidden='true' />
+                        <AlertDescription className='grid min-w-0 items-center gap-x-3 gap-y-1.5 text-xs text-inherit @min-[460px]/pricing-editor:grid-cols-[minmax(0,1fr)_auto]'>
+                          <div className='flex min-w-0 flex-col gap-1'>
+                            <span className='font-medium'>
+                              {t(
+                                'Legacy pricing is deprecated. Convert the current prices to an expression draft, then save to apply it.'
+                              )}
+                            </span>
+                            <span className='text-muted-foreground'>
+                              {conversionNote}
+                            </span>
+                          </div>
                           <Button
                             type='button'
-                            className='w-full sm:w-auto'
+                            size='sm'
+                            className='h-auto min-h-7 w-fit max-w-full whitespace-normal'
                             disabled={
                               conversion.isPending ||
                               Boolean(billingExpr.trim())
@@ -975,24 +994,25 @@ export const ModelPricingEditorPanel = forwardRef<
                               ? t('Preparing conversion...')
                               : t('Convert to expression')}
                           </Button>
+
                           {billingExpr.trim() && (
-                            <p>
+                            <span className='col-span-full'>
                               {t(
                                 'An expression draft already exists. Open the Expression tab to keep editing it.'
                               )}
-                            </p>
+                            </span>
                           )}
                           {conversionReason && (
-                            <p role='status'>{t(conversionReason)}</p>
+                            <span className='col-span-full' role='status'>
+                              {t(conversionReason)}
+                            </span>
                           )}
                         </AlertDescription>
                       </Alert>
                     )}
-                    {(pricingMode !== 'tiered_expr' || wasConverted) && (
+                    {pricingMode === 'tiered_expr' && wasConverted && (
                       <p className='text-muted-foreground text-xs'>
-                        {t(
-                          'After conversion, expression reservation and rounding rules apply. Effective unit prices are preserved; individual rounded charges may differ.'
-                        )}
+                        {conversionNote}
                       </p>
                     )}
 
@@ -1026,41 +1046,30 @@ export const ModelPricingEditorPanel = forwardRef<
                             </AlertDescription>
                           </Alert>
                         )}
-                      <p className='text-muted-foreground mb-3 text-xs'>
-                        {embedded && (
-                          <>
-                            {t('{{currency}} price per 1M tokens.', {
-                              currency: currency.label,
-                            })}{' '}
-                          </>
-                        )}
+                      <p className='text-muted-foreground mb-1 text-xs'>
+                        {t('{{currency}} price per 1M tokens.', {
+                          currency: currency.label,
+                        })}{' '}
                         {t(
                           'Unset legacy prices use the billing engine defaults.'
-                        )}
+                        )}{' '}
+                        {t('Disabled lanes are omitted on save.')}
                       </p>
-                      <div
-                        className={cn(
-                          'grid min-w-0 gap-3',
-                          embedded && '@min-[560px]/pricing-fields:grid-cols-2'
-                        )}
-                      >
-                        <Field
-                          className={cn(
-                            'min-w-0',
-                            embedded && 'rounded-lg border p-3'
-                          )}
-                        >
-                          <FieldLabel htmlFor={promptPriceId}>
-                            {t('Input price')}
-                          </FieldLabel>
-                          <FieldDescription
-                            id={`${promptPriceId}-description`}
-                            className={embedded ? 'text-xs' : undefined}
-                          >
-                            {t('{{currency}} price per 1M input tokens.', {
-                              currency: currency.label,
-                            })}
-                          </FieldDescription>
+                      <div className='grid min-w-0 grid-cols-1 @min-[340px]/pricing-fields:grid-cols-[minmax(0,1fr)_40%]'>
+                        <Field className={priceRowClassName}>
+                          <div className='flex min-w-0 flex-col gap-1'>
+                            <FieldLabel htmlFor={promptPriceId}>
+                              {t('Input price')}
+                            </FieldLabel>
+                            <FieldDescription
+                              id={`${promptPriceId}-description`}
+                              className='text-xs'
+                            >
+                              {t('{{currency}} price per 1M input tokens.', {
+                                currency: currency.label,
+                              })}
+                            </FieldDescription>
+                          </div>
                           <PriceInput
                             currency={currency}
                             id={promptPriceId}
@@ -1080,7 +1089,6 @@ export const ModelPricingEditorPanel = forwardRef<
                             <PriceLane
                               currency={currency}
                               key={lane.key}
-                              compact={embedded}
                               title={t(lane.titleKey)}
                               description={t(lane.descriptionKey)}
                               placeholder={lane.placeholder}
@@ -1158,46 +1166,50 @@ export const ModelPricingEditorPanel = forwardRef<
 
               <aside
                 aria-label={t('Preview')}
-                className='bg-muted/20 min-w-0 rounded-lg border @min-[960px]/pricing-editor:sticky @min-[960px]/pricing-editor:top-0'
+                className='min-w-0 rounded-lg bg-[var(--studio-surface-control)] py-1.5 @min-[960px]/pricing-editor:sticky @min-[960px]/pricing-editor:top-0'
               >
-                <div className='border-b px-3 py-2'>
-                  <div className='text-sm font-medium'>{t('Preview')}</div>
+                <div className='px-3 py-1.5 text-sm font-medium'>
+                  {t('Preview')}
                 </div>
-                <div className='divide-y'>
-                  {pricingMode === 'per-token' && !effectivePreview && (
-                    <p
-                      className='text-muted-foreground px-3 py-2 text-xs'
-                      role='status'
+                {pricingMode === 'per-token' && !effectivePreview && (
+                  <p
+                    className='text-muted-foreground px-3 py-2 text-xs'
+                    role='status'
+                  >
+                    {pricePreview.isError
+                      ? t('Failed to load model pricing')
+                      : t('Loading...')}
+                  </p>
+                )}
+                {(pricingMode !== 'per-token' || effectivePreview) &&
+                  previewRows.map((row) => (
+                    <div
+                      key={row.key}
+                      className={cn(
+                        'flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-3 py-1.5',
+                        row.multiline && 'flex-col'
+                      )}
                     >
-                      {pricePreview.isError
-                        ? t('Failed to load model pricing')
-                        : t('Loading...')}
-                    </p>
-                  )}
-                  {(pricingMode !== 'per-token' || effectivePreview) &&
-                    previewRows.map((row) => (
-                      <div key={row.key} className='grid gap-1 px-3 py-2.5'>
-                        <span className='text-muted-foreground text-xs'>
-                          {row.label}
-                        </span>
-                        <span
-                          className={cn(
-                            'min-w-0 text-sm',
-                            row.multiline
-                              ? 'font-mono text-xs leading-5 break-words whitespace-pre-wrap'
-                              : 'truncate'
-                          )}
-                        >
-                          {row.value}
-                        </span>
-                      </div>
-                    ))}
-                </div>
+                      <span className='text-muted-foreground text-xs'>
+                        {row.label}
+                      </span>
+                      <span
+                        className={cn(
+                          'min-w-0 text-sm',
+                          row.multiline
+                            ? 'max-w-full font-mono text-xs leading-5 wrap-anywhere whitespace-pre-wrap'
+                            : 'wrap-anywhere tabular-nums'
+                        )}
+                      >
+                        {row.value}
+                      </span>
+                    </div>
+                  ))}
               </aside>
             </div>
           </div>
           {showActions && (
-            <div className='bg-background/95 supports-[backdrop-filter]:bg-background/80 shrink-0 border-t p-3 backdrop-blur'>
+            <div className='shrink-0 px-3 py-2'>
               <div className='flex flex-col-reverse gap-2 sm:flex-row sm:justify-end'>
                 {onSave && (
                   <Button

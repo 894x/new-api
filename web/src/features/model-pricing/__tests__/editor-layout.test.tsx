@@ -231,6 +231,54 @@ it('keeps the preview expanded and the save action outside the scrolling embedde
   expect(screen.getAllByText(/USD price per 1M tokens\./)).toHaveLength(1)
 })
 
+it.each([false, true])(
+  'aligns all seven token prices with their switches and shares unit and save hints (embedded=%s)',
+  (embedded) => {
+    renderEditor(embedded)
+    const tab = screen.getByRole('tabpanel', { name: 'Per-token (deprecated)' })
+    const fields = within(tab)
+    const input = fields.getByRole('textbox', { name: 'Input price' })
+    const prices = input.closest('[data-slot="field"]')?.parentElement
+    expect(prices).toHaveClass(
+      'grid-cols-1',
+      '@min-[340px]/pricing-fields:grid-cols-[minmax(0,1fr)_40%]'
+    )
+    expect(fields.getAllByRole('textbox')).toHaveLength(7)
+    expect(fields.getAllByRole('switch')).toHaveLength(6)
+    for (const control of fields.getAllByRole('textbox')) {
+      expect(control.closest('.grid-cols-subgrid')?.parentElement).toBe(prices)
+      expect(control).toHaveAccessibleDescription()
+    }
+    expect(fields.getAllByText(/USD price per 1M tokens\./)).toHaveLength(1)
+    expect(
+      fields.getAllByText(/Disabled lanes are omitted on save\./)
+    ).toHaveLength(1)
+    expect(
+      fields.getByRole('textbox', { name: 'Image input price' })
+    ).toBeDisabled()
+    expect(
+      fields.getByRole('textbox', { name: 'Completion price' })
+    ).toBeEnabled()
+  }
+)
+
+it('keeps the standalone pricing panel and preview free of frames and row rules', () => {
+  renderEditor()
+  const heading = screen.getByRole('heading', { name: 'Edit model pricing' })
+  const preview = screen.getByRole('complementary', { name: 'Preview' })
+  const input = screen.getByRole('textbox', { name: 'Input price' })
+
+  expect(heading.closest('.border, .border-b')).toBeNull()
+  expect(input.closest('.divide-y')).toBeNull()
+  expect(preview).not.toHaveClass('border')
+  expect(preview.querySelector('.border-b, .divide-y')).toBeNull()
+  expect(
+    screen
+      .getByRole('button', { name: 'Save model prices' })
+      .closest('.border-t')
+  ).toBeNull()
+})
+
 it('retains the model identity and heading when the editor is used standalone', () => {
   renderEditor()
   expect(
@@ -423,6 +471,10 @@ it.each(['default', 'unset'] as const)(
     )
     const activeWorkspace = screen.getByRole('region', { name: 'Model prices' })
     expect(activeWorkspace).toHaveClass('grid-cols-2')
+    if (variant === 'default') {
+      const toolbar = screen.getByRole('button', { name: 'Switch to JSON' })
+      expect(activeWorkspace.closest('.gap-2')).toContainElement(toolbar)
+    }
     const price = screen.getByRole('textbox', { name: 'Fixed price' })
     await user.clear(price)
     await user.type(price, '0.25')

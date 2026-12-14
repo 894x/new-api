@@ -168,7 +168,7 @@ export function ModelPricingPanel(props: {
         onDirtyChange={props.onDirtyChange}
         onSave={() => persist()}
         isSaving={save.isPending}
-        className='rounded-none border-0'
+        className='rounded-none'
         scrollHeader={
           <>
             <div className='flex flex-wrap items-center justify-between gap-2'>
@@ -188,10 +188,7 @@ export function ModelPricingPanel(props: {
                 {t('Restore default pricing')}
               </Button>
             </div>
-            <section
-              aria-label={t('Current Billing')}
-              className='space-y-3 border-b pb-3'
-            >
+            <section aria-label={t('Current Billing')} className='space-y-3'>
               <h3 className='text-muted-foreground text-xs'>
                 {t('Current Billing')}
               </h3>

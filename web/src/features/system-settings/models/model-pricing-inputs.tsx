@@ -17,20 +17,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useId } from 'react'
-import { useTranslation } from 'react-i18next'
 
+import { Field } from '@/components/ui/field'
 import { InputGroup, InputGroupAddon } from '@/components/ui/input-group'
 import {
   USD_PRICING_CURRENCY,
   type PricingCurrency,
 } from '@/features/model-pricing/currency'
 import { PricingAmountInput } from '@/features/model-pricing/pricing-amount-input'
-import { cn } from '@/lib/utils'
 
-import {
-  SettingsControlGroup,
-  SettingsSwitchField,
-} from '../components/settings-form-layout'
+import { SettingsSwitchField } from '../components/settings-form-layout'
+
+export const priceRowClassName =
+  'col-span-full grid grid-cols-subgrid items-center gap-x-3 gap-y-1.5 py-1.5'
 
 export function PriceInput(props: {
   currency?: PricingCurrency
@@ -74,27 +73,18 @@ export function PriceLane(props: {
   value: string
   enabled: boolean
   disabled?: boolean
-  compact?: boolean
   disabledReason?: string
   onEnabledChange: (checked: boolean) => void
   onChange: (value: string) => void
 }) {
-  const { t } = useTranslation()
   const controlId = useId()
   const effectiveDisabled = props.disabled || !props.enabled
 
   return (
-    <SettingsControlGroup
-      className={cn(
-        'space-y-3',
-        props.compact && 'space-y-2 rounded-lg bg-transparent p-3',
-        effectiveDisabled && 'opacity-75'
-      )}
-      data-disabled={effectiveDisabled || undefined}
-    >
+    <Field className={priceRowClassName} aria-label={props.title}>
       <SettingsSwitchField
         controlId={controlId}
-        className={props.compact ? 'py-0' : undefined}
+        className='gap-2 py-0'
         checked={props.enabled}
         disabled={props.disabled}
         onCheckedChange={props.onEnabledChange}
@@ -111,15 +101,6 @@ export function PriceLane(props: {
         disabled={effectiveDisabled}
         onChange={props.onChange}
       />
-      {!props.compact && (
-        <p className='text-muted-foreground text-xs'>
-          {props.enabled
-            ? t('{{currency}} price per 1M tokens.', {
-                currency: (props.currency ?? USD_PRICING_CURRENCY).label,
-              })
-            : t('Disabled lanes are omitted on save.')}
-        </p>
-      )}
-    </SettingsControlGroup>
+    </Field>
   )
 }
