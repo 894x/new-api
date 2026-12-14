@@ -119,6 +119,22 @@ describe('Search searchable dropdown', () => {
     expect(screen.getByText('System Settings')).toBeInTheDocument()
   })
 
+  it('moves the highlighted result with the pointer and arrow keys', async () => {
+    renderSearch()
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    const input = await screen.findByRole('combobox')
+    const notice = screen.getByRole('option', { name: /System Notice/ })
+
+    fireEvent.pointerMove(notice)
+    expect(screen.getByRole('option', { selected: true })).toBe(notice)
+    expect(notice).toHaveClass('data-selected:bg-primary/20')
+
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    const selected = screen.getByRole('option', { selected: true })
+    expect(selected).toHaveAccessibleName('Light')
+    expect(selected).toHaveClass('data-selected:bg-primary/20')
+  })
+
   it('filters commands as the user types and shows empty state when unmatched', async () => {
     renderSearch()
 

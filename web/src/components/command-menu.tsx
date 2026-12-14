@@ -35,6 +35,8 @@ import { useSidebarView } from '@/hooks/use-sidebar-view'
 
 import { ScrollArea } from './ui/scroll-area'
 
+const commandItemClassName = 'data-selected:bg-primary/20 rounded-lg py-2'
+
 type CommandMenuProps = {
   inputRef?: React.RefObject<HTMLInputElement | null>
   placeholder?: string
@@ -73,7 +75,7 @@ export function CommandMenu(props: CommandMenuProps = {}) {
                     <CommandItem
                       key={`${navItem.title}-${navItem.url}`}
                       value={navItem.title}
-                      className='rounded-lg py-2'
+                      className={commandItemClassName}
                       onSelect={() => {
                         runCommand(() => navigate({ to: navItem.url }))
                       }}
@@ -103,7 +105,7 @@ export function CommandMenu(props: CommandMenuProps = {}) {
                       key={`${navItem.title}-${subItem.title}-${subItem.url}`}
                       value={`${navItem.title} ${subItem.title}`}
                       keywords={[group.title]}
-                      className='rounded-lg py-2'
+                      className={commandItemClassName}
                       onSelect={() => {
                         runCommand(() => navigate({ to: subItem.url }))
                       }}
@@ -137,7 +139,7 @@ export function CommandMenu(props: CommandMenuProps = {}) {
           <CommandGroup heading={t('Theme')}>
             <CommandItem
               value={`${t('Theme')} ${t('Light')}`}
-              className='rounded-lg py-2'
+              className={commandItemClassName}
               onSelect={() => runCommand(() => setTheme('light'))}
             >
               <Sun aria-hidden='true' />
@@ -145,7 +147,7 @@ export function CommandMenu(props: CommandMenuProps = {}) {
             </CommandItem>
             <CommandItem
               value={`${t('Theme')} ${t('Dark')}`}
-              className='rounded-lg py-2'
+              className={commandItemClassName}
               onSelect={() => runCommand(() => setTheme('dark'))}
             >
               <Moon className='scale-90' aria-hidden='true' />
@@ -153,7 +155,7 @@ export function CommandMenu(props: CommandMenuProps = {}) {
             </CommandItem>
             <CommandItem
               value={`${t('Theme')} ${t('System')}`}
-              className='rounded-lg py-2'
+              className={commandItemClassName}
               onSelect={() => runCommand(() => setTheme('system'))}
             >
               <Laptop aria-hidden='true' />
