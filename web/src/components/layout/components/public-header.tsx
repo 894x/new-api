@@ -247,7 +247,14 @@ export function PublicHeader(props: PublicHeaderProps) {
                 to={homeUrl}
                 className='group flex shrink-0 items-center gap-2.5'
               >
-                <div className='flex size-7 shrink-0 items-center justify-center transition-all duration-300 group-hover:scale-105'>
+                <div
+                  className={cn(
+                    'flex size-7 shrink-0 items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)]',
+                    isStudio
+                      ? 'group-hover:scale-110 group-hover:-rotate-6 group-hover:drop-shadow-[0_0_8px_rgba(99,102,241,0.45)]'
+                      : 'group-hover:scale-105'
+                  )}
+                >
                   {logoContent}
                 </div>
                 <span

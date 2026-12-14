@@ -61,7 +61,7 @@ vi.mock('@/hooks/use-top-nav-links', () => ({
 vi.mock('@/hooks/use-system-config', () => ({
   useSystemConfig: () => ({
     systemName: 'New API',
-    logo: '/logo.png',
+    logo: '/logo.svg',
     loading: false,
     logoLoaded: true,
   }),
