@@ -42,6 +42,7 @@ interface FooterProps {
   copyright?: string
   hideBrand?: boolean
   reserveFixedCorner?: boolean
+  variant?: 'default' | 'studio'
   className?: string
 }
 
@@ -164,7 +165,11 @@ export function Footer(props: FooterProps) {
   const displayLogo = systemLogo || props.logo || DEFAULT_LOGO
   const displayName = systemName || props.name || 'New API'
   const isDemoSiteMode = Boolean(demoSiteEnabled)
+  const isStudio = props.variant === 'studio'
   const currentYear = new Date().getFullYear()
+  const showSiteCopyright =
+    !footerHtml &&
+    (Boolean(props.copyright) || displayName.trim().toLowerCase() !== 'new api')
 
   const fallbackColumns = useMemo<FooterColumnProps[]>(
     () => [
@@ -224,6 +229,42 @@ export function Footer(props: FooterProps) {
   )
 
   const displayColumns = props.columns ?? fallbackColumns
+
+  if (isStudio) {
+    return (
+      <footer className={cn('relative z-10 px-4', props.className)}>
+        <div
+          className={cn(
+            'mx-auto flex w-full max-w-[840px] flex-col items-center gap-2.5 border-t border-[var(--studio-divider,var(--border))] py-7 pb-[max(28px,env(safe-area-inset-bottom))] text-center text-xs text-[var(--studio-muted-foreground,var(--muted-foreground))]',
+            props.reserveFixedCorner && 'lg:pr-24'
+          )}
+        >
+          {footerHtml ? (
+            <div
+              className='custom-footer min-w-0 text-center text-xs leading-6 break-words text-[var(--studio-text-secondary,var(--muted-foreground))] [&_a]:text-[var(--studio-signal)] [&_a]:underline-offset-4 [&_a:hover]:underline [&_p+p]:mt-1'
+              dangerouslySetInnerHTML={{ __html: footerHtml }}
+            />
+          ) : null}
+
+          <div className='flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1'>
+            {showSiteCopyright && (
+              <>
+                <span>
+                  &copy; {currentYear} {displayName}.{' '}
+                  {props.copyright ?? t('footer.defaultCopyright')}
+                </span>
+                <span aria-hidden='true' className='opacity-40'>
+                  ·
+                </span>
+              </>
+            )}
+            <LegalLinks />
+            <ProjectAttribution currentYear={currentYear} inline />
+          </div>
+        </div>
+      </footer>
+    )
+  }
 
   if (footerHtml) {
     return (
@@ -309,17 +350,20 @@ export function Footer(props: FooterProps) {
             attribution on the right; wraps on narrow screens. */}
         <div
           className={cn(
-            'border-border/30 flex flex-col items-center justify-between gap-x-3 gap-y-2 border-t pt-6 sm:flex-row',
+            'border-border/30 flex flex-col items-center gap-x-3 gap-y-2 border-t pt-6 sm:flex-row',
+            showSiteCopyright ? 'justify-between' : 'justify-center',
             props.hideBrand ? 'mt-0' : 'mt-12',
             props.reserveFixedCorner && 'lg:pr-24'
           )}
         >
           <div className='text-muted-foreground/60 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs sm:justify-start'>
-            <span>
-              &copy; {currentYear} {displayName}.{' '}
-              {props.copyright ?? t('footer.defaultCopyright')}
-            </span>
-            <LegalLinks leadingSeparator />
+            {showSiteCopyright && (
+              <span>
+                &copy; {currentYear} {displayName}.{' '}
+                {props.copyright ?? t('footer.defaultCopyright')}
+              </span>
+            )}
+            <LegalLinks leadingSeparator={showSiteCopyright} />
           </div>
           <ProjectAttribution currentYear={currentYear} />
         </div>

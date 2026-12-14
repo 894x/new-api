@@ -180,7 +180,7 @@ export function Home({ previewTemplate }: HomeProps) {
         <StudioApiWorkbench isAuthenticated={isAuthenticated} />
         <StudioGuideSection isAuthenticated={isAuthenticated} />
       </main>
-      <Footer className='border-[var(--studio-divider)]' />
+      <Footer variant='studio' />
     </PublicLayout>
   )
 }
