@@ -17,7 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef, RowSelectionState } from '@tanstack/react-table'
-import { Search } from '@/components/icons'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -27,6 +26,7 @@ import {
   useDataTable,
 } from '@/components/data-table'
 import { Dialog } from '@/components/dialog'
+import { Search } from '@/components/icons'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -355,7 +355,6 @@ export function ChannelSelectorDialog({
           containerClassName='min-h-0 flex-1 rounded-md'
           tableContainerClassName='h-full min-h-0'
           splitHeaderScrollClassName='h-full'
-          bodyContainerClassName='[scrollbar-gutter:stable]'
           splitHeader
           getColumnClassName={(columnId, part) => {
             if (columnId === 'select') return 'w-11 text-center align-middle'

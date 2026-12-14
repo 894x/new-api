@@ -135,7 +135,7 @@ export function CommandMenu(props: CommandMenuProps = {}) {
               })}
             </CommandGroup>
           ))}
-          <CommandSeparator className='bg-[var(--console-row-hairline,var(--border))]' />
+          <CommandSeparator className='mx-0 bg-[var(--console-row-hairline,var(--border))]' />
           <CommandGroup heading={t('Theme')}>
             <CommandItem
               value={`${t('Theme')} ${t('Light')}`}

@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Search } from '@/components/icons'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -27,6 +26,7 @@ import {
   useDataTable,
 } from '@/components/data-table'
 import { EmptyState } from '@/components/empty-state'
+import { Search } from '@/components/icons'
 import { LoadingState } from '@/components/loading-state'
 import { Input } from '@/components/ui/input'
 import {
@@ -183,7 +183,6 @@ export function UpstreamRatioSyncTable(props: UpstreamRatioSyncTableProps) {
         tableContainerClassName='h-full min-h-0'
         tableBodyClassName='[&>tr]:h-14'
         splitHeaderScrollClassName='h-full'
-        bodyContainerClassName='[scrollbar-gutter:stable]'
         splitHeader
         getColumnClassName={(_, part) =>
           part === 'header'

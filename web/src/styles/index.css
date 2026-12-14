@@ -65,7 +65,6 @@ For commercial licensing, please contact support@quantumnous.com
 
   .json-code-editor-textarea {
     overflow: auto !important;
-    scrollbar-gutter: stable;
   }
 
   .json-code-editor-textarea::placeholder {
@@ -146,8 +145,6 @@ For commercial licensing, please contact support@quantumnous.com
 @layer base {
   * {
     @apply border-border outline-ring/50;
-    scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
   }
   html {
     @apply overflow-x-hidden font-sans;
@@ -261,36 +258,57 @@ For commercial licensing, please contact support@quantumnous.com
   display: none;
 }
 
-@utility hover-scrollbar {
-  /* Hide scrollbar by default */
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
+/* Keep native scrolling and its original scroll target, including the page. */
+html[data-overlay-scrollbars],
+html[data-overlay-scrollbars] * {
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
+}
 
-  /* Show scrollbar on hover */
-  &:hover {
-    scrollbar-color: var(--border) transparent;
+html[data-overlay-scrollbars]::-webkit-scrollbar,
+html[data-overlay-scrollbars] *::-webkit-scrollbar {
+  display: none;
+}
+
+html[data-overlay-scrollbars='hidden'] [data-slot='scroll-area-scrollbar'],
+[data-slot='sidebar'] [data-slot='scroll-area-scrollbar'] {
+  display: none;
+}
+
+.overlay-scroll-thumb,
+[data-slot='scroll-area-thumb'] {
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--foreground) 36%, transparent);
+}
+
+.overlay-scroll-thumb {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.overlay-scroll-thumb[data-visible],
+[data-slot='scroll-area-scrollbar']:is([data-hovering], [data-scrolling]) {
+  opacity: 1;
+}
+
+.overlay-scroll-thumb[data-dragging],
+[data-slot='scroll-area-scrollbar']:hover [data-slot='scroll-area-thumb'] {
+  background: color-mix(in oklch, var(--foreground) 60%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .overlay-scroll-thumb,
+  [data-slot='scroll-area-scrollbar'] {
+    transition: opacity 150ms ease;
   }
+}
 
-  /* Webkit browsers (Chrome, Safari, Edge) */
-  &::-webkit-scrollbar {
-    width: 8px;
-  }
-
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    background-color: transparent;
-    border-radius: 4px;
-  }
-
-  &:hover::-webkit-scrollbar-thumb {
-    background-color: var(--border);
-  }
-
-  &:hover::-webkit-scrollbar-thumb:hover {
-    background-color: color-mix(in oklch, var(--border) 60%, transparent);
+@media (forced-colors: active) {
+  .overlay-scroll-thumb,
+  [data-slot='scroll-area-thumb'] {
+    background: CanvasText;
   }
 }
 

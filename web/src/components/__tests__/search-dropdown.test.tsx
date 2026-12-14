@@ -117,6 +117,10 @@ describe('Search searchable dropdown', () => {
     expect(document.querySelector('[data-slot="dialog-content"]')).toBeNull()
     expect(screen.getByText('Channels')).toBeInTheDocument()
     expect(screen.getByText('System Settings')).toBeInTheDocument()
+    // The default negative margins would extend the separator past the viewport.
+    expect(
+      document.querySelector('[data-slot="command-separator"]')
+    ).toHaveClass('mx-0')
   })
 
   it('moves the highlighted result with the pointer and arrow keys', async () => {
