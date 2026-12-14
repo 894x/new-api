@@ -150,7 +150,7 @@ export function buildModelRatioColumns({
           variant={getModeVariant(row.original.billingMode)}
           copyable={false}
           showDot={false}
-          className='-ml-1.5 px-0'
+          className='h-auto px-0 *:whitespace-normal'
         />
       ),
       filterFn: (row, id, value) => {

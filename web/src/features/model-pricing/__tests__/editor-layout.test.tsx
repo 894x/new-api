@@ -312,6 +312,47 @@ function PricingFormFixture(props: {
   )
 }
 
+it.each([true, false])(
+  'keeps the mode readable and lets the model name use spare space when price summary visibility is %s',
+  async (priceSummary) => {
+    localStorage.setItem(
+      'model-ratio-column-visibility',
+      JSON.stringify({ priceSummary })
+    )
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: [], vendors: [] },
+    })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    clients.push(client)
+    render(
+      <QueryClientProvider client={client}>
+        <PricingFormFixture variant='default' onSave={vi.fn()} />
+      </QueryClientProvider>
+    )
+
+    const table = await screen.findByRole('table')
+    const columns = table.querySelectorAll('col')
+    expect(columns[2]).toHaveClass(
+      'w-32',
+      '@xl/prices:w-40',
+      '@3xl/prices:w-52'
+    )
+    expect(table.closest('.\\@container\\/prices')).toBeInTheDocument()
+    const mode = within(table).getByText('Per-request (deprecated)')
+    expect(mode.closest('[data-slot="status-badge"]')).toHaveClass(
+      'h-auto',
+      '*:whitespace-normal'
+    )
+    if (priceSummary) {
+      expect(columns[1]).toHaveClass('@3xl/prices:w-1/3')
+    } else {
+      expect(columns[1]).not.toHaveClass('@3xl/prices:w-1/3')
+    }
+  }
+)
+
 it.each(['default', 'unset'] as const)(
   'keeps the %s pricing workspace shrinkable and saves from its fixed action bar',
   async (variant) => {

@@ -727,7 +727,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
           ) : (
             <DataTableView
               table={table}
-              containerClassName='min-h-0 flex-1 rounded-md'
+              containerClassName='@container/prices min-h-0 flex-1 rounded-md'
               tableContainerClassName='h-full'
               tableClassName={cn(
                 'table-fixed',
@@ -750,7 +750,11 @@ const ModelRatioVisualEditorComponent = forwardRef<
                       key={column.id}
                       className={cn(
                         column.id === 'select' && 'w-9',
-                        column.id === 'billingMode' && 'w-32',
+                        column.id === 'name' &&
+                          columnVisibility.priceSummary !== false &&
+                          '@3xl/prices:w-1/3',
+                        column.id === 'billingMode' &&
+                          'w-32 @xl/prices:w-40 @3xl/prices:w-52',
                         column.id === 'actions' && 'w-24'
                       )}
                     />
