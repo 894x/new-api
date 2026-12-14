@@ -17,43 +17,75 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { SearchIcon } from '@/components/icons'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useSearch } from '@/context/search-provider'
 import { cn } from '@/lib/utils'
 
+import { CommandMenu } from './command-menu'
 import { Button } from './ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 
 type SearchProps = {
   className?: string
   type?: React.HTMLInputTypeAttribute
   placeholder?: string
+  syncWithGlobalShortcut?: boolean
 }
 
-export function Search({ className = '', placeholder }: SearchProps) {
+export function Search(props: SearchProps) {
   const { t } = useTranslation()
-  const { setOpen } = useSearch()
-  const resolvedPlaceholder = placeholder ?? t('Search')
+  const globalSearch = useSearch()
+  const [localOpen, setLocalOpen] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const useGlobal = props.syncWithGlobalShortcut !== false
+  const open = useGlobal ? globalSearch.open : localOpen
+  const setOpen = useGlobal ? globalSearch.setOpen : setLocalOpen
+  const resolvedPlaceholder = props.placeholder ?? t('Search')
+
+  useEffect(() => {
+    if (!open) return
+    const frameId = window.requestAnimationFrame(() => {
+      inputRef.current?.focus()
+    })
+    return () => window.cancelAnimationFrame(frameId)
+  }, [open])
+
   return (
-    <Button
-      variant='ghost'
-      className={cn(
-        'group text-muted-foreground relative h-8 w-full flex-1 justify-start rounded-full border-0 bg-[var(--studio-surface-control)] text-sm font-normal shadow-none hover:bg-[var(--studio-surface-hover)] hover:text-[var(--studio-foreground)] sm:w-44 sm:pe-12 md:flex-none lg:w-56 xl:w-64',
-        className
-      )}
-      onClick={() => setOpen(true)}
-      aria-label={resolvedPlaceholder}
-    >
-      <SearchIcon
-        aria-hidden='true'
-        className='absolute start-2.5 top-1/2 -translate-y-1/2 text-[var(--studio-muted-foreground)]'
-        size={15}
-      />
-      <span className='ms-5'>{resolvedPlaceholder}</span>
-      <kbd className='pointer-events-none absolute end-1.5 top-1/2 hidden h-5 -translate-y-1/2 items-center gap-0.5 rounded-full bg-[var(--studio-surface-pill-active)] px-2 font-mono text-[10px] font-medium text-[var(--studio-muted-foreground)] shadow-[var(--studio-pill-active-shadow)] select-none sm:flex'>
-        <span className='text-xs'>⌘</span>
-        {t('K')}
-      </kbd>
-    </Button>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            variant='ghost'
+            aria-label={resolvedPlaceholder}
+            className={cn(
+              'group text-muted-foreground relative h-8 w-full flex-1 justify-start rounded-full border-0 bg-[var(--studio-surface-control)] text-sm font-normal shadow-none hover:bg-[var(--studio-surface-hover)] hover:text-[var(--studio-foreground)] aria-expanded:bg-[var(--console-surface,var(--studio-surface-hover))] aria-expanded:text-[var(--studio-foreground)] sm:w-44 sm:pe-12 md:flex-none lg:w-56 xl:w-64',
+              props.className
+            )}
+          />
+        }
+      >
+        <SearchIcon
+          aria-hidden='true'
+          className='absolute start-2.5 top-1/2 -translate-y-1/2 text-[var(--studio-muted-foreground)]'
+          size={15}
+        />
+        <span className='ms-5'>{resolvedPlaceholder}</span>
+        <kbd className='pointer-events-none absolute end-1.5 top-1/2 hidden h-5 -translate-y-1/2 items-center gap-0.5 rounded-full bg-[var(--studio-surface-pill-active)] px-2 font-mono text-[10px] font-medium text-[var(--studio-muted-foreground)] shadow-[var(--studio-pill-active-shadow)] select-none sm:flex'>
+          <span className='text-xs'>⌘</span>
+          {t('K')}
+        </kbd>
+      </PopoverTrigger>
+      <PopoverContent
+        side='bottom'
+        align='start'
+        sideOffset={8}
+        collisionPadding={12}
+        className='w-[min(22rem,calc(100vw-1.5rem))] overflow-hidden p-0'
+      >
+        <CommandMenu inputRef={inputRef} onClose={() => setOpen(false)} />
+      </PopoverContent>
+    </Popover>
   )
 }

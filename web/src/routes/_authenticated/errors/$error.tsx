@@ -48,7 +48,7 @@ function RouteComponent() {
   return (
     <>
       <Header>
-        <Search />
+        <Search syncWithGlobalShortcut={false} />
         <div className='ms-auto flex items-center md:space-x-4'>
           <ThemeSwitch />
           <ConfigDrawer />

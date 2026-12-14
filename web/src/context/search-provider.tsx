@@ -18,8 +18,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { createContext, useContext, useEffect, useState } from 'react'
 
-import { CommandMenu } from '@/components/command-menu'
-
 type SearchContextType = {
   open: boolean
   setOpen: React.Dispatch<React.SetStateAction<boolean>>
@@ -31,14 +29,14 @@ type SearchProviderProps = {
   children: React.ReactNode
 }
 
-export function SearchProvider({ children }: SearchProviderProps) {
+export function SearchProvider(props: SearchProviderProps) {
   const [open, setOpen] = useState(false)
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.key === 'k' && (e.metaKey || e.ctrlKey)) {
         e.preventDefault()
-        setOpen((open) => !open)
+        setOpen((current) => !current)
       }
     }
     document.addEventListener('keydown', down)
@@ -47,8 +45,7 @@ export function SearchProvider({ children }: SearchProviderProps) {
 
   return (
     <SearchContext.Provider value={{ open, setOpen }}>
-      {children}
-      <CommandMenu />
+      {props.children}
     </SearchContext.Provider>
   )
 }
