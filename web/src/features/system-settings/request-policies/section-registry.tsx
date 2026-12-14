@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Filter, HeartPulse, Radio, RefreshCw } from '@/components/icons'
+
 import { createSectionRegistry } from '../utils/section-registry'
 import { ChannelHealthSection } from './channel-health-section'
 import { ChannelMonitoringSection } from './channel-monitoring-section'
@@ -26,6 +28,7 @@ import { RoutingPolicySection } from './routing-section'
 const POLICY_SECTIONS = [
   {
     id: 'monitoring',
+    icon: Radio,
     titleKey: 'Channel monitoring',
     build: (settings: RequestPolicySettings) => (
       <ChannelMonitoringSection defaultValues={settings} />
@@ -33,6 +36,7 @@ const POLICY_SECTIONS = [
   },
   {
     id: 'filtering',
+    icon: Filter,
     titleKey: 'Request checks',
     build: (settings: RequestPolicySettings) => (
       <RequestChecksSection
@@ -46,11 +50,13 @@ const POLICY_SECTIONS = [
   },
   {
     id: 'routing',
+    icon: RefreshCw,
     titleKey: 'Sessions and retries',
     build: () => <RoutingPolicySection />,
   },
   {
     id: 'health',
+    icon: HeartPulse,
     titleKey: 'Channel health',
     build: (settings: RequestPolicySettings) => (
       <ChannelHealthSection defaultValues={settings} />

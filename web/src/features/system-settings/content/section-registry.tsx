@@ -16,6 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import {
+  Activity,
+  ApiGateway,
+  Bell,
+  CircleHelp,
+  LayoutDashboard,
+  MessageSquare,
+  Paintbrush,
+} from '@/components/icons'
+
 import type { ContentSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
 import { AnnouncementsSection } from './announcements-section'
@@ -40,6 +50,7 @@ function validateDataExportDefaultTime(value: string): 'week' | 'hour' | 'day' {
 const CONTENT_SECTIONS = [
   {
     id: 'dashboard',
+    icon: LayoutDashboard,
     titleKey: 'Data Dashboard',
     build: (settings: ContentSettings) => (
       <DashboardSection
@@ -55,6 +66,7 @@ const CONTENT_SECTIONS = [
   },
   {
     id: 'announcements',
+    icon: Bell,
     wide: true,
     titleKey: 'Announcements',
     build: (settings: ContentSettings) => (
@@ -66,6 +78,7 @@ const CONTENT_SECTIONS = [
   },
   {
     id: 'api-info',
+    icon: ApiGateway,
     wide: true,
     titleKey: 'API Addresses',
     build: (settings: ContentSettings) => (
@@ -77,6 +90,7 @@ const CONTENT_SECTIONS = [
   },
   {
     id: 'faq',
+    icon: CircleHelp,
     wide: true,
     titleKey: 'FAQ',
     build: (settings: ContentSettings) => (
@@ -88,6 +102,7 @@ const CONTENT_SECTIONS = [
   },
   {
     id: 'uptime-kuma',
+    icon: Activity,
     wide: true,
     titleKey: 'Uptime Kuma',
     build: (settings: ContentSettings) => (
@@ -99,6 +114,7 @@ const CONTENT_SECTIONS = [
   },
   {
     id: 'chat',
+    icon: MessageSquare,
     titleKey: 'Chat Presets',
     build: (settings: ContentSettings) => (
       <ChatSettingsSection defaultValue={settings.Chats} />
@@ -106,6 +122,7 @@ const CONTENT_SECTIONS = [
   },
   {
     id: 'drawing',
+    icon: Paintbrush,
     titleKey: 'Drawing',
     build: (settings: ContentSettings) => (
       <DrawingSettingsSection

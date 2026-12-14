@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { FileWarning, Globe, Key, Timer } from '@/components/icons'
+
 import { ErrorDetailSection } from '../request-limits/error-detail-section'
 import { RateLimitSection } from '../request-limits/rate-limit-section'
 import { SSRFSection } from '../request-limits/ssrf-section'
@@ -26,6 +28,7 @@ import { createSectionRegistry } from '../utils/section-registry'
 const SECURITY_SECTIONS = [
   {
     id: 'rate-limit',
+    icon: Timer,
     wide: true,
     titleKey: 'Rate Limiting',
     build: (settings: SecuritySettings) => (
@@ -45,6 +48,7 @@ const SECURITY_SECTIONS = [
   },
   {
     id: 'error-details',
+    icon: FileWarning,
     titleKey: 'Error Details',
     build: (settings: SecuritySettings) => (
       <ErrorDetailSection
@@ -61,6 +65,7 @@ const SECURITY_SECTIONS = [
   },
   {
     id: 'ssrf',
+    icon: Globe,
     titleKey: 'SSRF Protection',
     build: (settings: SecuritySettings) => (
       <SSRFSection
@@ -85,6 +90,7 @@ const SECURITY_SECTIONS = [
   },
   {
     id: 'token-limits',
+    icon: Key,
     titleKey: 'Token Limits',
     build: (settings: SecuritySettings) => (
       <TokenLimitSection

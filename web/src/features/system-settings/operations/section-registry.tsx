@@ -16,6 +16,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import {
+  BrainIcon,
+  CircleDollarSign,
+  Gauge,
+  HardDrive,
+  Mail,
+  MessageCircleWarning,
+  Network,
+  RadioTower,
+  ScrollText,
+  ServerCog,
+  Settings2,
+} from '@/components/icons'
+
 import { AssetStorageSection } from '../general/asset-storage-section'
 import { SystemBehaviorSection } from '../general/system-behavior-section'
 import { BalancePatrolSettingsSection } from '../integrations/balance-patrol-settings-section'
@@ -33,6 +47,7 @@ import { createSectionRegistry } from '../utils/section-registry'
 const OPERATIONS_SECTIONS = [
   {
     id: 'asset-storage',
+    icon: HardDrive,
     titleKey: 'Asset storage',
     build: (settings: OperationsSettings) => (
       <AssetStorageSection
@@ -48,6 +63,7 @@ const OPERATIONS_SECTIONS = [
   },
   {
     id: 'behavior',
+    icon: Settings2,
     titleKey: 'System Behavior',
     build: (settings: OperationsSettings) => (
       <SystemBehaviorSection
@@ -61,6 +77,7 @@ const OPERATIONS_SECTIONS = [
   },
   {
     id: 'alerts',
+    icon: RadioTower,
     titleKey: 'Monitoring & Alerts',
     build: (settings: OperationsSettings) => (
       <MonitoringSettingsSection
@@ -80,6 +97,7 @@ const OPERATIONS_SECTIONS = [
   },
   {
     id: 'wecom-bot',
+    icon: MessageCircleWarning,
     wide: true,
     titleKey: 'WeCom Channel Alert Bot',
     build: (settings: OperationsSettings) => (
@@ -101,6 +119,7 @@ const OPERATIONS_SECTIONS = [
   },
   {
     id: 'balance-patrol',
+    icon: CircleDollarSign,
     wide: true,
     titleKey: 'Balance Patrol',
     build: (settings: OperationsSettings) => (
@@ -138,11 +157,13 @@ const OPERATIONS_SECTIONS = [
   },
   {
     id: 'wecom-aibot',
+    icon: BrainIcon,
     titleKey: 'WeCom AI Bot',
     build: () => <WecomAIBotSettingsSection />,
   },
   {
     id: 'email',
+    icon: Mail,
     titleKey: 'SMTP Email',
     build: (settings: OperationsSettings) => (
       <EmailSettingsSection
@@ -162,6 +183,7 @@ const OPERATIONS_SECTIONS = [
   },
   {
     id: 'worker',
+    icon: Network,
     titleKey: 'Worker Proxy',
     build: (settings: OperationsSettings) => (
       <WorkerSettingsSection
@@ -176,6 +198,7 @@ const OPERATIONS_SECTIONS = [
   },
   {
     id: 'logs',
+    icon: ScrollText,
     titleKey: 'Log Maintenance',
     build: (settings: OperationsSettings) => (
       <LogSettingsSection
@@ -186,6 +209,7 @@ const OPERATIONS_SECTIONS = [
   },
   {
     id: 'performance',
+    icon: Gauge,
     wide: true,
     titleKey: 'Performance',
     build: (settings: OperationsSettings) => (
@@ -213,6 +237,7 @@ const OPERATIONS_SECTIONS = [
   },
   {
     id: 'update-checker',
+    icon: ServerCog,
     titleKey: 'System maintenance',
     build: (
       _settings: OperationsSettings,

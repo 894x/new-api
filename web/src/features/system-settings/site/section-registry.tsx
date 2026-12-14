@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Info, Megaphone, Menu, SidebarLeft } from '@/components/icons'
+
 import { SystemInfoSection } from '../general/system-info-section'
 import {
   parseHeaderNavModules,
@@ -32,6 +34,7 @@ import { createSectionRegistry } from '../utils/section-registry'
 const SITE_SECTIONS = [
   {
     id: 'system-info',
+    icon: Info,
     titleKey: 'System Information',
     build: (settings: SiteSettings) => (
       <SystemInfoSection
@@ -64,6 +67,7 @@ const SITE_SECTIONS = [
   },
   {
     id: 'notice',
+    icon: Megaphone,
     titleKey: 'System Notice',
     build: (settings: SiteSettings) => (
       <NoticeSection defaultValue={settings.Notice ?? ''} />
@@ -71,6 +75,7 @@ const SITE_SECTIONS = [
   },
   {
     id: 'header-navigation',
+    icon: Menu,
     wide: true,
     titleKey: 'Header navigation',
     build: (settings: SiteSettings) => {
@@ -86,6 +91,7 @@ const SITE_SECTIONS = [
   },
   {
     id: 'sidebar-modules',
+    icon: SidebarLeft,
     wide: true,
     titleKey: 'Sidebar modules',
     build: (settings: SiteSettings) => {

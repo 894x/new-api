@@ -16,6 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import {
+  Cloud,
+  GitBranch,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+  Zap,
+} from '@/components/icons'
+
 import { IoNetDeploymentSettingsSection } from '../integrations/ionet-deployment-settings-section'
 import type { ModelSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
@@ -38,6 +47,7 @@ function formatJsonForEditor(value: string, fallback: string) {
 const MODELS_SECTIONS = [
   {
     id: 'global',
+    icon: SlidersHorizontal,
     titleKey: 'Global Model Configuration',
     build: (settings: ModelSettings) => (
       <GlobalSettingsCard
@@ -67,6 +77,7 @@ const MODELS_SECTIONS = [
 
   {
     id: 'dynamic-routing',
+    icon: GitBranch,
     wide: true,
     titleKey: 'Dynamic Routing',
     build: (settings: ModelSettings) => (
@@ -112,6 +123,7 @@ const MODELS_SECTIONS = [
   },
   {
     id: 'gemini',
+    icon: Sparkles,
     titleKey: 'Gemini',
     build: (settings: ModelSettings) => (
       <GeminiSettingsCard
@@ -136,6 +148,7 @@ const MODELS_SECTIONS = [
   },
   {
     id: 'claude',
+    icon: Sun,
     titleKey: 'Claude',
     build: (settings: ModelSettings) => (
       <ClaudeSettingsCard
@@ -154,6 +167,7 @@ const MODELS_SECTIONS = [
   },
   {
     id: 'grok',
+    icon: Zap,
     titleKey: 'Grok',
     build: (settings: ModelSettings) => (
       <GrokSettingsCard
@@ -169,6 +183,7 @@ const MODELS_SECTIONS = [
 
   {
     id: 'model-deployment',
+    icon: Cloud,
     titleKey: 'Model Deployment',
     build: (settings: ModelSettings) => (
       <IoNetDeploymentSettingsSection

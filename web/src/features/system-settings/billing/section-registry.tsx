@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Coins, Gift, Landmark, Tag, Users, Wallet } from '@/components/icons'
 import { parseCurrencyDisplayType } from '@/lib/currency'
 
 import { CheckinSettingsSection } from '../general/checkin-settings-section'
@@ -59,6 +60,7 @@ const getGroupDefaults = (settings: BillingSettings) => ({
 const BILLING_SECTIONS = [
   {
     id: 'quota',
+    icon: Wallet,
     titleKey: 'Quota Settings',
     build: (settings: BillingSettings) => (
       <QuotaSettingsSection
@@ -84,6 +86,7 @@ const BILLING_SECTIONS = [
   },
   {
     id: 'currency',
+    icon: Coins,
     titleKey: 'Currency & Display',
     build: (settings: BillingSettings) => (
       <PricingSection
@@ -107,6 +110,7 @@ const BILLING_SECTIONS = [
   },
   {
     id: 'model-pricing',
+    icon: Tag,
     wide: true,
     titleKey: 'Model Pricing',
     build: (settings: BillingSettings) => (
@@ -121,6 +125,7 @@ const BILLING_SECTIONS = [
   },
   {
     id: 'group-pricing',
+    icon: Users,
     wide: true,
     titleKey: 'Group Pricing',
     build: (settings: BillingSettings) => (
@@ -135,6 +140,7 @@ const BILLING_SECTIONS = [
   },
   {
     id: 'payment',
+    icon: Landmark,
     wide: true,
     titleKey: 'Payment Gateway',
     build: (settings: BillingSettings) => (
@@ -203,6 +209,7 @@ const BILLING_SECTIONS = [
   },
   {
     id: 'checkin',
+    icon: Gift,
     titleKey: 'Check-in Rewards',
     build: (settings: BillingSettings) => (
       <CheckinSettingsSection

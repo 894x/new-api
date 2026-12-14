@@ -19,12 +19,15 @@ For commercial licensing, please contact support@quantumnous.com
 import type { TFunction } from 'i18next'
 import type { ReactNode } from 'react'
 
+import type { StudioIcon } from '@/components/icons'
+
 /**
  * Section definition for settings pages
  */
 export type SectionDefinition<TSettings, TExtraArgs extends unknown[] = []> = {
   id: string
   titleKey: string
+  icon?: StudioIcon
   wide?: boolean
   build: (settings: TSettings, ...extraArgs: TExtraArgs) => ReactNode
 }
@@ -67,6 +70,7 @@ export function createSectionRegistry<
   function getSectionNavItems(t: TFunction) {
     return sections.map((section) => ({
       title: t(section.titleKey),
+      icon: section.icon,
       url:
         urlStyle === 'path'
           ? `${basePath}/${section.id}`

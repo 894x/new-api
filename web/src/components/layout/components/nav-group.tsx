@@ -17,9 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link, useLocation } from '@tanstack/react-router'
-import { ChevronRight } from '@/components/icons'
 import { type ReactNode, useState, useEffect } from 'react'
 
+import { ChevronRight } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import {
   Collapsible,
@@ -191,10 +191,11 @@ function SidebarMenuCollapsible({
         <ChevronRight className='ms-auto size-4 shrink-0 transition-transform duration-200 group-data-[panel-open]/collapsible-trigger:rotate-90' />
       </CollapsibleTrigger>
       <CollapsibleContent className='CollapsibleContent'>
-        <SidebarMenuSub>
+        <SidebarMenuSub className='mx-0 ms-3 px-0'>
           {item.items.map((subItem) => (
             <SidebarMenuSubItem key={subItem.title}>
               <SidebarMenuSubButton
+                className='[&>svg]:text-[var(--studio-muted-foreground)] data-active:[&>svg]:text-[var(--studio-signal)]'
                 isActive={checkIsActive(href, subItem)}
                 render={
                   <Link

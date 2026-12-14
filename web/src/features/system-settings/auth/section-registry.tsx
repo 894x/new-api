@@ -16,6 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import {
+  KeyRound,
+  Link2,
+  LockKeyhole,
+  Puzzle,
+  ShieldCheck,
+} from '@/components/icons'
+
 import type { AuthSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
 import { BasicAuthSection } from './basic-auth-section'
@@ -27,6 +35,7 @@ import { PasskeySection } from './passkey-section'
 const AUTH_SECTIONS = [
   {
     id: 'basic-auth',
+    icon: LockKeyhole,
     titleKey: 'Basic Authentication',
     build: (settings: AuthSettings) => (
       <BasicAuthSection
@@ -44,6 +53,7 @@ const AUTH_SECTIONS = [
   },
   {
     id: 'oauth',
+    icon: Link2,
     titleKey: 'OAuth Integrations',
     build: (settings: AuthSettings) => (
       <OAuthSection
@@ -81,6 +91,7 @@ const AUTH_SECTIONS = [
   },
   {
     id: 'passkey',
+    icon: KeyRound,
     titleKey: 'Passkey Authentication',
     build: (settings: AuthSettings) => (
       <PasskeySection
@@ -104,6 +115,7 @@ const AUTH_SECTIONS = [
   },
   {
     id: 'bot-protection',
+    icon: ShieldCheck,
     titleKey: 'Bot Protection',
     build: (settings: AuthSettings) => (
       <BotProtectionSection
@@ -117,6 +129,7 @@ const AUTH_SECTIONS = [
   },
   {
     id: 'custom-oauth',
+    icon: Puzzle,
     wide: true,
     titleKey: 'Custom OAuth',
     build: (settings: AuthSettings) => (
