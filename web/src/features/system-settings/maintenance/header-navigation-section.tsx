@@ -190,10 +190,8 @@ export function HeaderNavigationSection({
     },
     {
       key: 'modelDocsEnabled',
-      title: t('Model Docs'),
-      description: t(
-        'Standalone HTML model documents with provider and category filters.'
-      ),
+      title: t('Developer docs'),
+      description: t('Agent setup guides and model API documentation.'),
     },
     {
       key: 'docs',

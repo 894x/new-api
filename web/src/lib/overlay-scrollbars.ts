@@ -33,7 +33,7 @@ function scrollableAxes(viewport: HTMLElement) {
   const wide = viewport.scrollWidth > viewport.clientWidth
   const tall = viewport.scrollHeight > viewport.clientHeight
   if (!wide && !tall) return
-  const page = viewport === document.scrollingElement
+  const page = viewport === viewport.ownerDocument.scrollingElement
   const style = getComputedStyle(viewport)
   const scrollable = (overflow: string) =>
     overflow === 'auto' ||
@@ -46,18 +46,22 @@ function scrollableAxes(viewport: HTMLElement) {
   return { horizontal, vertical, rtl: style.direction === 'rtl' }
 }
 
-export function installOverlayScrollbars(mode: 'auto' | 'hidden'): () => void {
-  document.documentElement.dataset.overlayScrollbars = mode
-  const dispose = mode === 'auto' ? attachNativeScrollThumbs() : undefined
+export function installOverlayScrollbars(
+  mode: 'auto' | 'hidden',
+  target: Document = document
+): () => void {
+  target.documentElement.dataset.overlayScrollbars = mode
+  const dispose = mode === 'auto' ? attachNativeScrollThumbs(target) : undefined
   return () => {
     dispose?.()
-    delete document.documentElement.dataset.overlayScrollbars
+    delete target.documentElement.dataset.overlayScrollbars
   }
 }
 
 // The same two thumbs serve native scroll containers, including textareas and
 // portalled content. Keep them outside React-owned lists and virtualized rows.
-function attachNativeScrollThumbs(): () => void {
+function attachNativeScrollThumbs(document: Document): () => void {
+  const view = document.defaultView ?? window
   const vertical = document.createElement('div')
   const horizontal = document.createElement('div')
   for (const element of [vertical, horizontal]) {
@@ -92,7 +96,7 @@ function attachNativeScrollThumbs(): () => void {
     viewport: HTMLElement,
     axes: NonNullable<ReturnType<typeof scrollableAxes>>
   ) {
-    const page = viewport === document.scrollingElement
+    const page = viewport === viewport.ownerDocument.scrollingElement
     const rect = viewport.getBoundingClientRect()
     const x = page ? 0 : rect.left + viewport.clientLeft
     const y = page ? 0 : rect.top + viewport.clientTop
@@ -145,7 +149,7 @@ function attachNativeScrollThumbs(): () => void {
     const target =
       event.target === document ? document.scrollingElement : event.target
     if (
-      !(target instanceof HTMLElement) ||
+      !(target instanceof view.HTMLElement) ||
       (drag && drag.thumb.viewport !== target)
     ) {
       return
@@ -157,7 +161,7 @@ function attachNativeScrollThumbs(): () => void {
       hide()
       return
     }
-    if (target instanceof HTMLInputElement) return
+    if (target instanceof view.HTMLInputElement) return
     const axes = scrollableAxes(target)
     if (!axes) return
     cancelAnimationFrame(frame)
@@ -175,7 +179,7 @@ function attachNativeScrollThumbs(): () => void {
     }
     if (event.pointerType === 'touch' || event.buttons) return
     const target = event.target
-    if (!(target instanceof Element)) return
+    if (!(target instanceof view.Element)) return
     if (target === lastTarget) {
       scheduleHide()
       return
@@ -185,7 +189,10 @@ function attachNativeScrollThumbs(): () => void {
     frame = requestAnimationFrame(() => {
       if (target.closest(excluded)) return hide()
       for (let el: Element | null = target; el; el = el.parentElement) {
-        if (!(el instanceof HTMLElement) || el instanceof HTMLInputElement) {
+        if (
+          !(el instanceof view.HTMLElement) ||
+          el instanceof view.HTMLInputElement
+        ) {
           continue
         }
         if (
@@ -213,7 +220,7 @@ function attachNativeScrollThumbs(): () => void {
     if (event.button !== 0 || event.pointerType === 'touch' || drag) return
     for (const thumb of thumbs) {
       if (
-        !(event.target instanceof Node) ||
+        !(event.target instanceof view.Node) ||
         !thumb.viewport.contains(event.target)
       ) {
         continue
@@ -252,14 +259,14 @@ function attachNativeScrollThumbs(): () => void {
     scheduleHide()
   }
 
-  const controller = new AbortController()
+  const controller = new view.AbortController()
   const options = { capture: true, signal: controller.signal }
   document.addEventListener('scroll', onScroll, options)
   document.addEventListener('pointermove', onPointerMove, options)
   document.addEventListener('pointerdown', onPointerDown, options)
   vertical.addEventListener('lostpointercapture', endDrag, options)
   horizontal.addEventListener('lostpointercapture', endDrag, options)
-  window.addEventListener('resize', hide, options)
+  view.addEventListener('resize', hide, options)
 
   return () => {
     controller.abort()

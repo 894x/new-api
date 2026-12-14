@@ -17,10 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type { ModelDocumentCatalogResponse } from './types'
 
 export async function getModelDocumentCatalog(): Promise<ModelDocumentCatalogResponse> {
-  const response = await api.get('/api/model-docs')
-  return response.data as ModelDocumentCatalogResponse
+  const response =
+    await api.get<ModelDocumentCatalogResponse>('/api/model-docs')
+  return requireServerSuccess(response.data)
 }

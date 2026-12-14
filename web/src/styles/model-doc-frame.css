@@ -1,0 +1,213 @@
+/* Embedded documents inherit the page canvas, including older published HTML. */
+:root[data-theme],
+:root[data-theme] body,
+:root[data-theme] main {
+  background: transparent !important;
+  color-scheme: normal;
+}
+
+:root[data-theme] main {
+  max-width: none !important;
+  width: 100%;
+  margin: 0;
+  padding: 14px clamp(16px, 5vw, 32px) 72px;
+}
+
+:root[data-theme] :is(table, th, td, .chip, pre, section > p > code) {
+  border: 0;
+}
+
+:root[data-theme='dark'] .endpoint b {
+  --method: #6ee7b7;
+}
+:root[data-theme] th {
+  color: var(--foreground);
+}
+:root[data-theme] table {
+  background: transparent;
+}
+:root[data-theme] pre {
+  position: relative;
+  background: #171e2b;
+  color: #edf2f8;
+  padding: 14px 46px 14px 16px;
+}
+.doc-copy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: #171e2b;
+  color: #d8e0ed;
+  cursor: pointer;
+  width: 30px;
+  height: 30px;
+}
+
+.doc-copy:hover {
+  background: #334155;
+}
+.doc-copy svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* The embedded document is a separate CSS scope from the public layout. */
+html[data-overlay-scrollbars],
+html[data-overlay-scrollbars] * {
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
+}
+
+html[data-overlay-scrollbars]::-webkit-scrollbar,
+html[data-overlay-scrollbars] *::-webkit-scrollbar {
+  display: none;
+}
+
+.overlay-scroll-thumb {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--foreground) 36%, transparent);
+  opacity: 0;
+}
+
+.overlay-scroll-thumb[data-visible] {
+  opacity: 1;
+}
+.overlay-scroll-thumb[data-dragging] {
+  background: color-mix(in oklch, var(--foreground) 60%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .overlay-scroll-thumb {
+    transition: opacity 150ms ease;
+  }
+}
+@media (forced-colors: active) {
+  .overlay-scroll-thumb {
+    background: CanvasText;
+  }
+}
+.inline-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.inline-copy:hover,
+.inline-copy:focus-visible {
+  background: var(--doc-control);
+  color: var(--foreground);
+}
+.inline-copy svg {
+  width: 15px;
+  height: 15px;
+}
+.endpoint h2 {
+  position: absolute;
+  clip-path: inset(50%);
+}
+.endpoint p,
+section > p:has(.url-copy) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  flex-wrap: wrap;
+  width: 100%;
+}
+.url-copy {
+  gap: 5px;
+  margin-left: auto;
+  font:
+    500 12px/1.35 system-ui,
+    sans-serif;
+}
+td:first-child:has(.param-copy) {
+  position: relative;
+  padding-right: 30px;
+}
+.param-copy {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+@media (hover: hover) {
+  tr:not(:hover):not(:focus-within) .param-copy {
+    opacity: 0;
+  }
+}
+@media (max-width: 500px) {
+  .endpoint {
+    padding: 7px 9px;
+    font-size: 12px;
+  }
+  .url-copy {
+    gap: 3px;
+    padding-inline: 0;
+    font-size: 11px;
+  }
+  .url-copy svg {
+    display: none;
+  }
+}
+
+/* Keep all four parameter fields together on small screens. */
+@media (max-width: 650px) {
+  main:has(.endpoint) table:has(th:nth-child(4):last-child) {
+    display: block;
+    overflow: visible;
+  }
+  main:has(.endpoint) table:has(th:nth-child(4):last-child) thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    min-width: 0;
+    height: 1px;
+    overflow: hidden;
+  }
+  main:has(.endpoint) table:has(th:nth-child(4):last-child) tbody {
+    display: block;
+    min-width: 0;
+  }
+  main:has(.endpoint) tr:has(td:nth-child(4):last-child) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: baseline;
+    padding: 7px 9px;
+    border-radius: 6px;
+    column-gap: 8px;
+  }
+  main:has(.endpoint) tr:has(td:nth-child(4):last-child) td {
+    width: auto;
+    padding: 1px 0;
+  }
+  main:has(.endpoint) tr:has(td:nth-child(4):last-child) td:first-child {
+    padding-right: 27px;
+  }
+  main:has(.endpoint) tr:has(td:nth-child(4):last-child) td:nth-child(3) {
+    grid-column: 2;
+    grid-row: 2;
+    font-size: 12px;
+    max-width: 9rem;
+  }
+  main:has(.endpoint) tr:has(td:nth-child(4):last-child) td:nth-child(4) {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  main:has(.endpoint) td:nth-child(2),
+  main:has(.endpoint) td:nth-child(3) {
+    text-align: right;
+    color: var(--muted-foreground);
+  }
+}

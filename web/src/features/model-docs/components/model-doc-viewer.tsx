@@ -16,12 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { FileTextIcon } from '@/components/icons'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge } from '@/components/ui/badge'
-import { Skeleton } from '@/components/ui/skeleton'
+import { CopyButton } from '@/components/copy-button'
+import { ErrorState } from '@/components/error-state'
+import { ChevronRight, ExternalLink } from '@/components/icons'
 import {
   Select,
   SelectContent,
@@ -30,216 +30,212 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
 import { useTheme } from '@/context/theme-provider'
+import { useMediaQuery } from '@/hooks/use-media-query'
+import { installOverlayScrollbars } from '@/lib/overlay-scrollbars'
 
-import type { ModelDocumentGroup } from '../types'
+import type { Agent } from '../agents'
+import type { ModelDocument } from '../types'
+import { AgentGuide } from './agent-guide'
+import { DocumentCopyActions } from './document-copy-actions'
+import { DocumentOutline } from './document-outline'
 
-const DOCUMENT_THEME_PROPERTIES = [
-  '--background',
-  '--foreground',
-  '--card',
-  '--card-foreground',
-  '--muted',
-  '--muted-foreground',
-  '--border',
-  '--primary',
-  '--primary-foreground',
-] as const
+import frameStyles from '@/styles/model-doc-frame.css?raw'
 
-type ModelDocViewerProps = {
-  documentGroup?: ModelDocumentGroup
+type ViewerProps = {
+  menu: ReactNode
+  agent?: Agent
+  document?: ModelDocument
+  variants: ModelDocument[]
+  onModeChange: (slug: string) => void
 }
 
-export function ModelDocViewer(props: ModelDocViewerProps) {
+export function ModelDocViewer(props: ViewerProps) {
   const { t } = useTranslation()
   const { resolvedTheme } = useTheme()
-  const iframeRef = useRef<HTMLIFrameElement>(null)
-  const viewerRef = useRef<HTMLElement>(null)
-  const resizeObserverRef = useRef<ResizeObserver | null>(null)
-  const [selectedInterfaceKey, setSelectedInterfaceKey] = useState(
-    () => props.documentGroup?.variants[0]?.interface_key ?? ''
-  )
-  const [loadedSlug, setLoadedSlug] = useState<string | null>(null)
-  const [frameHeight, setFrameHeight] = useState(520)
+  const wide = useMediaQuery('(min-width: 1200px)')
+  const [root, setRoot] = useState<Document | HTMLElement | null>(null)
+  const [failed, setFailed] = useState(false)
 
-  const activeDocument =
-    props.documentGroup?.variants.find(
-      (document) => document.interface_key === selectedInterfaceKey
-    ) ?? props.documentGroup?.variants[0]
+  const doc = props.document
+  const agent = props.agent
 
-  const resetViewerScroll = useCallback(() => {
-    if (!viewerRef.current) return
-    viewerRef.current.scrollTop = 0
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        if (viewerRef.current) {
-          viewerRef.current.scrollTop = 0
-        }
-      })
-    })
-  }, [])
-
-  const syncFrameHeight = useCallback(() => {
-    const frameDocument = iframeRef.current?.contentDocument
-    if (!frameDocument) return
-
-    const nextHeight = Math.max(
-      frameDocument.documentElement.scrollHeight,
-      frameDocument.body?.scrollHeight ?? 0,
-      520
-    )
-    setFrameHeight(nextHeight)
-  }, [])
-
-  const syncDocumentTheme = useCallback(() => {
-    const documentRoot = iframeRef.current?.contentDocument?.documentElement
-    if (!documentRoot) return
-
-    const siteStyles = window.getComputedStyle(window.document.documentElement)
-    for (const property of DOCUMENT_THEME_PROPERTIES) {
-      documentRoot.style.setProperty(
-        property,
-        siteStyles.getPropertyValue(property)
-      )
+  useLayoutEffect(() => {
+    if (!root || !('documentElement' in root)) return
+    const html = root.documentElement
+    const styles = getComputedStyle(document.documentElement)
+    for (const property of [
+      '--foreground',
+      '--card',
+      '--muted',
+      '--muted-foreground',
+      '--border',
+      '--primary',
+      '--primary-foreground',
+      '--card-foreground',
+      '--studio-signal',
+    ]) {
+      html.style.setProperty(property, styles.getPropertyValue(property))
     }
-    documentRoot.dataset.theme = resolvedTheme
-    documentRoot.style.overflow = 'hidden'
-    if (iframeRef.current?.contentDocument?.body) {
-      iframeRef.current.contentDocument.body.style.overflow = 'hidden'
-    }
-    syncFrameHeight()
-  }, [resolvedTheme, syncFrameHeight])
-
-  useEffect(() => {
-    syncDocumentTheme()
-  }, [syncDocumentTheme])
-
-  useEffect(() => {
-    resetViewerScroll()
-    const resetTimer = window.setTimeout(resetViewerScroll, 250)
-    return () => window.clearTimeout(resetTimer)
-  }, [activeDocument?.slug, frameHeight, resetViewerScroll])
-
-  useEffect(
-    () => () => {
-      resizeObserverRef.current?.disconnect()
-    },
-    []
-  )
-
-  if (!props.documentGroup || !activeDocument) {
-    return (
-      <section className='bg-card flex min-h-[520px] items-center justify-center p-8 text-center'>
-        <div>
-          <FileTextIcon
-            aria-hidden='true'
-            className='text-muted-foreground/50 mx-auto size-10'
-          />
-          <h2 className='mt-4 font-semibold'>
-            {t('No model documents found')}
-          </h2>
-          <p className='text-muted-foreground mt-1 text-sm'>
-            {t('Try another provider, category, or search term.')}
-          </p>
-        </div>
-      </section>
+    html.style.setProperty('--background', 'transparent')
+    html.style.setProperty(
+      '--doc-control',
+      styles.getPropertyValue('--studio-surface-control')
     )
+    html.dataset.theme = resolvedTheme
+  }, [resolvedTheme, root])
+
+  useLayoutEffect(() => {
+    if (root && 'documentElement' in root) {
+      const style = root.createElement('style')
+      style.textContent = frameStyles
+      root.head.append(style)
+      const dispose = installOverlayScrollbars('auto', root)
+      return () => {
+        dispose()
+        style.remove()
+      }
+    }
+  }, [root])
+
+  const labels = {
+    agents: t('Agent setup'),
+    managers: t('Configuration managers'),
+    editors: t('Editor assistants'),
   }
-
-  const isLoading = loadedSlug !== activeDocument.slug
-  const interfaceItems = props.documentGroup.variants.map((document) => ({
-    label: document.interface_name,
-    value: document.interface_key,
-  }))
-
+  const outline = root && (
+    <DocumentOutline root={root} compact={!wide} updated={doc?.updated_at} />
+  )
   return (
     <section
-      ref={viewerRef}
-      tabIndex={0}
-      aria-label={`${t('Model documentation')}: ${props.documentGroup.title}`}
-      className='bg-card focus-visible:ring-ring/50 min-w-0 overflow-y-auto overscroll-contain outline-none [overflow-anchor:none] focus-visible:ring-3 lg:h-full'
+      className='flex min-w-0 flex-1 flex-col'
+      aria-label={agent?.name ?? doc?.title}
     >
-      <div className='sticky top-0 z-20 flex min-h-14 items-center justify-between gap-4 border-b border-[var(--studio-divider)] bg-[var(--studio-glass-bg)] px-4 py-2 backdrop-blur-xl sm:px-6'>
-        <div className='min-w-0'>
-          <p className='truncate text-sm font-semibold'>
-            {props.documentGroup.title}
-          </p>
-          <p className='text-muted-foreground truncate font-mono text-[11px]'>
-            {props.documentGroup.model}
-          </p>
-        </div>
-        <div className='flex shrink-0 items-center gap-2'>
-          <span className='text-muted-foreground hidden text-xs sm:inline'>
-            {t('API mode')}
+      <header className='flex h-12 shrink-0 items-center gap-2 px-2 text-[13px] sm:px-8'>
+        {props.menu}
+        <div className='text-muted-foreground hidden min-w-0 items-center gap-2 sm:flex'>
+          <span className='truncate'>
+            {agent ? labels[agent.group] : doc?.vendor}
           </span>
-          {props.documentGroup.variants.length > 1 ? (
-            <Select
-              items={interfaceItems}
-              value={activeDocument.interface_key}
-              onValueChange={(value) =>
-                value !== null && setSelectedInterfaceKey(value)
-              }
-            >
-              <SelectTrigger
-                className='bg-background min-w-36'
-                aria-label={t('Switch API mode')}
-              >
-                <SelectValue>{activeDocument.interface_name}</SelectValue>
-              </SelectTrigger>
-              <SelectContent align='end' alignItemWithTrigger={false}>
-                <SelectGroup>
-                  {props.documentGroup.variants.map((document) => (
-                    <SelectItem
-                      key={document.interface_key}
-                      value={document.interface_key}
-                    >
-                      {document.interface_name}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          ) : (
-            <Badge variant='secondary'>{activeDocument.interface_name}</Badge>
+          <ChevronRight aria-hidden className='size-3.5 shrink-0' />
+        </div>
+        <div className='mr-auto flex min-w-0 items-center gap-1.5'>
+          {agent && <span className='truncate font-medium'>{agent.name}</span>}
+          {doc && (
+            <>
+              <code className='truncate text-xs' title={doc.model}>
+                {doc.model}
+              </code>
+              <CopyButton
+                className='text-muted-foreground size-6'
+                iconClassName='size-3.5'
+                value={doc.model}
+                tooltip={t('Copy model name')}
+              />
+            </>
           )}
         </div>
-      </div>
-      <div className='relative min-h-[520px] w-full'>
-        {isLoading && (
-          <div className='bg-background absolute inset-0 z-10 space-y-5 p-8'>
-            <Skeleton className='h-5 w-32' />
-            <Skeleton className='h-10 w-2/3' />
-            <Skeleton className='h-4 w-1/2' />
-            <Skeleton className='mt-8 h-12 w-full' />
-            <Skeleton className='h-64 w-full' />
+        {agent && (
+          <a
+            href={agent.docs}
+            target='_blank'
+            rel='noreferrer'
+            aria-label={t('Official documentation')}
+            className='text-muted-foreground hover:text-foreground flex shrink-0 items-center gap-1.5 text-xs'
+          >
+            <span className='hidden sm:inline'>
+              {t('Official documentation')}
+            </span>
+            <ExternalLink className='size-4' aria-hidden />
+          </a>
+        )}
+        {doc && props.variants.length > 1 && (
+          <Select
+            items={props.variants.map((item) => ({
+              value: item.slug,
+              label: item.interface_name,
+            }))}
+            value={doc.slug}
+            onValueChange={(value) => value && props.onModeChange(value)}
+          >
+            <SelectTrigger
+              size='sm'
+              aria-label={t('Switch API mode')}
+              className='bg-muted max-w-[40%] shrink-0 border-0 text-xs'
+            >
+              <SelectValue className='min-w-0 truncate' />
+            </SelectTrigger>
+            <SelectContent align='end' alignItemWithTrigger={false}>
+              <SelectGroup>
+                {props.variants.map((item) => (
+                  <SelectItem key={item.slug} value={item.slug}>
+                    {item.interface_name}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        )}
+        {doc && props.variants.length === 1 && (
+          <span className='text-muted-foreground hidden max-w-[35%] truncate text-xs sm:block'>
+            {doc.interface_name}
+          </span>
+        )}
+        {!wide && outline}
+      </header>
+      <div className='flex min-h-0 flex-1'>
+        {agent && <AgentGuide agent={agent} ref={setRoot} />}
+        {doc && failed && (
+          <div className='flex-1 overflow-auto'>
+            <ErrorState
+              className='[&_button]:border-0'
+              title={t('Failed to load model document')}
+              onRetry={() => setFailed(false)}
+            />
           </div>
         )}
-        <iframe
-          ref={iframeRef}
-          src={`/api/model-docs/${activeDocument.slug}`}
-          title={`${activeDocument.title} - ${activeDocument.interface_name}`}
-          height={frameHeight}
-          className='block w-full border-0'
-          sandbox='allow-same-origin'
-          scrolling='no'
-          onLoad={() => {
-            syncDocumentTheme()
-            iframeRef.current?.contentWindow?.scrollTo(0, 0)
-            resetViewerScroll()
-
-            resizeObserverRef.current?.disconnect()
-            const frameDocument = iframeRef.current?.contentDocument
-            if (frameDocument) {
-              resizeObserverRef.current = new ResizeObserver(syncFrameHeight)
-              resizeObserverRef.current.observe(frameDocument.documentElement)
-              if (frameDocument.body) {
-                resizeObserverRef.current.observe(frameDocument.body)
-              }
-            }
-            syncFrameHeight()
-            setLoadedSlug(activeDocument.slug)
-          }}
-        />
+        {doc && !failed && (
+          <div className='relative min-w-0 flex-1'>
+            {!root && (
+              <div
+                className='absolute inset-0 space-y-5 p-7'
+                role='status'
+                aria-label={t('Loading...')}
+              >
+                <Skeleton className='h-8 w-1/2' />
+                <Skeleton className='h-4 w-3/4' />
+                <Skeleton className='h-60 w-full' />
+              </div>
+            )}
+            <iframe
+              className='block size-full border-0 bg-transparent [color-scheme:normal] aria-busy:invisible'
+              aria-busy={!root}
+              sandbox='allow-same-origin'
+              src={`/api/model-docs/${encodeURIComponent(doc.slug)}`}
+              title={`${doc.title} - ${doc.interface_name}`}
+              onLoad={(event) => {
+                const frame = event.currentTarget.contentDocument
+                if (
+                  !frame ||
+                  frame.contentType !== 'text/html' ||
+                  !frame.body
+                ) {
+                  setFailed(true)
+                  setRoot(null)
+                  return
+                }
+                const id = frame.querySelector<HTMLElement>('main > .id')
+                if (id?.textContent?.trim() === doc.model) id.hidden = true
+                setRoot(frame)
+              }}
+            />
+            {root && 'documentElement' in root && (
+              <DocumentCopyActions frame={root} />
+            )}
+          </div>
+        )}
+        {wide && outline}
       </div>
     </section>
   )

@@ -30,10 +30,6 @@ export type ModelDocument = {
 
 export type ModelDocumentGroup = {
   model: string
-  title: string
-  vendor: string
-  category: string
-  summary: string
   variants: ModelDocument[]
 }
 

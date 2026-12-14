@@ -17,11 +17,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute, redirect } from '@tanstack/react-router'
+import z from 'zod'
 
 import { ModelDocs } from '@/features/model-docs'
 import { getModuleAccessForGuard } from '@/lib/nav-modules'
 
 export const Route = createFileRoute('/model-docs/')({
+  validateSearch: z.object({
+    guide: z.string().optional().catch(undefined),
+    slug: z.string().optional().catch(undefined),
+  }),
   beforeLoad: async ({ context }) => {
     const access = await getModuleAccessForGuard(
       context.queryClient,

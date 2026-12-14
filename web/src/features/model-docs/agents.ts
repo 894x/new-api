@@ -1,0 +1,252 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { resolveGatewayBaseOrigin } from '@/features/home/lib/studio-workbench'
+
+const chat = {
+  protocol: 'OpenAI Chat Completions',
+  endpoint: '/v1/chat/completions',
+  suffix: '/v1',
+}
+const responses = {
+  protocol: 'OpenAI Responses',
+  endpoint: '/v1/responses',
+  suffix: '/v1',
+}
+const messages = {
+  protocol: 'Anthropic Messages',
+  endpoint: '/v1/messages',
+  suffix: '',
+}
+const gemini = {
+  protocol: 'Gemini GenerateContent',
+  endpoint: '/v1beta/models',
+  suffix: '',
+}
+
+export const switchTargets = [
+  { name: 'Claude Code', ...messages },
+  { name: 'Codex CLI', ...responses },
+  { name: 'Gemini CLI', ...gemini },
+] as const
+
+export const agents = [
+  {
+    id: 'codex',
+    name: 'Codex CLI',
+    group: 'agents',
+    ...responses,
+    command: 'codex',
+    key: 'NEW_API_KEY',
+    file: '~/.codex/config.toml',
+    docs: 'https://developers.openai.com/codex/config-reference/',
+  },
+  {
+    id: 'claude-code',
+    name: 'Claude Code',
+    group: 'agents',
+    ...messages,
+    command: 'claude',
+    key: 'ANTHROPIC_AUTH_TOKEN',
+    docs: 'https://code.claude.com/docs/en/llm-gateway',
+  },
+  {
+    id: 'gemini',
+    name: 'Gemini CLI',
+    group: 'agents',
+    ...gemini,
+    command: 'gemini',
+    key: 'GEMINI_API_KEY',
+    docs: 'https://geminicli.com/docs/reference/configuration/',
+  },
+  {
+    id: 'opencode',
+    name: 'OpenCode',
+    group: 'agents',
+    ...chat,
+    command: 'opencode',
+    key: 'NEW_API_KEY',
+    file: '~/.config/opencode/opencode.json',
+    docs: 'https://opencode.ai/docs/providers/',
+  },
+  {
+    id: 'openclaw',
+    name: 'OpenClaw',
+    group: 'agents',
+    ...chat,
+    command: 'openclaw models status',
+    file: '~/.openclaw/openclaw.json',
+    env: '~/.openclaw/.env',
+    docs: 'https://docs.openclaw.ai/gateway/config-tools/custom-providers',
+  },
+  {
+    id: 'hermes',
+    name: 'Hermes Agent',
+    group: 'agents',
+    ...chat,
+    path: 'hermes model → Custom endpoint',
+    docs: 'https://github.com/NousResearch/hermes-agent/blob/main/website/docs/integrations/providers.md',
+  },
+  {
+    id: 'aider',
+    name: 'Aider',
+    group: 'agents',
+    ...chat,
+    command: 'aider --model openai/MODEL_ID',
+    key: 'OPENAI_API_KEY',
+    docs: 'https://aider.chat/docs/llms/openai.html',
+  },
+  {
+    id: 'cc-switch',
+    name: 'CC Switch',
+    group: 'managers',
+    ...messages,
+    docs: 'https://github.com/farion1231/cc-switch/blob/main/docs/user-manual/zh/2-providers/2.1-add.md',
+  },
+  {
+    id: 'ccr',
+    name: 'Claude Code Router',
+    group: 'managers',
+    ...chat,
+    path: 'ccr ui → Providers → Add Provider → Other / custom API endpoint',
+    docs: 'https://github.com/musistudio/claude-code-router/blob/main/docs/src/content/docs/en/guides.md',
+  },
+  {
+    id: 'cursor',
+    name: 'Cursor',
+    group: 'editors',
+    ...chat,
+    path: 'Cursor Settings → Models → API Keys → OpenAI API Key → Override OpenAI Base URL',
+    docs: 'https://forum.cursor.com/t/how-to-use-a-custom-openai-compatible-api-in-cursor-setup-limits-and-tips/171497',
+  },
+  {
+    id: 'cline',
+    name: 'Cline',
+    group: 'editors',
+    ...chat,
+    path: 'Cline → Settings → API Provider → OpenAI Compatible',
+    docs: 'https://github.com/cline/cline/blob/main/docs/provider-config/openai-compatible.mdx',
+  },
+  {
+    id: 'kilo',
+    name: 'Kilo Code',
+    group: 'editors',
+    ...chat,
+    path: 'Kilo Code → Settings → AI Providers → Add AI Provider → OpenAI Compatible',
+    docs: 'https://kilo.ai/docs/ai-providers/openai-compatible',
+  },
+  {
+    id: 'vscode',
+    name: 'VS Code · GitHub Copilot',
+    group: 'editors',
+    ...chat,
+    suffix: chat.endpoint,
+    path: 'Chat: Manage Language Models → Add Models → Custom Endpoint → Chat Completions',
+    docs: 'https://code.visualstudio.com/docs/agent-customization/model-providers',
+  },
+  {
+    id: 'continue',
+    name: 'Continue',
+    group: 'editors',
+    ...chat,
+    file: '~/.continue/config.yaml',
+    env: '~/.continue/.env',
+    docs: 'https://docs.continue.dev/reference',
+  },
+] as const
+
+export type Agent = (typeof agents)[number]
+
+export function gatewayOrigin(serverAddress?: string) {
+  const raw = resolveGatewayBaseOrigin(serverAddress)
+  const url = URL.canParse(raw) ? new URL(raw) : new URL(window.location.origin)
+  return url.origin + url.pathname.replace(/\/+$/, '').replaceAll("'", '%27')
+}
+
+export function getAgentConfig(
+  agent: Agent,
+  base: string,
+  powerShell: boolean
+) {
+  const env = (key: string, value: string) =>
+    powerShell ? `$env:${key} = '${value}'` : `export ${key}='${value}'`
+  switch (agent.id) {
+    case 'codex':
+      return `model = "MODEL_ID"
+model_provider = "newapi"
+
+[model_providers.newapi]
+name = "New API"
+base_url = "${base}"
+env_key = "NEW_API_KEY"
+wire_api = "responses"`
+    case 'claude-code':
+      return [
+        env('ANTHROPIC_BASE_URL', base),
+        env('ANTHROPIC_MODEL', 'MODEL_ID'),
+      ].join('\n')
+    case 'gemini':
+      return [
+        env('GOOGLE_GEMINI_BASE_URL', base),
+        env('GEMINI_MODEL', 'MODEL_ID'),
+      ].join('\n')
+    case 'aider':
+      return env('OPENAI_API_BASE', base)
+    case 'openclaw':
+      return `{
+  "models": {
+    "mode": "merge",
+    "providers": {
+      "newapi": {
+        "baseUrl": "${base}",
+        "api": "openai-completions",
+        "apiKey": "\${NEW_API_KEY}",
+        "models": [{ "id": "MODEL_ID", "name": "MODEL_ID" }]
+      }
+    }
+  },
+  "agents": { "defaults": { "model": { "primary": "newapi/MODEL_ID" } } }
+}`
+    case 'continue':
+      return `name: New API
+version: 1.0.0
+schema: v1
+models:
+  - name: New API
+    provider: openai
+    model: MODEL_ID
+    apiBase: "${base}"
+    apiKey: \${{ secrets.NEW_API_KEY }}
+    capabilities: [tool_use]`
+    case 'opencode':
+      return `{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "newapi/coder",
+  "providers": {
+    "newapi": {
+      "env": ["NEW_API_KEY"],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "${base}" },
+      "models": { "coder": { "modelID": "MODEL_ID" } }
+    }
+  }
+}`
+    default:
+      return ''
+  }
+}

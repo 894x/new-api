@@ -82,7 +82,7 @@ export function useTopNavLinks(): TopNavLink[] {
 
   const modelDocs = modules?.model_docs
   if (modelDocs && typeof modelDocs === 'object' && modelDocs.enabled) {
-    links.push({ title: t('Model Docs'), href: '/model-docs' })
+    links.push({ title: t('Developer docs'), href: '/model-docs' })
   }
 
   // Rankings
