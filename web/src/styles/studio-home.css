@@ -1,0 +1,733 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+/* ==========================================================================
+   Studio Homepage Design System
+   Calm borderless neutral studio palette, milled-glass omni-composer,
+   orbiting model provider backdrop, and spring micro-interactions.
+   Scoped to `.studio-home-shell` so dashboard and other templates remain
+   unaffected.
+   ========================================================================== */
+
+.studio-home-shell {
+  --studio-page-width: min(calc(100% - 64px), 1080px);
+  --studio-nav-height: 64px;
+
+  /* Motion physics */
+  --studio-spring: cubic-bezier(0.3, 1.45, 0.5, 1);
+  --studio-spring-soft: cubic-bezier(0.22, 1.24, 0.36, 1);
+  --studio-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --studio-press-duration: 45ms;
+
+  /* Calm borderless neutral studio palette (Light) */
+  --studio-bg: #f6f7f9;
+  --studio-bg-glow: radial-gradient(
+    ellipse 66% 42% at 50% 14%,
+    rgba(59, 130, 246, 0.085),
+    rgba(99, 102, 241, 0.032) 45%,
+    transparent 72%
+  );
+  --studio-card: #ffffff;
+  --studio-popover: #ffffff;
+  --studio-foreground: #111827;
+  --studio-text-secondary: #4b5563;
+  --studio-muted-foreground: #7c8696;
+  --studio-signal: #2563eb;
+  --studio-surface-control: rgba(15, 23, 42, 0.048);
+  --studio-surface-pill-active: #ffffff;
+  --studio-surface-hover: rgba(15, 23, 42, 0.075);
+  --studio-surface-active: rgba(37, 99, 235, 0.095);
+  --studio-ring: #2563eb;
+  --studio-success: #059669;
+  --studio-success-soft: rgba(5, 150, 105, 0.1);
+  --studio-divider: rgba(15, 23, 42, 0.08);
+
+  --studio-composer-shadow:
+    0 16px 44px -16px rgba(15, 23, 42, 0.1),
+    0 2px 8px -2px rgba(15, 23, 42, 0.04);
+  --studio-glass-bg: rgba(255, 255, 255, 0.62);
+  --studio-glass-focus-bg: rgba(255, 255, 255, 0.78);
+  --studio-glass-sheen:
+    inset 0 1px 0 rgba(255, 255, 255, 0.84),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.035);
+  --studio-popover-glass-bg: rgba(255, 255, 255, 0.86);
+  --studio-popover-shadow:
+    0 20px 48px -12px rgba(15, 23, 42, 0.16),
+    0 4px 14px -4px rgba(15, 23, 42, 0.06);
+  --studio-pill-active-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+  --studio-card-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 30px -18px rgba(15, 23, 42, 0.1);
+  --studio-cta-bg: #111827;
+  --studio-cta-fg: #ffffff;
+  --studio-cta-hover: #1f2937;
+  --studio-code-tray: rgba(15, 23, 42, 0.036);
+
+  background-color: var(--studio-bg);
+  background-image: var(--studio-bg-glow);
+  color: var(--studio-foreground);
+}
+
+.dark .studio-home-shell {
+  /* Calm velvety studio dark palette (borderless tonal elevation) */
+  --studio-bg: #0c0d10;
+  --studio-bg-glow: radial-gradient(
+    ellipse 64% 40% at 50% 16%,
+    rgba(99, 130, 255, 0.095),
+    rgba(56, 189, 248, 0.045) 45%,
+    transparent 72%
+  );
+  --studio-card: #17181c;
+  --studio-popover: #1e2026;
+  --studio-foreground: #f3f4f6;
+  --studio-text-secondary: #9ca3af;
+  --studio-muted-foreground: #6b7280;
+  --studio-signal: #60a5fa;
+  --studio-surface-control: rgba(255, 255, 255, 0.055);
+  --studio-surface-pill-active: rgba(255, 255, 255, 0.13);
+  --studio-surface-hover: rgba(255, 255, 255, 0.085);
+  --studio-surface-active: rgba(96, 165, 250, 0.14);
+  --studio-ring: #60a5fa;
+  --studio-success: #34d399;
+  --studio-success-soft: rgba(52, 211, 153, 0.13);
+  --studio-divider: rgba(255, 255, 255, 0.08);
+
+  --studio-composer-shadow: 0 24px 64px -20px rgba(0, 0, 0, 0.65);
+  --studio-glass-bg: rgba(24, 26, 32, 0.56);
+  --studio-glass-focus-bg: rgba(24, 26, 32, 0.72);
+  --studio-glass-sheen:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09), inset 0 -1px 0 rgba(0, 0, 0, 0.25);
+  --studio-popover-glass-bg: rgba(28, 30, 38, 0.86);
+  --studio-popover-shadow: 0 24px 56px -12px rgba(0, 0, 0, 0.72);
+  --studio-pill-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  --studio-card-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 18px 40px -24px rgba(0, 0, 0, 0.65);
+  --studio-cta-bg: #f3f4f6;
+  --studio-cta-fg: #0c0d10;
+  --studio-cta-hover: #ffffff;
+  --studio-code-tray: rgba(255, 255, 255, 0.032);
+}
+
+/* ============================================================
+   ENTRANCE MOTION
+   ============================================================ */
+@keyframes studio-fade-up {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+.studio-motion-enter {
+  animation: studio-fade-up 420ms
+    var(--studio-ease, cubic-bezier(0.16, 1, 0.3, 1)) both;
+  animation-delay: calc(var(--studio-stagger, 0) * 60ms);
+}
+
+/* ============================================================
+   AMBIENT MODEL BACKDROP (Orbit / Resonance / Stream)
+   ============================================================ */
+.studio-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  user-select: none;
+}
+
+.studio-backdrop-wash {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 68% 46% at 50% 48%,
+    rgba(var(--studio-brand-rgb, 59, 130, 246), 0.11),
+    transparent 72%
+  );
+  transition: background 500ms ease;
+}
+
+.dark .studio-backdrop-wash {
+  background: radial-gradient(
+    ellipse 68% 46% at 50% 48%,
+    rgba(var(--studio-brand-rgb, 59, 130, 246), 0.14),
+    transparent 72%
+  );
+}
+
+.studio-backdrop-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.studio-orbit-nodes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.studio-orbit-node {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px 6px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--studio-card) 80%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--studio-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.18);
+  will-change: transform, opacity;
+  transition:
+    background-color 260ms ease,
+    color 260ms ease,
+    box-shadow 260ms ease;
+}
+
+.studio-orbit-node.is-active {
+  background: color-mix(in srgb, var(--studio-card) 96%, transparent);
+  color: var(--studio-foreground);
+  font-weight: 600;
+  box-shadow: 0 12px 32px -6px rgba(var(--studio-brand-rgb, 59, 130, 246), 0.36);
+}
+
+/* ============================================================
+   STUDIO HEADER (Transparent, Zero Separate Background, Borderless)
+   ============================================================ */
+.studio-header-nav {
+  width: min(calc(100% - 48px), 1180px);
+  margin-inline: auto;
+  color: var(--studio-foreground, var(--foreground));
+}
+
+.studio-header-scrolled {
+  background: var(--studio-popover-glass-bg, var(--background));
+  backdrop-filter: blur(24px) saturate(1.5);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  box-shadow:
+    var(--studio-composer-shadow, 0 8px 30px -12px rgba(0, 0, 0, 0.12)),
+    var(--studio-glass-sheen, none);
+}
+
+/* ============================================================
+   CENTERED OMNI-COMPOSER STAGE
+   ============================================================ */
+.studio-stage-shell {
+  width: var(--studio-page-width);
+  margin-inline: auto;
+  position: relative;
+  z-index: 2;
+}
+
+.studio-hero-stage {
+  min-height: calc(100svh - var(--studio-nav-height) - 24px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: clamp(88px, 12dvh, 136px) 0 36px;
+}
+
+.studio-composer-stage {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 840px;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.studio-composer-hero {
+  text-align: center;
+  margin-bottom: 26px;
+}
+
+.studio-composer-hero h1 {
+  margin: 0 0 10px;
+  font-size: clamp(26px, 3.4vw, 36px);
+  font-weight: 680;
+  line-height: 1.24;
+  letter-spacing: -0.03em;
+  color: var(--studio-foreground);
+}
+
+.studio-composer-hero p {
+  margin: 0 auto;
+  max-width: 580px;
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: var(--studio-text-secondary);
+}
+
+.studio-composer-box {
+  width: 100%;
+  border-radius: 22px;
+  background: var(--studio-glass-bg);
+  backdrop-filter: blur(24px) saturate(1.55);
+  -webkit-backdrop-filter: blur(24px) saturate(1.55);
+  border: 0;
+  box-shadow: var(--studio-composer-shadow), var(--studio-glass-sheen);
+  padding: 18px 20px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  position: relative;
+  transition:
+    background-color 220ms var(--studio-ease),
+    box-shadow 260ms var(--studio-ease);
+}
+
+.studio-composer-box:focus-within {
+  background: var(--studio-glass-focus-bg);
+  box-shadow:
+    var(--studio-composer-shadow),
+    var(--studio-glass-sheen),
+    0 0 0 2px color-mix(in srgb, var(--studio-signal) 18%, transparent);
+}
+
+.studio-prompt-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 2px 4px 0;
+}
+
+.studio-prompt-input {
+  flex: 1;
+  min-width: 120px;
+  border: 0;
+  background: transparent;
+  color: var(--studio-foreground);
+  font-size: 14px;
+  line-height: 1.45;
+  outline: none;
+  padding: 2px 0;
+}
+
+.studio-prompt-input::placeholder {
+  color: var(--studio-muted-foreground);
+  opacity: 1;
+}
+
+.studio-code-tray {
+  border-radius: 14px;
+  background: var(--studio-code-tray);
+  padding: 13px 16px;
+  position: relative;
+  overflow-x: auto;
+}
+
+.studio-composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.studio-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.studio-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}
+
+.studio-mod-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--studio-surface-control);
+}
+
+.studio-mod-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--studio-muted-foreground);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color 180ms var(--studio-ease),
+    color 180ms var(--studio-ease),
+    box-shadow 180ms var(--studio-ease),
+    transform 180ms var(--studio-ease);
+}
+
+.studio-mod-toggle:hover {
+  color: var(--studio-foreground);
+}
+
+.studio-mod-toggle[aria-pressed='true'] {
+  background: var(--studio-surface-pill-active);
+  color: var(--studio-foreground);
+  font-weight: 550;
+  box-shadow: var(--studio-pill-active-shadow);
+}
+
+.studio-mod-toggle[aria-pressed='true'] svg {
+  color: var(--studio-signal);
+}
+
+.studio-toolbar-icon-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--studio-text-secondary);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  transition:
+    background-color 180ms var(--studio-ease),
+    color 180ms var(--studio-ease);
+}
+
+.studio-toolbar-icon-btn:hover {
+  background: var(--studio-surface-hover);
+  color: var(--studio-foreground);
+}
+
+.studio-picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--studio-foreground);
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  max-width: 220px;
+  transition: background-color 150ms ease;
+}
+
+.studio-picker-trigger:hover,
+.studio-picker-trigger[data-popup-open] {
+  background: var(--studio-surface-hover);
+}
+
+.studio-primary-cta {
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--studio-cta-bg);
+  color: var(--studio-cta-fg);
+  font-size: 13.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px -6px rgba(37, 99, 235, 0.28);
+  transition:
+    background-color 180ms ease,
+    transform 180ms var(--studio-ease),
+    box-shadow 180ms ease;
+}
+
+.studio-primary-cta:hover {
+  background: var(--studio-cta-hover);
+  transform: translateY(-1px);
+}
+
+.studio-primary-cta svg {
+  transition: translate 240ms var(--studio-spring);
+}
+
+.studio-primary-cta:hover svg {
+  translate: 3px 0;
+}
+
+.studio-popover {
+  border-radius: 16px !important;
+  border: 0 !important;
+  background: var(--studio-popover-glass-bg) !important;
+  backdrop-filter: blur(24px) saturate(1.5);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  color: var(--studio-foreground) !important;
+  box-shadow:
+    var(--studio-popover-shadow), var(--studio-glass-sheen) !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+}
+
+.studio-model-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+  color: var(--studio-text-secondary);
+  font-size: 12.5px;
+  text-align: left;
+  transition:
+    background-color 140ms var(--studio-ease),
+    color 140ms var(--studio-ease),
+    translate 200ms var(--studio-spring);
+}
+
+.studio-model-option:hover {
+  background: var(--studio-surface-hover);
+  color: var(--studio-foreground);
+  translate: 2px 0;
+}
+
+.studio-model-option[data-selected='true'] {
+  background: var(--studio-surface-active);
+  color: var(--studio-foreground);
+  font-weight: 600;
+}
+
+/* ============================================================
+   UNDER-COMPOSER WHISPER META & ECOSYSTEM ROW
+   ============================================================ */
+.studio-composer-under {
+  margin-top: 14px;
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  color: var(--studio-muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-composer-stats {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.studio-composer-stats strong {
+  color: var(--studio-text-secondary);
+  font-weight: 550;
+}
+
+.studio-ecosystem-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px 0 9px;
+  border-radius: 999px;
+  background: var(--studio-surface-control);
+  color: var(--studio-text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition:
+    background-color 180ms var(--studio-ease),
+    color 180ms var(--studio-ease),
+    transform 180ms var(--studio-ease);
+}
+
+.studio-ecosystem-pill:hover {
+  background: var(--studio-surface-hover);
+  color: var(--studio-foreground);
+  transform: translateY(-1px);
+}
+
+/* ============================================================
+   BELOW-THE-FOLD STUDIO GUIDE & TONAL BENTO
+   ============================================================ */
+.studio-guide {
+  position: relative;
+  z-index: 2;
+  width: min(840px, 100%);
+  margin: 12px auto 0;
+  padding: 36px 0 28px;
+  border-top: 1px solid var(--studio-divider);
+}
+
+.studio-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px 40px;
+}
+
+.studio-guide h2 {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--studio-foreground);
+  margin-bottom: 8px;
+}
+
+.studio-guide p {
+  font-size: 13.5px;
+  line-height: 1.72;
+  color: var(--studio-text-secondary);
+}
+
+.studio-bento-card {
+  border-radius: 18px;
+  background: var(--studio-glass-bg);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: var(--studio-card-shadow), var(--studio-glass-sheen);
+  padding: 22px 24px;
+  transition:
+    background-color 200ms var(--studio-ease),
+    transform 220ms var(--studio-ease);
+}
+
+.studio-bento-card:hover {
+  background: var(--studio-glass-focus-bg);
+  transform: translateY(-2px);
+}
+
+.studio-guide-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 14px;
+  margin-top: 32px;
+  font-size: 13px;
+  color: var(--studio-muted-foreground);
+}
+
+.studio-guide-links a {
+  color: var(--studio-text-secondary);
+  transition: color 150ms ease;
+}
+
+.studio-guide-links a:hover {
+  color: var(--studio-signal);
+}
+
+/* ============================================================
+   RESPONSIVE & REDUCED MOTION
+   ============================================================ */
+@media (max-width: 1100px) {
+  .studio-home-shell {
+    --studio-page-width: calc(100% - 48px);
+  }
+}
+
+@media (max-width: 759px) {
+  .studio-home-shell {
+    --studio-nav-height: 56px;
+    --studio-page-width: calc(100% - 32px);
+  }
+
+  .studio-hero-stage {
+    min-height: auto;
+    padding: clamp(76px, 10dvh, 108px) 0 28px;
+  }
+
+  .studio-composer-hero {
+    margin-bottom: 20px;
+  }
+
+  .studio-composer-hero h1 {
+    font-size: clamp(23px, 6.2vw, 30px);
+  }
+
+  .studio-composer-hero p {
+    font-size: 13.5px;
+  }
+
+  .studio-composer-box {
+    padding: 14px 14px 12px;
+    border-radius: 18px;
+    gap: 12px;
+  }
+
+  .studio-composer-toolbar {
+    flex-wrap: wrap;
+    gap: 10px 8px;
+  }
+
+  .studio-toolbar-left {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .studio-toolbar-right {
+    width: 100%;
+    margin-left: 0;
+    justify-content: space-between;
+  }
+
+  .studio-mod-toggle {
+    height: 26px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  .studio-primary-cta {
+    height: 34px;
+    padding: 0 14px;
+    font-size: 12.5px;
+  }
+
+  .studio-guide-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-home-shell *,
+  .studio-home-shell *::before,
+  .studio-home-shell *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

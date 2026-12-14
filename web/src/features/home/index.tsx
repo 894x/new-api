@@ -26,7 +26,7 @@ import { useTheme } from '@/context/theme-provider'
 import { isLikelyHtml } from '@/lib/content-format'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { CTA, Features, Hero, HowItWorks, Stats } from './components'
+import { StudioApiWorkbench, StudioGuideSection } from './components'
 import { useHomePageContent } from './hooks'
 import type { HomePageTemplate } from './types'
 
@@ -175,13 +175,12 @@ export function Home({ previewTemplate }: HomeProps) {
   }
 
   return (
-    <PublicLayout showMainContainer={false}>
-      <Hero isAuthenticated={isAuthenticated} />
-      <Stats />
-      <Features />
-      <HowItWorks />
-      <CTA isAuthenticated={isAuthenticated} />
-      <Footer />
+    <PublicLayout showMainContainer={false} variant='studio'>
+      <main className='studio-stage-shell'>
+        <StudioApiWorkbench isAuthenticated={isAuthenticated} />
+        <StudioGuideSection isAuthenticated={isAuthenticated} />
+      </main>
+      <Footer className='border-[var(--studio-divider)]' />
     </PublicLayout>
   )
 }
