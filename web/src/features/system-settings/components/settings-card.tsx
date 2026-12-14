@@ -47,11 +47,11 @@ export const SettingsCard = memo(function SettingsCard({
   const titleId = useId()
   return (
     <Card
-      className={cn(rows && 'gap-0 sm:py-5', className)}
+      className={cn('sm:py-3', rows ? 'gap-0' : 'gap-3', className)}
       role='group'
       aria-labelledby={titleId}
     >
-      <CardHeader className={cn('pb-1', rows && 'sm:px-6')}>
+      <CardHeader className='pb-1'>
         <CardTitle
           id={titleId}
           className='flex items-center gap-2 text-[15px] font-semibold tracking-[-0.015em]'
@@ -63,8 +63,8 @@ export const SettingsCard = memo(function SettingsCard({
       </CardHeader>
       <CardContent
         className={cn(
-          rows && 'divide-y divide-[var(--studio-divider)] sm:px-6',
-          rows && '*:rounded-none *:py-3 *:last:pb-0'
+          rows &&
+            'divide-y divide-[var(--studio-divider)] *:rounded-none *:py-2 *:last:pb-0'
         )}
       >
         {children}

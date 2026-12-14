@@ -104,6 +104,9 @@ it('keeps account switches separate from email policies and their editable white
     await screen.findByRole('group', { name: 'Login and registration' })
   )
   const email = within(screen.getByRole('group', { name: 'Email rules' }))
+  expect(
+    screen.getByRole('group', { name: 'Login and registration' })
+  ).toHaveClass('sm:py-3')
   expect(accounts.getAllByRole('switch')).toHaveLength(3)
   expect(accounts.getByRole('switch', { name: 'Password Login' })).toBeChecked()
   expect(email.getAllByRole('switch')).toHaveLength(3)
@@ -156,7 +159,9 @@ it('keeps SMTP transport options together below host and port on the responsive 
   )
   expect(encryption.closest('form')).toHaveClass(
     'grid-cols-1',
-    '@2xl/settings:grid-cols-2'
+    '@2xl/settings:grid-cols-2',
+    'gap-y-3',
+    'gap-x-4'
   )
   expect(screen.getByRole('textbox', { name: 'From Address' })).toHaveAttribute(
     'placeholder',

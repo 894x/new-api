@@ -67,7 +67,7 @@ export function TitledCard({
     >
       <CardHeader
         className={cn(
-          'border-b border-[var(--studio-divider)] p-3.5 !pb-3.5 sm:p-5 sm:!pb-5',
+          'border-b border-[var(--studio-divider)] p-3.5 !pb-3 sm:px-4 sm:py-3',
           headerClassName
         )}
       >
@@ -81,7 +81,7 @@ export function TitledCard({
             <div className='min-w-0'>
               <CardTitle
                 className={cn(
-                  'text-base font-semibold tracking-[-0.015em] sm:text-lg',
+                  'text-base font-semibold tracking-[-0.015em]',
                   titleClassName
                 )}
               >
@@ -101,7 +101,9 @@ export function TitledCard({
           )}
         </div>
       </CardHeader>
-      <CardContent className={cn('p-3 sm:p-5', contentClassName)}>
+      <CardContent
+        className={cn('px-3 pb-3 sm:px-4 sm:pb-4 pt-2', contentClassName)}
+      >
         {children}
       </CardContent>
     </Card>

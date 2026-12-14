@@ -147,6 +147,28 @@ it.each([
   }
 )
 
+it('top-aligns the domain and hostname fields when only the hostname has help text', async () => {
+  const client = renderConfiguration()
+  const domain = await screen.findByRole('textbox', { name: 'DNSPod domain' })
+  const hostname = screen.getByRole('textbox', { name: 'DNSPod hostname' })
+  const fields = domain.closest('.sm\\:grid-cols-2')
+
+  expect(hostname).toHaveAccessibleDescription('Use @ for the root domain.')
+  expect(fields).toContainElement(hostname)
+  expect(fields).toHaveClass('items-start')
+  client.clear()
+})
+
+it('fills the record type column like the adjacent record line input', async () => {
+  const client = renderConfiguration()
+  const recordType = await screen.findByRole('combobox', {
+    name: 'DNSPod record type',
+  })
+
+  expect(recordType).toHaveClass('w-full')
+  client.clear()
+})
+
 it('filters DNSPod record types by the displayed protocol and selects IPv6', async () => {
   const client = renderConfiguration()
   const recordType = await screen.findByRole('combobox', {

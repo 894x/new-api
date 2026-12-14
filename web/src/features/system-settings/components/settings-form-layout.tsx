@@ -46,14 +46,14 @@ type SettingsSwitchFieldProps = SettingsSwitchRowProps & {
 }
 
 const settingsGridClassName = cn(
-  'grid min-w-0 grid-cols-1 items-start gap-x-6 gap-y-5 @2xl/settings:grid-cols-2',
+  'grid min-w-0 grid-cols-1 items-start gap-x-4 gap-y-3 @2xl/settings:grid-cols-2',
   '[&>*]:min-w-0 [&>[data-settings-form-span=full]]:col-span-full',
   '[&>[data-slot=form-item]:has(textarea)]:col-span-full',
   '[&>[data-slot=form-item]:has([data-slot=switch])]:col-span-full'
 )
 
 const settingsSwitchRowClassName =
-  'flex min-w-0 flex-row items-center justify-between gap-4 rounded-lg py-1.5 transition-colors hover:bg-[var(--console-row-hover)] focus-within:bg-[var(--console-row-hover)]'
+  'flex min-w-0 flex-row items-center justify-between gap-3 rounded-lg py-1 transition-colors hover:bg-[var(--console-row-hover)] focus-within:bg-[var(--console-row-hover)]'
 
 export function SettingsFormGrid(props: SettingsFormGridProps) {
   return (
@@ -166,7 +166,7 @@ export function SettingsControlGroup({
     <div
       data-settings-form-span='full'
       className={cn(
-        'min-w-0 space-y-3 rounded-2xl bg-[var(--console-surface-subtle,var(--studio-code-tray))] px-4 py-3.5',
+        'min-w-0 space-y-2 rounded-xl bg-[var(--console-surface-subtle,var(--studio-code-tray))] px-3 py-2.5',
         className
       )}
       {...props}
@@ -193,7 +193,7 @@ export function SettingsForm({
       className={cn(
         settingsGridClassName,
         '[&>*:not([data-slot=form-item])]:col-span-full',
-        !plain && 'bg-card rounded-2xl p-4 sm:p-6',
+        !plain && 'bg-card rounded-2xl p-4',
         className
       )}
       {...props}

@@ -266,7 +266,7 @@ function DNSPodConfigEditor({
                 </FormItem>
               )}
             />
-            <div className='grid gap-4 sm:grid-cols-2'>
+            <div className='grid items-start gap-4 sm:grid-cols-2'>
               <FormField
                 control={form.control}
                 name='domain'
@@ -377,7 +377,7 @@ function DNSPodConfigEditor({
                   control={form.control}
                   name='clear_session_token'
                   render={({ field }) => (
-                    <FormItem className='flex items-center justify-between'>
+                    <FormItem className='flex items-center justify-between self-center'>
                       <FormLabel>
                         {t('Clear saved DNSPod session token')}
                       </FormLabel>
