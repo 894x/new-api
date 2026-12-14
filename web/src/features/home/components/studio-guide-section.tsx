@@ -17,10 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import { BarChart3, Code2, Route, ShieldCheck } from '@/components/icons'
 import { useTranslation } from 'react-i18next'
 
 import { AnimateInView } from '@/components/animate-in-view'
+import { FAQList } from '@/components/faq-list'
+import { BarChart3, Code2, Route, ShieldCheck } from '@/components/icons'
+import { useFAQ } from '@/features/dashboard/hooks/use-status-data'
 import { useStatus } from '@/hooks/use-status'
 
 interface StudioGuideSectionProps {
@@ -30,6 +32,44 @@ interface StudioGuideSectionProps {
 export function StudioGuideSection(props: StudioGuideSectionProps) {
   const { t } = useTranslation()
   const { status } = useStatus()
+  const { items, loading } = useFAQ()
+  const questions = Array.isArray(items)
+    ? items.filter(
+        (item) =>
+          typeof item?.question === 'string' &&
+          item.question.trim() &&
+          typeof item.answer === 'string' &&
+          item.answer.trim()
+      )
+    : []
+  const faq = questions.length
+    ? questions
+    : [
+        {
+          question: t('Where do I get an API key?'),
+          answer: t(
+            'Sign in, open API Keys in the console and create a key for your application.'
+          ),
+        },
+        {
+          question: t('Can I keep using my current SDK?'),
+          answer: t(
+            'Choose the matching protocol in the workbench above. Use the example to set the base URL, API key and model in your client.'
+          ),
+        },
+        {
+          question: t('Does the sample prompt send a request?'),
+          answer: t(
+            'Typing updates the code preview only. Run the example in your own environment to send a request.'
+          ),
+        },
+        {
+          question: t('Where can I check the cost of a request?'),
+          answer: t(
+            'Open Usage Logs in the console and find the request by model and time to see its cost.'
+          ),
+        },
+      ]
   const docsUrl =
     (status?.docs_link as string | undefined) || 'https://docs.newapi.pro'
   const isExternalDocs = docsUrl.startsWith('http')
@@ -117,6 +157,21 @@ export function StudioGuideSection(props: StudioGuideSectionProps) {
           </AnimateInView>
         ))}
       </div>
+
+      {!loading && status?.faq_enabled !== false && (
+        <section
+          aria-labelledby='studio-faq-title'
+          className='mt-12 border-t border-[var(--studio-divider)] pt-9 backdrop-blur-md'
+        >
+          <h2 id='studio-faq-title' className='text-2xl! tracking-tight'>
+            {t('Frequently asked questions')}
+          </h2>
+          <FAQList
+            items={faq}
+            className='mt-4 **:data-[slot=accordion-trigger]:py-4'
+          />
+        </section>
+      )}
 
       {/* Understated bottom links */}
       <nav className='studio-guide-links' aria-label={t('Quick links')}>

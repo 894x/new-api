@@ -16,11 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ChevronRight } from '@/components/icons'
-import { memo, useMemo, type ReactNode } from 'react'
+import { memo, useMemo, type ReactElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
+import { ChevronRight } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
 import { getLobeIcon } from '@/lib/lobe-icon'
@@ -44,19 +44,25 @@ import type { PricingModel, PriceType, TokenUnit } from '../types'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
 
-export interface ModelCardProps {
+export type ModelCardProps = {
   model: PricingModel
-  onClick: (modelName: string) => void
   priceRate?: number
   usdExchangeRate?: number
   tokenUnit?: TokenUnit
   showRechargePrice?: boolean
   selectedGroup?: string
-  perf?: ModelPerfBadgeData
-}
+} & (
+  | {
+      compactFooter?: never
+      onClick: (modelName: string) => void
+      perf?: ModelPerfBadgeData
+    }
+  | { compactFooter: ReactElement; onClick?: never; perf?: never }
+)
 
 export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const { t, i18n } = useTranslation()
+  const onClick = props.onClick
   const tokenUnit = props.tokenUnit ?? DEFAULT_TOKEN_UNIT
   const priceRate = props.priceRate ?? 1
   const usdExchangeRate = props.usdExchangeRate ?? 1
@@ -254,7 +260,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   }
 
   return (
-    <Card className='hover:ring-[var(--studio-signal)]/25 h-full min-w-0 gap-3 transition-all duration-200'>
+    <Card className='h-full min-w-0 gap-3 transition-all duration-200 hover:ring-[var(--studio-signal)]/25'>
       <CardHeader className='flex flex-row items-start gap-3'>
         <div
           aria-hidden
@@ -290,28 +296,30 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         />
       </CardHeader>
       <CardContent className='flex flex-1 flex-col gap-3'>
-        <div className='flex min-w-0 flex-col gap-1.5'>
-          <p className='text-muted-foreground line-clamp-2 text-[13px] leading-5 break-words'>
-            {props.model.description || t('No description available.')}
-          </p>
-          {tags.length > 0 && (
-            <div
-              role='group'
-              aria-label={t('Tags')}
-              className='text-muted-foreground flex min-w-0 items-baseline gap-1.5 text-xs'
-            >
-              <span className='shrink-0'>{t('Tags')}</span>
-              <span className='truncate' title={tags.join(', ')}>
-                {tags.slice(0, 2).join(', ')}
-              </span>
-              {tags.length > 2 && (
-                <span className='shrink-0' title={tags.slice(2).join(', ')}>
-                  +{tags.length - 2}
+        {!props.compactFooter && (
+          <div className='flex min-w-0 flex-col gap-1.5'>
+            <p className='text-muted-foreground line-clamp-2 text-[13px] leading-5 break-words'>
+              {props.model.description || t('No description available.')}
+            </p>
+            {tags.length > 0 && (
+              <div
+                role='group'
+                aria-label={t('Tags')}
+                className='text-muted-foreground flex min-w-0 items-baseline gap-1.5 text-xs'
+              >
+                <span className='shrink-0'>{t('Tags')}</span>
+                <span className='truncate' title={tags.join(', ')}>
+                  {tags.slice(0, 2).join(', ')}
                 </span>
-              )}
-            </div>
-          )}
-        </div>
+                {tags.length > 2 && (
+                  <span className='shrink-0' title={tags.slice(2).join(', ')}>
+                    +{tags.length - 2}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         <div
           role='group'
           aria-label={t('Pricing')}
@@ -331,70 +339,75 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             {priceSummary}
           </div>
         </div>
-        {(groups.length > 0 || endpoints.length > 0) && (
-          <dl
-            className={cn(
-              'grid min-w-0 grid-cols-2 gap-3 text-xs',
-              (groups.length === 0 || endpoints.length === 0) && 'grid-cols-1'
-            )}
-          >
-            {groups.length > 0 && (
-              <div className='flex min-w-0 items-baseline gap-1.5'>
-                <dt className='text-muted-foreground shrink-0'>
-                  {t('Groups')}
-                </dt>
-                <dd className='flex min-w-0 items-baseline gap-1'>
-                  <span className='truncate' title={groups.join(', ')}>
-                    {groups[0]}
-                  </span>
-                  {groups.length > 1 && (
-                    <span
-                      className='text-muted-foreground shrink-0'
-                      title={groups.slice(1).join(', ')}
-                    >
-                      +{groups.length - 1}
+        {!props.compactFooter &&
+          (groups.length > 0 || endpoints.length > 0) && (
+            <dl
+              className={cn(
+                'grid min-w-0 grid-cols-2 gap-3 text-xs',
+                (groups.length === 0 || endpoints.length === 0) && 'grid-cols-1'
+              )}
+            >
+              {groups.length > 0 && (
+                <div className='flex min-w-0 items-baseline gap-1.5'>
+                  <dt className='text-muted-foreground shrink-0'>
+                    {t('Groups')}
+                  </dt>
+                  <dd className='flex min-w-0 items-baseline gap-1'>
+                    <span className='truncate' title={groups.join(', ')}>
+                      {groups[0]}
                     </span>
-                  )}
-                </dd>
-              </div>
-            )}
-            {endpoints.length > 0 && (
-              <div className='flex min-w-0 items-baseline gap-1.5'>
-                <dt className='text-muted-foreground shrink-0'>
-                  {t('Endpoints')}
-                </dt>
-                <dd className='flex min-w-0 items-baseline gap-1'>
-                  <span className='truncate' title={endpoints.join(', ')}>
-                    {endpoints.slice(0, 2).join(', ')}
-                  </span>
-                  {endpoints.length > 2 && (
-                    <span
-                      className='text-muted-foreground shrink-0'
-                      title={endpoints.slice(2).join(', ')}
-                    >
-                      +{endpoints.length - 2}
+                    {groups.length > 1 && (
+                      <span
+                        className='text-muted-foreground shrink-0'
+                        title={groups.slice(1).join(', ')}
+                      >
+                        +{groups.length - 1}
+                      </span>
+                    )}
+                  </dd>
+                </div>
+              )}
+              {endpoints.length > 0 && (
+                <div className='flex min-w-0 items-baseline gap-1.5'>
+                  <dt className='text-muted-foreground shrink-0'>
+                    {t('Endpoints')}
+                  </dt>
+                  <dd className='flex min-w-0 items-baseline gap-1'>
+                    <span className='truncate' title={endpoints.join(', ')}>
+                      {endpoints.slice(0, 2).join(', ')}
                     </span>
-                  )}
-                </dd>
-              </div>
-            )}
-          </dl>
-        )}
+                    {endpoints.length > 2 && (
+                      <span
+                        className='text-muted-foreground shrink-0'
+                        title={endpoints.slice(2).join(', ')}
+                      >
+                        +{endpoints.length - 2}
+                      </span>
+                    )}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          )}
       </CardContent>
       <CardFooter className='mt-auto border-0 bg-transparent pt-0'>
-        <ModelPerfBadge
-          perf={props.perf}
-          className='border-border/60 border-t pt-2'
-        >
-          <Button
-            variant='ghost'
-            size='sm'
-            onClick={() => props.onClick(props.model.model_name || '')}
+        {onClick ? (
+          <ModelPerfBadge
+            perf={props.perf}
+            className='border-border/60 border-t pt-2'
           >
-            {t('Details')}
-            <ChevronRight aria-hidden className='size-3.5' />
-          </Button>
-        </ModelPerfBadge>
+            <Button
+              variant='ghost'
+              size='sm'
+              onClick={() => onClick(props.model.model_name || '')}
+            >
+              {t('Details')}
+              <ChevronRight aria-hidden className='size-3.5' />
+            </Button>
+          </ModelPerfBadge>
+        ) : (
+          props.compactFooter
+        )}
       </CardFooter>
     </Card>
   )

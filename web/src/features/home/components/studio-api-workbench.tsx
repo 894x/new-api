@@ -18,7 +18,15 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { CherryStudio } from '@lobehub/icons'
 import { Link } from '@tanstack/react-router'
-import { useMemo, useState, type CSSProperties } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -44,6 +52,7 @@ import {
 } from '@/components/ui/tooltip'
 import { useStatus } from '@/hooks/use-status'
 import { getLobeIcon } from '@/lib/lobe-icon'
+import { getModuleAccessFromStatus } from '@/lib/nav-modules'
 import { cn } from '@/lib/utils'
 
 import {
@@ -61,13 +70,23 @@ import {
 } from '../lib/studio-workbench'
 import { StudioOrbitBackdrop } from './studio-orbit-backdrop'
 
+const StudioModelExplorer = lazy(() => import('./studio-model-explorer'))
+
 interface StudioApiWorkbenchProps {
   isAuthenticated?: boolean
 }
 
 export function StudioApiWorkbench(props: StudioApiWorkbenchProps) {
   const { t } = useTranslation()
-  const { status } = useStatus()
+  const { status, loading, error } = useStatus()
+  const pricing = getModuleAccessFromStatus(status, 'pricing')
+  const showExplorer =
+    status &&
+    !loading &&
+    !error &&
+    pricing.enabled &&
+    (!pricing.requireAuth || props.isAuthenticated)
+  const promptRef = useRef<HTMLInputElement>(null)
 
   const [chosenModel, setChosenModel] = useState<string>()
   const selectedModel = chosenModel ?? STUDIO_MODELS[0].id
@@ -122,14 +141,26 @@ export function StudioApiWorkbench(props: StudioApiWorkbenchProps) {
     )
   }, [modelQuery])
 
-  const handleSelectModel = (modelId: string) => {
-    setChosenModel(modelId)
-    const provider = getProviderByModelId(modelId)
-    setProtocol(provider.defaultProtocol)
-    setModelQuery('')
-    setModelPopoverOpen(false)
-    setPulseKey((k) => k + 1)
-  }
+  const handleSelectModel = useCallback(
+    (modelId: string, protocolId?: StudioProtocolId) => {
+      setChosenModel(modelId)
+      const provider = getProviderByModelId(modelId)
+      setProtocol(protocolId ?? provider.defaultProtocol)
+      setModelQuery('')
+      setModelPopoverOpen(false)
+      setPulseKey((k) => k + 1)
+    },
+    []
+  )
+
+  const previewModel = useCallback(
+    (modelId: string, protocolId: StudioProtocolId) => {
+      handleSelectModel(modelId, protocolId)
+      promptRef.current?.focus({ preventScroll: true })
+      promptRef.current?.scrollIntoView({ block: 'center' })
+    },
+    [handleSelectModel]
+  )
 
   const handleCycleBackdrop = () => {
     setBackdropEffect((prev) => cycleBackdropEffect(prev))
@@ -195,6 +226,7 @@ export function StudioApiWorkbench(props: StudioApiWorkbenchProps) {
                 {t('Test prompt')}
               </label>
               <input
+                ref={promptRef}
                 id='studio-quick-prompt'
                 type='text'
                 value={prompt}
@@ -513,6 +545,11 @@ export function StudioApiWorkbench(props: StudioApiWorkbenchProps) {
           </div>
         </div>
       </section>
+      {showExplorer && (
+        <Suspense fallback={null}>
+          <StudioModelExplorer onPreview={previewModel} />
+        </Suspense>
+      )}
     </>
   )
 }

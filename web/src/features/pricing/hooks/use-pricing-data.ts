@@ -27,13 +27,15 @@ import { getAccountPricing, getPricing } from '../api'
 
 export function usePricingData(
   enabled = true,
-  source: 'catalog' | 'account' = 'catalog'
+  source: 'catalog' | 'account' = 'catalog',
+  options?: { errorToast?: boolean }
 ) {
   const { status } = useStatus()
   const userId = useAuthStore((state) => state.auth.user?.id)
 
   const { data, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: ['pricing', source, userId],
+    meta: { errorToast: options?.errorToast },
     queryFn: async () =>
       requireServerSuccess(
         await (source === 'account' ? getAccountPricing() : getPricing())

@@ -51,6 +51,7 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@/hooks/use-status', () => ({
   useStatus: () => ({
     status: {
+      HeaderNavModules: { pricing: false },
       server_address: 'https://gateway.example.com/',
       docs_link: 'https://docs.newapi.pro',
     },
