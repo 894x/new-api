@@ -182,6 +182,11 @@ func TestGrossProfitDatabaseMatrix(t *testing.T) {
 					require.NoError(t, sqlDB.Close())
 				}
 			})
+			t.Cleanup(func() {
+				require.NoError(t, logDB.Migrator().DropTable(&model.Log{}, &model.LogStatusBackfillState{}))
+				require.NoError(t, db.Migrator().DropTable(&model.GrossProfitBucket{}, &model.GrossProfitEvent{}, &model.GrossProfitRollupState{},
+					&previousGrossProfitEvent{}, &previousVATGrossProfitEvent{}, &previousVATGrossProfitDaily{}, &model.ChannelModelOverride{}, &model.Channel{}, &model.User{}))
+			})
 			t.Setenv("TZ", "UTC")
 			t.Run("Beijing midnight determines the business day regardless of host timezone", func(t *testing.T) {
 				t.Cleanup(func() {
@@ -594,15 +599,16 @@ func TestGrossProfitDatabaseMatrix(t *testing.T) {
 						tx.AddError(errors.New("outbox unavailable"))
 					}
 				}))
-				err := model.ReconcileGrossProfit(context.Background(), 2, time.Now().Add(25*time.Hour))
+				t.Cleanup(func() { require.NoError(t, db.Callback().Create().Remove("gross-profit-import-failure")) })
+				err := model.ReconcileGrossProfit(context.Background(), 2, time.Now())
 				require.ErrorContains(t, err, "outbox unavailable")
 				require.NoError(t, db.Callback().Create().Remove("gross-profit-import-failure"))
 				var after model.GrossProfitRollupState
 				require.NoError(t, db.First(&after, "name = ?", model.GrossProfitRollupName).Error)
 				assert.Equal(t, before.Revision, after.Revision)
 				assert.Equal(t, before.CursorAt, after.CursorAt)
-				require.NoError(t, model.ReconcileGrossProfit(context.Background(), 1000, time.Now().Add(25*time.Hour)))
-				require.NoError(t, model.ReconcileGrossProfit(context.Background(), 1000, time.Now().Add(25*time.Hour)))
+				require.NoError(t, model.ReconcileGrossProfit(context.Background(), 1000, time.Now()))
+				require.NoError(t, model.ReconcileGrossProfit(context.Background(), 1000, time.Now()))
 				var bucket model.GrossProfitBucket
 				require.NoError(t, db.First(&bucket, "bucket_ts = ?", entry.CreatedAt).Error)
 				assert.EqualValues(t, 1, bucket.Requests)
@@ -610,7 +616,7 @@ func TestGrossProfitDatabaseMatrix(t *testing.T) {
 			})
 
 			t.Run("small pages and deleted cursor boundary do not skip new logs", func(t *testing.T) {
-				require.NoError(t, db.Model(&model.GrossProfitRollupState{}).Where("name = ?", model.GrossProfitRollupName).Updates(map[string]any{"cursor_at": -1, "cursor_id": 0, "cursor_request_id": "", "cursor_offset": 0, "backfill_complete": false}).Error)
+				require.NoError(t, db.Model(&model.GrossProfitRollupState{}).Where("name = ?", model.GrossProfitRollupName).Updates(map[string]any{"cursor_at": -1, "cursor_id": 0, "cursor_request_id": "", "cursor_offset": 0, "log_id_cursor": 0, "backfill_complete": false, "full_scan_started_at": time.Now().Add(25 * time.Hour).Unix()}).Error)
 				var count int64
 				require.NoError(t, logDB.Model(&model.Log{}).Where("type = ?", model.LogTypeConsume).Count(&count).Error)
 				for range count + 2 {
@@ -690,6 +696,51 @@ func TestGrossProfitDatabaseMatrix(t *testing.T) {
 			})
 			require.NoError(t, model.MigrateGrossProfit(db))
 			require.NoError(t, model.MigrateGrossProfit(db))
+			if engine != "sqlite" {
+				t.Run("daily audit recovers a lower ID committed after the scan passed it", func(t *testing.T) {
+					pending := logDB.Begin()
+					require.NoError(t, pending.Error)
+					t.Cleanup(func() { _ = pending.Rollback().Error })
+					late := model.Log{Type: model.LogTypeConsume, CreatedAt: start + 40*86400, ChannelId: 1, Quota: 100000,
+						Other: `{"quota_per_unit":500000,"root_info":{"gross_profit":{"version":2,"output_vat_rate":0.06,"input_vat_rate":0.03,"event_id":"late-commit","cost_usd":"0.1"}}}`}
+					require.NoError(t, pending.Create(&late).Error)
+					newer := model.Log{Type: model.LogTypeConsume, CreatedAt: late.CreatedAt, ChannelId: 1, Quota: 100000,
+						Other: `{"quota_per_unit":500000,"root_info":{"gross_profit":{"version":2,"output_vat_rate":0.06,"input_vat_rate":0.03,"event_id":"early-commit","cost_usd":"0.1"}}}`}
+					require.NoError(t, logDB.Create(&newer).Error)
+					require.Greater(t, newer.Id, late.Id)
+					require.NoError(t, model.ReconcileGrossProfit(context.Background(), 1000, time.Now()))
+					require.NoError(t, model.ReconcileGrossProfit(context.Background(), 1000, time.Now()))
+					require.NoError(t, pending.Commit().Error)
+					// Ordinary forward progress has already passed the lower ID.
+					// The bounded periodic audit must recover it exactly once.
+					auditTime := time.Now().Add(72 * time.Hour)
+					require.NoError(t, model.ReconcileGrossProfit(context.Background(), 1000, auditTime))
+					require.NoError(t, model.ReconcileGrossProfit(context.Background(), 1000, auditTime))
+					require.NoError(t, model.ReconcileGrossProfit(context.Background(), 1000, auditTime))
+					var bucket model.GrossProfitBucket
+					require.NoError(t, db.First(&bucket, "bucket_ts = ? AND channel_id = ? AND reason = ?", late.CreatedAt, 1, "").Error)
+					assert.EqualValues(t, 2, bucket.Requests)
+					assert.Equal(t, "0.4", bucket.RevenueUSD)
+					assert.Equal(t, "0.2", bucket.CostUSD)
+				})
+			}
+			t.Run("upgraded cursor and bounded daily audits never count events twice", func(t *testing.T) {
+				before, err := model.GetGrossProfitReport(context.Background(), "1900-01-01", "2100-01-01", "Asia/Shanghai")
+				require.NoError(t, err)
+				require.NoError(t, db.Migrator().DropColumn(&model.GrossProfitRollupState{}, "log_id_cursor"))
+				require.NoError(t, model.MigrateGrossProfit(db))
+				require.NoError(t, model.MigrateGrossProfit(db))
+				require.NoError(t, model.ReconcileGrossProfit(context.Background(), 1000, time.Now()))
+				require.NoError(t, model.ReconcileGrossProfit(context.Background(), 1000, time.Now()))
+				after, err := model.GetGrossProfitReport(context.Background(), "1900-01-01", "2100-01-01", "Asia/Shanghai")
+				require.NoError(t, err)
+				assert.Equal(t, before.Summary, after.Summary, "cursor migration must not bill or count any event twice")
+				require.NoError(t, model.ReconcileGrossProfit(context.Background(), 1000, time.Now().Add(120*time.Hour)))
+				require.NoError(t, model.ReconcileGrossProfit(context.Background(), 1000, time.Now().Add(120*time.Hour)))
+				audited, err := model.GetGrossProfitReport(context.Background(), "1900-01-01", "2100-01-01", "Asia/Shanghai")
+				require.NoError(t, err)
+				assert.Equal(t, before.Summary, audited.Summary)
+			})
 			// A report remains available with the source log table gone: no query-time log scans.
 			require.NoError(t, logDB.Migrator().DropTable(&model.Log{}))
 			wide, err := model.GetGrossProfitReport(context.Background(), "1900-01-01", "2100-01-01", "Asia/Shanghai")

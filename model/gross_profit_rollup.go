@@ -60,6 +60,7 @@ type GrossProfitRollupState struct {
 	CursorID               int    `gorm:"bigint;not null"`
 	CursorOffset           int    `gorm:"bigint;not null"`
 	CursorRequestID        string `gorm:"type:varchar(64);not null"`
+	LogIDCursor            *int   `gorm:"bigint"`
 	FullScanStartedAt      int64  `gorm:"bigint;not null"`
 	BackfillComplete       bool
 	LegacyCursor           string `gorm:"type:varchar(64);not null;default:''"`
@@ -246,7 +247,8 @@ func ApplyGrossProfitEvent(ctx context.Context, key string) error {
 
 // ReconcileGrossProfit retries durable pending events, then imports one log
 // page. The cursor advances only after every source row is durably queued.
-// Daily replay from the beginning also catches late commits/imported old logs.
+// Relational pages seek by ID. Daily bounded replay still catches transactions
+// that allocated a lower ID but committed after the cursor passed them.
 // All work is bounded per pass; report queries never invoke this scanner.
 func ReconcileGrossProfit(ctx context.Context, batchSize int, now time.Time) error {
 	if batchSize <= 0 || batchSize > 1000 {
@@ -308,14 +310,34 @@ func ReconcileGrossProfit(ctx context.Context, batchSize int, now time.Time) err
 		})
 		return errors.Join(failures, err)
 	}
+	clickHouse := common.UsingLogDatabase(common.DatabaseTypeClickHouse)
 	if state.BackfillComplete && now.Unix()-state.FullScanStartedAt >= 86400 {
 		state.CursorAt, state.CursorID, state.CursorRequestID = -1, 0, ""
+		state.LogIDCursor = common.GetPointer(0)
 		state.CursorOffset = 0
 		state.FullScanStartedAt = now.Unix()
 	}
 	var logs []Log
 	query := LOG_DB.WithContext(ctx).Model(&Log{}).Select("id", "user_id", "created_at", "type", "model_name", "quota", "channel_id", "request_id", "other").Where("type = ?", LogTypeConsume)
-	if state.CursorAt >= 0 {
+	if !clickHouse {
+		cursor := 0
+		if state.LogIDCursor != nil {
+			cursor = *state.LogIDCursor
+		}
+		// A pre-upgrade timestamp cursor cannot safely stand in for an ID
+		// cursor when source timestamps arrive out of order. Replay once using
+		// the durable deduplication ledger, then keep advancing by primary key.
+		if err := query.Where("id > ?", cursor).Order("id ASC").Limit(batchSize).Find(&logs).Error; err != nil {
+			return errors.Join(failures, err)
+		}
+		if state.LogIDCursor == nil {
+			state.BackfillComplete = false
+		}
+		if len(logs) > 0 {
+			cursor = logs[len(logs)-1].Id
+		}
+		state.LogIDCursor = &cursor
+	} else if state.CursorAt >= 0 {
 		// Offset applies only to equal-key rows, never to newer rows. Retention
 		// may delete the previous boundary row while new logs are arriving.
 		if err := query.Session(&gorm.Session{}).Where("created_at = ? AND id = ? AND request_id = ?", state.CursorAt, state.CursorID, state.CursorRequestID).
@@ -324,8 +346,9 @@ func ReconcileGrossProfit(ctx context.Context, batchSize int, now time.Time) err
 		}
 		if len(logs) < batchSize {
 			var newer []Log
-			if err := query.Session(&gorm.Session{}).Where("created_at > ? OR (created_at = ? AND id > ?) OR (created_at = ? AND id = ? AND request_id > ?)",
-				state.CursorAt, state.CursorAt, state.CursorID, state.CursorAt, state.CursorID, state.CursorRequestID).
+			if err := query.Session(&gorm.Session{}).Where("created_at >= ?", state.CursorAt).
+				Where("created_at > ? OR (created_at = ? AND id > ?) OR (created_at = ? AND id = ? AND request_id > ?)",
+					state.CursorAt, state.CursorAt, state.CursorID, state.CursorAt, state.CursorID, state.CursorRequestID).
 				Order("created_at ASC, id ASC, request_id ASC, other ASC").Limit(batchSize - len(logs)).Find(&newer).Error; err != nil {
 				return errors.Join(failures, err)
 			}
@@ -357,6 +380,7 @@ func ReconcileGrossProfit(ctx context.Context, batchSize int, now time.Time) err
 	}
 	result := DB.WithContext(ctx).Model(&GrossProfitRollupState{}).Where("name = ? AND revision = ?", state.Name, state.Revision).Updates(map[string]any{
 		"cursor_at": state.CursorAt, "cursor_id": state.CursorID, "cursor_request_id": state.CursorRequestID, "cursor_offset": state.CursorOffset,
+		"log_id_cursor":        state.LogIDCursor,
 		"full_scan_started_at": state.FullScanStartedAt, "backfill_complete": state.BackfillComplete,
 		"revision": state.Revision + 1, "updated_at": now.Unix(),
 	})
