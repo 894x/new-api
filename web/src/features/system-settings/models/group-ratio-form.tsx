@@ -43,6 +43,14 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import {
   Form,
   FormControl,
   FormDescription,
@@ -704,36 +712,32 @@ function GroupPricingGuide({ open, onOpenChange }: GroupPricingGuideProps) {
               )}
             </p>
 
-            <div className='overflow-hidden rounded-lg border'>
-              <div className='bg-muted/40 border-b px-3 py-1.5 text-xs font-medium'>
+            <div className='bg-muted/30 overflow-hidden rounded-xl p-3'>
+              <div className='text-muted-foreground mb-2 px-1 text-xs font-medium'>
                 {t('Pricing groups')}
               </div>
-              <table className='w-full text-sm'>
-                <thead>
-                  <tr className='text-muted-foreground border-b text-xs'>
-                    <th className='px-3 py-1.5 text-left font-medium'>
-                      {t('Group name')}
-                    </th>
-                    <th className='px-3 py-1.5 text-right font-medium'>
-                      {t('Ratio')}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr className='border-b'>
-                    <td className='px-3 py-1.5'>default</td>
-                    <td className='px-3 py-1.5 text-right'>1.0</td>
-                  </tr>
-                  <tr className='border-b'>
-                    <td className='px-3 py-1.5'>premium</td>
-                    <td className='px-3 py-1.5 text-right'>0.5</td>
-                  </tr>
-                  <tr>
-                    <td className='px-3 py-1.5'>vip</td>
-                    <td className='px-3 py-1.5 text-right'>0.8</td>
-                  </tr>
-                </tbody>
-              </table>
+              <Table compact className='-my-1'>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t('Group name')}</TableHead>
+                    <TableHead className='text-right'>{t('Ratio')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <TableRow>
+                    <TableCell>default</TableCell>
+                    <TableCell className='text-right'>1.0</TableCell>
+                  </TableRow>
+                  <TableRow>
+                    <TableCell>premium</TableCell>
+                    <TableCell className='text-right'>0.5</TableCell>
+                  </TableRow>
+                  <TableRow>
+                    <TableCell>vip</TableCell>
+                    <TableCell className='text-right'>0.8</TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
             </div>
 
             <div className='overflow-hidden rounded-lg border'>

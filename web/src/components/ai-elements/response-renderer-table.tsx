@@ -49,7 +49,7 @@ function renderTableCell(
     return (
       <th
         className={cn(
-          'text-muted-foreground px-3 py-2 text-xs font-semibold whitespace-nowrap',
+          'text-muted-foreground px-3 py-2 text-xs font-medium whitespace-nowrap',
           alignClass
         )}
         key={key}
@@ -60,7 +60,7 @@ function renderTableCell(
   }
 
   return (
-    <td className={cn('px-3 py-2 align-top', alignClass)} key={key}>
+    <td className={cn('px-3 py-2.5 align-top', alignClass)} key={key}>
       {options.renderChildren(node.children)}
     </td>
   )
@@ -72,21 +72,18 @@ export function renderTable(
   options: BlockRendererOptions
 ): ReactNode {
   return (
-    <div
-      className='border-border/70 my-4 w-full overflow-x-auto rounded-lg border'
-      key={key}
-    >
-      <table className='my-0 w-full min-w-max border-separate border-spacing-0 text-sm'>
-        <thead className='bg-muted/60'>
-          <tr className='border-border/70'>
+    <div className='my-4 w-full overflow-x-auto' key={key}>
+      <table className='my-0 w-full min-w-max border-separate border-spacing-x-0 border-spacing-y-1 text-sm'>
+        <thead className='[&>tr>*]:bg-[var(--table-header)] [&>tr>:first-child]:rounded-l-lg [&>tr>:last-child]:rounded-r-lg'>
+          <tr>
             {node.header.cells.map((cell, index) =>
               renderTableCell(cell, getNodeKey(cell, index), options)
             )}
           </tr>
         </thead>
-        <tbody className='divide-border/70 divide-y'>
+        <tbody className='[&>tr>:first-child]:rounded-l-lg [&>tr>:last-child]:rounded-r-lg [&>tr:hover>*]:bg-[var(--table-row-hover)]'>
           {node.rows.map((row, rowIndex) => (
-            <tr className='border-border/70' key={getNodeKey(row, rowIndex)}>
+            <tr className='[&>*]:transition-colors' key={getNodeKey(row, rowIndex)}>
               {row.cells.map((cell, cellIndex) =>
                 renderTableCell(cell, getNodeKey(cell, cellIndex), options)
               )}

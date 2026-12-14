@@ -193,13 +193,16 @@ For commercial licensing, please contact support@quantumnous.com
   --sidebar-ring: #2563eb;
   --skeleton-base: #eaecef;
   --skeleton-highlight: #f4f5f7;
+  --table-surface-bg: var(--card);
   --table-row: var(--card);
-  --table-header: rgba(15, 23, 42, 0.025);
-  --table-header-hover: rgba(15, 23, 42, 0.045);
+  --table-header: rgba(15, 23, 42, 0.04);
+  --table-header-hover: rgba(15, 23, 42, 0.06);
+  --table-row-hover: rgba(15, 23, 42, 0.055);
+  --table-row-selected: var(--studio-surface-active);
   /* Disabled rows: kept subtle so they read as "quiet", not as a colored
      alert state. */
   --table-disabled: rgba(15, 23, 42, 0.03);
-  --table-disabled-hover: rgba(15, 23, 42, 0.05);
+  --table-disabled-hover: rgba(15, 23, 42, 0.055);
   --table-disabled-border: rgba(15, 23, 42, 0.14);
 }
 
@@ -285,10 +288,13 @@ For commercial licensing, please contact support@quantumnous.com
   --sidebar-ring: #60a5fa;
   --skeleton-base: #1b1e26;
   --skeleton-highlight: #262a35;
+  --table-surface-bg: var(--card);
   --table-row: var(--card);
-  --table-header: rgba(255, 255, 255, 0.035);
-  --table-header-hover: rgba(255, 255, 255, 0.06);
+  --table-header: rgba(255, 255, 255, 0.04);
+  --table-header-hover: rgba(255, 255, 255, 0.065);
+  --table-row-hover: rgba(255, 255, 255, 0.065);
+  --table-row-selected: var(--studio-surface-active);
   --table-disabled: rgba(255, 255, 255, 0.045);
-  --table-disabled-hover: rgba(255, 255, 255, 0.07);
+  --table-disabled-hover: rgba(255, 255, 255, 0.075);
   --table-disabled-border: rgba(255, 255, 255, 0.18);
 }

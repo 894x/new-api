@@ -100,6 +100,47 @@ For commercial licensing, please contact support@quantumnous.com
   .json-code-editor-highlight .yace-tok--com {
     color: var(--muted-foreground);
   }
+
+  /* Borderless floating table headers and sticky pinned cells (llm-test-web style).
+     Placed in @layer components so utility `sticky` overrides `position: relative`. */
+  .table-header-surface > tr > * {
+    position: relative;
+  }
+}
+
+.table-header-surface > tr > *,
+.table-sticky-cell {
+  isolation: isolate;
+}
+
+.table-header-surface > tr > *::before,
+.table-header-surface > tr > *::after,
+.table-sticky-cell::before,
+.table-sticky-cell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.table-header-surface > tr > *::before,
+.table-sticky-cell::before {
+  background: var(--table-surface-bg, var(--card));
+}
+
+.table-header-surface > tr:first-child > *::before {
+  top: -4px;
+}
+
+.table-header-surface > tr:last-child > *::before {
+  bottom: -4px;
+}
+
+.table-header-surface > tr > *::after,
+.table-sticky-cell::after {
+  border-radius: inherit;
+  background: inherit;
 }
 
 @layer base {
@@ -620,8 +661,8 @@ For commercial licensing, please contact support@quantumnous.com
     transform: scale(0.98);
   }
 
-  [data-slot='table'] tr {
-    transition: background-color 120ms ease;
+  [data-slot='table'] tr > * {
+    transition: background-color 150ms ease;
   }
 
   /* Table row stagger-in animation */

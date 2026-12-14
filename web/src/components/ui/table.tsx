@@ -40,7 +40,7 @@ function Table({
     <table
       data-slot='table'
       className={cn(
-        'w-full caption-bottom text-sm tabular-nums [font-family:var(--font-body)] [&_td]:text-sm [&_td]:font-medium [&_th]:text-sm [&_:is(th,td)_*]:[font-family:inherit] [&_:is(th,td)_*]:[font-size:inherit] [&_:is(th,td)_*]:[font-weight:inherit]',
+        'w-full border-separate border-spacing-x-0 border-spacing-y-1 caption-bottom text-sm tabular-nums [font-family:var(--font-body)] [&_td]:text-sm [&_td]:font-medium [&_th]:text-xs [&_th]:font-medium [&_:is(th,td)_*]:[font-family:inherit] [&_:is(th,td)_*]:[font-size:inherit] [&_:is(th,td)_*]:[font-weight:inherit]',
         '[&_[data-table-text=secondary]]:text-xs [&_[data-table-text=secondary]]:font-normal',
         compact && tableDensityClassNames.compact,
         className
@@ -64,7 +64,10 @@ function TableHeader({ className, ...props }: React.ComponentProps<'thead'>) {
   return (
     <thead
       data-slot='table-header'
-      className={cn('[&_tr]:border-b [&_tr]:border-[var(--studio-divider)]', className)}
+      className={cn(
+        'table-header-surface [&>tr>*]:bg-[var(--table-header)] [&>tr>:first-child]:rounded-l-lg [&>tr>:last-child]:rounded-r-lg',
+        className
+      )}
       {...props}
     />
   )
@@ -74,7 +77,10 @@ function TableBody({ className, ...props }: React.ComponentProps<'tbody'>) {
   return (
     <tbody
       data-slot='table-body'
-      className={cn('[&>tr]:h-15 [&_tr:last-child]:border-0', className)}
+      className={cn(
+        '[&>tr]:h-12 [&>tr>:first-child]:rounded-l-lg [&>tr>:last-child]:rounded-r-lg [&>tr:not([data-table-empty=true]):hover>*]:bg-[var(--table-row-hover)] [&>tr:not([data-table-empty=true]):has([aria-expanded=true])>*]:bg-[var(--table-row-hover)] [&>tr[data-state=selected]>*]:bg-[var(--table-row-selected)] [&>tr[data-state=selected]:hover>*]:bg-[var(--table-row-selected)] [&>tr[aria-selected=true]>*]:bg-[var(--table-row-selected)] [&>tr[aria-selected=true]:hover>*]:bg-[var(--table-row-selected)]',
+        className
+      )}
       {...props}
     />
   )
@@ -85,7 +91,7 @@ function TableFooter({ className, ...props }: React.ComponentProps<'tfoot'>) {
     <tfoot
       data-slot='table-footer'
       className={cn(
-        'bg-muted/50 border-t font-medium [&>tr]:last:border-b-0',
+        'font-medium [&>tr>*]:bg-[var(--table-header)] [&>tr>:first-child]:rounded-l-lg [&>tr>:last-child]:rounded-r-lg',
         className
       )}
       {...props}
@@ -97,10 +103,7 @@ function TableRow({ className, ...props }: React.ComponentProps<'tr'>) {
   return (
     <tr
       data-slot='table-row'
-      className={cn(
-        'group data-[state=selected]:bg-[var(--studio-surface-active)] border-b border-[var(--studio-divider)] transition-colors hover:bg-[var(--studio-surface-control)] has-aria-expanded:bg-[var(--studio-surface-control)]',
-        className
-      )}
+      className={cn('group border-0 [&>*]:transition-colors', className)}
       {...props}
     />
   )
@@ -111,7 +114,7 @@ function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
     <th
       data-slot='table-head'
       className={cn(
-        'h-10 px-2.5 text-left align-middle text-xs font-semibold tracking-wide whitespace-nowrap text-[var(--studio-text-secondary)] [&:has([role=checkbox])]:pr-0',
+        'text-muted-foreground h-9 px-3 text-left align-middle text-xs font-medium whitespace-nowrap [&:has([role=checkbox])]:pr-0',
         className
       )}
       {...props}
@@ -124,7 +127,7 @@ function TableCell({ className, ...props }: React.ComponentProps<'td'>) {
     <td
       data-slot='table-cell'
       className={cn(
-        'p-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0',
+        'px-3 py-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0',
         className
       )}
       {...props}

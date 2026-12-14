@@ -6,6 +6,14 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import type {
   ChannelTransportGroup,
   ChannelAnalyticsPercentiles,
@@ -47,21 +55,18 @@ export function TransportComparison({
         </CardDescription>
       </CardHeader>
       <CardContent className='overflow-x-auto'>
-        <table className='w-full text-left text-xs'>
-          <thead>
-            <tr>
+        <Table compact className='text-left text-xs'>
+          <TableHeader>
+            <TableRow>
               {headers.map((label) => (
-                <th key={label} className='whitespace-nowrap p-2'>
-                  {label}
-                </th>
+                <TableHead key={label}>{label}</TableHead>
               ))}
-            </tr>
-          </thead>
-          <tbody>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {groups.map((g) => (
-              <tr
+              <TableRow
                 key={`${g.channel_id}/${g.protocol}/${g.body_class}/${g.reason}/${g.threshold_bytes}`}
-                className='border-t'
               >
                 {[
                   g.channel_id || '—',
@@ -77,17 +82,14 @@ export function TransportComparison({
                   percentiles(g.acquire_ms),
                   percentiles(g.write_ms),
                 ].map((value, cell) => (
-                  <td
-                    key={headers[cell]}
-                    className='whitespace-nowrap p-2 tabular-nums'
-                  >
+                  <TableCell key={headers[cell]} className='tabular-nums'>
                     {value}
-                  </td>
+                  </TableCell>
                 ))}
-              </tr>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       </CardContent>
     </Card>
   )

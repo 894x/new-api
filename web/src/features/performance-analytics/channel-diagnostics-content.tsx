@@ -236,34 +236,36 @@ function TransportPoolTable({ metrics }: { metrics: HTTPTransportMetric[] }) {
         </CardDescription>
       </CardHeader>
       <CardContent className='overflow-x-auto'>
-        <table className='w-full min-w-[640px] text-sm'>
-          <thead className='text-muted-foreground text-left text-xs'>
-            <tr>
-              <th className='pr-4 pb-2'>{t('Pool')}</th>
-              <th className='pr-4 pb-2'>{t('Protocol')}</th>
-              <th className='pr-4 pb-2'>{t('Shard')}</th>
-              <th className='pr-4 pb-2'>{t('Connections')}</th>
-              <th className='pr-4 pb-2'>{t('Active requests')}</th>
-              <th className='pb-2'>{t('Last negotiated')}</th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table className='min-w-[640px]'>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('Pool')}</TableHead>
+              <TableHead>{t('Protocol')}</TableHead>
+              <TableHead>{t('Shard')}</TableHead>
+              <TableHead>{t('Connections')}</TableHead>
+              <TableHead>{t('Active requests')}</TableHead>
+              <TableHead>{t('Last negotiated')}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {metrics.map((metric) => (
-              <tr key={metric.pool_id} className='border-t'>
-                <td className='py-2 pr-4 font-mono'>#{metric.pool_id}</td>
-                <td className='py-2 pr-4'>{metric.protocol}</td>
-                <td className='py-2 pr-4'>
+              <TableRow key={metric.pool_id}>
+                <TableCell className='font-mono'>#{metric.pool_id}</TableCell>
+                <TableCell>{metric.protocol}</TableCell>
+                <TableCell>
                   {metric.shard + 1} / {metric.shards}
-                </td>
-                <td className='py-2 pr-4 tabular-nums'>{metric.connections}</td>
-                <td className='py-2 pr-4 tabular-nums'>
+                </TableCell>
+                <TableCell className='tabular-nums'>
+                  {metric.connections}
+                </TableCell>
+                <TableCell className='tabular-nums'>
                   {metric.active_requests}
-                </td>
-                <td className='py-2'>{metric.last_protocol || '—'}</td>
-              </tr>
+                </TableCell>
+                <TableCell>{metric.last_protocol || '—'}</TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       </CardContent>
     </Card>
   )

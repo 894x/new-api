@@ -125,11 +125,11 @@ export function MatrixTable(props: {
       aria-label={t('Model-channel matrix')}
       aria-busy={props.busy}
       tabIndex={0}
-      className='studio-surface-card focus-visible:outline-ring min-h-0 min-w-0 flex-1 overflow-auto focus-visible:outline-2'
+      className='studio-surface-card focus-visible:outline-ring min-h-0 min-w-0 flex-1 overflow-auto p-2.5 focus-visible:outline-2 sm:p-3'
     >
       {/* A single scroll container keeps both sticky axes in the same viewport. */}
       <table
-        className='table-fixed border-separate border-spacing-0 text-xs'
+        className='-mt-1 table-fixed border-separate border-spacing-x-0 border-spacing-y-1 text-xs'
         style={{ width: `${8 + props.data.channels.length * 12}rem` }}
       >
         <caption className='sr-only'>
@@ -141,11 +141,11 @@ export function MatrixTable(props: {
             <col key={channel.id} className='w-48' />
           ))}
         </colgroup>
-        <thead>
+        <thead className='table-header-surface sticky top-0 z-20 [&>tr>*]:bg-[var(--table-header)] [&>tr>:first-child]:rounded-l-lg [&>tr>:last-child]:rounded-r-lg'>
           <tr>
             <th
               scope='col'
-              className='bg-muted sticky top-0 left-0 z-30 border-r border-b px-2 py-1.5 text-left'
+              className='text-muted-foreground sticky top-0 left-0 z-30 px-3 py-2 text-left font-medium'
             >
               {t('Model')}
               <span
@@ -162,7 +162,7 @@ export function MatrixTable(props: {
               <th
                 key={channel.id}
                 scope='col'
-                className='bg-muted sticky top-0 z-20 border-r border-b px-2 py-1.5 text-left align-top'
+                className='sticky top-0 z-20 px-3 py-2 text-left align-top font-medium'
               >
                 <div className='flex items-start justify-between gap-2'>
                   <span className='min-w-0 truncate' title={channel.name}>
@@ -189,12 +189,12 @@ export function MatrixTable(props: {
             ))}
           </tr>
         </thead>
-        <tbody>
+        <tbody className='[&>tr>:first-child]:rounded-l-lg [&>tr>:last-child]:rounded-r-lg [&>tr:hover>*]:bg-[var(--table-row-hover)]'>
           {props.data.models.map((model, rowIndex) => (
-            <tr key={model}>
+            <tr key={model} className='[&>*]:transition-colors'>
               <th
                 scope='row'
-                className='bg-background sticky left-0 z-10 border-r border-b px-2 py-1 text-left font-medium'
+                className='table-sticky-cell sticky left-0 z-10 px-3 py-1.5 text-left font-medium'
               >
                 <span className='block truncate' title={model}>
                   {model}
@@ -208,7 +208,7 @@ export function MatrixTable(props: {
                 return (
                   <td
                     key={channel.id}
-                    className='border-r border-b p-0.5 align-middle'
+                    className='p-0.5 align-middle'
                   >
                     {cell ? (
                       <Button

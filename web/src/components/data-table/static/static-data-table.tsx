@@ -82,7 +82,7 @@ export function StaticDataTable<TData = unknown>(
       className={cn(staticDataTableClassNames.container, className)}
       {...containerProps}
     >
-      <Table className={tableClassName} {...tableProps}>
+      <Table className={cn('-my-1', tableClassName)} {...tableProps}>
         {props.columns !== undefined ? (
           <StaticDataTableWithColumns {...props} />
         ) : (

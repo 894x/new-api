@@ -60,16 +60,14 @@ function getPinnedColumnClassName(
 ) {
   const edgeClassName =
     pinnedColumn.side === 'left'
-      ? 'shadow-[8px_0_10px_-10px_hsl(var(--foreground))]'
-      : 'shadow-[-8px_0_10px_-10px_hsl(var(--foreground))]'
+      ? 'shadow-[8px_0_12px_-10px_rgba(15,23,42,0.18)] dark:shadow-[8px_0_12px_-10px_rgba(0,0,0,0.55)]'
+      : 'shadow-[-8px_0_12px_-10px_rgba(15,23,42,0.18)] dark:shadow-[-8px_0_12px_-10px_rgba(0,0,0,0.55)]'
 
   return cn(
     'sticky whitespace-nowrap',
     pinnedColumn.side === 'left' ? 'left-0' : 'right-0',
     edgeClassName,
-    kind === 'header'
-      ? '[background-color:var(--table-header-bg,var(--table-header))] group-hover:[background-color:var(--table-header-hover)] z-30'
-      : 'bg-background z-10 group-hover:[background-color:color-mix(in_oklch,var(--muted)_50%,var(--background))] group-data-[state=selected]:bg-muted',
+    kind === 'header' ? 'z-30' : 'table-sticky-cell z-10',
     pinnedColumn.className,
     kind === 'header'
       ? pinnedColumn.headerClassName

@@ -17,17 +17,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 export const staticDataTableClassNames = {
-  container: 'overflow-hidden rounded-xl border border-[var(--studio-divider)] bg-card',
-  sectionContainer: 'rounded-xl border-[var(--studio-divider)]',
-  embeddedContainer: 'rounded-none border-0',
+  container: 'studio-surface-card overflow-hidden p-2.5 sm:p-3',
+  sectionContainer: 'studio-surface-card overflow-hidden p-2.5 sm:p-3',
+  embeddedContainer: 'rounded-none border-0 bg-transparent p-0 shadow-none',
   compactTable: 'text-sm',
-  compactHeaderRow: 'hover:bg-transparent',
-  mutedHeaderRow:
-    '[background-color:var(--table-header)] hover:[background-color:var(--table-header-hover)]',
-  compactHeaderCell:
-    'text-muted-foreground py-2 text-[10px] font-medium tracking-wider uppercase',
+  compactHeaderRow: '',
+  mutedHeaderRow: '',
+  compactHeaderCell: 'text-muted-foreground py-2 text-xs font-medium',
   compactHeaderCellRight:
-    'text-muted-foreground py-2 text-right text-[10px] font-medium tracking-wider uppercase',
+    'text-muted-foreground py-2 text-right text-xs font-medium',
   compactCell: 'py-2.5',
   compactTopCell: 'py-2.5 align-top',
   compactTopNumericCell: 'py-2.5 text-right align-top font-mono',
