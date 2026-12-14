@@ -18,10 +18,15 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, Flame, ShieldCheck, TrendingDown } from '@/components/icons'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import {
+  ArrowRight,
+  Flame,
+  ShieldCheck,
+  TrendingDown,
+} from '@/components/icons'
 import { StaggerContainer, StaggerItem } from '@/components/page-transition'
 import { Button } from '@/components/ui/button'
 import { getUserQuotaDates } from '@/features/dashboard/api'
@@ -255,22 +260,20 @@ export function SummaryCards() {
   return (
     <div className='studio-surface-card overflow-hidden'>
       <div className='grid xl:grid-cols-[minmax(0,1fr)_19rem]'>
-        <div className='flex flex-col gap-3 p-3.5 sm:gap-3.5 sm:p-5'>
-          <div className='flex flex-wrap items-start justify-between gap-3'>
-            <div className='flex flex-col gap-1'>
-              <h3 className='text-sm font-semibold tracking-[-0.015em] sm:text-base'>
-                {t('Usage at a glance')}
-              </h3>
-              <p className='text-muted-foreground text-xs sm:text-sm'>
-                {t('Monitor balance, usage, and request volume')}
-              </p>
-            </div>
+        <div className='flex flex-col gap-3 p-3.5 sm:p-4'>
+          <div className='flex flex-col flex-wrap gap-x-3 gap-y-1 sm:flex-row sm:items-baseline'>
+            <h3 className='text-sm font-semibold tracking-[-0.015em] sm:text-base'>
+              {t('Usage at a glance')}
+            </h3>
+            <p className='text-muted-foreground text-xs sm:text-sm'>
+              {t('Monitor balance, usage, and request volume')}
+            </p>
           </div>
           <StaggerContainer className='grid grid-cols-3 gap-2 sm:gap-3'>
             {items.map((it) => (
               <StaggerItem
                 key={it.key}
-                className='rounded-xl bg-[var(--console-surface-subtle,var(--studio-code-tray))] px-2.5 py-2 sm:rounded-2xl sm:p-3.5'
+                className='rounded-xl bg-[var(--console-surface-subtle,var(--studio-code-tray))] px-2.5 py-2 sm:p-3'
               >
                 <StatCard
                   title={it.title}
@@ -288,8 +291,8 @@ export function SummaryCards() {
           </StaggerContainer>
         </div>
 
-        <div className='flex flex-col justify-between gap-3 bg-[var(--console-surface-subtle,var(--studio-code-tray))] p-3.5 sm:gap-4 sm:p-5'>
-          <div className='flex flex-col gap-2.5 sm:gap-3'>
+        <div className='flex flex-col justify-between gap-3 bg-[var(--console-surface-subtle,var(--studio-code-tray))] p-3.5 sm:p-4'>
+          <div className='flex flex-col gap-2.5'>
             <div className='flex items-center justify-between'>
               <span className='text-muted-foreground text-xs font-medium'>
                 {t('Credit remaining')}
