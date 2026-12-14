@@ -16,11 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Bell, Loader2, Mail, Server, Webhook } from '@/components/icons'
 import { useState, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { Bell, Loader2, Mail, Server, Webhook } from '@/components/icons'
 import { PasswordInput } from '@/components/password-input'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -96,9 +96,9 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
   const notifyType = settings.notify_type
 
   return (
-    <div className='space-y-4 sm:space-y-6'>
+    <div className='@container flex flex-col gap-4'>
       {/* Notification Type */}
-      <div className='space-y-2.5'>
+      <div className='space-y-2'>
         <Label>{t('Notification Method')}</Label>
         <ToggleGroup
           value={[notifyType]}
@@ -110,7 +110,7 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
           variant='outline'
           size='lg'
           spacing={2}
-          className='grid w-full grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3'
+          className='grid w-full grid-cols-2 gap-2 @lg:grid-cols-4'
         >
           {NOTIFICATION_METHODS.map((method) => {
             const Icon = NOTIFICATION_ICONS[method.value]
@@ -118,9 +118,9 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
               <ToggleGroupItem
                 key={method.value}
                 value={method.value}
-                className='h-auto min-h-14 w-full flex-col gap-1.5 px-3 py-3 sm:min-h-16'
+                className='aria-pressed:border-primary/50 aria-pressed:bg-primary/10 aria-pressed:text-primary min-h-10 w-full gap-2 @lg:min-h-9'
               >
-                <Icon className='h-4 w-4 sm:h-5 sm:w-5' />
+                <Icon className='size-4' />
                 <span className='max-w-full truncate text-xs font-medium sm:text-sm'>
                   {t(method.label)}
                 </span>
@@ -130,176 +130,176 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
         </ToggleGroup>
       </div>
 
-      {/* Warning Threshold */}
-      <div className='space-y-1.5'>
-        <Label htmlFor='threshold'>{t('Quota Warning Threshold')}</Label>
-        <Input
-          id='threshold'
-          type='number'
-          className='h-9'
-          value={settings.quota_warning_threshold}
-          onChange={(e) =>
-            updateField('quota_warning_threshold', Number(e.target.value))
-          }
-          placeholder={t('Enter threshold')}
-        />
-        <p className='text-muted-foreground text-xs'>
-          {t('Get notified when balance falls below this value')}
-        </p>
-      </div>
-
-      {/* Email Settings */}
-      {notifyType === 'email' && (
+      <div className='grid grid-cols-1 items-start gap-3 @lg:grid-cols-2'>
+        {/* Warning Threshold */}
         <div className='space-y-1.5'>
-          <Label htmlFor='notifyEmail'>{t('Notification Email')}</Label>
+          <Label htmlFor='threshold'>{t('Quota Warning Threshold')}</Label>
           <Input
-            id='notifyEmail'
-            type='email'
+            id='threshold'
+            type='number'
             className='h-9'
-            value={settings.notification_email}
-            onChange={(e) => updateField('notification_email', e.target.value)}
-            placeholder={t('Leave empty to use account email')}
-          />
-        </div>
-      )}
-
-      {/* Webhook Settings */}
-      {notifyType === 'webhook' && (
-        <>
-          <div className='space-y-1.5'>
-            <Label htmlFor='webhookUrl'>{t('Webhook URL')}</Label>
-            <Input
-              id='webhookUrl'
-              type='url'
-              className='h-9'
-              value={settings.webhook_url}
-              onChange={(e) => updateField('webhook_url', e.target.value)}
-              placeholder={t('https://example.com/webhook')}
-            />
-          </div>
-          <div className='space-y-1.5'>
-            <Label htmlFor='webhookSecret'>{t('Webhook Secret')}</Label>
-            <PasswordInput
-              id='webhookSecret'
-              value={settings.webhook_secret}
-              onChange={(e) => updateField('webhook_secret', e.target.value)}
-              placeholder={t('Enter secret key')}
-            />
-          </div>
-        </>
-      )}
-
-      {/* Bark Settings */}
-      {notifyType === 'bark' && (
-        <div className='space-y-1.5'>
-          <Label htmlFor='barkUrl'>{t('Bark Push URL')}</Label>
-          <Input
-            id='barkUrl'
-            type='url'
-            className='h-9'
-            value={settings.bark_url}
-            onChange={(e) => updateField('bark_url', e.target.value)}
-            placeholder={t('https://api.day.app/yourkey/{{title}}/{{content}}')}
+            value={settings.quota_warning_threshold}
+            onChange={(e) =>
+              updateField('quota_warning_threshold', Number(e.target.value))
+            }
+            placeholder={t('Enter threshold')}
           />
           <p className='text-muted-foreground text-xs'>
-            {t('Template variables:')} {'{{title}}'}, {'{{content}}'}
+            {t('Get notified when balance falls below this value')}
           </p>
         </div>
-      )}
 
-      {/* Gotify Settings */}
-      {notifyType === 'gotify' && (
-        <>
+        {/* Email Settings */}
+        {notifyType === 'email' && (
           <div className='space-y-1.5'>
-            <Label htmlFor='gotifyUrl'>{t('Gotify Server URL')}</Label>
+            <Label htmlFor='notifyEmail'>{t('Notification Email')}</Label>
             <Input
-              id='gotifyUrl'
+              id='notifyEmail'
+              type='email'
+              className='h-9'
+              value={settings.notification_email}
+              onChange={(e) =>
+                updateField('notification_email', e.target.value)
+              }
+              placeholder={t('Leave empty to use account email')}
+            />
+          </div>
+        )}
+
+        {/* Webhook Settings */}
+        {notifyType === 'webhook' && (
+          <>
+            <div className='space-y-1.5'>
+              <Label htmlFor='webhookUrl'>{t('Webhook URL')}</Label>
+              <Input
+                id='webhookUrl'
+                type='url'
+                className='h-9'
+                value={settings.webhook_url}
+                onChange={(e) => updateField('webhook_url', e.target.value)}
+                placeholder={t('https://example.com/webhook')}
+              />
+            </div>
+            <div className='space-y-1.5'>
+              <Label htmlFor='webhookSecret'>{t('Webhook Secret')}</Label>
+              <PasswordInput
+                id='webhookSecret'
+                value={settings.webhook_secret}
+                onChange={(e) => updateField('webhook_secret', e.target.value)}
+                placeholder={t('Enter secret key')}
+              />
+            </div>
+          </>
+        )}
+
+        {/* Bark Settings */}
+        {notifyType === 'bark' && (
+          <div className='space-y-1.5'>
+            <Label htmlFor='barkUrl'>{t('Bark Push URL')}</Label>
+            <Input
+              id='barkUrl'
               type='url'
               className='h-9'
-              value={settings.gotify_url}
-              onChange={(e) => updateField('gotify_url', e.target.value)}
-              placeholder={t('https://gotify.example.com')}
-            />
-            <p className='text-muted-foreground text-xs'>
-              {t('Enter the full URL of your Gotify server')}
-            </p>
-          </div>
-          <div className='space-y-1.5'>
-            <Label htmlFor='gotifyToken'>{t('Gotify Application Token')}</Label>
-            <PasswordInput
-              id='gotifyToken'
-              value={settings.gotify_token}
-              onChange={(e) => updateField('gotify_token', e.target.value)}
-              placeholder={t('Enter application token')}
-            />
-            <p className='text-muted-foreground text-xs'>
-              {t('Token obtained from your Gotify application')}
-            </p>
-          </div>
-          <div className='space-y-1.5'>
-            <Label htmlFor='gotifyPriority'>{t('Message Priority')}</Label>
-            <Input
-              id='gotifyPriority'
-              type='number'
-              className='h-9'
-              min='0'
-              max='10'
-              value={settings.gotify_priority}
-              onChange={(e) =>
-                updateField('gotify_priority', Number(e.target.value))
-              }
-              placeholder='5'
-            />
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'Priority level from 0 (lowest) to 10 (highest), default is 5'
+              value={settings.bark_url}
+              onChange={(e) => updateField('bark_url', e.target.value)}
+              placeholder={t(
+                'https://api.day.app/yourkey/{{title}}/{{content}}'
               )}
+            />
+            <p className='text-muted-foreground text-xs'>
+              {t('Template variables:')} {'{{title}}'}, {'{{content}}'}
             </p>
           </div>
-          <div className='rounded-xl bg-[var(--console-surface-subtle)] p-3.5 sm:p-4'>
-            <h5 className='mb-1.5 text-sm font-medium sm:mb-2'>
-              {t('Setup Instructions')}
-            </h5>
-            <ol className='text-muted-foreground space-y-1 text-xs'>
-              <li>{t('1. Create an application in your Gotify server')}</li>
-              <li>{t('2. Copy the application token')}</li>
-              <li>{t('3. Enter your Gotify server URL and token above')}</li>
-            </ol>
-            <p className='text-muted-foreground mt-3 text-xs'>
-              {t('Learn more:')}{' '}
-              <a
-                href='https://gotify.net/'
-                target='_blank'
-                rel='noopener noreferrer'
-                className='text-primary underline underline-offset-4'
-              >
-                {t('Gotify Documentation')}
-              </a>
-            </p>
-          </div>
-        </>
-      )}
+        )}
 
-      {/* Divider */}
-      <div className='pt-1' />
+        {/* Gotify Settings */}
+        {notifyType === 'gotify' && (
+          <>
+            <div className='space-y-1.5'>
+              <Label htmlFor='gotifyUrl'>{t('Gotify Server URL')}</Label>
+              <Input
+                id='gotifyUrl'
+                type='url'
+                className='h-9'
+                value={settings.gotify_url}
+                onChange={(e) => updateField('gotify_url', e.target.value)}
+                placeholder={t('https://gotify.example.com')}
+              />
+              <p className='text-muted-foreground text-xs'>
+                {t('Enter the full URL of your Gotify server')}
+              </p>
+            </div>
+            <div className='space-y-1.5'>
+              <Label htmlFor='gotifyToken'>
+                {t('Gotify Application Token')}
+              </Label>
+              <PasswordInput
+                id='gotifyToken'
+                value={settings.gotify_token}
+                onChange={(e) => updateField('gotify_token', e.target.value)}
+                placeholder={t('Enter application token')}
+              />
+              <p className='text-muted-foreground text-xs'>
+                {t('Token obtained from your Gotify application')}
+              </p>
+            </div>
+            <div className='space-y-1.5'>
+              <Label htmlFor='gotifyPriority'>{t('Message Priority')}</Label>
+              <Input
+                id='gotifyPriority'
+                type='number'
+                className='h-9'
+                min='0'
+                max='10'
+                value={settings.gotify_priority}
+                onChange={(e) =>
+                  updateField('gotify_priority', Number(e.target.value))
+                }
+                placeholder='5'
+              />
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Priority level from 0 (lowest) to 10 (highest), default is 5'
+                )}
+              </p>
+            </div>
+            <div className='col-span-full rounded-xl bg-[var(--console-surface-subtle)] p-3'>
+              <h5 className='mb-1.5 text-sm font-medium sm:mb-2'>
+                {t('Setup Instructions')}
+              </h5>
+              <ol className='text-muted-foreground space-y-1 text-xs'>
+                <li>{t('1. Create an application in your Gotify server')}</li>
+                <li>{t('2. Copy the application token')}</li>
+                <li>{t('3. Enter your Gotify server URL and token above')}</li>
+              </ol>
+              <p className='text-muted-foreground mt-3 text-xs'>
+                {t('Learn more:')}{' '}
+                <a
+                  href='https://gotify.net/'
+                  target='_blank'
+                  rel='noopener noreferrer'
+                  className='text-primary underline underline-offset-4'
+                >
+                  {t('Gotify Documentation')}
+                </a>
+              </p>
+            </div>
+          </>
+        )}
+      </div>
 
       {/* Preferences Section */}
-      <div className='space-y-3'>
-        <div>
-          <h4 className='text-sm font-medium'>{t('Preferences')}</h4>
-          <p className='text-muted-foreground mt-1 text-xs'>
-            {t('Configure your account behavior preferences')}
-          </p>
-        </div>
+      <div className='flex flex-col gap-2'>
+        <h4 className='text-sm font-medium'>{t('Preferences')}</h4>
 
         {/* Receive Upstream Model Update Notifications (admin only) */}
         {isAdmin && (
-          <div className='flex items-start justify-between gap-3 rounded-xl bg-[var(--console-surface-subtle)] p-3.5 sm:items-center sm:p-4'>
+          <div className='flex items-start justify-between gap-3 rounded-xl bg-[var(--console-surface-subtle)] px-3 py-2.5 sm:items-center'>
             <div className='space-y-0.5'>
               <Label htmlFor='upstreamModelUpdateNotify'>
                 {t('Receive Upstream Model Update Notifications')}
               </Label>
-              <p className='text-muted-foreground line-clamp-3 text-xs sm:line-clamp-none sm:text-sm'>
+              <p className='text-muted-foreground text-xs sm:text-sm'>
                 {t(
                   'Only available for admins. When enabled, you will receive a summary notification via your selected method when the scheduled model check detects upstream model changes or check failures.'
                 )}
@@ -317,7 +317,7 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
         )}
 
         {/* Accept Unset Model Price */}
-        <div className='flex items-start justify-between gap-3 rounded-xl bg-[var(--console-surface-subtle)] p-3.5 sm:items-center sm:p-4'>
+        <div className='flex items-start justify-between gap-3 rounded-xl bg-[var(--console-surface-subtle)] px-3 py-2.5 sm:items-center'>
           <div className='space-y-0.5'>
             <Label htmlFor='acceptUnsetPrice'>
               {t('Accept Unpriced Models')}

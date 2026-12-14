@@ -16,11 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Languages, Loader2 } from '@/components/icons'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { Languages, Loader2 } from '@/components/icons'
 import { Combobox } from '@/components/ui/combobox'
 import { TitledCard } from '@/components/ui/titled-card'
 import {
@@ -100,21 +100,17 @@ export function LanguagePreferencesCard(props: LanguagePreferencesCardProps) {
   return (
     <TitledCard
       title={t('Language Preferences')}
-      description={t('Set the language used across the interface')}
       icon={<Languages className='h-4 w-4' />}
       iconTone='chart-4'
       disableHoverEffect
     >
-      <div className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4'>
-        <div className='space-y-1'>
-          <div className='text-sm font-medium'>{t('Interface Language')}</div>
-          <p className='text-muted-foreground line-clamp-2 text-xs sm:text-sm'>
-            {t(
-              'Language preferences sync across your signed-in devices and affect API error messages.'
-            )}
-          </p>
-        </div>
-        <div className='flex items-center gap-2 sm:min-w-48'>
+      <div className='flex flex-col gap-3'>
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Language preferences sync across your signed-in devices and affect API error messages.'
+          )}
+        </p>
+        <div className='flex items-center gap-2'>
           <Combobox
             options={INTERFACE_LANGUAGE_OPTIONS.map((language) => ({
               value: language.code,
@@ -123,7 +119,8 @@ export function LanguagePreferencesCard(props: LanguagePreferencesCardProps) {
             value={currentLanguage}
             onValueChange={handleLanguageChange}
             disabled={saving}
-            className='w-full sm:w-48'
+            aria-label={t('Interface Language')}
+            className='w-full'
             placeholder={t('Select language')}
           />
           {saving && (

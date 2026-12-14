@@ -16,13 +16,23 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { updateUserSettings } from '../api'
+import { ProfileHeader } from '../components/profile-header'
 import { NotificationTab } from '../components/tabs/notification-tab'
+import { Profile } from '../index'
 import type { UserProfile } from '../types'
 
 const profile: UserProfile = {
@@ -56,6 +66,97 @@ const settings = {
 }
 
 afterEach(() => vi.restoreAllMocks())
+
+describe('profile layout', () => {
+  it.each([true, false])(
+    'keeps language in the second column with sidebar editing enabled=%s',
+    async (enabled) => {
+      const client = new QueryClient()
+      client.setQueryData(['status'], { checkin_enabled: false })
+      const user = { ...profile, permissions: { sidebar_settings: enabled } }
+      useAuthStore.getState().auth.setUser(user)
+      vi.spyOn(api, 'get').mockResolvedValue({
+        data: { success: true, data: user },
+      })
+      try {
+        render(
+          <QueryClientProvider client={client}>
+            <Profile />
+          </QueryClientProvider>
+        )
+        const save = await screen.findByRole('button', {
+          name: 'Save Settings',
+        })
+        const language = screen.getByRole('combobox', {
+          name: 'Interface Language',
+        })
+        const panels = save.closest('.grid')
+        expect(panels).toHaveClass(
+          '@5xl/content:grid-cols-[minmax(0,1fr)_minmax(22.5rem,0.46fr)]'
+        )
+        expect(panels).toContainElement(language)
+        expect(language.closest('[data-slot="card-content"]')).toHaveClass(
+          'pt-2'
+        )
+        const chat = screen.queryByRole('switch', { name: 'Chat Area' })
+        if (enabled) {
+          expect(chat).toBeVisible()
+          expect(panels).not.toContainElement(chat)
+          expect(
+            screen.getByRole('switch', { name: 'Playground' }).closest('.grid')
+          ).toHaveClass(
+            'grid-cols-1',
+            '@2xl/content:grid-cols-2',
+            '@4xl/content:grid-cols-3'
+          )
+        } else {
+          expect(chat).not.toBeInTheDocument()
+        }
+      } finally {
+        cleanup()
+        client.clear()
+        useAuthStore.getState().auth.setUser(null)
+      }
+    }
+  )
+
+  it('uses the same responsive summary grid during loading and for long display names', () => {
+    const { container, rerender } = render(
+      <ProfileHeader profile={null} loading />
+    )
+    const grid = () => container.querySelector('[data-slot="card-content"]')
+    expect(grid()).toHaveClass('grid-cols-1', '@4xl/content:grid-cols-2')
+    const name =
+      'A very long account display name that needs to stay inside its column'
+    rerender(
+      <ProfileHeader
+        profile={{ ...profile, display_name: name }}
+        loading={false}
+      />
+    )
+    expect(grid()).toHaveClass('grid-cols-1', '@4xl/content:grid-cols-2')
+    expect(screen.getByRole('heading', { name })).toHaveClass('truncate')
+    expect(screen.getAllByRole('term')).toHaveLength(3)
+  })
+
+  it('keeps the threshold beside the delivery fields when space permits and stacks them on narrow cards', () => {
+    render(<NotificationTab profile={profile} onUpdate={vi.fn()} />)
+    const threshold = screen.getByRole('spinbutton', {
+      name: 'Quota Warning Threshold',
+    })
+    const fields = threshold.closest('.grid')
+    expect(fields).toHaveClass('grid-cols-1', '@lg:grid-cols-2')
+    expect(fields).toContainElement(screen.getByLabelText('Notification Email'))
+    const gotify = screen.getByRole('button', { name: 'Gotify' })
+    fireEvent.click(gotify)
+    expect(gotify).toHaveAttribute('aria-pressed', 'true')
+    expect(fields).toContainElement(screen.getByLabelText('Gotify Server URL'))
+    expect(fields).toContainElement(screen.getByLabelText('Message Priority'))
+    expect(
+      screen.queryByLabelText('Notification Email')
+    ).not.toBeInTheDocument()
+  })
+})
 
 describe('user settings saves across profile and security', () => {
   it('disabling IP recording sends the latest complete notification settings', async () => {

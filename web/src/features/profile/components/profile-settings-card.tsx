@@ -16,9 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Settings } from '@/components/icons'
 import { useTranslation } from 'react-i18next'
 
+import { Settings } from '@/components/icons'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TitledCard } from '@/components/ui/titled-card'
@@ -46,11 +46,10 @@ export function ProfileSettingsCard({
   if (loading) {
     return (
       <Card data-card-hover='false' className='gap-0 overflow-hidden py-0'>
-        <CardHeader className='p-3 !pb-2 sm:p-5 sm:!pb-2'>
+        <CardHeader className='px-4 pt-3'>
           <Skeleton className='h-6 w-32' />
-          <Skeleton className='mt-2 h-4 w-48' />
         </CardHeader>
-        <CardContent className='space-y-4 p-3 sm:p-5'>
+        <CardContent className='flex flex-col gap-3 p-4'>
           {['notifications', 'threshold', 'preferences'].map((key) => (
             <Skeleton key={key} className='h-20 w-full' />
           ))}
@@ -61,8 +60,7 @@ export function ProfileSettingsCard({
 
   return (
     <TitledCard
-      title={t('Settings')}
-      description={t('Settings & Preferences')}
+      title={t('Settings & Preferences')}
       icon={<Settings className='h-4 w-4' />}
       iconTone='info'
       disableHoverEffect
