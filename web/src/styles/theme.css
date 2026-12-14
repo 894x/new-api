@@ -107,17 +107,15 @@ For commercial licensing, please contact support@quantumnous.com
   --studio-press-duration: 45ms;
 
   --studio-bg: #f6f7f9;
-  --studio-bg-glow: radial-gradient(
-    ellipse 66% 42% at 50% 14%,
-    rgba(59, 130, 246, 0.085),
-    rgba(99, 102, 241, 0.032) 45%,
-    transparent 72%
-  );
+  --studio-bg-glow:
+    radial-gradient(ellipse 70% 78% at 12% 0%, #b9d8ff80, transparent 78%),
+    radial-gradient(ellipse 54% 68% at 100% 32%, #d8cbfc66, transparent 80%),
+    radial-gradient(ellipse 70% 66% at 45% 100%, #bde8ee70, transparent 82%);
   --studio-card: #ffffff;
   --studio-popover: #ffffff;
   --studio-foreground: #111827;
   --studio-text-secondary: #4b5563;
-  --studio-muted-foreground: #64748b;
+  --studio-muted-foreground: #536279;
   --studio-signal: #2563eb;
   --studio-surface-control: rgba(15, 23, 42, 0.048);
   --studio-surface-pill-active: #ffffff;
@@ -130,11 +128,12 @@ For commercial licensing, please contact support@quantumnous.com
   --studio-composer-shadow:
     0 16px 44px -16px rgba(15, 23, 42, 0.1),
     0 2px 8px -2px rgba(15, 23, 42, 0.04);
-  --studio-glass-bg: rgba(255, 255, 255, 0.72);
+  --studio-glass-filter: blur(20px) saturate(1.35);
+  --studio-glass-bg: rgba(255, 255, 255, 0.62);
+  --studio-glass-rail: rgba(231, 238, 249, 0.58);
+  --studio-glass-bar: rgba(249, 251, 255, 0.48);
   --studio-glass-focus-bg: rgba(255, 255, 255, 0.88);
-  --studio-glass-sheen:
-    inset 0 1px 0 rgba(255, 255, 255, 0.86),
-    inset 0 -1px 0 rgba(15, 23, 42, 0.035);
+  --studio-glass-sheen: inset 0 10px 24px -14px rgba(255, 255, 255, 0.85);
   --studio-popover-glass-bg: rgba(255, 255, 255, 0.88);
   --studio-popover-shadow:
     0 20px 48px -12px rgba(15, 23, 42, 0.16),
@@ -209,17 +208,15 @@ For commercial licensing, please contact support@quantumnous.com
 .dark {
   /* Global Studio Design System tokens (Dark) */
   --studio-bg: #0c0d10;
-  --studio-bg-glow: radial-gradient(
-    ellipse 64% 40% at 50% 16%,
-    rgba(99, 130, 255, 0.095),
-    rgba(56, 189, 248, 0.045) 45%,
-    transparent 72%
-  );
+  --studio-bg-glow:
+    radial-gradient(ellipse 70% 78% at 12% 0%, #3064ac52, transparent 78%),
+    radial-gradient(ellipse 54% 68% at 100% 32%, #6547a044, transparent 80%),
+    radial-gradient(ellipse 70% 66% at 45% 100%, #17667140, transparent 82%);
   --studio-card: #15171c;
   --studio-popover: #1b1e25;
   --studio-foreground: #f3f4f6;
-  --studio-text-secondary: #9ca3af;
-  --studio-muted-foreground: #8b94a5;
+  --studio-text-secondary: #b0bacb;
+  --studio-muted-foreground: #a4afc3;
   --studio-signal: #60a5fa;
   --studio-surface-control: rgba(255, 255, 255, 0.055);
   --studio-surface-pill-active: rgba(255, 255, 255, 0.13);
@@ -230,16 +227,15 @@ For commercial licensing, please contact support@quantumnous.com
   --studio-success-soft: rgba(52, 211, 153, 0.13);
   --studio-divider: rgba(255, 255, 255, 0.085);
   --studio-composer-shadow: 0 24px 64px -20px rgba(0, 0, 0, 0.65);
-  --studio-glass-bg: rgba(22, 24, 30, 0.66);
-  --studio-glass-focus-bg: rgba(24, 26, 33, 0.82);
-  --studio-glass-sheen:
-    inset 0 1px 0 rgba(255, 255, 255, 0.085), inset 0 -1px 0 rgba(0, 0, 0, 0.25);
+  --studio-glass-bg: rgba(36, 42, 56, 0.64);
+  --studio-glass-rail: rgba(10, 14, 23, 0.56);
+  --studio-glass-bar: rgba(16, 20, 31, 0.5);
+  --studio-glass-focus-bg: rgba(36, 42, 56, 0.88);
+  --studio-glass-sheen: inset 0 10px 24px -14px rgba(220, 235, 255, 0.1);
   --studio-popover-glass-bg: rgba(26, 28, 36, 0.88);
   --studio-popover-shadow: 0 24px 56px -12px rgba(0, 0, 0, 0.72);
   --studio-pill-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
-  --studio-card-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.055),
-    0 18px 40px -24px rgba(0, 0, 0, 0.65);
+  --studio-card-shadow: 0 18px 40px -24px rgba(0, 0, 0, 0.5);
   --studio-cta-bg: #f3f4f6;
   --studio-cta-fg: #0c0d10;
   --studio-cta-hover: #ffffff;
@@ -297,4 +293,30 @@ For commercial licensing, please contact support@quantumnous.com
   --table-disabled: rgba(255, 255, 255, 0.045);
   --table-disabled-hover: rgba(255, 255, 255, 0.075);
   --table-disabled-border: rgba(255, 255, 255, 0.18);
+}
+
+/* Keep text readable when the backdrop cannot be blurred. */
+@supports not
+((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root,
+  .dark {
+    --studio-glass-bg: var(--card);
+    --studio-glass-focus-bg: var(--card);
+    --studio-glass-bar: var(--background);
+    --studio-glass-rail: var(--sidebar);
+    --studio-popover-glass-bg: var(--popover);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  :root,
+  .dark {
+    --studio-bg-glow: none;
+    --studio-glass-filter: none;
+    --studio-glass-bg: var(--card);
+    --studio-glass-focus-bg: var(--card);
+    --studio-glass-bar: var(--background);
+    --studio-glass-rail: var(--sidebar);
+    --studio-popover-glass-bg: var(--popover);
+  }
 }

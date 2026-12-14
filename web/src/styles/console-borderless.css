@@ -23,10 +23,8 @@ For commercial licensing, please contact support@quantumnous.com
    overlays while the console shell is mounted) so public pages keep their
    existing visual language untouched.
 
-   3-Tier Tonal Elevation:
-     Tier 0 (Rail):    --console-rail     (#eef0f4 / #0c0e13)
-     Tier 1 (Canvas):  --console-canvas   (#f6f7f9 / #111319)
-     Tier 2 (Surface): --console-surface  (#ffffff / #181b23)
+   Keep the opaque palette for sticky cells and focus states. The shell
+   and panels share the Studio glass palette with public pages.
    ========================================================================== */
 
 [data-console-shell='borderless'],
@@ -34,12 +32,13 @@ body:has([data-console-shell='borderless']) {
   --console-rail: #eef0f4;
   --console-canvas: #f6f7f9;
   --console-surface: #ffffff;
-  --console-surface-subtle: #f1f3f7;
+  --console-surface-subtle: rgba(39, 65, 105, 0.05);
   --console-control: rgba(15, 23, 42, 0.048);
   --console-control-hover: rgba(15, 23, 42, 0.082);
   --console-row-hover: rgba(15, 23, 42, 0.055);
   --console-row-hairline: rgba(15, 23, 42, 0.055);
   --console-table-head: rgba(15, 23, 42, 0.04);
+  --console-table-backing: #f7f9fc;
   --console-pill-active: #ffffff;
   --console-pill-active-shadow:
     0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 1px rgba(15, 23, 42, 0.03);
@@ -57,12 +56,13 @@ body:has([data-console-shell='borderless']) {
   --console-rail: #0c0e13;
   --console-canvas: #111319;
   --console-surface: #181b23;
-  --console-surface-subtle: #1f232d;
+  --console-surface-subtle: rgba(210, 229, 255, 0.055);
   --console-control: rgba(255, 255, 255, 0.06);
   --console-control-hover: rgba(255, 255, 255, 0.1);
   --console-row-hover: rgba(255, 255, 255, 0.065);
   --console-row-hairline: rgba(255, 255, 255, 0.055);
   --console-table-head: rgba(255, 255, 255, 0.042);
+  --console-table-backing: #202634;
   --console-pill-active: rgba(255, 255, 255, 0.1);
   --console-pill-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
   --console-float-shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.72);
@@ -74,15 +74,15 @@ body:has([data-console-shell='borderless']) {
 
 /* Rebind core semantic palette inside the authenticated console */
 [data-console-shell='borderless'] {
+  background-color: var(--console-canvas);
   --sidebar: var(--console-rail);
   --background: var(--console-canvas);
   --card: var(--console-surface);
-  --table-surface-bg: var(--console-surface);
+  --table-surface-bg: var(--console-table-backing);
   --table-row: var(--console-surface);
   --table-header: var(--console-table-head);
   --table-row-hover: var(--console-row-hover);
   --studio-card: var(--console-surface);
-  --studio-card-shadow: none;
   --studio-divider: var(--console-row-hairline);
   --studio-surface-control: var(--console-control);
   --studio-surface-hover: var(--console-control-hover);
@@ -95,7 +95,6 @@ body:has([data-console-shell='borderless']) {
 .dark body:has([data-console-shell='borderless']) {
   --popover: #1b1f29;
   --studio-popover: #1b1f29;
-  --studio-popover-glass-bg: rgba(24, 27, 35, 0.92);
 }
 
 /* ── Shell & Sidebar Chrome (Zero Borders, Zero Framed Inset Box) ───────── */
@@ -115,8 +114,18 @@ body:has([data-console-shell='borderless']) {
   box-shadow: var(--console-float-shadow);
 }
 
+[data-console-shell='borderless'] [data-slot='sidebar-inner'] {
+  background-color: var(--studio-glass-rail);
+  -webkit-backdrop-filter: var(--studio-glass-filter);
+  backdrop-filter: var(--studio-glass-filter);
+}
+
+[data-console-shell='borderless'] [data-slot='console-header-dock'] {
+  background-color: var(--studio-glass-bg);
+}
+
 [data-console-shell='borderless'] [data-slot='sidebar-inset'] {
-  background-color: var(--console-canvas);
+  background-color: transparent;
   border-width: 0;
   box-shadow: none;
 }
@@ -130,29 +139,56 @@ body:has([data-console-shell='borderless']) {
 
 /* ── Borderless Tonal Cards & Surfaces ──────────────────────────────────── */
 
-[data-console-shell='borderless'] .studio-surface-card {
-  border: 0;
-  border-radius: 1.125rem;
-  background-color: var(--console-surface);
-  box-shadow: none;
-}
-
-[data-console-shell='borderless'] .studio-glass-panel {
-  border: 0;
-  border-radius: 1.125rem;
-  background-color: var(--console-surface-subtle);
-  box-shadow: none;
-}
-
-[data-console-shell='borderless'] [data-slot='card'] {
+/* Feature panels also use plain rounded containers. Only replace neutral
+   frames, leaving controls, drop zones and state-specific borders intact. */
+:is(
+    [data-console-shell='borderless'],
+    body:has([data-console-shell='borderless'])
+      :is(
+        [data-slot='dialog-content'],
+        [data-slot='alert-dialog-content'],
+        [data-slot='sheet-content'],
+        [data-slot='drawer-content'],
+        [data-slot='popover-content']
+      )
+  )
+  :is(div, section, aside, article, fieldset, form, pre, code, ul, li, dl):is(
+    .rounded-md,
+    .rounded-lg,
+    .rounded-xl,
+    .rounded-2xl,
+    .rounded-3xl
+  ):is(
+    .border:not([class*='border-']),
+    .border.border-border,
+    .border[class*='border-border/'],
+    .ring-1[class*='ring-border']
+  ):not(
+    .border-dashed,
+    [tabindex],
+    [role='button'],
+    [aria-invalid='true'],
+    [data-state='selected']
+  ) {
   border-width: 0;
+
+  &:not([class*='bg-']) {
+    background-color: var(--console-surface-subtle);
+  }
+
+  &.ring-1[class*='ring-border']:not(:focus-within) {
+    --tw-ring-color: transparent;
+  }
+}
+
+[data-console-shell='borderless'] .studio-surface-card,
+[data-console-shell='borderless'] .studio-glass-panel,
+[data-console-shell='borderless'] [data-slot='card'] {
   border-radius: 1.125rem;
-  box-shadow: none;
 }
 
 [data-console-shell='borderless'] [data-slot='card']:hover {
   transform: none;
-  box-shadow: none;
 }
 
 [data-console-shell='borderless'] [data-slot='card-header'] {
@@ -175,29 +211,14 @@ body:has([data-console-shell='borderless']) {
   border-top-width: 0;
 }
 
-[data-console-shell='borderless'] [data-slot='static-data-table'] {
-  border-width: 0;
+[data-console-shell='borderless'] [data-slot='data-table-card'],
+[data-console-shell='borderless'] [data-slot='data-table-mobile-list'] {
   border-radius: 1.125rem;
-  background-color: var(--console-surface);
-  box-shadow: none;
-}
-
-[data-console-shell='borderless'] [data-slot='data-table-card'] {
-  border-width: 0;
-  border-radius: 1.125rem;
-  background-color: var(--console-surface);
-  box-shadow: none;
 }
 
 [data-console-shell='borderless']
   [data-slot='data-table-card'][data-state='selected'] {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 38%, transparent);
-}
-
-[data-console-shell='borderless'] [data-slot='data-table-mobile-list'] {
-  border-width: 0;
-  border-radius: 1.125rem;
-  background-color: var(--console-surface);
 }
 
 [data-console-shell='borderless']
@@ -206,23 +227,15 @@ body:has([data-console-shell='borderless']) {
   border-bottom-color: var(--console-row-hairline);
 }
 
-[data-console-shell='borderless'] [data-slot='data-table-bulk-actions'] {
-  border-width: 0;
+[data-console-shell='borderless'] [data-slot='data-table-bulk-actions'],
+[data-console-shell='borderless'] [data-slot='data-table-mobile-filter'] {
   border-radius: 1rem;
-  background-color: color-mix(in srgb, var(--console-surface) 90%, transparent);
-  box-shadow: var(--console-float-shadow);
 }
 
 [data-console-shell='borderless'] [data-slot='data-table-view-mode-toggle'] {
   border-width: 0;
   border-radius: 0.75rem;
   background-color: var(--console-control);
-}
-
-[data-console-shell='borderless'] [data-slot='data-table-mobile-filter'] {
-  border-width: 0;
-  border-radius: 1rem;
-  background-color: var(--console-surface);
 }
 
 /* ── Filled Borderless Form Controls (Console & Console Portals) ────────── */
@@ -515,32 +528,9 @@ body:has([data-console-shell='borderless'])
 /* ── Portaled Overlays (Dialogs, Sheets, Popovers, Menus, Selects) ──────── */
 
 body:has([data-console-shell='borderless'])
-  :is(
-    [data-slot='dialog-content'],
-    [data-slot='alert-dialog-content'],
-    [data-slot='popover-content'],
-    [data-slot='dropdown-menu-content'],
-    [data-slot='dropdown-menu-sub-content'],
-    [data-slot='select-content'],
-    [data-slot='hover-card-content'],
-    [data-slot='context-menu-content'],
-    [data-slot='combobox-content']
-  ) {
-  border-width: 0;
-  box-shadow: var(--console-float-shadow);
-}
-
-body:has([data-console-shell='borderless'])
   :is([data-slot='dialog-footer'], [data-slot='alert-dialog-footer']) {
   border-top-width: 0;
   background-color: var(--console-surface-subtle);
-}
-
-body:has([data-console-shell='borderless'])
-  :is([data-slot='sheet-content'], [data-slot='drawer-content']) {
-  border-width: 0;
-  background-color: var(--console-surface);
-  box-shadow: var(--console-float-shadow);
 }
 
 body:has([data-console-shell='borderless'])

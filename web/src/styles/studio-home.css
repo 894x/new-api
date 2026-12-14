@@ -23,21 +23,107 @@ For commercial licensing, please contact support@quantumnous.com
    orbiting model provider backdrop, and spring micro-interactions.
    ========================================================================== */
 
+body,
+.studio-home-shell,
+[data-console-shell='borderless'] {
+  background-image: var(--studio-bg-glow);
+}
+
 .studio-home-shell {
   --studio-page-width: min(calc(100% - 64px), 1080px);
   --studio-nav-height: 64px;
 
   background-color: var(--studio-bg);
-  background-image: var(--studio-bg-glow);
   color: var(--studio-foreground);
 }
 
-/* Shared Studio surfaces for public site pages and console panels */
+/* Blur the surface once, leaving rows, controls and nested cards lightweight. */
+.studio-glass-bar {
+  background-color: var(--studio-glass-bar);
+  -webkit-backdrop-filter: var(--studio-glass-filter);
+  backdrop-filter: var(--studio-glass-filter);
+}
+
+/* Let semantic row tints (disabled, error, refund) override the base fill. */
+@layer components {
+  .studio-surface-card {
+    background-color: var(--studio-glass-bg);
+  }
+}
+
+.studio-glass-panel,
+[data-slot='card'],
+[data-slot='data-table-mobile-list'],
+[data-slot='data-table-mobile-filter'] {
+  background-color: var(--studio-glass-bg);
+}
+
+[data-slot='data-table-card'] {
+  background-color: var(--data-table-card-bg, var(--studio-glass-bg));
+}
+
+.studio-surface-card,
+.studio-glass-panel,
+[data-slot='card'],
+[data-slot='data-table-card'],
+[data-slot='data-table-mobile-list'],
+[data-slot='data-table-mobile-filter'] {
+  border-width: 0;
+  -webkit-backdrop-filter: var(--studio-glass-filter);
+  backdrop-filter: var(--studio-glass-filter);
+  box-shadow: var(--studio-card-shadow), var(--studio-glass-sheen);
+}
+
+.studio-home-shell
+  :is(
+    [data-slot='input'],
+    [data-slot='textarea'],
+    [data-slot='select-trigger'],
+    [data-slot='input-group']
+  ):not(.studio-glass-panel, [aria-invalid='true'], :disabled) {
+  border-width: 0;
+  background-color: var(--studio-surface-control);
+}
+
+.studio-glass-panel:focus-visible {
+  outline: 2px solid var(--studio-ring);
+  outline-offset: 2px;
+}
+
+:is(.studio-surface-card, .studio-glass-panel, [data-slot='card'])
+  :is(.studio-surface-card, .studio-glass-panel, [data-slot='card']) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background-color: var(--studio-surface-control);
+  box-shadow: none;
+}
+
+/* Portals sit outside the page shell and need a denser tint over text. */
+[data-slot='dialog-content'],
+[data-slot='alert-dialog-content'],
+[data-slot='sheet-content'],
+[data-slot='drawer-content'],
+[data-slot='sidebar'][data-mobile='true'],
+[data-slot='popover-content'],
+[data-slot='dropdown-menu-content'],
+[data-slot='dropdown-menu-sub-content'],
+[data-slot='select-content'],
+[data-slot='hover-card-content'],
+[data-slot='context-menu-content'],
+[data-slot='context-menu-sub-content'],
+[data-slot='menubar-content'],
+[data-slot='menubar-sub-content'],
+[data-slot='combobox-content'],
+[data-slot='data-table-bulk-actions'] {
+  border-width: 0;
+  background-color: var(--studio-popover-glass-bg);
+  -webkit-backdrop-filter: var(--studio-glass-filter);
+  backdrop-filter: var(--studio-glass-filter);
+  box-shadow: var(--studio-popover-shadow), var(--studio-glass-sheen);
+}
+
 .studio-surface-card {
   border-radius: 18px;
-  background: var(--studio-card);
-  border: 1px solid var(--studio-divider);
-  box-shadow: var(--studio-card-shadow);
   transition:
     background-color 200ms var(--studio-ease),
     border-color 200ms var(--studio-ease),
@@ -47,11 +133,6 @@ For commercial licensing, please contact support@quantumnous.com
 
 .studio-glass-panel {
   border-radius: 20px;
-  background: var(--studio-glass-bg);
-  backdrop-filter: blur(22px) saturate(1.48);
-  -webkit-backdrop-filter: blur(22px) saturate(1.48);
-  border: 1px solid var(--studio-divider);
-  box-shadow: var(--studio-card-shadow), var(--studio-glass-sheen);
   transition:
     background-color 200ms var(--studio-ease),
     box-shadow 240ms var(--studio-ease);
@@ -232,8 +313,8 @@ For commercial licensing, please contact support@quantumnous.com
 
 .studio-header-scrolled {
   background: var(--studio-popover-glass-bg, var(--background));
-  backdrop-filter: blur(24px) saturate(1.5);
-  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  -webkit-backdrop-filter: var(--studio-glass-filter);
+  backdrop-filter: var(--studio-glass-filter);
   box-shadow:
     var(--studio-composer-shadow, 0 8px 30px -12px rgba(0, 0, 0, 0.12)),
     var(--studio-glass-sheen, none);
@@ -295,8 +376,8 @@ For commercial licensing, please contact support@quantumnous.com
   width: 100%;
   border-radius: 22px;
   background: var(--studio-glass-bg);
-  backdrop-filter: blur(24px) saturate(1.55);
-  -webkit-backdrop-filter: blur(24px) saturate(1.55);
+  -webkit-backdrop-filter: var(--studio-glass-filter);
+  backdrop-filter: var(--studio-glass-filter);
   border: 0;
   box-shadow: var(--studio-composer-shadow), var(--studio-glass-sheen);
   padding: 18px 20px 15px;
@@ -497,8 +578,8 @@ For commercial licensing, please contact support@quantumnous.com
   border-radius: 16px !important;
   border: 0 !important;
   background: var(--studio-popover-glass-bg) !important;
-  backdrop-filter: blur(24px) saturate(1.5);
-  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  -webkit-backdrop-filter: var(--studio-glass-filter);
+  backdrop-filter: var(--studio-glass-filter);
   color: var(--studio-foreground) !important;
   box-shadow:
     var(--studio-popover-shadow), var(--studio-glass-sheen) !important;
@@ -621,8 +702,8 @@ For commercial licensing, please contact support@quantumnous.com
 .studio-bento-card {
   border-radius: 18px;
   background: var(--studio-glass-bg);
-  backdrop-filter: blur(18px) saturate(1.4);
-  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: var(--studio-glass-filter);
+  backdrop-filter: var(--studio-glass-filter);
   box-shadow: var(--studio-card-shadow), var(--studio-glass-sheen);
   padding: 22px 24px;
   transition:
