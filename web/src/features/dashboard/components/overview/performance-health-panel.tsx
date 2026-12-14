@@ -61,8 +61,8 @@ export function PerformanceHealthPanel() {
   const hasData = models.length > 0
 
   return (
-    <section className='bg-card h-full overflow-hidden rounded-2xl border shadow-xs'>
-      <div className='flex items-center gap-2 border-b px-4 py-3 sm:px-5'>
+    <section className='studio-surface-card h-full overflow-hidden'>
+      <div className='flex items-center gap-2 px-4 pt-4 pb-1 sm:px-5 sm:pt-5'>
         <IconBadge tone='success' size='sm'>
           <HeartPulse />
         </IconBadge>

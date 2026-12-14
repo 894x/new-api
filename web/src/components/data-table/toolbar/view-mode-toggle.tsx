@@ -68,6 +68,7 @@ export function DataTableViewModeToggle(props: DataTableViewModeToggleProps) {
   return (
     <div
       role='group'
+      data-slot='data-table-view-mode-toggle'
       aria-label={t('View mode')}
       className={cn(
         'bg-muted/60 inline-flex h-8 items-center rounded-lg border p-0.5',

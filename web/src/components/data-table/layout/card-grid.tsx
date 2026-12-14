@@ -102,6 +102,7 @@ function CardGridSkeleton(props: {
       {[1, 2, 3, 4, 5, 6].map((i) => (
         <div
           key={`${prefix}-${i}`}
+          data-slot='data-table-card'
           className='space-y-3 rounded-lg border bg-(--table-row) p-3'
         >
           <div className='flex items-center justify-between gap-2'>
@@ -160,7 +161,7 @@ export function DataTableCardGrid<TData>(props: DataTableCardGridProps<TData>) {
 
   if (!rows || rows.length === 0) {
     return (
-      <div className='rounded-lg border p-6'>
+      <div data-slot='data-table-card' className='rounded-lg border p-6'>
         <Empty className='border-none p-0'>
           <EmptyHeader>
             <EmptyMedia variant='icon'>

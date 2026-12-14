@@ -545,7 +545,7 @@ export function UsersMutateDrawer({
                                 .map((resource) => (
                                   <div
                                     key={resource.resource}
-                                    className='space-y-2 rounded-md border p-3'
+                                    className='space-y-2 rounded-xl bg-[var(--console-surface-subtle)] p-3.5'
                                   >
                                     <div className='text-sm font-medium'>
                                       {t(resource.label_key)}

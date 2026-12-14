@@ -17,7 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useNavigate } from '@tanstack/react-router'
-import { User, Wallet, LogOut, Settings, ShieldCheck } from '@/components/icons'
+import {
+  ChevronsUpDown,
+  LogOut,
+  Settings,
+  ShieldCheck,
+  User,
+  Wallet,
+} from '@/components/icons'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -36,11 +43,21 @@ import { useIsSidebarModuleVisible } from '@/hooks/use-sidebar-config'
 import { useUserDisplay } from '@/hooks/use-user-display'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { ROLE } from '@/lib/roles'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 const avatarFallbackClassName = 'font-semibold text-white'
 
-export function ProfileDropdown() {
+type ProfileDropdownProps = {
+  /**
+   * Presentation variant:
+   * - 'avatar': compact circular avatar button (header / public navbar).
+   * - 'sidebar': full-width borderless tonal account card anchored in sidebar footer.
+   */
+  variant?: 'avatar' | 'sidebar'
+}
+
+export function ProfileDropdown(props: ProfileDropdownProps = {}) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [open, setOpen] = useDialogState()
@@ -49,29 +66,76 @@ export function ProfileDropdown() {
   const isSuperAdmin = user?.role === ROLE.SUPER_ADMIN
   const isWalletVisible = useIsSidebarModuleVisible('/wallet')
   const isSecurityVisible = useIsSidebarModuleVisible('/security')
+  const isSidebarVariant = props.variant === 'sidebar'
   const avatarName = user?.username || displayName
   const avatarFallback = getUserAvatarFallback(avatarName)
   const avatarFallbackStyle = useMemo(
     () => getUserAvatarStyle(avatarName),
     [avatarName]
   )
+  const secondarySubtitle = user?.group
+    ? `${roleLabel} · ${String(user.group)}`
+    : roleLabel
 
   return (
     <>
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger
-          render={<Button variant='ghost' className='relative size-6 p-0' />}
+          render={
+            isSidebarVariant ? (
+              <Button
+                variant='ghost'
+                aria-label={displayName}
+                className={cn(
+                  'h-auto w-full justify-start gap-2.5 rounded-xl bg-[var(--console-control)] px-2.5 py-2 text-start font-normal transition-colors hover:bg-[var(--console-control-hover)]',
+                  'group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-10 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0'
+                )}
+              />
+            ) : (
+              <Button variant='ghost' className='relative size-6 p-0' />
+            )
+          }
         >
-          <Avatar className='size-6'>
-            <AvatarFallback
-              className={`${avatarFallbackClassName} text-[11px]`}
-              style={avatarFallbackStyle}
-            >
-              {avatarFallback}
-            </AvatarFallback>
-          </Avatar>
+          {isSidebarVariant ? (
+            <>
+              <Avatar className='size-8 shrink-0'>
+                <AvatarFallback
+                  className={`${avatarFallbackClassName} text-xs`}
+                  style={avatarFallbackStyle}
+                >
+                  {avatarFallback}
+                </AvatarFallback>
+              </Avatar>
+              <div className='min-w-0 flex-1 group-data-[collapsible=icon]:hidden'>
+                <p className='truncate text-xs font-semibold text-[var(--studio-foreground)]'>
+                  {displayName}
+                </p>
+                <p className='truncate text-xs text-[var(--studio-muted-foreground)]'>
+                  {secondarySubtitle}
+                </p>
+              </div>
+              <ChevronsUpDown
+                aria-hidden='true'
+                className='size-3.5 shrink-0 text-[var(--studio-muted-foreground)] group-data-[collapsible=icon]:hidden'
+              />
+            </>
+          ) : (
+            <Avatar className='size-6'>
+              <AvatarFallback
+                className={`${avatarFallbackClassName} text-[11px]`}
+                style={avatarFallbackStyle}
+              >
+                {avatarFallback}
+              </AvatarFallback>
+            </Avatar>
+          )}
         </DropdownMenuTrigger>
-        <DropdownMenuContent align='end' sideOffset={8} className='w-56'>
+        <DropdownMenuContent
+          side={isSidebarVariant ? 'top' : 'bottom'}
+          align={isSidebarVariant ? 'start' : 'end'}
+          sideOffset={8}
+          className='w-56'
+        >
           <div className='flex items-center gap-2 px-1.5 py-1.5'>
             <Avatar className='size-8'>
               <AvatarFallback

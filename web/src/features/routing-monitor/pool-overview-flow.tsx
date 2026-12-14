@@ -151,7 +151,7 @@ export function PoolOverviewFlow(props: {
   return (
     <div
       ref={container}
-      className='bg-muted/10 min-h-0 flex-1 overflow-auto rounded-lg border'
+      className='studio-surface-card min-h-0 flex-1 overflow-auto'
       aria-label={t('Multi-pool overview')}
     >
       <div className='relative min-w-[48rem]' style={{ height }}>

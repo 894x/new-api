@@ -230,9 +230,9 @@ export function UserCharts(props: UserChartsProps) {
           return (
             <div
               key={chart.value}
-              className='overflow-hidden rounded-lg border'
+              className='studio-surface-card overflow-hidden'
             >
-              <div className='flex w-full items-center gap-2 border-b px-3 py-2 sm:px-5 sm:py-3'>
+              <div className='flex w-full items-center gap-2 px-4 pt-4 pb-2 sm:px-5 sm:pt-5'>
                 <IconBadge tone='info' size='sm'>
                   <Users />
                 </IconBadge>

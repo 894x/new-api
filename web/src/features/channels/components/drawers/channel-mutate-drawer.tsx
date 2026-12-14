@@ -3260,7 +3260,7 @@ export function ChannelMutateDrawer({
     <div className='scroll-mt-4'>
       <ChannelModelsSection>
         <div className='space-y-5'>
-          <div className='border-border/60 bg-muted/10 rounded-lg border p-4'>
+          <div className='rounded-xl bg-[var(--console-surface-subtle)] p-4'>
             {currentType === CHANNEL_TYPE_NEW_API &&
               canBindTaskPlugin &&
               taskPluginOptionsQuery.isSuccess &&
@@ -3652,7 +3652,7 @@ export function ChannelMutateDrawer({
             </div>
           </div>
 
-          <div className='border-border/60 rounded-lg border p-4'>
+          <div className='rounded-xl bg-[var(--console-surface-subtle)] p-4'>
             <FormField
               control={form.control}
               name='group'
@@ -3833,7 +3833,7 @@ export function ChannelMutateDrawer({
           </Alert>
         )}
 
-        <div className='border-border/60 bg-muted/10 rounded-lg border p-4'>
+        <div className='rounded-xl bg-[var(--console-surface-subtle)] p-4'>
           <fieldset
             disabled={sensitiveLocked}
             className='space-y-4 disabled:opacity-60'
@@ -4477,7 +4477,7 @@ export function ChannelMutateDrawer({
                 control={form.control}
                 name='advanced_custom'
                 render={({ field }) => (
-                  <FormItem className='space-y-3 border-y py-4'>
+                  <FormItem className='space-y-3 rounded-xl bg-[var(--console-surface-subtle)] p-4'>
                     <div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
                       <div className='space-y-2'>
                         <FormLabel>{t('Advanced Custom Routes')}</FormLabel>
@@ -4658,7 +4658,7 @@ export function ChannelMutateDrawer({
                         </span>
                       </FormDescription>
                       {isEditing && canRevealChannelKey && (
-                        <div className='border-border/60 mt-4 flex flex-col gap-3 border-y border-dashed py-4'>
+                        <div className='mt-4 flex flex-col gap-3 rounded-xl bg-[var(--console-surface-subtle)] p-4'>
                           <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
                             <div>
                               <p className='text-sm font-medium'>
@@ -4719,7 +4719,7 @@ export function ChannelMutateDrawer({
               />
 
               {currentType === 57 && (
-                <div className='border-border/60 flex flex-col gap-3 border-y py-4'>
+                <div className='flex flex-col gap-3 rounded-xl bg-[var(--console-surface-subtle)] p-4'>
                   <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
                     <div className='text-muted-foreground text-xs'>
                       {t(
@@ -4946,7 +4946,7 @@ export function ChannelMutateDrawer({
         request={
           <>
             {overrideFields}
-            <div className='border-border/60 rounded-lg border p-4'>
+            <div className='rounded-xl bg-[var(--console-surface-subtle)] p-4'>
               <FormField
                 control={form.control}
                 name='parameter_capabilities'

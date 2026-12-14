@@ -121,7 +121,7 @@ export function MonitorPanel(props: {
       aria-label={t('Monitor panel {{number}}', { number: props.number })}
       className='studio-surface-card @container/monitor-panel flex min-h-0 min-w-0 flex-col overflow-hidden [&_*]:[scrollbar-width:none] [&_*::-webkit-scrollbar]:hidden'
     >
-      <header className='flex min-w-0 shrink-0 items-center gap-1 border-b border-[var(--studio-divider)] px-2.5 py-2.5 @min-[20rem]/monitor-panel:gap-2 @min-[20rem]/monitor-panel:px-3.5'>
+      <header className='flex min-w-0 shrink-0 items-center gap-1 px-3 pt-3 pb-1.5 @min-[20rem]/monitor-panel:gap-2 @min-[20rem]/monitor-panel:px-4'>
         <div className='flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden'>
           <span className='text-muted-foreground shrink-0 text-xs'>
             {target

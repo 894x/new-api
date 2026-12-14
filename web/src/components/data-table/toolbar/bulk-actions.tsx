@@ -182,6 +182,7 @@ export function DataTableBulkActions<TData>({
         )}
       >
         <div
+          data-slot='data-table-bulk-actions'
           className={cn(
             'p-2 shadow-xl',
             'rounded-xl border',

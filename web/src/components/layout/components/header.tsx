@@ -16,25 +16,33 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { SidebarTrigger } from '@/components/ui/sidebar'
+import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 import { cn } from '@/lib/utils'
 
-type HeaderProps = React.HTMLAttributes<HTMLElement>
+type HeaderProps = React.HTMLAttributes<HTMLElement> & {
+  alwaysShowTrigger?: boolean
+}
 
-export function Header({ className, children, ...props }: HeaderProps) {
+export function Header(props: HeaderProps) {
+  const { className, children, alwaysShowTrigger = false, ...rest } = props
+  const { isMobile, state } = useSidebar()
+  const showTrigger = alwaysShowTrigger || isMobile || state === 'collapsed'
+
   return (
     <header
       className={cn(
-        'sticky top-0 z-40 h-[var(--app-header-height,3.25rem)] w-full shrink-0 border-b border-[var(--studio-divider)] bg-[var(--sidebar)]/85 backdrop-blur-xl',
+        'sticky top-0 z-30 h-13 w-full shrink-0 bg-[var(--console-canvas,var(--background))]/86 backdrop-blur-xl',
         className
       )}
-      {...props}
+      {...rest}
     >
-      <div className='flex h-full items-center gap-1.5 px-2.5 sm:gap-2 sm:px-4'>
-        <SidebarTrigger
-          variant='ghost'
-          className='size-8 rounded-lg hover:bg-[var(--studio-surface-hover)]'
-        />
+      <div className='flex h-full items-center gap-2 px-4 sm:px-6 lg:px-8'>
+        {showTrigger && (
+          <SidebarTrigger
+            variant='ghost'
+            className='size-8 shrink-0 rounded-xl text-[var(--studio-muted-foreground)] hover:bg-[var(--console-control)] hover:text-[var(--studio-foreground)]'
+          />
+        )}
         {children}
       </div>
     </header>

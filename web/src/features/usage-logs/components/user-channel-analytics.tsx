@@ -288,7 +288,7 @@ export function UserChannelAnalytics() {
               <Skeleton className='h-9 w-2/3' />
             </div>
           ) : (
-            <div className='overflow-hidden rounded-lg border'>
+            <div className='studio-surface-card overflow-hidden'>
               <Table>
                 <TableHeader>
                   <TableRow>

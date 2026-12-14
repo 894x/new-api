@@ -82,19 +82,24 @@ export function SystemBrand(props: SystemBrandProps) {
       <SidebarMenuItem>
         <SidebarMenuButton
           size='lg'
-          className='hover:text-sidebar-foreground active:text-sidebar-foreground cursor-default hover:bg-transparent active:bg-transparent'
-          render={<div />}
+          tooltip={name}
+          className='group rounded-xl px-1.5 hover:bg-[var(--console-control)] active:bg-[var(--console-control-hover)] group-data-[collapsible=icon]:justify-center'
+          render={<Link to='/' aria-label={t('Go to home')} />}
         >
-          <div className='flex aspect-square size-8 items-center justify-center overflow-hidden rounded-lg'>
+          <div className='flex aspect-square size-8 shrink-0 items-center justify-center overflow-hidden rounded-xl transition-transform duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)] group-hover:scale-105'>
             <img
               src={logo}
               alt={t('Logo')}
-              className='size-full rounded-lg object-contain'
+              className='size-full rounded-xl object-contain'
             />
           </div>
-          <div className='grid flex-1 text-start text-sm leading-tight group-data-[collapsible=icon]:hidden'>
-            <span className='truncate font-semibold'>{name}</span>
-            <span className='truncate text-xs'>{version}</span>
+          <div className='grid min-w-0 flex-1 text-start text-sm leading-tight group-data-[collapsible=icon]:hidden'>
+            <span className='truncate font-semibold text-[var(--studio-foreground)]'>
+              {name}
+            </span>
+            <span className='truncate text-xs text-[var(--studio-muted-foreground)]'>
+              {version}
+            </span>
           </div>
         </SidebarMenuButton>
       </SidebarMenuItem>

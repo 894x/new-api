@@ -34,9 +34,12 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
   const { t } = useTranslation()
   if (props.loading) {
     return (
-      <div className='studio-surface-card grid grid-cols-3 divide-x divide-[var(--studio-divider)] overflow-hidden'>
+      <div className='grid grid-cols-3 gap-2.5 sm:gap-4'>
         {['balance', 'usage', 'requests'].map((key) => (
-          <div key={key} className='min-w-0 px-3 py-3 sm:px-5 sm:py-4'>
+          <div
+            key={key}
+            className='studio-surface-card min-w-0 px-3 py-3 sm:px-5 sm:py-4'
+          >
             <Skeleton className='h-3.5 w-full rounded-md' />
             <Skeleton className='mt-2 h-6 w-full rounded-md sm:h-7' />
             <Skeleton className='mt-1.5 hidden h-3.5 w-24 rounded-md md:block' />
@@ -77,9 +80,12 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
   ]
 
   return (
-    <div className='studio-surface-card grid grid-cols-3 divide-x divide-[var(--studio-divider)] overflow-hidden'>
+    <div className='grid grid-cols-3 gap-2.5 sm:gap-4'>
       {stats.map((item) => (
-        <div key={item.label} className='min-w-0 px-3 py-3 sm:px-5 sm:py-4'>
+        <div
+          key={item.label}
+          className='studio-surface-card min-w-0 px-3 py-3 sm:px-5 sm:py-4'
+        >
           <div className='flex items-center gap-1.5 sm:gap-2.5'>
             <IconBadge tone={item.tone} size='stat'>
               <item.icon />

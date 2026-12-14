@@ -62,10 +62,13 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
             </div>
           </div>
         </CardContent>
-        <div className='border-t border-[var(--studio-divider)] bg-[var(--studio-code-tray)]'>
-          <div className='grid grid-cols-1 divide-y divide-[var(--studio-divider)] sm:grid-cols-3 sm:divide-x sm:divide-y-0'>
+        <div className='bg-[var(--console-surface-subtle,var(--studio-code-tray))] p-3 sm:p-4'>
+          <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3'>
             {['balance', 'usage', 'requests'].map((key) => (
-              <div key={key} className='px-4 py-3.5 sm:px-5 sm:py-4'>
+              <div
+                key={key}
+                className='bg-card rounded-xl px-4 py-3.5 sm:px-5 sm:py-4'
+              >
                 <Skeleton className='h-3.5 w-20' />
                 <Skeleton className='mt-2 h-7 w-28' />
                 <Skeleton className='mt-1.5 h-3.5 w-24' />
@@ -162,10 +165,13 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
           </div>
         </div>
       </CardContent>
-      <div className='border-t border-[var(--studio-divider)] bg-[var(--studio-code-tray)]'>
-        <div className='grid grid-cols-3 divide-x divide-[var(--studio-divider)]'>
+      <div className='bg-[var(--console-surface-subtle,var(--studio-code-tray))] p-2.5 sm:p-4'>
+        <div className='grid grid-cols-3 gap-2 sm:gap-3'>
           {stats.map((item) => (
-            <div key={item.label} className='min-w-0 px-3 py-3 sm:px-5 sm:py-4'>
+            <div
+              key={item.label}
+              className='bg-card min-w-0 rounded-xl px-3 py-3 sm:px-4 sm:py-3.5'
+            >
               <div className='flex items-center gap-2'>
                 <IconBadge tone={item.tone} size='stat'>
                   <item.icon />

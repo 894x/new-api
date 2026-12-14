@@ -87,7 +87,7 @@ export function UserRoutingWorkspace(props: {
   return (
     <div className='flex h-full min-h-0 min-w-0 flex-col gap-4'>
       <FormNavigationGuard when={dirty} />
-      <div className='flex shrink-0 flex-wrap items-center gap-2 rounded-lg border p-3'>
+      <div className='studio-surface-card flex shrink-0 flex-wrap items-center gap-2 px-4 py-3'>
         <Badge>{t('User routing pools')}</Badge>
         <span className='min-w-0 font-medium break-all'>
           {data?.username ?? t('User #{{id}}', { id: props.userId })}

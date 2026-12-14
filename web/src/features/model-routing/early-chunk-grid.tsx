@@ -129,7 +129,7 @@ export function EarlyChunkGridView(props: { grid: EarlyChunkGrid }) {
   const time = (ms: number | null): string =>
     ms == null ? '—' : `${formatNumber(ms / 1000, locale)}s`
   return (
-    <div className='bg-card flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-xl border p-3'>
+    <div className='studio-surface-card flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4'>
       <div className='flex shrink-0 items-start justify-between gap-3'>
         <details className='min-w-0 flex-1'>
           <summary className='cursor-pointer text-sm font-medium'>

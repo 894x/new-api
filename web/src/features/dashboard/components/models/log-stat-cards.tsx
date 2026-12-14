@@ -144,7 +144,7 @@ export function LogStatCards(props: LogStatCardsProps) {
 
   return (
     <div className='studio-surface-card overflow-hidden'>
-      <div className='grid min-w-0 grid-cols-2 divide-x divide-[var(--studio-divider)] sm:grid-cols-3 lg:grid-cols-5'>
+      <div className='grid min-w-0 grid-cols-2 gap-px sm:grid-cols-3 lg:grid-cols-5'>
         {items.map((it, idx) => {
           const Icon = it.icon
           let valueContent

@@ -23,37 +23,34 @@ import { cn } from '@/lib/utils'
 
 export const sideDrawerContentClassName = (className?: string) =>
   cn(
-    'bg-card text-foreground flex h-dvh w-full flex-col gap-0 overflow-hidden p-0 shadow-[var(--studio-popover-shadow)]',
+    'bg-[var(--console-surface,var(--card))] text-foreground flex h-dvh w-full flex-col gap-0 overflow-hidden p-0 shadow-[var(--console-float-shadow,var(--studio-popover-shadow))]',
     className
   )
 
 export const sideDrawerHeaderClassName = (className?: string) =>
   cn(
-    'border-b border-[var(--studio-divider)] bg-[var(--studio-glass-bg)] px-4 py-3 text-start backdrop-blur-xl sm:px-6 sm:py-4',
+    'bg-[var(--console-surface,var(--card))] px-5 pt-5 pb-3 text-start sm:px-6 sm:pt-6 sm:pb-4',
     className
   )
 
 export const sideDrawerFormClassName = (className?: string) =>
   cn(
-    'flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5',
+    'flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto overscroll-contain px-5 py-3 sm:px-6 sm:py-4',
     className
   )
 
 export const sideDrawerFooterClassName = (className?: string) =>
   cn(
-    'grid grid-cols-2 gap-2 border-t border-[var(--studio-divider)] bg-[var(--studio-glass-bg)] px-4 py-3 backdrop-blur-xl sm:flex sm:flex-row sm:justify-end sm:px-6 sm:py-4',
+    'grid grid-cols-2 gap-2 bg-[var(--console-surface-subtle,var(--studio-glass-bg))] px-5 py-3.5 sm:flex sm:flex-row sm:justify-end sm:px-6 sm:py-4',
     className
   )
 
 export const sideDrawerSectionClassName = (className?: string) =>
-  cn(
-    'flex flex-col gap-4 border-b border-[var(--studio-divider)] pb-6 last:border-b-0 last:pb-0',
-    className
-  )
+  cn('flex flex-col gap-4', className)
 
 export const sideDrawerSwitchItemClassName = (className?: string) =>
   cn(
-    'flex min-h-16 flex-row items-center justify-between gap-3 border-y border-[var(--studio-divider)] py-3',
+    'flex min-h-15 flex-row items-center justify-between gap-3 rounded-xl bg-[var(--console-surface-subtle,var(--studio-surface-control))] px-4 py-3',
     className
   )
 

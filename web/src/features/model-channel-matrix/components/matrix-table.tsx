@@ -125,7 +125,7 @@ export function MatrixTable(props: {
       aria-label={t('Model-channel matrix')}
       aria-busy={props.busy}
       tabIndex={0}
-      className='focus-visible:outline-ring min-h-0 min-w-0 flex-1 overflow-auto rounded-lg border focus-visible:outline-2'
+      className='studio-surface-card focus-visible:outline-ring min-h-0 min-w-0 flex-1 overflow-auto focus-visible:outline-2'
     >
       {/* A single scroll container keeps both sticky axes in the same viewport. */}
       <table

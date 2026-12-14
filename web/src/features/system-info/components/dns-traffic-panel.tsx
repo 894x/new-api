@@ -267,7 +267,7 @@ function DNSTrafficEditor({
                 control={form.control}
                 name={`weights.${index}.weight`}
                 render={({ field }) => (
-                  <FormItem className='min-w-0 rounded-lg border p-3'>
+                  <FormItem className='min-w-0 rounded-xl bg-[var(--console-surface-subtle)] p-3.5'>
                     <FormLabel className='break-all'>
                       {t('DNS weight for {{ip}}', { ip: record.ip })}
                     </FormLabel>

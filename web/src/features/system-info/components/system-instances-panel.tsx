@@ -238,7 +238,7 @@ function SystemInstancesList(props: SystemInstancesTableProps) {
   const { t, i18n } = useTranslation()
 
   return (
-    <div className='overflow-x-auto rounded-md border'>
+    <div className='overflow-x-auto rounded-2xl bg-[var(--console-surface-subtle)]'>
       <Table className='min-w-[1230px]'>
         <TableHeader>
           <TableRow className='bg-muted/40 hover:bg-muted/40'>
@@ -631,7 +631,7 @@ export function SystemInstancesPanel() {
   return (
     <>
       <section className='studio-surface-card overflow-hidden'>
-        <div className='flex flex-col gap-3 border-b border-[var(--studio-divider)] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5'>
+        <div className='flex flex-col gap-3 px-4 pt-4 pb-1 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:pt-5'>
           <div className='min-w-0'>
             <div className='flex items-center gap-2.5'>
               <span className='inline-flex size-8 items-center justify-center rounded-xl bg-[var(--studio-surface-control)] text-[var(--studio-text-secondary)]'>

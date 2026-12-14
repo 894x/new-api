@@ -39,7 +39,7 @@ export function StatBadge(props: {
   accent: string
 }) {
   return (
-    <span className='inline-flex h-7 items-center gap-2 rounded-full border border-[var(--studio-divider)] bg-[var(--studio-surface-control)] px-3 text-xs'>
+    <span className='inline-flex h-7 items-center gap-2 rounded-full bg-[var(--console-control)] px-3 text-xs'>
       <span className={cn('size-1.5 rounded-full', props.accent)} />
       <span className='text-[var(--studio-text-secondary)]'>{props.label}</span>
       <span className='font-mono font-semibold text-[var(--studio-foreground)] tabular-nums'>

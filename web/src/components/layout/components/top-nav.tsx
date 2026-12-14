@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Link } from '@tanstack/react-router'
+import { Link, useLocation } from '@tanstack/react-router'
 import { Menu } from '@/components/icons'
 import { useMemo } from 'react'
 
@@ -27,9 +27,16 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 
 import type { TopNavLink } from '../types'
+import { DoodleNavIcon } from './hand-drawn-nav-icons'
 
 type TopNavProps = React.HTMLAttributes<HTMLElement> & {
   links: TopNavLink[]
@@ -37,32 +44,47 @@ type TopNavProps = React.HTMLAttributes<HTMLElement> & {
 
 /**
  * 顶部导航栏组件
- * 在大屏幕显示水平导航，在小屏幕显示下拉菜单
+ * 桌面端以图标为主的紧凑无边框胶囊形式展示（配 Tooltip 文案），小屏幕折叠为下拉菜单
  */
-export function TopNav({ className, links, ...props }: TopNavProps) {
+export function TopNav(props: TopNavProps) {
+  const { className, links, ...rest } = props
+  const pathname = useLocation({ select: (location) => location.pathname })
+
   // 规范化链接，确保所有可选属性都有默认值
   const normalizedLinks = useMemo(
     () =>
-      links.map((link) => ({
-        isActive: false,
-        disabled: false,
-        external: false,
-        ...link,
-      })),
-    [links]
+      links.map((link) => {
+        const matched =
+          !link.external &&
+          (pathname === link.href ||
+            (link.href !== '/' && pathname.startsWith(`${link.href}/`)))
+        return {
+          isActive: matched,
+          disabled: false,
+          external: false,
+          ...link,
+        }
+      }),
+    [links, pathname]
   )
 
   return (
     <>
-      {/* 移动端下拉菜单 */}
+      {/* 移动端 / 窄屏下拉菜单 */}
       <div className='lg:hidden'>
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger
-            render={<Button size='icon' variant='outline' className='size-7' />}
+            render={
+              <Button
+                size='icon'
+                variant='ghost'
+                className='size-8 rounded-full hover:bg-[var(--console-control)]'
+              />
+            }
           >
-            <Menu />
+            <Menu className='size-4' />
           </DropdownMenuTrigger>
-          <DropdownMenuContent side='bottom' align='start'>
+          <DropdownMenuContent side='bottom' align='end'>
             {normalizedLinks.map(
               ({ title, href, isActive, disabled, external }) => (
                 <DropdownMenuItem
@@ -75,7 +97,8 @@ export function TopNav({ className, links, ...props }: TopNavProps) {
                         rel='noopener noreferrer'
                         className={!isActive ? 'text-muted-foreground' : ''}
                       >
-                        {title}
+                        <DoodleNavIcon href={href} external className='size-4' />
+                        <span>{title}</span>
                       </a>
                     ) : (
                       <Link
@@ -83,7 +106,8 @@ export function TopNav({ className, links, ...props }: TopNavProps) {
                         className={!isActive ? 'text-muted-foreground' : ''}
                         disabled={disabled}
                       >
-                        {title}
+                        <DoodleNavIcon href={href} className='size-4' />
+                        <span>{title}</span>
                       </Link>
                     )
                   }
@@ -94,43 +118,62 @@ export function TopNav({ className, links, ...props }: TopNavProps) {
         </DropdownMenu>
       </div>
 
-      {/* 桌面端水平导航 */}
+      {/* 桌面端紧凑图标导航（带 Tooltip，融入胶囊工具坞） */}
       <nav
-        className={cn(
-          'hidden items-center gap-0.5 lg:flex',
-          className
-        )}
-        {...props}
+        className={cn('hidden items-center gap-0.5 lg:flex', className)}
+        {...rest}
       >
-        {normalizedLinks.map(({ title, href, isActive, disabled, external }) => {
-          const itemClassName = cn(
-            'inline-flex items-center rounded-lg px-2.5 py-1.5 text-[13px] font-medium whitespace-nowrap transition-colors duration-150',
-            isActive
-              ? 'bg-[var(--studio-surface-control)] text-[var(--studio-foreground)]'
-              : 'text-[var(--studio-text-secondary)] hover:bg-[var(--studio-surface-hover)] hover:text-[var(--studio-foreground)]'
-          )
+        <TooltipProvider delay={150}>
+          {normalizedLinks.map(
+            ({ title, href, isActive, disabled, external }) => {
+              const showCompactLabel = href === '/'
+              const iconClassName =
+                'size-[17px] shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)] group-hover/topnav:scale-110 group-hover/topnav:-rotate-6'
+              const itemClassName = cn(
+                'group/topnav inline-flex h-8 items-center justify-center gap-1.5 rounded-full text-[13px] font-medium whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-[var(--studio-ring)]/40',
+                showCompactLabel ? 'px-2.5' : 'w-8',
+                isActive
+                  ? 'bg-[var(--console-control-hover)] text-[var(--studio-foreground)]'
+                  : 'text-[var(--studio-text-secondary)] hover:bg-[var(--console-control)] hover:text-[var(--studio-foreground)]',
+                disabled && 'pointer-events-none opacity-50'
+              )
 
-          return external ? (
-            <a
-              key={`${title}-${href}`}
-              href={href}
-              target='_blank'
-              rel='noopener noreferrer'
-              className={itemClassName}
-            >
-              {title}
-            </a>
-          ) : (
-            <Link
-              key={`${title}-${href}`}
-              to={href}
-              disabled={disabled}
-              className={itemClassName}
-            >
-              {title}
-            </Link>
-          )
-        })}
+              const anchor = external ? (
+                <a
+                  href={href}
+                  aria-label={title}
+                  target='_blank'
+                  rel='noopener noreferrer'
+                  className={itemClassName}
+                >
+                  <DoodleNavIcon href={href} external className={iconClassName} />
+                  {showCompactLabel && (
+                    <span className='hidden xl:inline'>{title}</span>
+                  )}
+                </a>
+              ) : (
+                <Link
+                  to={href}
+                  aria-label={title}
+                  disabled={disabled}
+                  className={itemClassName}
+                >
+                  <DoodleNavIcon href={href} className={iconClassName} />
+                  {showCompactLabel && (
+                    <span className='hidden xl:inline'>{title}</span>
+                  )}
+                </Link>
+              )
+
+              return (
+                <Tooltip key={`${title}-${href}`}>
+                  <TooltipTrigger render={anchor} />
+                  <TooltipContent side='bottom'>{title}</TooltipContent>
+                </Tooltip>
+              )
+            }
+          )}
+        </TooltipProvider>
       </nav>
     </>
   )

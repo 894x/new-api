@@ -165,9 +165,9 @@ function RadioGroupItem(props: {
     >
       <div
         className={cn(
-          'ring-border relative rounded-xl ring-[1px] transition-all',
-          'group-data-checked:ring-primary group-data-checked:shadow-md',
-          'group-focus-visible:ring-2'
+          'relative rounded-xl bg-[var(--console-surface-subtle,var(--muted)/40)] transition-all',
+          'group-data-checked:ring-primary group-data-checked:ring-2',
+          'group-focus-visible:ring-ring group-focus-visible:ring-2'
         )}
         role='img'
         aria-hidden='false'
@@ -348,10 +348,9 @@ function ContentLayoutConfig() {
           >
             <div
               className={cn(
-                'ring-border relative h-12 rounded-xl ring-[1px] transition',
-                'group-data-checked:ring-primary group-data-checked:shadow-md',
-                'group-focus-visible:ring-2',
-                'group-hover:ring-primary/60'
+                'relative h-12 rounded-xl bg-[var(--console-surface-subtle,var(--muted)/40)] transition',
+                'group-data-checked:ring-primary group-data-checked:ring-2',
+                'group-focus-visible:ring-ring group-focus-visible:ring-2'
               )}
             >
               <CircleCheck

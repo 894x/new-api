@@ -78,6 +78,7 @@ export function StaticDataTable<TData = unknown>(
 
   return (
     <div
+      data-slot='static-data-table'
       className={cn(staticDataTableClassNames.container, className)}
       {...containerProps}
     >
@@ -229,7 +230,7 @@ function StaticDataTableEmptyRow({
   className,
 }: StaticDataTableEmptyRowProps) {
   return (
-    <TableRow>
+    <TableRow data-table-empty='true' className='hover:bg-transparent'>
       <TableCell
         colSpan={colSpan}
         className={cn('h-24 text-center', className)}

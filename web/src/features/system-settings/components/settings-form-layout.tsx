@@ -161,7 +161,7 @@ export function SettingsControlGroup({
     <div
       data-settings-form-span='full'
       className={cn(
-        'min-w-0 space-y-3 rounded-2xl border border-[var(--studio-divider)] bg-[var(--studio-code-tray)] px-4 py-3',
+        'min-w-0 space-y-3 rounded-2xl bg-[var(--console-surface-subtle,var(--studio-code-tray))] px-4 py-3.5',
         className
       )}
       {...props}
@@ -175,10 +175,7 @@ export function SettingsControlChildren({
 }: SettingsControlChildrenProps) {
   return (
     <div
-      className={cn(
-        'ml-2 min-w-0 border-l border-[var(--studio-divider)] pl-3',
-        className
-      )}
+      className={cn('ml-3 min-w-0 pl-3', className)}
       {...props}
     />
   )

@@ -50,7 +50,7 @@ function PanelHeader(props: {
   )
 
   return (
-    <div className='border-b border-[var(--studio-divider)] px-4 py-3.5 sm:px-5'>
+    <div className='px-4 pt-4 pb-1 sm:px-5 sm:pt-5'>
       {props.actions != null ? (
         <div className='flex items-start justify-between gap-2'>
           {heading}

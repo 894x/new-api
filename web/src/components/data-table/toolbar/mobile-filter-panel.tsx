@@ -45,6 +45,7 @@ export function DataTableMobileFilterPanel(
     <Collapsible
       open={open}
       onOpenChange={setOpen}
+      data-slot='data-table-mobile-filter'
       className={cn(
         'bg-card/50 flex min-w-0 flex-col rounded-lg border p-2.5',
         open && (props.compact ? 'gap-2.5' : 'gap-2'),

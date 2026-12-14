@@ -41,7 +41,7 @@ export function SettingsAccordion({
   return (
     <AccordionItem
       value={value}
-      className={cn('border-[var(--studio-divider)]', className)}
+      className={cn('border-b-0', className)}
     >
       <AccordionTrigger className='hover:no-underline'>
         <div className='flex flex-col gap-1 text-left'>

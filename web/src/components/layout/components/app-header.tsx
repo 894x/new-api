@@ -22,6 +22,8 @@ import { NotificationPopover } from '@/components/notification-popover'
 import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
 import { ThemeSwitch } from '@/components/theme-switch'
+import { useSidebar } from '@/components/ui/sidebar'
+import { useLayout } from '@/context/layout-provider'
 import { SystemUpdateAction } from '@/features/system-update/system-update-action'
 import { useNotifications } from '@/hooks/use-notifications'
 import { useTopNavLinks } from '@/hooks/use-top-nav-links'
@@ -95,60 +97,78 @@ type AppHeaderProps = {
   showProfileDropdown?: boolean
 }
 
-export function AppHeader({
-  navLinks = defaultTopNavLinks,
-  showTopNav = true,
-  leftContent,
-  showSearch = true,
-  rightContent,
-  showNotifications = true,
-  showConfigDrawer = true,
-  showProfileDropdown = true,
-}: AppHeaderProps) {
+export function AppHeader(props: AppHeaderProps) {
+  const navLinks = props.navLinks ?? defaultTopNavLinks
+  const showTopNav = props.showTopNav ?? true
+  const showSearch = props.showSearch ?? true
+  const showNotifications = props.showNotifications ?? true
+  const showConfigDrawer = props.showConfigDrawer ?? true
+  const showProfileDropdown = props.showProfileDropdown ?? true
+
   // Prioritize dynamically generated links from backend
   const dynamicLinks = useTopNavLinks()
   const links = dynamicLinks.length > 0 ? dynamicLinks : navLinks
 
   // Notifications hook
   const notifications = useNotifications()
+  const { isMobile, state } = useSidebar()
+  const { collapsible } = useLayout()
+
+  // Sidebar footer hosts ProfileDropdown on desktop when sidebar is visible;
+  // surface it in the utility bar on mobile or when offcanvas-collapsed.
+  const showHeaderProfile =
+    showProfileDropdown &&
+    (isMobile || (collapsible === 'offcanvas' && state === 'collapsed'))
 
   return (
     <Header>
-      <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1'>
+      <div className='@container/system-brand flex min-w-0 items-center gap-1 md:hidden'>
         <SystemBrand variant='inline' />
-        <SystemUpdateAction presentation='version' />
       </div>
 
-      {leftContent ? (
-        <div className='ms-2 flex items-center'>{leftContent}</div>
+      {showSearch && (
+        <Search className='w-8 flex-none [&>span]:hidden sm:w-52 sm:[&>span]:inline lg:w-64' />
+      )}
+
+      {props.leftContent ? (
+        <div className='ms-1 flex items-center'>{props.leftContent}</div>
       ) : null}
 
-      {rightContent ?? (
-        <div className='ms-auto flex shrink-0 items-center gap-1 sm:gap-2'>
-          {showTopNav && (
-            <div className='me-1 hidden lg:block'>
-              <TopNav links={links} />
-            </div>
-          )}
-          {showSearch && (
-            <Search className='w-8 flex-none [&>span]:hidden sm:[&>span]:inline' />
-          )}
-          {showNotifications && (
-            <NotificationPopover
-              open={notifications.popoverOpen}
-              onOpenChange={notifications.setPopoverOpen}
-              unreadCount={notifications.unreadCount}
-              activeTab={notifications.activeTab}
-              onTabChange={notifications.setActiveTab}
-              notice={notifications.notice}
-              announcements={notifications.announcements}
-              loading={notifications.loading}
-            />
-          )}
-          <LanguageSwitcher />
-          <ThemeSwitch />
-          {showConfigDrawer && <ConfigDrawer />}
-          {showProfileDropdown && <ProfileDropdown />}
+      {props.rightContent ?? (
+        <div className='ms-auto flex shrink-0 items-center gap-2'>
+          <div className='@container/system-brand hidden sm:flex sm:items-center'>
+            <SystemUpdateAction presentation='version' />
+          </div>
+          <div
+            data-slot='console-header-dock'
+            className='inline-flex items-center gap-0.5 rounded-full bg-[var(--console-surface)] p-1 shadow-[var(--console-pill-active-shadow)]'
+          >
+            {showTopNav && links.length > 0 && (
+              <>
+                <TopNav links={links} />
+                <span
+                  aria-hidden='true'
+                  className='mx-1 hidden h-4 w-px rounded-full bg-[var(--console-row-hairline)] lg:block'
+                />
+              </>
+            )}
+            {showNotifications && (
+              <NotificationPopover
+                open={notifications.popoverOpen}
+                onOpenChange={notifications.setPopoverOpen}
+                unreadCount={notifications.unreadCount}
+                activeTab={notifications.activeTab}
+                onTabChange={notifications.setActiveTab}
+                notice={notifications.notice}
+                announcements={notifications.announcements}
+                loading={notifications.loading}
+              />
+            )}
+            <LanguageSwitcher />
+            <ThemeSwitch />
+            {showConfigDrawer && <ConfigDrawer />}
+            {showHeaderProfile && <ProfileDropdown />}
+          </div>
         </div>
       )}
     </Header>

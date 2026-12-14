@@ -366,7 +366,7 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
                 {config &&
                   user?.role === USER_ROLE.USER &&
                   !isDedicatedGroup && (
-                    <div className='flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3'>
+                    <div className='flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[var(--console-surface-subtle)] p-3.5'>
                       <p className='text-muted-foreground text-sm'>
                         {t(
                           'Create a dedicated group named {{group}} and copy the current policies.',
@@ -423,7 +423,7 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
                       {discounts.fields.map((item, index) => (
                         <div
                           key={item.id}
-                          className='grid gap-3 rounded-lg border p-3 sm:grid-cols-[1fr_10rem_auto] sm:items-end'
+                          className='grid gap-3 rounded-xl bg-[var(--console-surface-subtle)] p-3.5 sm:grid-cols-[1fr_10rem_auto] sm:items-end'
                         >
                           <FormField
                             control={form.control}
@@ -537,7 +537,7 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
                         control={form.control}
                         name='rateLimitEnabled'
                         render={({ field }) => (
-                          <FormItem className='flex items-center justify-between gap-4 rounded-lg border p-3'>
+                          <FormItem className='flex items-center justify-between gap-4 rounded-xl bg-[var(--console-surface-subtle)] p-3.5'>
                             <div>
                               <FormLabel>
                                 {t('Enable group rate limit')}

@@ -41,7 +41,7 @@ export const SettingsCard = memo(function SettingsCard({
 }: SettingsCardProps) {
   return (
     <Card className={className}>
-      <CardHeader className='border-b border-[var(--studio-divider)] pb-4'>
+      <CardHeader className='pb-1'>
         <CardTitle className='text-[15px] font-semibold tracking-[-0.015em]'>
           {title}
         </CardTitle>

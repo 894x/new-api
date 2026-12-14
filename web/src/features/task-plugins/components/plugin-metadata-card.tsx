@@ -101,7 +101,10 @@ export function PluginMetadataCard(props: PluginMetadataCardProps) {
           </div>
         </dl>
       </section>
-      <section className='rounded-lg border p-4' aria-label={t('Models')}>
+      <section
+        className='rounded-2xl bg-[var(--console-surface-subtle)] p-4'
+        aria-label={t('Models')}
+      >
         <div className='mb-3 flex items-center gap-2'>
           <h3 className='text-sm font-semibold'>{t('Models')}</h3>
           <Badge variant='secondary'>{models.length}</Badge>
@@ -120,7 +123,10 @@ export function PluginMetadataCard(props: PluginMetadataCardProps) {
           <p className='text-muted-foreground text-sm'>{t('Not declared')}</p>
         )}
       </section>
-      <section className='rounded-lg border p-4' aria-label={t('Endpoints')}>
+      <section
+        className='rounded-2xl bg-[var(--console-surface-subtle)] p-4'
+        aria-label={t('Endpoints')}
+      >
         <PluginEndpoints
           protocols={props.meta.protocols}
           routes={props.meta.routes}

@@ -214,7 +214,7 @@ export function SidebarModulesCard() {
 
   return (
     <Card data-card-hover='false' className='gap-0 overflow-hidden py-0'>
-      <CardHeader className='border-b p-3 !pb-3 sm:p-5 sm:!pb-5'>
+      <CardHeader className='p-3 !pb-2 sm:p-5 sm:!pb-2'>
         <div className='flex items-center gap-3'>
           <IconBadge tone='info' size='title'>
             <LayoutDashboard />
@@ -235,7 +235,7 @@ export function SidebarModulesCard() {
           return (
             <div
               key={section.key}
-              className='bg-background/60 rounded-xl border p-3'
+              className='rounded-2xl bg-[var(--console-surface-subtle)] p-3.5'
             >
               <div className='flex items-start justify-between gap-3'>
                 <div className='min-w-0'>
@@ -253,7 +253,7 @@ export function SidebarModulesCard() {
                 {section.modules.map((mod) => (
                   <div
                     key={mod.key}
-                    className={`flex min-h-16 items-center justify-between rounded-lg border p-3 ${
+                    className={`bg-card flex min-h-16 items-center justify-between rounded-xl p-3 ${
                       sectionEnabled ? '' : 'opacity-50'
                     }`}
                   >
@@ -279,7 +279,7 @@ export function SidebarModulesCard() {
           )
         })}
 
-        <div className='flex flex-col-reverse gap-2 border-t pt-4 sm:flex-row sm:justify-end'>
+        <div className='flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end'>
           <Button variant='outline' onClick={handleReset}>
             {t('Reset to Default')}
           </Button>

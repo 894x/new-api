@@ -147,7 +147,7 @@ export function RechargeFormCard({
   if (loading) {
     return (
       <Card data-card-hover='false' className='gap-0 overflow-hidden py-0'>
-        <CardHeader className='border-b p-3 !pb-3 sm:p-5 sm:!pb-5'>
+        <CardHeader className='p-3 !pb-2 sm:p-5 sm:!pb-2'>
           <Skeleton className='h-6 w-32' />
           <Skeleton className='mt-2 h-4 w-48' />
         </CardHeader>
@@ -183,7 +183,7 @@ export function RechargeFormCard({
           </div>
 
           {/* Redemption Code Section Skeleton */}
-          <div className='space-y-3 border-t pt-8'>
+          <div className='space-y-3 pt-4'>
             <Skeleton className='h-3 w-24' />
             <div className='flex gap-2'>
               <Skeleton className='h-10 flex-1' />
@@ -251,8 +251,8 @@ export function RechargeFormCard({
                           className={cn(
                             'flex min-h-16 flex-col items-start rounded-xl px-3 py-2.5 text-left whitespace-normal transition-all sm:min-h-[72px] sm:p-4',
                             selectedPreset === preset.value
-                              ? 'border-[var(--studio-signal)]/40 bg-[var(--studio-surface-active)] shadow-[var(--studio-pill-active-shadow)]'
-                              : 'border-[var(--studio-divider)] bg-[var(--studio-code-tray)] hover:bg-[var(--studio-surface-hover)]'
+                              ? 'bg-[var(--studio-surface-active)] ring-2 ring-[var(--studio-signal)]/50'
+                              : 'bg-[var(--console-surface-subtle,var(--studio-code-tray))] hover:bg-[var(--console-control-hover)]'
                           )}
                           onClick={() => onSelectPreset(preset)}
                         >
@@ -299,7 +299,7 @@ export function RechargeFormCard({
                     placeholder={`Minimum ${minTopup}`}
                     className='h-9 text-base sm:h-10 sm:text-lg'
                   />
-                  <div className='flex min-h-10 items-center justify-between gap-2 rounded-xl border border-[var(--studio-divider)] bg-[var(--studio-code-tray)] px-3.5 lg:min-w-52'>
+                  <div className='flex min-h-10 items-center justify-between gap-2 rounded-xl bg-[var(--console-surface-subtle,var(--studio-code-tray))] px-3.5 lg:min-w-52'>
                     <span className='text-muted-foreground truncate text-xs'>
                       {t('Amount to pay:')}
                     </span>
@@ -493,7 +493,7 @@ export function RechargeFormCard({
         Array.isArray(creemProducts) &&
         creemProducts.length > 0 &&
         onCreemProductSelect && (
-          <div className='space-y-2.5 border-t pt-4 sm:space-y-3 sm:pt-6'>
+          <div className='space-y-2.5 pt-2 sm:space-y-3 sm:pt-4'>
             <Label className='text-muted-foreground text-xs font-medium tracking-wider uppercase'>
               {t('Creem Payment')}
             </Label>
@@ -506,7 +506,7 @@ export function RechargeFormCard({
 
       {/* Redemption Code Section */}
       {redemptionEnabled ? (
-        <div className='space-y-2.5 border-t pt-4 sm:space-y-3 sm:pt-6'>
+        <div className='space-y-2.5 pt-2 sm:space-y-3 sm:pt-4'>
           <div className='flex items-center gap-2'>
             <IconBadge tone='warning' size='xs'>
               <Gift />
@@ -552,7 +552,7 @@ export function RechargeFormCard({
           )}
         </div>
       ) : (
-        <Alert className='border-t'>
+        <Alert>
           <AlertDescription>
             {t(
               'Redemption codes are disabled until the administrator confirms compliance terms.'

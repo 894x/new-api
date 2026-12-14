@@ -133,39 +133,37 @@ const LazyGrossProfitAnalysis = lazy(() =>
 
 function LogStatCardsFallback() {
   return (
-    <div className='overflow-hidden rounded-lg border'>
-      <div className='divide-border/60 grid grid-cols-2 divide-x sm:grid-cols-3 lg:grid-cols-5'>
-        {LOG_STAT_CARD_FALLBACK_KEYS.map((key, index) => (
-          <div
-            key={key}
-            className={cn(
-              'px-2.5 py-1.5 sm:px-5 sm:py-4',
-              index === LOG_STAT_CARD_FALLBACK_KEYS.length - 1 &&
-                'col-span-2 sm:col-span-1'
-            )}
-          >
-            <div className='flex items-center gap-1.5 sm:gap-2'>
-              <Skeleton className='size-4 rounded-sm sm:size-7 sm:rounded-md' />
-              <Skeleton className='h-4 w-16' />
-            </div>
-            <Skeleton className='mt-1 h-5 w-16 sm:mt-2 sm:h-7 sm:w-20' />
-            <Skeleton className='mt-1 hidden h-3.5 w-28 md:block' />
+    <div className='grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5'>
+      {LOG_STAT_CARD_FALLBACK_KEYS.map((key, index) => (
+        <div
+          key={key}
+          className={cn(
+            'studio-surface-card px-3 py-2.5 sm:px-5 sm:py-4',
+            index === LOG_STAT_CARD_FALLBACK_KEYS.length - 1 &&
+              'col-span-2 sm:col-span-1'
+          )}
+        >
+          <div className='flex items-center gap-1.5 sm:gap-2'>
+            <Skeleton className='size-4 rounded-sm sm:size-7 sm:rounded-md' />
+            <Skeleton className='h-4 w-16' />
           </div>
-        ))}
-      </div>
+          <Skeleton className='mt-1 h-5 w-16 sm:mt-2 sm:h-7 sm:w-20' />
+          <Skeleton className='mt-1 hidden h-3.5 w-28 md:block' />
+        </div>
+      ))}
     </div>
   )
 }
 
 function ModelChartsFallback() {
   return (
-    <div className='overflow-hidden rounded-lg border'>
-      <div className='flex items-center justify-between border-b px-4 py-3 sm:px-5'>
+    <div className='studio-surface-card overflow-hidden'>
+      <div className='flex items-center justify-between px-4 pt-4 pb-2 sm:px-5 sm:pt-5'>
         <Skeleton className='h-5 w-32' />
-        <Skeleton className='h-8 w-72' />
+        <Skeleton className='h-8 w-72 rounded-xl' />
       </div>
-      <div className='h-96 p-2'>
-        <Skeleton className='h-full w-full' />
+      <div className='h-96 p-3'>
+        <Skeleton className='h-full w-full rounded-xl' />
       </div>
     </div>
   )
@@ -173,7 +171,7 @@ function ModelChartsFallback() {
 
 function PerformanceOverviewFallback() {
   return (
-    <div className='overflow-hidden rounded-lg border'>
+    <div className='studio-surface-card overflow-hidden'>
       <div className='flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-5'>
         <div className='flex items-center gap-2'>
           <Skeleton className='h-4 w-24' />

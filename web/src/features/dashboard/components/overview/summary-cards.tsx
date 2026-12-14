@@ -270,7 +270,7 @@ export function SummaryCards() {
             {items.map((it) => (
               <StaggerItem
                 key={it.key}
-                className='rounded-xl border border-[var(--studio-divider)] bg-[var(--studio-code-tray)] px-2.5 py-2 sm:rounded-2xl sm:p-3.5'
+                className='rounded-xl bg-[var(--console-surface-subtle,var(--studio-code-tray))] px-2.5 py-2 sm:rounded-2xl sm:p-3.5'
               >
                 <StatCard
                   title={it.title}
@@ -288,7 +288,7 @@ export function SummaryCards() {
           </StaggerContainer>
         </div>
 
-        <div className='flex flex-col justify-between gap-3 border-t border-[var(--studio-divider)] bg-[var(--studio-code-tray)] p-3.5 sm:gap-4 sm:p-5 xl:border-t-0 xl:border-l'>
+        <div className='flex flex-col justify-between gap-3 bg-[var(--console-surface-subtle,var(--studio-code-tray))] p-3.5 sm:gap-4 sm:p-5'>
           <div className='flex flex-col gap-2.5 sm:gap-3'>
             <div className='flex items-center justify-between'>
               <span className='text-muted-foreground text-xs font-medium'>
@@ -310,7 +310,7 @@ export function SummaryCards() {
             </div>
 
             <div className='grid grid-cols-2 gap-2'>
-              <div className='bg-card rounded-xl border border-[var(--studio-divider)] px-3 py-2.5'>
+              <div className='bg-card rounded-xl px-3 py-2.5'>
                 <div className='text-muted-foreground flex items-center gap-1 text-[11px] leading-none font-medium'>
                   <Flame className='size-3 shrink-0' aria-hidden='true' />
                   <span className='truncate'>{t('Last 24h usage')}</span>
@@ -319,7 +319,7 @@ export function SummaryCards() {
                   {formatQuota(recentUsage)}
                 </div>
               </div>
-              <div className='bg-card rounded-xl border border-[var(--studio-divider)] px-3 py-2.5'>
+              <div className='bg-card rounded-xl px-3 py-2.5'>
                 <div className='text-muted-foreground flex items-center gap-1 text-[11px] leading-none font-medium'>
                   {runwayDays !== null && runwayDays < 3 ? (
                     <TrendingDown

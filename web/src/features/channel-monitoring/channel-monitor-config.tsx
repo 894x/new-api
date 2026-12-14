@@ -112,7 +112,7 @@ export function ChannelMonitorConfigEditor(props: {
   }
   return (
     <div
-      className='@container/monitor-config space-y-3 rounded-lg border p-3'
+      className='@container/monitor-config space-y-3 rounded-2xl bg-[var(--console-surface-subtle)] p-4'
       role='group'
       aria-label={t('Channel monitoring')}
     >

@@ -46,13 +46,13 @@ export function SidebarViewHeader(props: SidebarViewHeaderProps) {
   const { isMobile, setOpenMobile } = useSidebar()
 
   return (
-    <SidebarHeader className='border-b border-[var(--studio-divider)] px-2 py-2'>
+    <SidebarHeader className='px-2.5 py-1'>
       <SidebarMenu>
         <SidebarMenuItem>
           <SidebarMenuButton
             tooltip={t(props.view.parent.label)}
             className={cn(
-              'text-[var(--studio-text-secondary)] hover:text-[var(--studio-foreground)]',
+              'bg-[var(--console-control)] text-[var(--studio-text-secondary)] hover:bg-[var(--console-control-hover)] hover:text-[var(--studio-foreground)]',
               'gap-1.5 rounded-xl font-medium'
             )}
             render={

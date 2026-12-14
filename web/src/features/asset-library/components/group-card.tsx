@@ -35,7 +35,7 @@ function GroupCardComponent(props: { row: Row<AssetGroup> }) {
   return (
     <div className='flex min-w-0 flex-col gap-2.5'>
       <div className='flex items-start gap-2.5'>
-        <span className='bg-muted/50 flex size-10 shrink-0 items-center justify-center rounded-lg border'>
+        <span className='flex size-10 shrink-0 items-center justify-center rounded-xl bg-[var(--console-surface-subtle)]'>
           <FolderOpen
             className='text-muted-foreground size-5'
             aria-hidden='true'

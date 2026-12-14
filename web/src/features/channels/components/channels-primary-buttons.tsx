@@ -108,7 +108,7 @@ export function ChannelsPrimaryButtons() {
     <>
       <div className='flex items-center gap-2'>
         {/* Desktop: Toggle switches visible */}
-        <div className='hidden items-center gap-2 rounded-full border border-[var(--studio-divider)] bg-[var(--studio-surface-control)] px-3.5 py-1.5 sm:flex'>
+        <div className='hidden items-center gap-2 rounded-full bg-[var(--console-control)] px-3.5 py-1.5 sm:flex'>
           <ListChecks className='text-muted-foreground h-3.5 w-3.5' />
           <Label
             htmlFor='channel-batch-mode'
@@ -123,7 +123,7 @@ export function ChannelsPrimaryButtons() {
           />
         </div>
 
-        <div className='hidden items-center gap-2 rounded-full border border-[var(--studio-divider)] bg-[var(--studio-surface-control)] px-3.5 py-1.5 sm:flex'>
+        <div className='hidden items-center gap-2 rounded-full bg-[var(--console-control)] px-3.5 py-1.5 sm:flex'>
           <Tags className='text-muted-foreground h-3.5 w-3.5' />
           <Label
             htmlFor='tag-mode'
@@ -138,7 +138,7 @@ export function ChannelsPrimaryButtons() {
           />
         </div>
 
-        <div className='hidden items-center gap-2 rounded-full border border-[var(--studio-divider)] bg-[var(--studio-surface-control)] px-3.5 py-1.5 sm:flex'>
+        <div className='hidden items-center gap-2 rounded-full bg-[var(--console-control)] px-3.5 py-1.5 sm:flex'>
           <SortAsc className='text-muted-foreground h-3.5 w-3.5' />
           <Label
             htmlFor='id-sort'

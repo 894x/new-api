@@ -82,9 +82,9 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
   return (
     <PageFooterProvider container={footerContainer}>
       <Main>
-        <div className='shrink-0 px-4 pt-4 pb-3 sm:px-6 sm:pt-5 sm:pb-3.5'>
+        <div className='shrink-0 px-4 pt-2 pb-3 sm:px-6 sm:pt-3 sm:pb-4 lg:px-8'>
           {breadcrumb != null && (
-            <div className='mb-2 sm:mb-3'>{breadcrumb}</div>
+            <div className='mb-2 sm:mb-2.5'>{breadcrumb}</div>
           )}
           <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-2 sm:gap-x-4'>
             <div
@@ -94,12 +94,12 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
                   : 'min-w-0 flex-1'
               }
             >
-              <h2 className='truncate text-lg font-bold tracking-[-0.02em] text-[var(--studio-foreground)] sm:text-xl'>
+              <h2 className='truncate text-xl font-bold tracking-[-0.025em] text-[var(--studio-foreground)] sm:text-2xl'>
                 {title}
               </h2>
             </div>
             {actions != null && (
-              <div className='flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 sm:gap-x-3'>
+              <div className='flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 sm:gap-x-2.5'>
                 {actions}
               </div>
             )}
@@ -109,8 +109,8 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
         <div
           className={
             props.fixedContent
-              ? 'min-h-0 flex-1 overflow-hidden px-4 pt-1 pb-4 sm:px-6 sm:pt-1.5 sm:pb-5'
-              : 'min-h-0 flex-1 overflow-auto px-4 pt-1 pb-4 sm:px-6 sm:pt-1.5 sm:pb-5'
+              ? 'min-h-0 flex-1 overflow-hidden px-4 pt-1 pb-4 sm:px-6 sm:pt-1.5 sm:pb-5 lg:px-8'
+              : 'min-h-0 flex-1 overflow-auto px-4 pt-1 pb-6 sm:px-6 sm:pt-1.5 sm:pb-8 lg:px-8'
           }
         >
           {content}
@@ -118,7 +118,7 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
 
         <div
           ref={setFooterContainer}
-          className='bg-background/85 shrink-0 border-t border-[var(--studio-divider)] px-4 py-2.5 backdrop-blur-md empty:hidden sm:px-6 sm:py-3'
+          className='shrink-0 bg-[var(--console-canvas,var(--background))]/88 px-4 py-2.5 backdrop-blur-md empty:hidden sm:px-6 sm:py-3 lg:px-8'
         />
       </Main>
     </PageFooterProvider>

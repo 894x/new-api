@@ -18,13 +18,22 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 
-import { Sidebar, SidebarContent, SidebarRail } from '@/components/ui/sidebar'
+import { ProfileDropdown } from '@/components/profile-dropdown'
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarHeader,
+  SidebarRail,
+  SidebarTrigger,
+} from '@/components/ui/sidebar'
 import { useLayout } from '@/context/layout-provider'
 import { useSidebarView } from '@/hooks/use-sidebar-view'
 import { MOTION_TRANSITION, MOTION_VARIANTS } from '@/lib/motion'
 
 import { NavGroup } from './nav-group'
 import { SidebarViewHeader } from './sidebar-view-header'
+import { SystemBrand } from './system-brand'
 
 /**
  * Application sidebar.
@@ -50,9 +59,21 @@ export function AppSidebar() {
 
   return (
     <Sidebar collapsible={collapsible} variant={variant}>
+      <SidebarHeader className='px-2.5 pt-3 pb-1.5'>
+        <div className='flex items-center gap-1'>
+          <div className='min-w-0 flex-1'>
+            <SystemBrand variant='sidebar' />
+          </div>
+          <SidebarTrigger
+            variant='ghost'
+            className='hidden size-8 shrink-0 rounded-xl text-[var(--studio-muted-foreground)] hover:bg-[var(--console-control)] hover:text-[var(--studio-foreground)] group-data-[collapsible=icon]:hidden md:inline-flex'
+          />
+        </div>
+      </SidebarHeader>
+
       {view && <SidebarViewHeader view={view} />}
 
-      <SidebarContent className='py-2'>
+      <SidebarContent className='px-0.5 py-1'>
         <AnimatePresence mode='wait' initial={false}>
           <motion.div
             key={key}
@@ -70,6 +91,10 @@ export function AppSidebar() {
           </motion.div>
         </AnimatePresence>
       </SidebarContent>
+
+      <SidebarFooter className='px-2.5 pt-1.5 pb-3'>
+        <ProfileDropdown variant='sidebar' />
+      </SidebarFooter>
 
       <SidebarRail />
     </Sidebar>

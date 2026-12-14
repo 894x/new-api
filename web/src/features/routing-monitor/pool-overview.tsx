@@ -200,7 +200,7 @@ export function PoolOverview(props: {
           return (
             <div
               key={key}
-              className='flex max-w-full min-w-0 items-center rounded-md border'
+              className='flex max-w-full min-w-0 items-center rounded-xl bg-[var(--console-control)]'
             >
               <Button
                 variant={key === selectedKey ? 'secondary' : 'ghost'}
@@ -237,7 +237,7 @@ export function PoolOverview(props: {
           )
         })}
       </div>
-      <div className='flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs'>
+      <div className='studio-surface-card flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs'>
         <div className='flex flex-wrap gap-4'>
           <span>
             {t('Routing pools')}: <b>{formatNumber(flows.length, locale)}</b>
