@@ -528,7 +528,8 @@ func runBoundChannelTokenLifecycle(t *testing.T) {
 	t.Cleanup(func() { operation_setting.SelfUseModeEnabled = previousSelfUse })
 	router.GET("/v1/models", func(c *gin.Context) { ListModels(c, constant.ChannelTypeOpenAI) })
 	router.GET("/v1/tasks/:key", GetTask)
-	router.GET("/api/asset-library/storage", func(c *gin.Context) { c.Status(200) })
+	router.GET("/dashboard/billing/usage", func(c *gin.Context) { c.Status(200) })
+	router.GET("/mj/task/:id/fetch", func(c *gin.Context) { c.Status(200) })
 	call := func(method, path, suffix, payload string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(payload))
 		req.Header.Set("Authorization", "Bearer sk-"+token.Key+suffix)
@@ -549,7 +550,8 @@ func runBoundChannelTokenLifecycle(t *testing.T) {
 	assert.NotContains(t, listed.Body.String(), "restricted")
 	assert.Equal(t, 403, call("POST", chat, "-22", allowed).Code)
 	assert.Equal(t, 403, call("POST", chat, "", `{"model":"restricted"}`).Code)
-	assert.Equal(t, 403, call("GET", "/api/asset-library/storage", "", "").Code)
+	assert.Equal(t, http.StatusForbidden, call("GET", "/dashboard/billing/usage", "", "").Code)
+	assert.Equal(t, http.StatusForbidden, call("GET", "/mj/task/1/fetch", "", "").Code)
 	for _, tc := range []struct {
 		name                 string
 		channel, key, status int

@@ -457,7 +457,7 @@ func TokenAuth() func(c *gin.Context) {
 				path = c.Request.URL.Path
 			}
 			if userCache.Role < common.RoleAdminUser || !authz.Can(token.UserId, userCache.Role, authz.ChannelRead) ||
-				strings.HasPrefix(path, "/api/asset-library") || strings.Contains(path, "/dashboard/billing/") || strings.Contains(path, "/mj/") {
+				strings.Contains(path, "/dashboard/billing/") || strings.Contains(path, "/mj/") {
 				abortWithOpenAiMessage(c, http.StatusForbidden, "This API key does not allow this operation", types.ErrorCodeAccessDenied)
 				return
 			}

@@ -16,7 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { createInstance } from 'i18next'
 import { describe, expect, test } from 'vitest'
+
+import zhTW from '@/i18n/locales/zh-TW.json'
+import zh from '@/i18n/locales/zh.json'
 
 import type {
   GroupModelTieredRatioPolicy,
@@ -48,6 +52,25 @@ function originalProgressGroup(
 }
 
 describe('group-model tiered ratio schema', () => {
+  test('a blank pricing group prompts for a group name in both Chinese locales', async () => {
+    const result = parseGroupModelTieredRatiosJson(
+      JSON.stringify({ ' ': { 'gpt-5': validPolicy } })
+    )
+    if (result.success) {
+      expect.fail('Expected a group name validation error')
+    }
+
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'zh',
+      resources: { zh, 'zh-TW': zhTW },
+      keySeparator: false,
+    })
+    expect(i18n.t(result.error)).toBe('请输入分组名称')
+    await i18n.changeLanguage('zh-TW')
+    expect(i18n.t(result.error)).toBe('請輸入分組名稱')
+  })
+
   test('normalizes legacy group model maps to canonical original-progress groups', () => {
     expect(
       parseGroupModelTieredRatiosJson(

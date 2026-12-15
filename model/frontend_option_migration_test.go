@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -177,4 +178,31 @@ func TestRetiredThemeOptionIsPersistedButNotPublished(t *testing.T) {
 	assert.Equal(t, "default", requireOptionValue(t, db, retiredThemeOptionKey))
 	_, published := common.OptionMap[retiredThemeOptionKey]
 	assert.False(t, published)
+}
+
+func TestRetiredAssetQuotaIsPreservedButCannotBePublishedOrChanged(t *testing.T) {
+	db := useFrontendOptionMigrationDB(t)
+	const key = "asset_storage_setting.default_quota_mb"
+	const mediaKey = "asset_storage_setting.seedance_media_max_mb"
+	previousMap := common.OptionMap
+	previousPolicy := requestPolicySnapshot.Load()
+	media := system_setting.GetSeedanceMediaSetting()
+	previousMedia := *media
+	t.Cleanup(func() {
+		common.OptionMap = previousMap
+		requestPolicySnapshot.Store(previousPolicy)
+		*media = previousMedia
+	})
+	common.OptionMap = map[string]string{key: "1024"}
+	options := []Option{{Key: key, Value: "512"}, {Key: mediaKey, Value: "2048"}}
+	require.NoError(t, db.Create(&options).Error)
+
+	loadOptionsFromDatabase()
+	assert.NotContains(t, common.OptionMap, key)
+	assert.Equal(t, "2048", common.OptionMap[mediaKey])
+	assert.Equal(t, int64(2048), media.SeedanceMediaMaxMB)
+	assert.Error(t, UpdateOption(key, "256"))
+	assert.Error(t, UpdateOptionsBulk(map[string]string{key: "256", mediaKey: "4096"}))
+	assert.Equal(t, "512", requireOptionValue(t, db, key))
+	assert.Equal(t, "2048", requireOptionValue(t, db, mediaKey))
 }

@@ -31,6 +31,7 @@ const LogFilterStatusCodesKey = "LogFilterStatusCodes"
 const DefaultLogFilterStatusCodes = "200-202,204,400-404,408,409,413,422,429,499,500-504,524"
 
 const DNSPodConfigOptionKey = "DNSPodTrafficConfigSecret"
+const retiredAssetQuotaOptionKey = "asset_storage_setting.default_quota_mb"
 
 var groupPricingOptionMutex sync.Mutex
 
@@ -346,6 +347,9 @@ func validateOptionValue(key string, value string) error {
 	if key == "GroupModelChannelGroups" {
 		return errors.New("resource group policies have been removed; use model routing pools")
 	}
+	if key == retiredAssetQuotaOptionKey {
+		return errors.New("asset storage quotas have been removed")
+	}
 	if key == RequestCaptureStorageOptionKey {
 		_, err := ParseRequestCaptureStorageSettings(value)
 		return err
@@ -611,7 +615,7 @@ func updateOptionMap(key string, value string) (err error) {
 	if strings.HasPrefix(key, dynamic_routing_setting.OptionPrefix) {
 		return fmt.Errorf("dynamic routing settings must be updated atomically")
 	}
-	if key == retiredThemeOptionKey || key == "GroupModelChannelGroups" {
+	if key == retiredThemeOptionKey || key == retiredAssetQuotaOptionKey || key == "GroupModelChannelGroups" {
 		common.OptionMapRWMutex.Lock()
 		delete(common.OptionMap, key)
 		common.OptionMapRWMutex.Unlock()
