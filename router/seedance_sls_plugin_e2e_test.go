@@ -27,7 +27,7 @@ import (
 
 func TestSeedanceSLSPluginLifecycleAndHistorical104(t *testing.T) {
 	setupRelayRouterTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.ChannelModelOverride{}, &model.ChannelAssetConfig{}, &model.Task{}, &model.Log{}, &model.UserSubscription{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.ChannelModelOverride{}, &model.Task{}, &model.Log{}, &model.UserSubscription{}))
 	previousPrices, previousRatios := ratio_setting.ModelPrice2JSONString(), ratio_setting.ModelRatio2JSONString()
 	previousQuota, previousLog, previousBatch, previousCache := common.QuotaPerUnit, common.LogConsumeEnabled, common.BatchUpdateEnabled, common.MemoryCacheEnabled
 	previousFactory := service.GetTaskAdaptorFunc

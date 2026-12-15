@@ -3,25 +3,54 @@ package service
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"net/url"
 	"strings"
-
-	"github.com/QuantumNous/new-api/model"
 )
+
+type seedanceReference struct {
+	SourceURL string
+	AssetType string
+}
+
+func seedanceMediaType(field string) string {
+	switch field {
+	case "image_url":
+		return "Image"
+	case "video_url":
+		return "Video"
+	case "audio_url":
+		return "Audio"
+	default:
+		return ""
+	}
+}
+
+func normalizeSeedanceSourceURL(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if len(value) > 8192 {
+		return "", errors.New("URL must not exceed 8192 bytes")
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil {
+		return "", errors.New("URL must be a publicly accessible http or https URL without embedded credentials")
+	}
+	return value, nil
+}
 
 type seedanceMediaCacheKey struct{}
 
 type seedanceMediaCache struct {
-	userID              int
-	maxDirectReferences int
-	model               string
-	metadata            map[directAssetReference]AssetMediaMetadata
+	userID   int
+	metadata map[seedanceReference]seedanceMediaMetadata
 }
 
-// ValidateSeedanceMedia checks reference media before billing or upstream writes.
-// The returned context carries verified metadata for subsequent asset import.
+// ValidateSeedanceMedia checks reference media before upstream submission.
+// The returned context carries verified metadata for repeated validation.
 func ValidateSeedanceMedia(ctx context.Context, userID int, upstreamModel string, payload map[string]any) (context.Context, error) {
 	modelName := strings.ReplaceAll(strings.ToLower(upstreamModel), "_", "-")
 	modelName = strings.ReplaceAll(modelName, ".", "-")
@@ -37,7 +66,7 @@ func ValidateSeedanceMedia(ctx context.Context, userID int, upstreamModel string
 	if !ok {
 		return ctx, fmt.Errorf("content must be an array")
 	}
-	references := make([]directAssetReference, 0)
+	references := make([]seedanceReference, 0)
 	indices := make([]int, 0)
 	counts := map[string]int{}
 	firstFrames, lastFrames := 0, 0
@@ -51,7 +80,7 @@ func ValidateSeedanceMedia(ctx context.Context, userID int, upstreamModel string
 			return ctx, fmt.Errorf("content[%d] must be an object", index)
 		}
 		field, _ := item["type"].(string)
-		assetType := assetTypeForReferenceField(field)
+		assetType := seedanceMediaType(field)
 		if assetType == "" {
 			continue
 		}
@@ -79,9 +108,9 @@ func ValidateSeedanceMedia(ctx context.Context, userID int, upstreamModel string
 			continue
 		}
 		if assetType == "Video" && strings.HasPrefix(strings.TrimSpace(source), "data:") {
-			return ctx, fmt.Errorf("content[%d].video_url: video requires an HTTP URL or account asset ID", index)
+			return ctx, fmt.Errorf("content[%d].video_url: video requires an HTTP URL", index)
 		}
-		references = append(references, directAssetReference{AssetType: assetType, SourceURL: strings.TrimSpace(source)})
+		references = append(references, seedanceReference{AssetType: assetType, SourceURL: strings.TrimSpace(source)})
 		indices = append(indices, index)
 	}
 	for _, assetType := range []string{"Audio", "Video", "Image"} {
@@ -109,11 +138,9 @@ func ValidateSeedanceMedia(ctx context.Context, userID int, upstreamModel string
 	if maxCount == 3 && counts["Audio"] > 0 && counts["Image"] == 0 && counts["Video"] == 0 {
 		return ctx, fmt.Errorf("content: Seedance 2.0 reference audio requires an image or video")
 	}
-	cache := &seedanceMediaCache{userID: userID, metadata: make(map[directAssetReference]AssetMediaMetadata)}
+	cache := &seedanceMediaCache{userID: userID, metadata: make(map[seedanceReference]seedanceMediaMetadata)}
 	if previous, ok := ctx.Value(seedanceMediaCacheKey{}).(*seedanceMediaCache); ok && previous.userID == userID {
-		for reference, metadata := range previous.metadata {
-			cache.metadata[reference] = metadata
-		}
+		maps.Copy(cache.metadata, previous.metadata)
 	}
 	ctx = context.WithValue(ctx, seedanceMediaCacheKey{}, cache)
 	totalDurations := map[string]float64{}
@@ -123,7 +150,7 @@ func ValidateSeedanceMedia(ctx context.Context, userID int, upstreamModel string
 		if err != nil {
 			return ctx, fmt.Errorf("content[%d].%s_url: %w", indices[index], kind, err)
 		}
-		if !isFiniteAssetLibraryNumber(metadata.Duration) || metadata.Duration < 2 || metadata.Duration > maxDuration {
+		if !isFiniteSeedanceNumber(metadata.Duration) || metadata.Duration < 2 || metadata.Duration > maxDuration {
 			return ctx, fmt.Errorf("content[%d].%s_url: %s duration %.3f seconds must be between 2 and %g seconds for %s", indices[index], kind, kind, metadata.Duration, maxDuration, upstreamModel)
 		}
 		totalDurations[reference.AssetType] += metadata.Duration
@@ -132,14 +159,12 @@ func ValidateSeedanceMedia(ctx context.Context, userID int, upstreamModel string
 			return ctx, fmt.Errorf("content[%d].%s_url: total reference %s duration %.3f seconds exceeds %g seconds for %s", indices[index], kind, kind, totalDuration, maxDuration, upstreamModel)
 		}
 	}
-	cache.maxDirectReferences = maxImages + 2*maxCount
-	cache.model = upstreamModel
 	return ctx, nil
 }
 
-func seedanceReferenceMetadata(ctx context.Context, userID int, reference directAssetReference) (AssetMediaMetadata, error) {
+func seedanceReferenceMetadata(ctx context.Context, userID int, reference seedanceReference) (seedanceMediaMetadata, error) {
 	if err := ctx.Err(); err != nil {
-		return AssetMediaMetadata{}, err
+		return seedanceMediaMetadata{}, err
 	}
 	cache, _ := ctx.Value(seedanceMediaCacheKey{}).(*seedanceMediaCache)
 	if cache != nil && cache.userID == userID {
@@ -148,91 +173,34 @@ func seedanceReferenceMetadata(ctx context.Context, userID int, reference direct
 		}
 	}
 	source := reference.SourceURL
-	if assetID, ok := parseLocalAssetReference(source); ok {
-		asset, err := model.GetUserAsset(userID, assetID)
-		if err != nil {
-			return AssetMediaMetadata{}, fmt.Errorf("asset is unavailable for this account")
-		}
-		if asset.AssetType != reference.AssetType {
-			return AssetMediaMetadata{}, fmt.Errorf("asset type must be %s", strings.ToLower(reference.AssetType))
-		}
-		metadata := AssetMediaMetadata{Format: asset.MediaFormat, FileSize: asset.FileSize, Width: asset.Width, Height: asset.Height, Duration: asset.Duration, FPS: asset.FPS}
-		complete := metadata.Format != "" && metadata.FileSize > 0 && isFiniteAssetLibraryNumber(metadata.Duration) && metadata.Duration > 0
-		if reference.AssetType == "Video" {
-			complete = complete && metadata.Width > 0 && metadata.Height > 0 && isFiniteAssetLibraryNumber(metadata.FPS) && metadata.FPS > 0
-		}
-		if complete {
-			if err := validateSeedanceReferenceMetadata(reference.AssetType, metadata); err != nil {
-				return AssetMediaMetadata{}, err
-			}
-			if cache != nil {
-				cache.metadata[reference] = metadata
-			}
-			return metadata, nil
-		}
-		// The source URL may have changed since a replica was created, so its
-		// current bytes cannot establish the duration of that existing replica.
-		return AssetMediaMetadata{}, fmt.Errorf("asset metadata is incomplete; re-import the asset before using it as a reference")
-	} else if hasAssetLibraryURIScheme(source) {
-		return AssetMediaMetadata{}, fmt.Errorf("invalid asset URI; use an account asset ID")
-	}
-	var metadata AssetMediaMetadata
+	var metadata seedanceMediaMetadata
 	var err error
 	if strings.HasPrefix(source, "data:") {
 		header, encoded, found := strings.Cut(source, ",")
 		if !found || !strings.HasSuffix(header, ";base64") {
-			return AssetMediaMetadata{}, fmt.Errorf("media must use a base64 data URI")
+			return seedanceMediaMetadata{}, fmt.Errorf("media must use a base64 data URI")
 		}
-		limit, _, sizeErr := assetLibraryMediaSizeLimit(reference.AssetType)
+		limit, _, sizeErr := seedanceMediaSizeLimit(reference.AssetType)
 		if sizeErr != nil {
-			return AssetMediaMetadata{}, sizeErr
+			return seedanceMediaMetadata{}, sizeErr
 		}
 		if int64(len(encoded)) > (limit+2)/3*4 {
-			return AssetMediaMetadata{}, assetLibraryMediaSizeError(reference.AssetType)
+			return seedanceMediaMetadata{}, seedanceMediaSizeError(reference.AssetType)
 		}
 		response := &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Body: io.NopCloser(base64.NewDecoder(base64.StdEncoding, strings.NewReader(encoded)))}
-		metadata, err = inspectDownloadedAssetLibraryMedia(ctx, reference.AssetType, response, nil, validateSeedanceReferenceMetadata)
+		metadata, err = inspectDownloadedSeedanceMedia(ctx, reference.AssetType, response)
 	} else {
-		normalized, normalizeErr := NormalizeAssetLibrarySourceURL(source)
+		normalized, normalizeErr := normalizeSeedanceSourceURL(source)
 		if normalizeErr != nil {
-			return AssetMediaMetadata{}, normalizeErr
+			return seedanceMediaMetadata{}, normalizeErr
 		}
-		metadata, err = validateRemoteAssetMedia(ctx, normalized, reference.AssetType, validateSeedanceReferenceMetadata)
+		metadata, err = validateRemoteSeedanceMedia(ctx, normalized, reference.AssetType)
 	}
 	if err != nil {
-		return AssetMediaMetadata{}, err
+		return seedanceMediaMetadata{}, err
 	}
 	if cache != nil {
 		cache.metadata[reference] = metadata
 	}
 	return metadata, nil
-}
-
-// Generation accepts a larger video pixel range than asset-library admission.
-// Keep those two contracts separate while sharing protected download and inspection.
-func validateSeedanceReferenceMetadata(assetType string, metadata AssetMediaMetadata) error {
-	if assetType != "Video" {
-		return validateAssetLibraryMediaMetadata(assetType, metadata)
-	}
-	if metadata.Format != "mp4" && metadata.Format != "mov" {
-		return fmt.Errorf("video format must be mp4 or mov")
-	}
-	if metadata.FileSize <= 0 || metadata.FileSize > assetLibraryVideoMaxBytes {
-		return assetLibraryMediaSizeError(assetType)
-	}
-	if metadata.Width < 300 || metadata.Width > 6000 || metadata.Height < 300 || metadata.Height > 6000 {
-		return fmt.Errorf("video width and height must each be between 300 px and 6000 px")
-	}
-	ratio := float64(metadata.Width) / float64(metadata.Height)
-	if ratio < 0.4 || ratio > 2.5 {
-		return fmt.Errorf("video aspect ratio must be between 0.4 and 2.5")
-	}
-	pixels := int64(metadata.Width) * int64(metadata.Height)
-	if pixels < 407696 || pixels > 8295044 {
-		return fmt.Errorf("video pixel count must be between 407696 and 8295044")
-	}
-	if !isFiniteAssetLibraryNumber(metadata.FPS) || metadata.FPS < 24 || metadata.FPS > 60 {
-		return fmt.Errorf("video frame rate must be between 24 and 60 FPS")
-	}
-	return nil
 }

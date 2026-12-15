@@ -26,7 +26,6 @@ import {
   FlaskConical,
   Key,
   LayoutDashboard,
-  Library,
   ListTodo,
   MessageSquare,
   ShieldCheck,
@@ -88,11 +87,6 @@ export function useSidebarData(): SidebarData {
             title: t('API Keys'),
             url: '/keys',
             icon: Key,
-          },
-          {
-            title: t('Asset Library'),
-            url: '/asset-library',
-            icon: Library,
           },
           {
             title: t('Usage Logs'),

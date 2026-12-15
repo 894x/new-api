@@ -228,30 +228,13 @@ func RecordLoginLog(userId, actorRole int, username string, content string, ip s
 	RecordAuditLog(c, AuditLog{UserId: userId, Username: username, ActorRole: actorRole, Category: AuditCategoryLogin, Action: action, Content: content, Ip: ip, Other: other, Success: true})
 }
 
-// ShouldRecordOperationAuditLog keeps read-only asset diagnostics in server
-// logs, while retaining mutation events in the unified audit store.
-func ShouldRecordOperationAuditLog(action string, params map[string]interface{}) bool {
-	if action != "asset_library.request" {
-		return true
-	}
-	switch params["action"] {
-	case "CreateAsset", "AutoImport", "ReplicateAsset", "SyncAssetReplicas", "SyncAssetGroupReplicas", "SyncAssetLibraryChannel":
-		return true
-	default:
-		return false
-	}
-}
-
-// RecordOperationAuditLog 将管理、安全和素材事件写入独立审计表。
+// RecordOperationAuditLog 将管理和安全事件写入独立审计表。
 // logUserId 为日志归属者，管理审计日志应归属实际操作者；目标资源/用户放入
 // action params。username 内部按 logUserId 查询。content 为英文兜底文本（供导出使用）。
 // action+params 写入 Other.op，供前端本地化渲染（普通用户可见，不含敏感信息）。
 // adminInfo 存放操作者身份（写入 Other.admin_info，普通用户查询时剥离）；
 // auditInfo 存放路由/方法/结果等中间件兜底信息（写入 Other.audit_info，普通用户查询时剥离）。
 func RecordOperationAuditLog(logUserId, actorRole int, content string, ip string, action string, params map[string]any, adminInfo *AuditAdminInfo, auditInfo *AuditRequestInfo, request ...*gin.Context) {
-	if !ShouldRecordOperationAuditLog(action, params) {
-		return
-	}
 	username, _ := GetUsernameById(logUserId, false)
 	other := AuditOther{
 		Op:        &AuditOperation{Action: action, Params: params},

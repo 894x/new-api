@@ -19,6 +19,28 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  type ComponentProps,
+  type ReactNode,
+  useEffect,
+  useState,
+  useMemo,
+  useCallback,
+  useRef,
+} from 'react'
+import { type SubmitErrorHandler, useForm } from 'react-hook-form'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+
+import {
+  sideDrawerContentClassName,
+  sideDrawerFooterClassName,
+  sideDrawerFormClassName,
+  sideDrawerHeaderClassName,
+  sideDrawerSwitchItemClassName,
+} from '@/components/drawer-layout'
+import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
+import {
   ArrowRight,
   ArrowLeft,
   ArrowRightLeft,
@@ -41,28 +63,6 @@ import {
   SlidersHorizontal,
   Wand2,
 } from '@/components/icons'
-import {
-  type ComponentProps,
-  type ReactNode,
-  useEffect,
-  useState,
-  useMemo,
-  useCallback,
-  useRef,
-} from 'react'
-import { type SubmitErrorHandler, useForm } from 'react-hook-form'
-import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
-
-import {
-  sideDrawerContentClassName,
-  sideDrawerFooterClassName,
-  sideDrawerFormClassName,
-  sideDrawerHeaderClassName,
-  sideDrawerSwitchItemClassName,
-} from '@/components/drawer-layout'
-import { EmptyState } from '@/components/empty-state'
-import { ErrorState } from '@/components/error-state'
 import { JsonCodeEditor } from '@/components/json-code-editor'
 import { JsonEditor } from '@/components/json-editor'
 import { LearnMore } from '@/components/learn-more'
@@ -250,7 +250,6 @@ import { LargeBodyRoutingFields } from './large-body-routing-fields'
 import { OllamaProtocolFields } from './ollama-protocol-fields'
 import {
   ChannelApiAccessSection,
-  ChannelAssetLibrarySection,
   ChannelAuthSection,
   ChannelBasicSection,
   ChannelEditorLoadingState,
@@ -3710,7 +3709,7 @@ export function ChannelMutateDrawer({
                 </FormLabel>
                 <FormDescription>
                   {t(
-                    'Controls both images and videos. Store Base64 inputs locally before importing them into the upstream asset library.'
+                    'Store Base64 images and videos locally and send their public URLs to the provider.'
                   )}
                 </FormDescription>
               </div>
@@ -4910,11 +4909,6 @@ export function ChannelMutateDrawer({
           <>
             {basicSection}
             {connectionSection}
-            <ChannelAssetLibrarySection
-              channelId={channelId}
-              channelBaseUrl={currentBaseUrl ?? ''}
-              disabled={sensitiveLocked}
-            />
           </>
         }
         models={modelsSection}

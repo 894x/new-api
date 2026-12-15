@@ -19,7 +19,7 @@ to the existing static selector.
   `max_age`; neither bound substitutes for the other.
 - Missing TTFT or TPOT is unknown, not zero. Client-caused validation failures do
   not reduce channel health.
-- Existing request-path, video-resolution, asset-replica, channel-status, model
+- Existing request-path, video-resolution, channel-status, model
   mapping, and specific-channel constraints run before dynamic scoring.
 - Dynamic scoring is limited to streaming text-generation routes, where visible
   TTFT and TPOT can actually be measured. Non-streaming, embedding, image,
@@ -170,8 +170,8 @@ starting point, not universal constants.
 ## Migration and verification
 
 This implementation ports commit `8d658c7a0b53307f1f0ccbdb80545fe858707626`
-onto main `998b10480`. It reuses the current parameter-capability and asset
-candidate filters and preserves RPM/TPM admission before physical dispatch.
+onto main `998b10480`. It reuses the current parameter-capability
+filters and preserves RPM/TPM admission before physical dispatch.
 Capacity-blocked channels and already-attempted channels are excluded per request
 without changing the shared route's candidate fingerprint. A local capacity
 rejection does not count as an upstream failure or consume an upstream retry.

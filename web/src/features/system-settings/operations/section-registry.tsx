@@ -30,7 +30,7 @@ import {
   Settings2,
 } from '@/components/icons'
 
-import { AssetStorageSection } from '../general/asset-storage-section'
+import { SeedanceMediaSection } from '../general/seedance-media-section'
 import { SystemBehaviorSection } from '../general/system-behavior-section'
 import { BalancePatrolSettingsSection } from '../integrations/balance-patrol-settings-section'
 import { EmailSettingsSection } from '../integrations/email-settings-section'
@@ -46,12 +46,11 @@ import { createSectionRegistry } from '../utils/section-registry'
 
 const OPERATIONS_SECTIONS = [
   {
-    id: 'asset-storage',
+    id: 'seedance-media',
     icon: HardDrive,
-    titleKey: 'Asset storage',
+    titleKey: 'Seedance media',
     build: (settings: OperationsSettings) => (
-      <AssetStorageSection
-        quotaMB={settings['asset_storage_setting.default_quota_mb'] ?? 1024}
+      <SeedanceMediaSection
         seedanceVideoMaxMB={
           settings['asset_storage_setting.seedance_video_max_mb'] ?? 1024
         }

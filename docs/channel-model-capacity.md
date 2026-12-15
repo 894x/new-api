@@ -26,7 +26,7 @@ Redis deployments share counters and use Redis server time (Redis 3.2+); without
 Redis, each process has its own counters. Redis errors fail closed.
 
 Capacity uses the same eligible candidates as current routing: model matching,
-request path, request parameter capabilities, asset replica constraints, status,
+request path, request parameter capabilities, status,
 and group membership are checked first. Priority and weight select the preferred
 channel. A full channel is skipped for this request and the next same-priority or
 lower-priority candidate is tried without using an upstream retry. Local capacity

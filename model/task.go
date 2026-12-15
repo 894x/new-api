@@ -152,7 +152,7 @@ type TaskPrivateData struct {
 	ResultDiscarded bool `json:"result_discarded,omitempty"`
 }
 
-// TaskAssetReferences records immutable originals without persisting expiring URLs.
+// TaskAssetReferences preserves metadata when historical tasks are updated.
 type TaskAssetReferences struct {
 	Items []TaskAssetReference `json:"items"`
 }

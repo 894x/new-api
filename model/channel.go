@@ -65,8 +65,6 @@ type Channel struct {
 
 	OtherSettings string `json:"settings" gorm:"column:settings"` // 其他设置，存储azure版本等不需要检索的信息，详见dto.ChannelOtherSettings
 
-	AssetLibraryEnabled bool `json:"asset_library_enabled" gorm:"-"`
-
 	// cache info
 	Keys []string `json:"-" gorm:"-"`
 }
@@ -541,10 +539,6 @@ func BatchDeleteChannels(ids []int) (int64, error) {
 	}
 	var deletedCount int64
 	for _, chunk := range lo.Chunk(ids, 200) {
-		if err := DeleteChannelAssetLibraryData(tx, chunk); err != nil {
-			tx.Rollback()
-			return 0, err
-		}
 		result := tx.Where("id in (?)", chunk).Delete(&Channel{})
 		if result.Error != nil {
 			tx.Rollback()
@@ -746,9 +740,6 @@ func (channel *Channel) UpdateBalance(balance float64) {
 
 func (channel *Channel) Delete() error {
 	return DB.Transaction(func(tx *gorm.DB) error {
-		if err := DeleteChannelAssetLibraryData(tx, []int{channel.Id}); err != nil {
-			return err
-		}
 		if err := tx.Delete(channel).Error; err != nil {
 			return err
 		}

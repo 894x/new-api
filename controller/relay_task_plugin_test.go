@@ -8,7 +8,6 @@ import (
 	"image"
 	"image/png"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -715,13 +714,13 @@ func TestExecuteTaskSubmissionRefundsWhenFinalReserveFails(t *testing.T) {
 	assert.False(t, c.Writer.Written())
 }
 
-// Exercises the real SLS admission, asset import, background dispatch, public
+// Exercises the real SLS admission, media preparation, background dispatch, public
 // presenters and refund chain on every dialect supported by this fixture.
 func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Channel{}, &model.Task{}, &model.Log{},
 		&model.BillingAdmissionReserveOperation{}, &model.BillingRefundOperation{}, &model.AuditLog{},
-		&model.ChannelAssetConfig{}, &model.UserAssetGroup{}, &model.UserAsset{},
-		&model.UserAssetGroupReplica{}, &model.UserAssetReplica{})
+		&model.ChannelModelOverride{}, &model.GrossProfitRollupState{}, &model.GrossProfitEvent{}, &model.GrossProfitBucket{})
+	require.NoError(t, model.MigrateGrossProfit(db))
 	previousDB, previousLog := model.DB, model.LOG_DB
 	previousMain, previousLogType := common.MainDatabaseType(), common.LogDatabaseType()
 	previousRedis, previousMemory, previousBatch := common.RedisEnabled, common.MemoryCacheEnabled, common.BatchUpdateEnabled
@@ -806,40 +805,26 @@ func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 	})
 	var pngBytes bytes.Buffer
 	require.NoError(t, png.Encode(&pngBytes, image.NewRGBA(image.Rect(0, 0, 512, 512))))
-	for index, mode := range []string{"disconnect", "asset failure", "invalid media", "media conversion", "restart during assets", "unknown submit", "concurrent poll", "disabled channel", "deleted channel", "upstream rejection", "transport failure", "timeout during assets", "timeout during upstream"} {
+	for index, mode := range []string{"disconnect", "download failure", "invalid media", "restart during assets", "unknown submit", "concurrent poll", "disabled channel", "deleted channel", "upstream rejection", "transport failure", "timeout during assets", "timeout during upstream"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Cleanup(func() { constant.TaskTimeoutMinutes = 0 })
-			var downloads, uploads, submissions, queries atomic.Int32
-			assetEntered, assetContinue := make(chan struct{}), make(chan struct{})
+			var downloads, submissions, queries atomic.Int32
+			preparationEntered, preparationContinue := make(chan struct{}), make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if strings.HasPrefix(r.URL.Path, "/v1/seedance-media/") {
-					file, contentType, err := service.OpenSeedanceMedia(strings.TrimPrefix(r.URL.Path, "/v1/seedance-media/"))
-					if !assert.NoError(t, err) {
-						w.WriteHeader(http.StatusNotFound)
-						return
-					}
-					defer file.Close()
-					w.Header().Set("Content-Type", contentType)
-					_, _ = io.Copy(w, file)
-					return
-				}
 				w.Header().Set("Content-Type", "application/json")
 				switch r.Method + " " + r.URL.Path {
 				case "GET /reference.png":
 					downloads.Add(1)
-					w.Header().Set("Content-Type", "image/png")
-					_, _ = w.Write(pngBytes.Bytes())
-				case "POST /v1/volcengine/assets":
-					uploads.Add(1)
 					if mode == "concurrent poll" || mode == "timeout during assets" {
-						close(assetEntered)
-						<-assetContinue
+						close(preparationEntered)
+						<-preparationContinue
 					}
-					if mode == "asset failure" {
-						_, _ = w.Write([]byte(`{"success":false,"message":"asset rejected"}`))
+					if mode == "download failure" {
+						http.Error(w, "unavailable", http.StatusGone)
 						return
 					}
-					_, _ = w.Write([]byte(`{"success":true,"data":{"logical_id":"lass_ref","logical_group_id":"lasg_ref","status":"Active"}}`))
+					w.Header().Set("Content-Type", "image/png")
+					_, _ = w.Write(pngBytes.Bytes())
 				case "POST /v1/video/generations":
 					submissions.Add(1)
 					assert.Equal(t, "Bearer sls-test-key", r.Header.Get("Authorization"))
@@ -847,7 +832,17 @@ func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 					if assert.NoError(t, common.DecodeJson(r.Body, &body)) {
 						assert.Equal(t, modelName, body["model"])
 						items := body["content"].([]any)
-						assert.Equal(t, "asset://lass_ref", items[0].(map[string]any)["image_url"].(map[string]any)["url"])
+						source := items[0].(map[string]any)["image_url"].(map[string]any)["url"].(string)
+						const prefix = "http://media.example/v1/seedance-media/"
+						if assert.True(t, strings.HasPrefix(source, prefix), source) {
+							file, _, err := service.OpenSeedanceMedia(strings.TrimPrefix(source, prefix))
+							if assert.NoError(t, err) {
+								defer file.Close()
+								data, err := io.ReadAll(file)
+								assert.NoError(t, err)
+								assert.Equal(t, pngBytes.Bytes(), data)
+							}
+						}
 					}
 					if mode == "upstream rejection" {
 						w.WriteHeader(http.StatusBadRequest)
@@ -855,8 +850,8 @@ func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 						return
 					}
 					if mode == "timeout during upstream" {
-						close(assetEntered)
-						<-assetContinue
+						close(preparationEntered)
+						<-preparationContinue
 					} else if mode == "transport failure" {
 						conn, _, err := w.(http.Hijacker).Hijack()
 						if assert.NoError(t, err) {
@@ -874,20 +869,6 @@ func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			if mode == "media conversion" {
-				transport := http.DefaultTransport.(*http.Transport).Clone()
-				transport.Proxy = nil
-				dialer := (&net.Dialer{}).DialContext
-				transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-					if address == "media.example:80" {
-						address = server.Listener.Addr().String()
-					}
-					return dialer(ctx, network, address)
-				}
-				previousTransport := service.GetHttpClient().Transport
-				service.GetHttpClient().Transport = transport
-				t.Cleanup(func() { service.GetHttpClient().Transport = previousTransport; transport.CloseIdleConnections() })
-			}
 			initialQuota := int(20 * common.QuotaPerUnit)
 			user := model.User{Username: fmt.Sprintf("sls_user_%d", index), AffCode: fmt.Sprintf("sls_aff_%d", index), Quota: initialQuota}
 			require.NoError(t, db.Create(&user).Error)
@@ -895,8 +876,6 @@ func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 			ch := model.Channel{Name: "SLS test", Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeSeedanceSLS, Key: "sls-test-key", BaseURL: &baseURL}
 			require.NoError(t, db.Create(&ch).Error)
 			require.NoError(t, db.Create(&model.Ability{Group: "default", Model: modelName, ChannelId: ch.Id, Enabled: true}).Error)
-			require.NoError(t, db.Create(&model.ChannelAssetConfig{ChannelId: ch.Id, Enabled: true,
-				Backend: service.AssetLibraryBackendSeedanceSLS, BaseURL: baseURL, AuthType: service.AssetLibraryAuthBearer, APIKey: "sls-test-key"}).Error)
 			c := taskSubmissionTestContext()
 			common.SetContextKey(c, constant.ContextKeyUserId, user.Id)
 			requestCtx, cancelCaller := context.WithCancel(c.Request.Context())
@@ -918,7 +897,7 @@ func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 			common.SetContextKey(c, constant.ContextKeyChannelKey, ch.Key)
 			common.SetContextKey(c, constant.ContextKeyChannelId, ch.Id)
 			common.SetContextKey(c, constant.ContextKeyChannelType, ch.Type)
-			if mode == "media conversion" {
+			if mode != "invalid media" {
 				common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, kitdto.ChannelOtherSettings{
 					ParameterCapabilities: &kitdto.ParameterCapabilityConfig{Defaults: map[string]kitdto.ParameterCapability{
 						"content.*.image_url": {Transform: "image_url_to_base64"},
@@ -933,8 +912,7 @@ func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 			outcome, taskErr := executeTaskSubmission(c, info)
 			require.Nil(t, taskErr)
 			require.NotNil(t, outcome)
-			assert.Zero(t, downloads.Load(), "receipt does not wait for asset I/O")
-			assert.Zero(t, uploads.Load())
+			assert.Zero(t, downloads.Load(), "receipt does not wait for media I/O")
 			assert.Zero(t, submissions.Load())
 			var stored model.Task
 			require.NoError(t, db.First(&stored, outcome.Task.ID).Error)
@@ -970,16 +948,16 @@ func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 				completed := make(chan struct{})
 				go func() { service.RunTaskPollingOnce(context.Background(), nil); close(completed) }()
 				select {
-				case <-assetEntered:
+				case <-preparationEntered:
 				case <-time.After(10 * time.Second):
-					t.Fatal("background asset upload did not start")
+					t.Fatal("background media operation did not start")
 				}
 				if mode != "concurrent poll" {
 					require.NoError(t, db.Model(&stored).Update("submit_time", time.Now().Add(-2*time.Minute).Unix()).Error)
 					constant.TaskTimeoutMinutes = 1
 				}
 				service.RunTaskPollingOnce(context.Background(), nil)
-				close(assetContinue)
+				close(preparationContinue)
 				<-completed
 			} else {
 				service.RunTaskPollingOnce(context.Background(), nil)
@@ -988,7 +966,7 @@ func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 			var account model.User
 			require.NoError(t, db.First(&account, user.Id).Error)
 			unknownFailure := mode == "unknown submit" || mode == "transport failure" || mode == "timeout during upstream"
-			if unknownFailure || mode == "asset failure" || mode == "invalid media" || mode == "disabled channel" || mode == "deleted channel" || mode == "upstream rejection" || mode == "timeout during assets" {
+			if unknownFailure || mode == "download failure" || mode == "invalid media" || mode == "disabled channel" || mode == "deleted channel" || mode == "upstream rejection" || mode == "timeout during assets" {
 				require.Equal(t, model.TaskStatus(model.TaskStatusFailure), stored.Status)
 				view, err = service.BuildTaskPluginView(&stored)
 				require.NoError(t, err)
@@ -1010,9 +988,6 @@ func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 					assert.Equal(t, code, publicError["code"])
 					assert.Equal(t, stage, publicError["stage"])
 					assert.NotEmpty(t, publicError["message"])
-					if mode == "asset failure" {
-						assert.Contains(t, publicError["message"], "asset rejected")
-					}
 					assert.Equal(t, initialQuota, account.Quota)
 					assert.Zero(t, account.UsedQuota)
 					assert.Zero(t, stored.Quota)
@@ -1020,7 +995,7 @@ func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 					assert.Equal(t, "upstream_submit_unknown", publicError["code"])
 					assert.Equal(t, initialQuota-outcome.Task.Quota, account.Quota)
 					if mode == "unknown submit" {
-						assert.Zero(t, uploads.Load())
+						assert.Zero(t, downloads.Load())
 					}
 				}
 				service.RunTaskPollingOnce(context.Background(), nil)
@@ -1033,7 +1008,7 @@ func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 				require.Equal(t, model.TaskStatus(model.TaskStatusSubmitted), stored.Status, stored.FailReason)
 				assert.Nil(t, stored.PrivateData.PendingSubmission)
 				assert.Equal(t, "vendor-private-id", stored.PrivateData.UpstreamTaskID)
-				assert.Equal(t, int32(1), uploads.Load())
+				assert.Equal(t, int32(1), downloads.Load())
 				assert.Equal(t, int32(1), submissions.Load())
 				service.RunTaskPollingOnce(context.Background(), nil)
 				require.NoError(t, db.First(&stored, outcome.Task.ID).Error)

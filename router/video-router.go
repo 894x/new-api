@@ -19,7 +19,7 @@ func SetVideoRouter(router *gin.Engine) {
 
 	miniMaxVideoV2Router := router.Group("/v2")
 	miniMaxVideoV2Router.Use(middleware.RouteTag("relay"))
-	miniMaxVideoV2Router.Use(middleware.MiniMaxVideoV2RequestConvert(), middleware.TokenAuth(), middleware.AssetLibraryRouting(), middleware.Distribute())
+	miniMaxVideoV2Router.Use(middleware.MiniMaxVideoV2RequestConvert(), middleware.TokenAuth(), middleware.RejectAssetURIs(), middleware.Distribute())
 	{
 		miniMaxVideoV2Router.POST("/video_generation", controller.RelayTask)
 		miniMaxVideoV2Router.GET("/query/video_generation/:task_id", controller.RelayTaskFetch)
@@ -27,7 +27,7 @@ func SetVideoRouter(router *gin.Engine) {
 
 	doubaoVideoRouter := router.Group("/api/v3/contents/generations")
 	doubaoVideoRouter.Use(middleware.RouteTag("relay"))
-	doubaoVideoRouter.Use(middleware.TokenAuth(), middleware.DoubaoVideoRequestConvert(), middleware.AssetLibraryRouting(), middleware.Distribute())
+	doubaoVideoRouter.Use(middleware.TokenAuth(), middleware.DoubaoVideoRequestConvert(), middleware.RejectAssetURIs(), middleware.Distribute())
 	{
 		doubaoVideoRouter.POST("/tasks", controller.RelayTask)
 		doubaoVideoRouter.GET("/tasks/:task_id", controller.RelayTaskFetch)
@@ -35,7 +35,7 @@ func SetVideoRouter(router *gin.Engine) {
 
 	videoV1Router := router.Group("/v1")
 	videoV1Router.Use(middleware.RouteTag("relay"))
-	videoV1Router.Use(middleware.TokenAuth(), middleware.AssetLibraryRouting(), middleware.Distribute())
+	videoV1Router.Use(middleware.TokenAuth(), middleware.RejectAssetURIs(), middleware.Distribute())
 	{
 		videoV1Router.POST("/videos/:video_id/remix", controller.RelayTask)
 	}

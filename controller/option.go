@@ -262,21 +262,15 @@ func UpdateOption(c *gin.Context) {
 		}
 	}
 	switch option.Key {
-	case "asset_storage_setting.default_quota_mb":
-		mb, err := strconv.ParseInt(common.Interface2String(option.Value), 10, 64)
-		if err != nil || mb < 0 || mb > system_setting.MaxAssetQuotaMB {
-			common.ApiErrorMsg(c, "Asset quota must be an integer between 0 and 1000000 MB")
-			return
-		}
 	case "asset_storage_setting.seedance_video_max_mb":
 		mb, err := strconv.ParseInt(common.Interface2String(option.Value), 10, 64)
-		if err != nil || mb < 1 || mb > system_setting.MaxAssetQuotaMB {
+		if err != nil || mb < 1 || mb > system_setting.MaxSeedanceMediaMB {
 			common.ApiErrorMsg(c, "Seedance video storage limit must be between 1 and 1000000 MB")
 			return
 		}
 	case "asset_storage_setting.seedance_media_max_mb":
 		mb, err := strconv.ParseInt(common.Interface2String(option.Value), 10, 64)
-		if err != nil || mb < 1 || mb > system_setting.MaxAssetQuotaMB {
+		if err != nil || mb < 1 || mb > system_setting.MaxSeedanceMediaMB {
 			common.ApiErrorMsg(c, "Seedance media storage limit must be an integer between 1 and 1000000 MB")
 			return
 		}

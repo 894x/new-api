@@ -500,26 +500,10 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 	if err != nil {
 		return nil, err
 	}
-	// The host owns logical asset authorization and channel replicas. The JS
-	// driver builds the payload, but never receives asset-library credentials.
-	if a.plugin.Meta.Key == "doubao" || a.plugin.Meta.Key == "seedance-sls" {
+	if a.plugin.Meta.Key == "doubao" {
 		if payload, ok := inlined.(map[string]any); ok {
-			if a.plugin.Meta.Key == "doubao" {
-				convertMedia := info.ChannelOtherSettings.SeedanceBase64VideoToURL == nil || *info.ChannelOtherSettings.SeedanceBase64VideoToURL
-				payload, err = service.ConvertSeedanceBase64Media(c.Request.Context(), payload, convertMedia)
-				if err != nil {
-					return nil, err
-				}
-			}
-			inlined, err = service.PrepareAssetReferences(c.Request.Context(), info.UserId, info.ChannelId, payload)
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-	if a.plugin.Meta.Key == "alibaba" {
-		if payload, ok := inlined.(map[string]any); ok {
-			inlined, err = service.RewriteAssetReferences(info.UserId, info.ChannelId, payload)
+			convertMedia := info.ChannelOtherSettings.SeedanceBase64VideoToURL == nil || *info.ChannelOtherSettings.SeedanceBase64VideoToURL
+			inlined, err = service.ConvertSeedanceBase64Media(c.Request.Context(), payload, convertMedia)
 			if err != nil {
 				return nil, err
 			}
@@ -1619,9 +1603,12 @@ func (a *TaskAdaptor) buildSubmit(c *gin.Context, info *relaycommon.RelayInfo) (
 		)
 		return nil, err
 	}
-	// Check the decoded payload too, including multipart and deferred submissions.
-	if common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId) > 0 {
-		if err := service.RejectAssetReferences(descriptor.Body); err != nil {
+	// Also guard decoded form and multipart submissions.
+	if err := service.RejectAssetReferences(descriptor.Body); err != nil {
+		return nil, err
+	}
+	for _, part := range descriptor.Parts {
+		if err := service.RejectAssetReferences(part.Value); err != nil {
 			return nil, err
 		}
 	}

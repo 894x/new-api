@@ -17,7 +17,7 @@ import (
 )
 
 func TestDoubaoPluginNativeHistoricalTaskQueries(t *testing.T) {
-	f := setupAssetStorageE2E(t)
+	f := setupVideoPluginE2E(t)
 	previousHide := operation_setting.GetErrorSetting().HideErrorDetails
 	operation_setting.UpdateHideErrorDetails(true)
 	t.Cleanup(func() { operation_setting.UpdateHideErrorDetails(previousHide) })
@@ -93,7 +93,7 @@ func TestDoubaoPluginNativeHistoricalTaskQueries(t *testing.T) {
 }
 
 func TestDoubaoPluginDraftReferencesPinOwnedHistoricalChannel(t *testing.T) {
-	f := setupAssetStorageE2E(t)
+	f := setupVideoPluginE2E(t)
 	var original model.Channel
 	require.NoError(t, model.DB.Where("name = ?", "asset-e2e-video").First(&original).Error)
 	var submitted atomic.Int32

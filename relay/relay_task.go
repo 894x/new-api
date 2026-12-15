@@ -335,7 +335,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 			return nil, service.TaskErrorWrapperLocal(err, "model_mapping_failed", http.StatusBadRequest)
 		}
 	}
-	// Capture the client contract before asset rewriting and channel policies.
+	// Capture the client contract before channel policies.
 	// Persist only expression-referenced probes, not this full transient input.
 	// Mapped aliases may inherit a target expression after submit-hook model
 	// rewriting; their original request must be available at that point too.
@@ -350,20 +350,6 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 			}
 		}
 		info.BillingRequestInput = &input
-	}
-	if platform != constant.TaskPlatformSuno {
-		pluginKey := c.GetString("task_plugin_key")
-		if pinnedValue, exists := c.Get(jsplugin.ContextKeyPinnedPlugin); exists {
-			if pinned, ok := pinnedValue.(jsplugin.PinnedPlugin); ok && pinned.Plugin != nil {
-				pluginKey = pinned.Plugin.Meta.Key
-			}
-		}
-		seedanceChannel := info.ChannelType == constant.ChannelTypeSeedanceSLS || info.ChannelType == constant.ChannelTypeDoubaoVideo || pluginKey == "seedance-sls" || pluginKey == "doubao"
-		if pluginKey != "seedance-sls" {
-			if err := prepareManagedVideoRequest(c, info.UserId, seedanceChannel); err != nil {
-				return nil, service.TaskErrorWrapperLocal(err, "asset_storage_failed", http.StatusBadRequest)
-			}
-		}
 	}
 	if taskErr := adaptor.ValidateRequestAndSetAction(c, info); taskErr != nil {
 		return nil, taskErr

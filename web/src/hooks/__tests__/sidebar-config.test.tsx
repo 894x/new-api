@@ -73,6 +73,16 @@ function sidebarFor(admin?: object, user?: object, canConfigure = true) {
   return result
 }
 
+it('keeps keys and logs visible without the retired asset library', () => {
+  const { result } = sidebarFor()
+  const titles = result.current.flatMap((group) =>
+    group.items.map((item) => item.title)
+  )
+  expect(titles).toContain('API Keys')
+  expect(titles).toContain('Usage Logs')
+  expect(titles).not.toContain('Asset Library')
+})
+
 describe('security sidebar visibility', () => {
   it('old configurations show Security & Access immediately after Profile and keep API Keys', () => {
     const { result } = sidebarFor(

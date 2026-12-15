@@ -1,7 +1,6 @@
 package plugins_test
 
 import (
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,19 +8,15 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel"
 	taskplugin "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
-	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 )
 
 func TestDoubaoPluginHistoricalArtifactsAndLastFrame(t *testing.T) {
@@ -218,52 +213,6 @@ func TestDoubaoPluginSeedance25ApprovedUpstreamRatios(t *testing.T) {
 			} else {
 				assert.InDelta(t, tc.want, ratios["video_input_ratio"], 1e-12)
 			}
-		})
-	}
-}
-
-func TestDoubaoPluginUsesOwnedReplicaForSelectedChannel(t *testing.T) {
-	t.Setenv("ASSET_STORAGE_ENABLED", "false")
-	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:%s?mode=memory&cache=shared", t.Name())), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelAssetConfig{}, &model.UserAsset{}, &model.UserAssetReplica{}))
-	previousDB := model.DB
-	model.DB = db
-	t.Cleanup(func() {
-		model.DB = previousDB
-		sqlDB, err := db.DB()
-		require.NoError(t, err)
-		require.NoError(t, sqlDB.Close())
-	})
-	const assetID = "asset-na-0123456789abcdef0123456789abcdef"
-	require.NoError(t, db.Create(&model.UserAsset{Id: assetID, UserId: 7, GroupId: "group-na-test", AssetType: "Image", SourceURL: "https://example.com/image.png"}).Error)
-	for _, id := range []int{11, 12} {
-		require.NoError(t, db.Create(&model.Channel{Id: id, Type: constant.ChannelTypeDoubaoVideo, Key: "provider-key"}).Error)
-		require.NoError(t, db.Create(&model.ChannelAssetConfig{ChannelId: id, Enabled: true, Backend: service.AssetLibraryBackendAction, BaseURL: service.DefaultAssetLibraryBaseURL, AuthType: service.AssetLibraryAuthAKSK, AccessKey: "private-ak", SecretKey: "private-sk"}).Error)
-		require.NoError(t, db.Create(&model.UserAssetReplica{AssetId: assetID, ChannelId: id, UpstreamAssetId: fmt.Sprintf("provider-asset-%d", id), State: model.AssetReplicaStateReady}).Error)
-	}
-	for _, tc := range []struct{ user, channel int }{{7, 11}, {7, 12}, {8, 11}} {
-		t.Run(fmt.Sprintf("user-%d-channel-%d", tc.user, tc.channel), func(t *testing.T) {
-			adaptor := taskplugin.New(doubaoPlugin(t))
-			info := &relaycommon.RelayInfo{UserId: tc.user, OriginModelName: "doubao-seedance-2-0-260128", TaskRelayInfo: &relaycommon.TaskRelayInfo{}, ChannelMeta: &relaycommon.ChannelMeta{ChannelId: tc.channel, ChannelBaseUrl: "https://provider.example", UpstreamModelName: "mapped-model"}}
-			adaptor.Init(info)
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
-			c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
-			c.Set("task_request", map[string]any{"model": "doubao-seedance-2-0-260128", "content": []any{map[string]any{"type": "image_url", "image_url": map[string]any{"url": "asset://" + assetID}}}})
-			require.Nil(t, adaptor.ValidateRequestAndSetAction(c, info))
-			reader, err := adaptor.BuildRequestBody(c, info)
-			if tc.user != 7 {
-				require.Error(t, err)
-				assert.Nil(t, reader)
-				return
-			}
-			require.NoError(t, err)
-			body, err := io.ReadAll(reader)
-			require.NoError(t, err)
-			assert.Contains(t, string(body), fmt.Sprintf("asset://provider-asset-%d", tc.channel))
-			assert.NotContains(t, string(body), assetID)
-			assert.NotContains(t, string(body), "private-ak")
-			assert.NotContains(t, string(body), "private-sk")
 		})
 	}
 }

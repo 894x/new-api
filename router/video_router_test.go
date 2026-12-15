@@ -31,7 +31,7 @@ func setupVideoPluginRoutes(t *testing.T, videoModel string) {
 	t.Helper()
 	setupRelayRouterTestDB(t)
 	require.NoError(t, i18n.Init())
-	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.ChannelModelOverride{}, &model.ChannelAssetConfig{}, &model.Task{}, &model.Log{}, &model.UserSubscription{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.ChannelModelOverride{}, &model.Task{}, &model.Log{}, &model.UserSubscription{}))
 	require.NoError(t, model.MigrateGrossProfit(model.DB))
 
 	previousPrices := ratio_setting.ModelPrice2JSONString()
@@ -470,7 +470,7 @@ func TestSeedanceMediaRouteServesOnlyOpaqueMediaFiles(t *testing.T) {
 }
 
 func TestVideoContentRoutePreservesDashboardAndTokenAuthorization(t *testing.T) {
-	f := setupAssetStorageE2E(t)
+	f := setupVideoPluginE2E(t)
 	var other model.User
 	require.NoError(t, model.DB.Where("username = ?", "asset-e2e-other").First(&other).Error)
 	otherSession, err := service.CreateLoginSession(other.Id, "password", "127.0.0.1", "video-content-test")

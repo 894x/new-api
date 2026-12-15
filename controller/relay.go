@@ -220,7 +220,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		RequestPath:            c.Request.URL.Path,
 		RequestBody:            selectionRequestBody,
 		RequestBodySize:        selectionRequestBodySizePointer,
-		AllowedChannelIds:      assetAllowedChannelIds(c),
 		Retry:                  common.GetPointer(0),
 	}
 	failureStage = "channel_capacity"
@@ -517,11 +516,6 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		if err := service.ValidateSelectedChannelGroupPolicy(c, channelId, retryParam.ModelName); err != nil {
 			return nil, types.NewError(err, types.ErrorCodeAccessDenied, types.ErrOptionWithStatusCode(http.StatusForbidden), types.ErrOptionWithSkipRetry())
 		}
-		if retryParam.AllowedChannelIds != nil {
-			if _, allowed := retryParam.AllowedChannelIds[channelId]; !allowed {
-				return nil, types.NewError(errors.New("selected channel has no replica for every referenced asset"), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
-			}
-		}
 		autoBan := c.GetBool("auto_ban")
 		autoBanInt := 1
 		if !autoBan {
@@ -567,11 +561,6 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		return nil, newAPIError
 	}
 	return channel, nil
-}
-
-func assetAllowedChannelIds(c *gin.Context) map[int]struct{} {
-	allowedChannelIds, _ := common.GetContextKeyType[map[int]struct{}](c, constant.ContextKeyAssetAllowedChannelIds)
-	return allowedChannelIds
 }
 
 func shouldRetry(c *gin.Context, apiErr *types.NewAPIError, retryTimes int) bool {
@@ -798,14 +787,13 @@ func executeTaskSubmissionWith(
 		selectionRequestBodySizePointer = &selectionRequestBodySize
 	}
 	retryParam := &service.RetryParam{
-		Ctx:               c,
-		TokenGroup:        relayInfo.TokenGroup,
-		ModelName:         relayInfo.OriginModelName,
-		RequestPath:       c.Request.URL.Path,
-		RequestBody:       selectionRequestBody,
-		RequestBodySize:   selectionRequestBodySizePointer,
-		AllowedChannelIds: assetAllowedChannelIds(c),
-		Retry:             common.GetPointer(0),
+		Ctx:             c,
+		TokenGroup:      relayInfo.TokenGroup,
+		ModelName:       relayInfo.OriginModelName,
+		RequestPath:     c.Request.URL.Path,
+		RequestBody:     selectionRequestBody,
+		RequestBodySize: selectionRequestBodySizePointer,
+		Retry:           common.GetPointer(0),
 	}
 
 	for ; retryParam.GetRetry() <= retryParam.MaxRetries(); retryParam.IncreaseRetry() {
@@ -822,12 +810,6 @@ func executeTaskSubmissionWith(
 			if err := service.ValidateSelectedChannelGroupPolicy(c, lockedCh.Id, retryParam.ModelName); err != nil {
 				taskErr = service.TaskErrorWrapperLocal(err, "access_denied", http.StatusForbidden)
 				break
-			}
-			if retryParam.AllowedChannelIds != nil {
-				if _, allowed := retryParam.AllowedChannelIds[lockedCh.Id]; !allowed {
-					taskErr = service.TaskErrorWrapperLocal(errors.New("the locked channel has no replica for every referenced asset"), "asset_channel_unavailable", http.StatusServiceUnavailable)
-					break
-				}
 			}
 			channel = lockedCh
 			if err := retryParam.ApplyChannelRetryPolicy(relayInfo.UsingGroup, channel.Id); err != nil {
@@ -946,7 +928,6 @@ func executeTaskSubmissionWith(
 	if request, exists := c.Get("task_request"); exists {
 		task.Properties.RequestParameters = taskRequestParametersFromRequest(request)
 	}
-	task.PrivateData.AssetReferences = relay.ManagedVideoTaskReferences(c)
 	task.PrivateData.Execution = service.TaskExecutionSnapshotFromContext(c)
 	task.PrivateData.UpstreamTaskID = result.UpstreamTaskID
 	if result.PendingSubmission != nil {

@@ -320,7 +320,6 @@ func TestVideoResolutionParameterCapabilitiesIgnoreRemovedLegacyConfigE2E(t *tes
 	setupRelayRouterTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(
 		&model.Channel{},
-		&model.ChannelAssetConfig{},
 		&model.ChannelModelOverride{},
 		&model.Log{},
 		&model.Task{},

@@ -37,7 +37,6 @@ type ModelRequest struct {
 func Distribute() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		var channel *model.Channel
-		allowedChannelIds, _ := common.GetContextKeyType[map[int]struct{}](c, constant.ContextKeyAssetAllowedChannelIds)
 		defer func() {
 			if c.Writer.Status() >= 400 {
 				service.RecordRequestPolicyTermination(c, types.NewErrorWithStatusCode(errors.New("request rejected"), types.ErrorCodeInvalidRequest, c.Writer.Status(), types.ErrOptionWithSkipRetry()))
@@ -119,7 +118,6 @@ func Distribute() func(c *gin.Context) {
 				RequestPath:            c.Request.URL.Path,
 				RequestBody:            modelRequest.RequestBody,
 				RequestBodySize:        modelRequest.RequestBodySize,
-				AllowedChannelIds:      allowedChannelIds,
 				DynamicRoutingEligible: dynamicRoutingEligible,
 				Retry:                  common.GetPointer(0),
 			})
@@ -151,14 +149,6 @@ func Distribute() func(c *gin.Context) {
 			service.RecordChannelAffinity(c, channel.Id)
 		}
 	}
-}
-
-func channelAllowedForAssets(channelId int, allowedChannelIds map[int]struct{}, constrained bool) bool {
-	if !constrained {
-		return true
-	}
-	_, ok := allowedChannelIds[channelId]
-	return ok
 }
 
 // noAvailableChannelMessage explains a 503 for a task-plugin-claimed model.

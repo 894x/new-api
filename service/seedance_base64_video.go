@@ -26,7 +26,7 @@ const seedanceVideoUploadGrace = 15 * time.Minute
 var seedanceVideoStorageMu sync.Mutex
 
 // ConvertSeedanceBase64Media rewrites Seedance image_url and video_url content
-// entries before media validation and asset-library synchronization.
+// entries before media validation.
 func ConvertSeedanceBase64Media(ctx context.Context, payload map[string]any, enabled bool) (map[string]any, error) {
 	content, ok := payload["content"].([]any)
 	if !ok {
@@ -50,7 +50,7 @@ func ConvertSeedanceBase64Media(ctx context.Context, payload map[string]any, ena
 			continue
 		}
 		source, ok := media["url"].(string)
-		if !ok || source == "" || strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") || strings.HasPrefix(source, "asset://") {
+		if !ok || source == "" || strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") {
 			continue
 		}
 		if !enabled {
@@ -100,8 +100,7 @@ func ConvertSeedanceBase64Videos(ctx context.Context, payload map[string]any, en
 	return ConvertSeedanceBase64Media(ctx, payload, enabled)
 }
 
-// StoreSeedanceBase64Media keeps a bounded, locally served staging copy until
-// the upstream asset library downloads it. Files are named with opaque IDs.
+// StoreSeedanceBase64Media publishes a local copy with an opaque file name.
 func StoreSeedanceBase64Media(ctx context.Context, source, assetType string) (string, error) {
 	encoded, contentType, err := parseSeedanceBase64Media(source, assetType)
 	if err != nil {
@@ -111,8 +110,8 @@ func StoreSeedanceBase64Media(ctx context.Context, source, assetType string) (st
 	if err != nil {
 		return "", err
 	}
-	storageMB := system_setting.GetAssetStorageSetting().SeedanceMediaMaxMB
-	if storageMB < 1 || storageMB > system_setting.MaxAssetQuotaMB {
+	storageMB := system_setting.GetSeedanceMediaSetting().SeedanceMediaMaxMB
+	if storageMB < 1 || storageMB > system_setting.MaxSeedanceMediaMB {
 		return "", errors.New("Seedance media storage limit is invalid")
 	}
 	if encoded == "" || int64(len(encoded)) > (maxBytes+2)/3*4+4 {
@@ -156,18 +155,18 @@ func StoreSeedanceBase64Media(ctx context.Context, source, assetType string) (st
 	if err != nil || written == 0 {
 		return "", fmt.Errorf("invalid %s base64", strings.ToLower(assetType))
 	}
-	if assetLibraryMediaSizeExceeded(written, maxBytes, strictMaximum) {
-		return "", assetLibraryMediaSizeError(assetType)
+	if seedanceMediaSizeExceeded(written, maxBytes, strictMaximum) {
+		return "", seedanceMediaSizeError(assetType)
 	}
 	if _, err := temporary.Seek(0, io.SeekStart); err != nil {
 		return "", err
 	}
-	metadata, err := inspectAssetLibraryMedia(ctx, assetType, temporary, written)
+	metadata, err := inspectSeedanceMedia(ctx, assetType, temporary, written)
 	if err != nil {
 		return "", err
 	}
 	if assetType == "Image" {
-		if err := validateAssetLibraryMediaMetadata(assetType, metadata); err != nil {
+		if err := validateSeedanceMediaMetadata(assetType, metadata); err != nil {
 			return "", err
 		}
 	} else if metadata.Format != "mp4" && metadata.Format != "mov" {
@@ -186,7 +185,7 @@ func StoreSeedanceBase64Media(ctx context.Context, source, assetType string) (st
 	if err := os.Rename(temporary.Name(), filepath.Join(directory, name)); err != nil {
 		return "", fmt.Errorf("could not publish Seedance %s", strings.ToLower(assetType))
 	}
-	if err := pruneSeedanceMedia(directory, storageMB*system_setting.AssetQuotaMB, name); err != nil {
+	if err := pruneSeedanceMedia(directory, storageMB*system_setting.SeedanceMegabyte, name); err != nil {
 		_ = os.Remove(filepath.Join(directory, name))
 		return "", err
 	}
@@ -227,15 +226,15 @@ func parseSeedanceBase64Media(source, assetType string) (string, string, error) 
 
 func seedanceBase64MediaLimit(assetType string) (int64, bool, error) {
 	if assetType == "Image" {
-		return assetLibraryImageMaxBytes, true, nil
+		return seedanceImageMaxBytes, true, nil
 	}
-	maxMB := system_setting.GetAssetStorageSetting().SeedanceVideoMaxMB
-	if maxMB < 1 || maxMB > system_setting.MaxAssetQuotaMB {
+	maxMB := system_setting.GetSeedanceMediaSetting().SeedanceVideoMaxMB
+	if maxMB < 1 || maxMB > system_setting.MaxSeedanceMediaMB {
 		return 0, false, errors.New("Seedance video storage limit is invalid")
 	}
-	limit := maxMB * system_setting.AssetQuotaMB
-	if limit > assetLibraryVideoMaxBytes {
-		limit = assetLibraryVideoMaxBytes
+	limit := maxMB * system_setting.SeedanceMegabyte
+	if limit > seedanceVideoMaxBytes {
+		limit = seedanceVideoMaxBytes
 	}
 	return limit, false, nil
 }

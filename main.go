@@ -133,7 +133,7 @@ func main() {
 	service.StartBillingReconciliationWorker()
 	service.StartGrossProfitRollupWorker()
 	service.StartLogStatusBackfillWorker()
-	service.StartAssetStorageMaintenance()
+	service.StartRelayMediaCleanup()
 
 	// Report this process as a system instance so the System Info page can show
 	// all currently alive nodes in multi-instance deployments.

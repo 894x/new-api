@@ -101,13 +101,13 @@ func TestVideoMediaDeliveryE2E(t *testing.T) {
 				t.Setenv("COS_SECRET_ID", "e2e-id")
 				t.Setenv("COS_SECRET_KEY", "e2e-secret")
 				t.Setenv("COS_SESSION_TOKEN", "")
-				state := &assetE2EState{objects: make(map[string]assetE2EObject)}
+				state := &videoPluginE2EState{objects: make(map[string]videoPluginE2EObject)}
 				cosServer := httptest.NewServer(http.HandlerFunc(state.serveCOS))
 				t.Cleanup(cosServer.Close)
 				cosURL, err := url.Parse(cosServer.URL)
 				require.NoError(t, err)
 				previousTransport := http.DefaultTransport
-				http.DefaultTransport = assetE2ETransport{base: previousTransport, cosURL: cosURL}
+				http.DefaultTransport = videoPluginE2ETransport{base: previousTransport, cosURL: cosURL}
 				t.Cleanup(func() { http.DefaultTransport = previousTransport })
 				video := []byte{0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'p', '4', '2', 0, 0, 0, 0, 'm', 'p', '4', '2', 'i', 's', 'o', 'm'}
 				encoded := "data:video/mp4;base64," + base64.StdEncoding.EncodeToString(video)

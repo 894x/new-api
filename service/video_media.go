@@ -208,14 +208,14 @@ func (m *videoMediaRequest) Convert(source, target string, limit int64) (string,
 	m.uploadedBytes += int64(len(body))
 	checksum := sha256.Sum256(body)
 	id := common.GetUUID()
-	object := &model.AssetStoredObject{Id: id, Bucket: config.Bucket, Region: config.Region, ObjectKey: "relay-media/" + id, FileSize: int64(len(body)), ContentType: contentType, SHA256: hex.EncodeToString(checksum[:])}
+	object := &relayMediaUpload{Bucket: config.Bucket, Region: config.Region, ObjectKey: "relay-media/" + id, FileSize: int64(len(body)), ContentType: contentType, SHA256: hex.EncodeToString(checksum[:])}
 	ledger := &model.RelayMediaObject{ID: id, Bucket: object.Bucket, Region: object.Region, ObjectKey: object.ObjectKey, ExpiresAt: time.Now().Add(config.URLLifetime + time.Hour).Unix()}
 	if err := model.DB.Create(ledger).Error; err != nil {
 		return "", errors.New("cannot schedule temporary video cleanup")
 	}
 	ctx, cancel := context.WithTimeout(m.c.Request.Context(), 60*time.Second)
 	defer cancel()
-	store := assetObjectStoreFactory(config)
+	store := &cosMediaStore{config: config}
 	if err := store.Put(ctx, object, bytes.NewReader(body)); err != nil {
 		return "", errors.New("temporary video upload failed")
 	}
@@ -239,7 +239,7 @@ func DeleteExpiredRelayMedia(ctx context.Context) error {
 	}
 	for _, object := range objects {
 		deleteCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := assetObjectStoreFactory(config).Delete(deleteCtx, &model.AssetStoredObject{Bucket: object.Bucket, Region: object.Region, ObjectKey: object.ObjectKey})
+		err := (&cosMediaStore{config: config}).Delete(deleteCtx, &relayMediaUpload{Bucket: object.Bucket, Region: object.Region, ObjectKey: object.ObjectKey})
 		cancel()
 		if err != nil {
 			return err

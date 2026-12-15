@@ -263,12 +263,11 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	common.SetContextKey(c, appconstant.ContextKeyOriginalModel, modelName)
 	common.SetContextKey(c, appconstant.ContextKeyRequestStartTime, time.Now())
 	service.GetChannelConstraints(c).AddFilter(appdto.ChannelFilter{Kind: appdto.FilterRequestPath, RequestPath: c.Request.URL.Path})
-	allowedChannels, _ := common.GetContextKeyType[map[int]struct{}](c, appconstant.ContextKeyAssetAllowedChannelIds)
 	common.SetContextKey(c, appconstant.ContextKeySelectionRequestBody, create.Body)
 	bodySize := int64(len(create.Body))
 	common.SetContextKey(c, appconstant.ContextKeySelectionBodySize, bodySize)
 	retry := &service.RetryParam{Ctx: c, TokenGroup: common.GetContextKeyString(c, appconstant.ContextKeyUsingGroup), ModelName: modelName,
-		RequestPath: c.Request.URL.Path, RequestBody: create.Body, RequestBodySize: &bodySize, AllowedChannelIds: allowedChannels, Retry: common.GetPointer(0)}
+		RequestPath: c.Request.URL.Path, RequestBody: create.Body, RequestBodySize: &bodySize, Retry: common.GetPointer(0)}
 
 	if s.lockedChannelID != 0 {
 		if apiErr = s.restoreConnectionContext(c, modelName); apiErr != nil {
@@ -556,11 +555,6 @@ func (s *responsesWSSession) restoreConnectionContext(c *gin.Context, model stri
 	channel, err := appmodel.CacheGetChannel(s.lockedChannelID)
 	if err != nil || channel == nil || channel.Status != common.ChannelStatusEnabled || !channel.GetSetting().ResponsesWebSocketEnabled {
 		return types.NewErrorWithStatusCode(errors.New("Responses WebSocket is disabled for this channel"), types.ErrorCode(appdto.FilterResponsesWebSocket), http.StatusForbidden, types.ErrOptionWithSkipRetry())
-	}
-	if allowed, constrained := common.GetContextKeyType[map[int]struct{}](c, appconstant.ContextKeyAssetAllowedChannelIds); constrained {
-		if _, ok := allowed[channel.Id]; !ok {
-			return types.NewErrorWithStatusCode(errors.New("the connection channel cannot serve the referenced assets"), types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
-		}
 	}
 	requestBody, _ := common.GetContextKeyType[[]byte](c, appconstant.ContextKeySelectionRequestBody)
 	requestSize := int64(len(requestBody))

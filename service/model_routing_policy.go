@@ -12,7 +12,7 @@ import (
 
 var ErrGroupModelChannelDenied = errors.New("the user's group does not allow this channel for the requested model")
 
-// SelectionFilters intersects user policy with asset constraints without
+// SelectionFilters intersects user policy with channel constraints without
 // mutating either source. Each retry resolves the current policy again.
 func (p *RetryParam) SelectionFilters(group string) (model.ChannelSelectionFilters, error) {
 	userRouting, err := p.UserChannelRoutingForGroup(group)

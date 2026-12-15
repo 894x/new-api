@@ -1,5 +1,7 @@
 # Asset library timing diagnostics
 
+> This document describes historical log entries. The gateway no longer creates asset library events.
+
 Asset upload (8), deletion (9), update (10), group creation (11), and
 synchronization (12) are independent usage log types with list badges and filters.
 Group deletion/update use the corresponding deletion/update type; channel

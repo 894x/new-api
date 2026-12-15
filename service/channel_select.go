@@ -72,7 +72,7 @@ type RetryParam struct {
 	DynamicRoutingEligible bool
 
 	// AllowedChannelIds is nil for ordinary requests. A non-nil map restricts
-	// selection to channels that can resolve every local asset reference.
+	// selection to the current set of eligible channels.
 	AllowedChannelIds   map[int]struct{}
 	AttemptedChannelIds map[int]struct{}
 	Retry               *int

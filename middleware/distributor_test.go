@@ -210,12 +210,29 @@ func TestChannelMatchesExpectedTaskPluginUsesPinnedLegacyIndex(t *testing.T) {
 	assert.False(t, channelMatchesExpectedTaskPlugin(c, &model.Channel{Type: constant.ChannelTypeJimeng}, "legacy-alpha"))
 }
 
+func setupRoutablePluginChannel(t *testing.T, channelID int) {
+	t.Helper()
+	setupTaskPluginRouteDB(t)
+	previousCache := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = false
+	conn, err := model.DB.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		common.MemoryCacheEnabled = previousCache
+		require.NoError(t, conn.Close())
+	})
+	require.NoError(t, model.DB.AutoMigrate(&model.Ability{}, &model.ModelRoutingPool{}, &model.ChannelModelOverride{}))
+	require.NoError(t, model.DB.Create(&model.Ability{Group: "default", Model: "task-model", ChannelId: channelID, Enabled: true}).Error)
+}
+
 func TestChannelMatchesExpectedTaskPluginRejectsUnindexedLegacyChannel(t *testing.T) {
+	setupRoutablePluginChannel(t, 1)
 	registry := jsplugin.NewRegistry()
 	plugin, err := registry.Register(distributorTaskPluginSource("legacy-alpha", constant.ChannelTypeKling), jsplugin.Options{})
 	require.NoError(t, err)
 
 	c, _ := gin.CreateTestContext(nil)
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 	c.Set(jsplugin.ContextKeyPinnedPlugin, jsplugin.PinnedPlugin{
 		Generation: registry.Generation(),
 		Plugin:     plugin,
@@ -227,12 +244,13 @@ func TestChannelMatchesExpectedTaskPluginRejectsUnindexedLegacyChannel(t *testin
 	assert.False(t, channelMatchesExpectedTaskPlugin(nil, &model.Channel{Type: constant.ChannelTypeKling}, "legacy-alpha"))
 
 	c.Set("expected_task_plugin_key", "legacy-alpha")
-	setupErr := SetupContextForSelectedChannel(c, &model.Channel{Type: constant.ChannelTypeJimeng}, "task-model")
+	setupErr := SetupContextForSelectedChannel(c, &model.Channel{Id: 1, Type: constant.ChannelTypeJimeng}, "task-model")
 	require.NotNil(t, setupErr)
 	assert.Contains(t, setupErr.Error(), "does not match")
 }
 
 func TestSharedEndpointRebindsToSelectedLegacyProvider(t *testing.T) {
+	setupRoutablePluginChannel(t, 2)
 	registry := jsplugin.NewRegistry()
 	_, err := registry.Register(distributorEndpointPluginSource("gemini-shared", constant.ChannelTypeGemini), jsplugin.Options{})
 	require.NoError(t, err)
@@ -242,6 +260,7 @@ func TestSharedEndpointRebindsToSelectedLegacyProvider(t *testing.T) {
 	require.Len(t, candidates, 2)
 
 	c, _ := gin.CreateTestContext(nil)
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 	c.Set(jsplugin.ContextKeyPinnedPlugin, jsplugin.PinnedPlugin{Generation: registry.Generation(), Plugin: candidates[0].Plugin})
 	c.Set(jsplugin.ContextKeyPinnedEndpoint, jsplugin.PinnedEndpoint{
 		Generation: registry.Generation(),
@@ -433,6 +452,7 @@ func TestNoAvailableChannelMessageWithoutPlugin(t *testing.T) {
 }
 
 func TestSharedEndpointRebindsToSelectedType61Plugin(t *testing.T) {
+	setupRoutablePluginChannel(t, 2)
 	registry := jsplugin.NewRegistry()
 	for _, key := range []string{"alpha", "beta"} {
 		source := strings.Replace(distributorEndpointPluginSource(key, 0), "channelTypes: [0],", "", 1)
@@ -443,6 +463,7 @@ func TestSharedEndpointRebindsToSelectedType61Plugin(t *testing.T) {
 	candidates := generation.LookupEndpointCandidates("POST", "/v1/responses", "task-model")
 	require.Len(t, candidates, 2)
 	c, _ := gin.CreateTestContext(nil)
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 	c.Set(jsplugin.ContextKeyPinnedPlugin, jsplugin.PinnedPlugin{Generation: generation, Plugin: candidates[0].Plugin})
 	c.Set(jsplugin.ContextKeyPinnedEndpoint, jsplugin.PinnedEndpoint{Generation: generation, Plugin: candidates[0].Plugin, Protocol: candidates[0].Protocol, Operation: candidates[0].Operation, Model: "task-model", Candidates: candidates})
 	c.Set("expected_task_plugin_key", "alpha")
@@ -468,6 +489,7 @@ func TestChannelMatchesExpectedTaskPluginUsesNewAPIExtensions(t *testing.T) {
 }
 
 func TestSharedEndpointRebindsToBoundNewAPIExtension(t *testing.T) {
+	setupRoutablePluginChannel(t, 3)
 	registry := jsplugin.NewRegistry()
 	for _, key := range []string{"alpha", "beta"} {
 		source := strings.Replace(distributorEndpointPluginSource(key, 0), "channelTypes: [0],", "", 1)
@@ -483,6 +505,7 @@ func TestSharedEndpointRebindsToBoundNewAPIExtension(t *testing.T) {
 			pinned = candidates[1]
 		}
 		c, _ := gin.CreateTestContext(nil)
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 		c.Set(jsplugin.ContextKeyPinnedPlugin, jsplugin.PinnedPlugin{Generation: generation, Plugin: pinned.Plugin})
 		c.Set(jsplugin.ContextKeyPinnedEndpoint, jsplugin.PinnedEndpoint{Generation: generation, Plugin: pinned.Plugin, Protocol: pinned.Protocol, Operation: pinned.Operation, Model: "task-model", Candidates: candidates})
 		c.Set("expected_task_plugin_key", expected)

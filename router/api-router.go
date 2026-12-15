@@ -72,12 +72,6 @@ func SetApiRouter(router *gin.Engine) {
 		// Standard OAuth providers (GitHub, Discord, OIDC, LinuxDO, Telegram) - unified route
 		apiRouter.GET("/oauth/:provider", middleware.CriticalRateLimit(), middleware.DisableCache(), middleware.TryUserAuth(), controller.HandleOAuth)
 		apiRouter.GET("/ratio_config", middleware.CriticalRateLimit(), controller.GetRatioConfig)
-		apiRouter.POST("/asset-library", middleware.TokenOrUserAuth(), controller.AssetLibraryAction)
-		apiRouter.POST("/asset-library/upload", middleware.TokenOrUserAuth(), controller.UploadAssetLibraryFile)
-		apiRouter.GET("/asset-library/storage", middleware.TokenOrUserAuth(), controller.GetAssetStorageUsage)
-		apiRouter.GET("/asset-library/assets/:id/content", middleware.TokenOrUserAuth(), controller.GetAssetLibraryContent)
-		apiRouter.HEAD("/asset-library/assets/:id/content", middleware.TokenOrUserAuth(), controller.GetAssetLibraryContent)
-		apiRouter.GET("/asset-library/assets/:id/preview", middleware.UserAuth(), controller.GetAssetLibraryImagePreview)
 
 		apiRouter.POST("/stripe/webhook", anonymousRequestBodyLimit, controller.StripeWebhook)
 		apiRouter.POST("/creem/webhook", anonymousRequestBodyLimit, controller.CreemWebhook)
@@ -333,7 +327,6 @@ func SetApiRouter(router *gin.Engine) {
 		}
 		apiRouter.GET("/task_plugin_options", middleware.AdminAuth(), middleware.RequirePermission(authz.TaskPluginBind), controller.GetTaskPluginOptions)
 		registerChannelRoutes(apiRouter)
-		registerAssetLibraryAdminRoutes(apiRouter)
 		registerAuthzRoutes(apiRouter)
 		tokenRoute := apiRouter.Group("/token")
 		tokenRoute.Use(middleware.UserAuth())

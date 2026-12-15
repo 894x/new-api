@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"sort"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -14,7 +13,6 @@ import (
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayparam"
 	"github.com/QuantumNous/new-api/service"
-	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 )
 
@@ -81,27 +79,8 @@ func (a *TaskAdaptor) SubmitPendingTask(ctx context.Context, task *model.Task) (
 	if task.PrivateData.Execution != nil {
 		c.Set(common.RequestIdKey, task.PrivateData.Execution.RequestID)
 	}
-	storage, err := system_setting.LoadAssetStorageConfig()
-	if err != nil {
+	if err := service.RejectAssetReferences(payload); err != nil {
 		return nil, err
-	}
-	if storage.Enabled {
-		references := service.ManagedAssetReferences{}
-		payload, err = service.StoreVideoAssetReferences(ctx, task.UserId, payload, references, true)
-		if err != nil {
-			return nil, err
-		}
-		if err := service.RejectAssetReferences(payload); err != nil {
-			return nil, err
-		}
-		task.PrivateData.AssetReferences = &model.TaskAssetReferences{}
-		for _, asset := range references {
-			task.PrivateData.AssetReferences.Items = append(task.PrivateData.AssetReferences.Items,
-				model.TaskAssetReference{AssetID: asset.Id, StoredObjectID: asset.StoredObjectId})
-		}
-		sort.Slice(task.PrivateData.AssetReferences.Items, func(i, j int) bool {
-			return task.PrivateData.AssetReferences.Items[i].AssetID < task.PrivateData.AssetReferences.Items[j].AssetID
-		})
 	}
 	if len(pending.MediaPolicy) > 0 {
 		var policy kitdto.ParameterCapabilityConfig
@@ -131,10 +110,6 @@ func (a *TaskAdaptor) SubmitPendingTask(ctx context.Context, task *model.Task) (
 		return nil, err
 	}
 	ctx, err = service.ValidateSeedanceMedia(ctx, task.UserId, task.Properties.UpstreamModelName, payload)
-	if err != nil {
-		return nil, err
-	}
-	payload, err = service.PrepareAssetReferences(ctx, task.UserId, task.ChannelId, payload)
 	if err != nil {
 		return nil, err
 	}
