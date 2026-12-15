@@ -268,7 +268,7 @@ func setCustomerGroupPermissions(t *testing.T, f *managedUserE2EFixture, target 
 	status, response := f.request(t, http.MethodPut, "/api/user/", f.root.Id, map[string]any{
 		"id": target.Id, "username": target.Username, "display_name": target.DisplayName, "role": target.Role, "group": target.Group,
 		"admin_permissions": map[string]map[string]bool{authz.ResourceUserGroupConfig: {authz.ActionRead: read, authz.ActionWrite: write}},
-	})
+	}, f.permissionHeaders(t, target.Id))
 	require.Equal(t, http.StatusOK, status, "%v", response)
 	require.Equal(t, true, response["success"], "%v", response)
 	status, response = f.request(t, http.MethodGet, "/api/user/self", target.Id, nil)

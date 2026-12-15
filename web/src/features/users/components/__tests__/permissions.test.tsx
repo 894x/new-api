@@ -43,17 +43,32 @@ const label = "View other accounts' audit logs"
 const description =
   'View audit records from user and admin roles. Root records are always excluded.'
 
-function renderPermissions(viewerRole: number, allowed?: boolean) {
+function renderPermissions(
+  viewerRole: number,
+  allowed?: boolean,
+  creating = false
+) {
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'operator', role: viewerRole })
-  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
     if (url === '/api/authz/catalog') {
       return {
         data: {
           success: true,
           data: {
             resources: [
+              {
+                resource: 'user',
+                label_key: 'Managed User Access',
+                actions: [
+                  {
+                    action: 'read',
+                    label_key: 'View managed users',
+                    description_key: 'View users that are assigned to you.',
+                  },
+                ],
+              },
               {
                 resource: 'audit',
                 label_key: 'Audit Logs',
@@ -74,6 +89,19 @@ function renderPermissions(viewerRole: number, allowed?: boolean) {
     if (url === '/api/group/') {
       return { data: { success: true, data: ['default'] } }
     }
+    if (url === '/api/verify/methods') {
+      return {
+        data: {
+          success: true,
+          data: {
+            scope: creating ? 'admin.user.create' : 'admin.user.update',
+            methods: [{ method: '2fa', available: true }],
+            oauth_providers: [],
+            password_encryption_enabled: false,
+          },
+        },
+      }
+    }
     return {
       data: {
         success: true,
@@ -88,17 +116,18 @@ function renderPermissions(viewerRole: number, allowed?: boolean) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  return render(
+  render(
     <QueryClientProvider client={client}>
       <UsersProvider>
         <UsersMutateDrawer
           open
           onOpenChange={() => undefined}
-          currentRow={target}
+          currentRow={creating ? undefined : target}
         />
       </UsersProvider>
     </QueryClientProvider>
   )
+  return get
 }
 
 afterEach(() => {
@@ -107,39 +136,161 @@ afterEach(() => {
   useAuthStore.getState().auth.reset()
 })
 
+it.each([false, true])(
+  'creating an ordinary user verifies only for delegated access (delegated=%s)',
+  async (delegated) => {
+    const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
+      if (url === '/api/verify') {
+        return {
+          data: {
+            success: true,
+            data: {
+              proof_token: 'create-proof',
+              method: '2fa',
+              scope: 'admin.user.create',
+              expires_at: Math.floor(Date.now() / 1000) + 60,
+            },
+          },
+        }
+      }
+      if (url === '/api/user/') return { data: { success: true } }
+      throw new Error(`Unexpected POST ${url}`)
+    })
+    renderPermissions(100, undefined, true)
+    const toggle = await screen.findByRole('button', {
+      name: 'View managed users',
+    })
+    expect(
+      screen.queryByRole('button', { name: label })
+    ).not.toBeInTheDocument()
+    await userEvent.type(
+      screen.getByPlaceholderText('Enter username'),
+      'new-member'
+    )
+    await userEvent.type(
+      screen.getByPlaceholderText('Enter password (8–128 characters)'),
+      'new-password-123'
+    )
+    if (delegated) await userEvent.click(toggle)
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    if (delegated) {
+      await userEvent.type(
+        await screen.findByLabelText('Authenticator code or backup code'),
+        '123456'
+      )
+      expect(post).not.toHaveBeenCalled()
+      await userEvent.click(screen.getByRole('button', { name: 'Verify' }))
+      await waitFor(() =>
+        expect(post).toHaveBeenCalledWith(
+          '/api/user/',
+          expect.objectContaining({
+            role: 1,
+            admin_permissions: expect.objectContaining({
+              user: { read: true },
+            }),
+          }),
+          expect.objectContaining({
+            headers: { 'X-Security-Proof': 'create-proof' },
+            singleUseAuthorization: true,
+          })
+        )
+      )
+      expect(post).toHaveBeenCalledWith(
+        '/api/verify',
+        expect.objectContaining({
+          scope: 'admin.user.create',
+          context: { role: 1, delegated: true },
+        }),
+        expect.anything()
+      )
+    } else {
+      await waitFor(() =>
+        expect(post).toHaveBeenCalledWith(
+          '/api/user/',
+          expect.objectContaining({ role: 1 }),
+          {}
+        )
+      )
+      expect(post.mock.calls[0][1]).not.toHaveProperty('admin_permissions')
+      expect(post).toHaveBeenCalledTimes(1)
+    }
+  }
+)
+
 it.each([undefined, true])(
-  'root can save an audit grant or revocation from the existing editor (previous=%s)',
+  'root can save an audit grant or revocation after step-up verification (previous=%s)',
   async (allowed) => {
     const put = vi
       .spyOn(api, 'put')
       .mockResolvedValue({ data: { success: true } })
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          proof_token: 'update-proof',
+          method: '2fa',
+          scope: 'admin.user.update',
+          expires_at: Math.floor(Date.now() / 1000) + 60,
+        },
+      },
+    })
     renderPermissions(100, allowed)
     await screen.findByDisplayValue('Managed admin')
-    const checkbox = await screen.findByRole('checkbox', {
-      name: new RegExp(label),
-    })
+    const toggle = await screen.findByRole('button', { name: label })
     await waitFor(() =>
-      expect(checkbox).toHaveAttribute('aria-checked', String(!!allowed))
+      expect(toggle).toHaveAttribute('aria-pressed', String(!!allowed))
     )
-    expect(screen.getByText(description)).toBeVisible()
-    await userEvent.click(checkbox)
+    expect(toggle).toHaveAccessibleDescription(description)
+    await userEvent.click(toggle)
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    // The permission matrix changed, so the save waits for verification.
+    expect(put).not.toHaveBeenCalled()
+    await userEvent.type(
+      await screen.findByLabelText('Authenticator code or backup code'),
+      '123456'
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Verify' }))
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith(
         '/api/user/',
         expect.objectContaining({
           id: 2,
-          admin_permissions: { audit: { read: !allowed } },
+          admin_permissions: {
+            user: { read: false },
+            audit: { read: !allowed },
+          },
+        }),
+        expect.objectContaining({
+          headers: { 'X-Security-Proof': 'update-proof' },
+          singleUseAuthorization: true,
         })
       )
     )
   }
 )
 
+it('root saving an administrator without changing permissions or password does not verify', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const get = renderPermissions(100, true)
+  const displayName = await screen.findByDisplayValue('Managed admin')
+  await userEvent.clear(displayName)
+  await userEvent.type(displayName, 'Renamed admin')
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith(
+      '/api/user/',
+      expect.objectContaining({ id: 2, display_name: 'Renamed admin' }),
+      {}
+    )
+  )
+  expect(put.mock.calls[0][1]).not.toHaveProperty('admin_permissions')
+  expect(get).not.toHaveBeenCalledWith('/api/verify/methods', expect.anything())
+})
+
 it('admin cannot edit the audit permission even when the catalog is available', async () => {
   renderPermissions(10)
   await screen.findByDisplayValue('Managed admin')
-  expect(
-    screen.queryByRole('checkbox', { name: new RegExp(label) })
-  ).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument()
 })

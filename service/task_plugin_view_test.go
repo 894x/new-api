@@ -183,3 +183,31 @@ func TestAddWanTaskIDOnlyExposesWan3ProviderIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildTaskPluginViewEncodesKeysInMapOrder(t *testing.T) {
+	task := &model.Task{
+		TaskID:      "task_public_order",
+		Platform:    "fixture",
+		Status:      model.TaskStatusSuccess,
+		Progress:    "100%",
+		Properties:  model.Properties{OriginModelName: "example"},
+		PrivateData: model.TaskPrivateData{ResultURL: "https://example.org/output"},
+		CreatedAt:   1700000000,
+		UpdatedAt:   1700000100,
+		FinishTime:  1700000200,
+		Data:        []byte(`{"b":1,"a":{"10":true,"2":false}}`),
+	}
+
+	view, err := BuildTaskPluginView(task)
+	require.NoError(t, err)
+	encoded, err := common.Marshal(view)
+	require.NoError(t, err)
+	var payload map[string]any
+	require.NoError(t, common.Unmarshal(encoded, &payload))
+	require.Len(t, payload, 11)
+	assert.Equal(t, "example", payload["model"])
+	assert.Equal(t, "https://example.org/output", payload["result_url"])
+	reencoded, err := common.Marshal(payload)
+	require.NoError(t, err)
+	assert.Equal(t, string(reencoded), string(encoded))
+}

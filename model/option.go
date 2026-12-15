@@ -320,6 +320,9 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == legacyAccessTokenRetireAtKey {
+		return errLegacyRetireAtReadOnly
+	}
 	if strings.HasPrefix(key, ModelRequestPolicyOptionPrefix) {
 		policy, err := ParseModelRequestPolicy(value)
 		if err != nil {
@@ -601,7 +604,7 @@ func applyGroupPricingOptions(groupRatios, modelTieredRatios string) error {
 }
 
 func updateOptionMap(key string, value string) (err error) {
-	if key == DNSPodConfigOptionKey {
+	if key == DNSPodConfigOptionKey || key == legacyAccessTokenRetireAtKey {
 		common.OptionMapRWMutex.Lock()
 		delete(common.OptionMap, key)
 		common.OptionMapRWMutex.Unlock()

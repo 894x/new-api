@@ -55,7 +55,7 @@ func TestDoRequestPreEmitsBeforeUpstreamHeaders(t *testing.T) {
 				sqlDB, _ := db.DB()
 				_ = sqlDB.Close()
 			})
-			require.NoError(t, db.AutoMigrate(&model.User{}, &model.Channel{}, &model.ModelRoutingPool{}, &model.UserRoutingStrategy{}, &model.UserGroupChannelRoutingOverride{}, &model.Option{}))
+			require.NoError(t, db.AutoMigrate(&model.User{}, &model.Channel{}, &model.ModelRoutingPool{}, &model.UserRoutingStrategy{}, &model.RoutingServiceType{}, &model.RoutingServiceTypePool{}, &model.UserRoutingServiceType{}, &model.UserGroupChannelRoutingOverride{}, &model.Option{}))
 			oldConfig := model.CurrentRequestPolicy().ChatEarlyChunk
 			require.NoError(t, model.UpdateRequestPolicyOptions(map[string]string{"chat_early_chunk_setting.earliest_ms": "100"}))
 			t.Cleanup(func() {

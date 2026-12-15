@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -48,9 +48,9 @@ export function adminListCountQuery(list: AdminList, userId: number) {
 export function useAdminListRefresh(list: AdminList) {
   const client = useQueryClient()
   const [refreshTrigger, setRefreshTrigger] = useState(0)
-  const triggerRefresh = () => {
+  const triggerRefresh = useCallback(() => {
     setRefreshTrigger((prev) => prev + 1)
     void client.invalidateQueries({ queryKey: [list, 'sidebar'] })
-  }
+  }, [client, list])
   return { refreshTrigger, triggerRefresh }
 }

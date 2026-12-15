@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -31,8 +31,8 @@ import {
   sideDrawerHeaderClassName,
 } from '@/components/drawer-layout'
 import { Pencil } from '@/components/icons'
+import { PermissionMatrix } from '@/components/permission-matrix'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Combobox } from '@/components/ui/combobox'
 import {
   Form,
@@ -71,6 +71,7 @@ import {
   EMPTY_PERMISSION_CATALOG,
   hasPermission,
   normalizeAdminPermissions,
+  type AdminPermissionMatrix,
 } from '@/lib/admin-permissions'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import {
@@ -81,6 +82,7 @@ import {
 import { handleServerError } from '@/lib/handle-server-error'
 import { accountPasswordSchema } from '@/lib/password-policy'
 import { ROLE } from '@/lib/roles'
+import { AuthOperationError } from '@/lib/secure-verification'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -119,7 +121,8 @@ export function UsersMutateDrawer({
 }: UsersMutateDrawerProps) {
   const { t } = useTranslation()
   const isUpdate = !!currentRow
-  const { setCurrentRow, setOpen, triggerRefresh } = useUsers()
+  const { setCurrentRow, setOpen, triggerRefresh, requestVerification } =
+    useUsers()
   const currentUser = useAuthStore((s) => s.auth.user)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [quotaDialog, setQuotaDialog] = useState<'balance' | 'credit' | null>(
@@ -129,6 +132,9 @@ export function UsersMutateDrawer({
   const canEditAdminPermissions = currentUser?.role === ROLE.SUPER_ADMIN
   const canReadGroupConfig =
     !!currentRow && canAccessUserGroupConfig(currentUser, currentRow.role)
+  // Matrix as loaded from the server; an unchanged matrix is not resubmitted so
+  // routine edits of an administrator do not require step-up verification.
+  const loadedPermissions = useRef<AdminPermissionMatrix | undefined>(undefined)
 
   // Fetch groups
   const { data: groupsData } = useQuery({
@@ -166,6 +172,7 @@ export function UsersMutateDrawer({
       getUser(currentRow.id)
         .then((result) => {
           if (result.success && result.data) {
+            loadedPermissions.current = result.data.admin_permissions
             form.reset(transformUserToFormDefaults(result.data))
           } else {
             handleServerError(result, t('Failed to load'))
@@ -208,9 +215,74 @@ export function UsersMutateDrawer({
       if (isUpdate && isAdmin && dirtyFields.stream_usage) {
         payload.stream_usage = data.stream_usage
       }
+      if (
+        isUpdate &&
+        payload.admin_permissions &&
+        JSON.stringify(payload.admin_permissions) ===
+          JSON.stringify(
+            normalizeAdminPermissions(
+              loadedPermissions.current,
+              permissionCatalog,
+              targetRole >= ROLE.ADMIN ? ADMIN_ROLE_KEY : null
+            )
+          )
+      ) {
+        delete payload.admin_permissions
+      }
+      const creatingAdmin = !isUpdate && (payload.role ?? 0) >= ROLE.ADMIN
+      if (
+        !isUpdate &&
+        !creatingAdmin &&
+        payload.admin_permissions &&
+        !Object.values(payload.admin_permissions).some((actions) =>
+          Object.values(actions).some(Boolean)
+        )
+      ) {
+        delete payload.admin_permissions
+      }
+      // A new ordinary account can also receive delegated permissions.
+      let proofToken: string | undefined
+      if (isUpdate && currentRow) {
+        if (payload.password || payload.admin_permissions) {
+          const proof = await requestVerification({
+            scope: 'admin.user.update',
+            context: { user_id: currentRow.id },
+            title: t('Verify to update user credentials'),
+            description: t(
+              'Confirm your identity before changing the account {{username}}.',
+              { username: currentRow.username }
+            ),
+          })
+          if (!proof) return
+          proofToken = proof.proof_token
+        }
+      } else if (creatingAdmin || payload.admin_permissions) {
+        const proof = await requestVerification({
+          scope: 'admin.user.create',
+          context: creatingAdmin
+            ? { role: payload.role ?? ROLE.ADMIN }
+            : { role: ROLE.USER, delegated: true },
+          title: creatingAdmin
+            ? t('Verify to create administrator')
+            : t('Security verification'),
+          description: creatingAdmin
+            ? t(
+                'Confirm your identity before creating an administrator account.'
+              )
+            : t(
+                'Confirm your identity before changing the account {{username}}.',
+                { username: payload.username }
+              ),
+        })
+        if (!proof) return
+        proofToken = proof.proof_token
+      }
       const result = isUpdate
-        ? await updateUser(payload as typeof payload & { id: number })
-        : await createUser(payload)
+        ? await updateUser(
+            payload as typeof payload & { id: number },
+            proofToken
+          )
+        : await createUser(payload, proofToken)
 
       if (result.success) {
         toast.success(
@@ -239,7 +311,10 @@ export function UsersMutateDrawer({
         handleServerError(result, t(ERROR_MESSAGES.CREATE_FAILED))
       }
     } catch (error) {
-      handleServerError(error, t(ERROR_MESSAGES.UNEXPECTED))
+      handleServerError(
+        AuthOperationError.from(error),
+        t(ERROR_MESSAGES.UNEXPECTED)
+      )
     } finally {
       setIsSubmitting(false)
     }
@@ -561,61 +636,16 @@ export function UsersMutateDrawer({
                         )
                         return (
                           <FormItem>
-                            <div className='space-y-3'>
-                              {permissionCatalog.resources
-                                .filter(
-                                  (resource) =>
-                                    targetRole >= ROLE.ADMIN ||
-                                    resource.resource ===
-                                      ADMIN_PERMISSION_RESOURCES.USER
-                                )
-                                .map((resource) => (
-                                  <div
-                                    key={resource.resource}
-                                    className='space-y-2 rounded-xl bg-[var(--console-surface-subtle)] p-3.5'
-                                  >
-                                    <div className='text-sm font-medium'>
-                                      {t(resource.label_key)}
-                                    </div>
-                                    <div className='space-y-2'>
-                                      {resource.actions.map((option) => (
-                                        <label
-                                          key={option.action}
-                                          className='flex items-start gap-3'
-                                        >
-                                          <Checkbox
-                                            checked={
-                                              selected[resource.resource]?.[
-                                                option.action
-                                              ] === true
-                                            }
-                                            onCheckedChange={(checked) => {
-                                              field.onChange({
-                                                ...selected,
-                                                [resource.resource]: {
-                                                  ...selected[
-                                                    resource.resource
-                                                  ],
-                                                  [option.action]:
-                                                    checked === true,
-                                                },
-                                              })
-                                            }}
-                                          />
-                                          <span className='flex flex-col gap-1'>
-                                            <span className='text-sm font-medium'>
-                                              {t(option.label_key)}
-                                            </span>
-                                            <span className='text-muted-foreground text-xs'>
-                                              {t(option.description_key)}
-                                            </span>
-                                          </span>
-                                        </label>
-                                      ))}
-                                    </div>
-                                  </div>
-                                ))}
-                            </div>
+                            <PermissionMatrix
+                              resources={permissionCatalog.resources.filter(
+                                (resource) =>
+                                  targetRole >= ROLE.ADMIN ||
+                                  resource.resource ===
+                                    ADMIN_PERMISSION_RESOURCES.USER
+                              )}
+                              value={selected}
+                              onChange={field.onChange}
+                            />
                             <FormMessage />
                           </FormItem>
                         )

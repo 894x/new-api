@@ -174,7 +174,7 @@ func setupManagedUserE2E(t *testing.T) *managedUserE2EFixture {
 		&model.TopUp{},
 		&model.Log{},
 		&model.CasbinRule{},
-		&model.AuthzRole{},
+		&model.AuthzRole{}, &model.AuthFlow{}, &model.TwoFA{}, &model.PasskeyCredential{}, &model.UserAccessToken{},
 	))
 	require.NoError(t, authz.Init(db))
 
@@ -234,6 +234,19 @@ func (f *managedUserE2EFixture) request(t *testing.T, method, path string, userI
 	return response.StatusCode, result
 }
 
+func (f *managedUserE2EFixture) permissionHeaders(t *testing.T, userID int) map[string]string {
+	t.Helper()
+	identity, err := service.ParseAccessToken(f.tokens[f.root.Id])
+	require.NoError(t, err)
+	context, err := common.Marshal(service.AdminUserContext{UserID: userID})
+	require.NoError(t, err)
+	binding, err := service.BindVerificationOperation(service.VerificationOperation{Scope: service.VerificationScopeAdminUserUpdate, Context: context})
+	require.NoError(t, err)
+	proof, _, err := service.IssueSecurityProof(identity, service.VerificationMethodPassword, binding)
+	require.NoError(t, err)
+	return map[string]string{"X-Security-Proof": proof}
+}
+
 func grantManagedUserPermissions(t *testing.T, f *managedUserE2EFixture, target model.User) {
 	t.Helper()
 	status, response := f.request(t, http.MethodPut, "/api/user/", f.root.Id, map[string]any{
@@ -249,8 +262,8 @@ func grantManagedUserPermissions(t *testing.T, f *managedUserE2EFixture, target 
 				authz.ActionBillingRead: true,
 			},
 		},
-	})
-	require.Equal(t, http.StatusOK, status)
+	}, f.permissionHeaders(t, target.Id))
+	require.Equal(t, http.StatusOK, status, "%v", response)
 	require.Equal(t, true, response["success"])
 }
 
@@ -324,6 +337,15 @@ func TestManagedUserPermissionsEndToEnd(t *testing.T) {
 	assert.Equal(t, true, userCapabilities[authz.ActionRead])
 	assert.Equal(t, true, userCapabilities[authz.ActionCreate])
 	assert.Equal(t, true, userCapabilities[authz.ActionBillingRead])
+
+	delegated := []string{"user:billing_read", "user:create", "user:read"}
+	scopes, err := service.NormalizeAccessTokenScopes(f.managerA.Id, f.managerA.Role, delegated)
+	require.NoError(t, err)
+	assert.Equal(t, delegated, scopes)
+	_, err = service.NormalizeAccessTokenScopes(f.managerA.Id, f.managerA.Role, []string{"user:write"})
+	assert.ErrorIs(t, err, service.ErrAccessTokenScopeForbidden)
+	_, err = service.NormalizeAccessTokenScopes(f.unprivileged.Id, f.unprivileged.Role, delegated)
+	assert.ErrorIs(t, err, service.ErrAccessTokenScopeForbidden)
 
 	status, response = f.request(t, http.MethodGet, "/api/user/?p=1&page_size=100", f.unprivileged.Id, nil)
 	assert.Equal(t, http.StatusForbidden, status)
