@@ -57,15 +57,20 @@ func performanceTokenUsage(usage *dto.Usage) perfmetrics.RelayTokenUsage {
 		cacheCreation = usage.CacheCreation
 	}
 	usage = effectiveBillingUsage(usage)
-	if usage == nil {
-		return perfmetrics.RelayTokenUsage{}
-	}
 	if cacheCreation != nil {
 		copyUsage := *usage
 		copyUsage.CacheCreation = cacheCreation
 		usage = &copyUsage
 	}
+	return normalizedPerformanceTokenUsage(usage)
+}
 
+// normalizedPerformanceTokenUsage accepts the resolved upstream snapshot, including
+// any validated header breakdown, without reapplying the billing usage conversion.
+func normalizedPerformanceTokenUsage(usage *dto.Usage) perfmetrics.RelayTokenUsage {
+	if usage == nil {
+		return perfmetrics.RelayTokenUsage{}
+	}
 	inputTokens := usage.InputTokens
 	if inputTokens <= 0 {
 		inputTokens = usage.PromptTokens
@@ -85,7 +90,7 @@ func performanceTokenUsage(usage *dto.Usage) perfmetrics.RelayTokenUsage {
 	// Cache zeroes are known only when the protocol carries that category.
 	// Legacy value DTOs cannot distinguish an omitted zero; keep it unknown.
 	readKnown := cacheReadTokens > 0 || usage.InputTokensDetails != nil || usage.UsageSemantic == dto.BillingUsageSemanticAnthropic || usage.UsageSemantic == dto.BillingUsageSemanticGemini
-	writeKnown := cacheWriteTokens > 0 || usage.CacheCreation != nil || usage.UsageSemantic == dto.BillingUsageSemanticAnthropic
+	writeKnown := cacheWriteTokens > 0 || usage.CacheCreationBreakdown() != nil || usage.UsageSemantic == dto.BillingUsageSemanticAnthropic
 	if usage.BillingUsage != nil && usage.BillingUsage.Estimated {
 		readKnown, writeKnown = false, false
 		cacheReadTokens, cacheWriteTokens, cacheWrite5m, cacheWrite1h = 0, 0, 0, 0

@@ -61,6 +61,9 @@ type ChannelAnalyticsPoint struct {
 	ActiveConcurrency ChannelAnalyticsConcurrency `json:"active_concurrency"`
 	Latency           ChannelAnalyticsLatency     `json:"latency"`
 	RequestBodyBytes  ChannelAnalyticsBodySize    `json:"request_body_bytes"`
+	CacheWriteTPM     *float64                    `json:"cache_write_tpm"`
+	CacheWriteTokens  int64                       `json:"cache_write_tokens"`
+	CacheWriteSamples int64                       `json:"cache_write_samples"`
 }
 
 type ChannelAnalyticsResult struct {
@@ -83,11 +86,12 @@ type ChannelErrorGroup struct {
 }
 
 type channelTimingSample struct {
-	attempts []common.UpstreamTransportSnapshot
-	startMs  int64
-	endMs    int64
-	success  bool
-	latency  channelLatencyAccumulator
+	cacheWriteTokens *int64
+	attempts         []common.UpstreamTransportSnapshot
+	startMs          int64
+	endMs            int64
+	success          bool
+	latency          channelLatencyAccumulator
 }
 
 type ChannelTransportGroup struct {
@@ -211,12 +215,14 @@ type channelLatencyAccumulator struct {
 }
 
 type channelBucket struct {
-	requestCount int64
-	successCount int64
-	errorCount   int64
-	latency      channelLatencyAccumulator
-	concurrency  concurrencyAccumulator
-	bodySize     channelBodySizeAccumulator
+	cacheWriteTokens  int64
+	cacheWriteSamples int64
+	requestCount      int64
+	successCount      int64
+	errorCount        int64
+	latency           channelLatencyAccumulator
+	concurrency       concurrencyAccumulator
+	bodySize          channelBodySizeAccumulator
 }
 
 // Body-size distributions use byte buckets, independently of latency bounds.
@@ -294,8 +300,8 @@ func QueryChannelAnalytics(params ChannelAnalyticsQueryParams) (ChannelAnalytics
 			accumulateChannelError(errorGroups, row)
 			summary.errorCount++
 		}
-		sample, ok := decodeChannelTiming(row)
-		if !ok || sample.endMs <= params.StartTs*1000 || sample.endMs > params.EndTs*1000 || sample.startMs >= params.EndTs*1000 {
+		sample, hasTiming := decodeChannelTiming(row)
+		if sample.endMs <= params.StartTs*1000 || sample.endMs > params.EndTs*1000 {
 			return
 		}
 		// Completed requests are assigned to the bucket in which they ended.
@@ -304,6 +310,16 @@ func QueryChannelAnalytics(params ChannelAnalyticsQueryParams) (ChannelAnalytics
 		if bucket == nil {
 			bucket = &channelBucket{}
 			buckets[bucketTs] = bucket
+		}
+		// A completed usage record can have no measurable duration (e.g. sub-second requests).
+		if tokens := sample.cacheWriteTokens; sample.success && tokens != nil && *tokens >= 0 && *tokens <= math.MaxInt32 {
+			bucket.cacheWriteTokens += *tokens
+			bucket.cacheWriteSamples++
+			summary.cacheWriteTokens += *tokens
+			summary.cacheWriteSamples++
+		}
+		if !hasTiming {
+			return
 		}
 		bucket.requestCount++
 		if sample.success {
@@ -433,15 +449,17 @@ func decodeChannelTiming(row model.PerfChannelLog) (channelTimingSample, bool) {
 	completedMs := row.CreatedAt * 1000
 	var other struct {
 		AdminInfo struct {
-			RequestTiming common.RequestTimingSnapshot `json:"request_timing"`
-			Transport     []struct {
+			CacheWriteTokens *int64                       `json:"upstream_cache_write_tokens"`
+			RequestTiming    common.RequestTimingSnapshot `json:"request_timing"`
+			Transport        []struct {
 				common.UpstreamTransportSnapshot
 				BodyBytes *int64 `json:"body_bytes"`
 			} `json:"upstream_transport"`
 		} `json:"admin_info"`
 	}
-	if row.Other != "" {
-		_ = common.Unmarshal([]byte(row.Other), &other)
+	if row.Other != "" && common.Unmarshal([]byte(row.Other), &other) != nil {
+		// A type error can leave a pointer to a zero value in a partial decode.
+		other.AdminInfo.CacheWriteTokens = nil
 	}
 	timing := other.AdminInfo.RequestTiming
 	if timing.RequestCompletedAtMs > 0 {
@@ -451,14 +469,14 @@ func decodeChannelTiming(row model.PerfChannelLog) (channelTimingSample, bool) {
 	if startMs <= 0 && row.UseTime > 0 {
 		startMs = completedMs - int64(row.UseTime)*1000
 	}
-	if startMs <= 0 || completedMs <= startMs {
-		return channelTimingSample{}, false
-	}
-
 	sample := channelTimingSample{
-		startMs: startMs,
-		endMs:   completedMs,
-		success: row.Type == model.LogTypeConsume,
+		cacheWriteTokens: other.AdminInfo.CacheWriteTokens,
+		startMs:          startMs,
+		endMs:            completedMs,
+		success:          row.Type == model.LogTypeConsume,
+	}
+	if startMs <= 0 || completedMs <= startMs {
+		return sample, false
 	}
 	// Error and consume logs represent individual relay attempts; earlier snapshots
 	// remain available in request details but must not be counted again here.
@@ -605,7 +623,14 @@ func addConcurrencySpan(bucket *channelBucket, startMs int64, endMs int64, bucke
 
 func buildChannelPoint(ts int64, bucket *channelBucket, bucketSeconds int64) ChannelAnalyticsPoint {
 	average, maximum := bucket.concurrency.summary(ts*1000, (ts+bucketSeconds)*1000)
+	var cacheWriteTPM *float64
+	if bucket.cacheWriteSamples > 0 {
+		cacheWriteTPM = common.GetPointer(analyticsPerMinute(bucket.cacheWriteTokens, bucketSeconds))
+	}
 	return ChannelAnalyticsPoint{
+		CacheWriteTPM:     cacheWriteTPM,
+		CacheWriteTokens:  bucket.cacheWriteTokens,
+		CacheWriteSamples: bucket.cacheWriteSamples,
 		Ts:                ts,
 		RequestCount:      bucket.requestCount,
 		ErrorCount:        bucket.errorCount,

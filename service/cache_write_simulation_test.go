@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -247,7 +248,7 @@ func TestCacheWriteSimulationAccountingAcrossDatabases(t *testing.T) {
 			t.Logf("database: %s", version)
 			require.NoError(t, logDB.Raw(versionQuery).Scan(&version).Error)
 			t.Logf("log database: %s", version)
-			for _, semantic := range []string{"openai", "anthropic", "openrouter"} {
+			for _, semantic := range []string{"openai", "anthropic", "openrouter", "reported"} {
 				for _, ttl := range []string{"5m", "1h"} {
 					for _, expression := range []bool{false, true} {
 						t.Run(fmt.Sprintf("%s/%s/expression=%t", semantic, ttl, expression), func(t *testing.T) {
@@ -273,6 +274,15 @@ func TestCacheWriteSimulationAccountingAcrossDatabases(t *testing.T) {
 							info := &relaycommon.RelayInfo{RequestId: user.Username, UserId: user.Id, TokenId: token.Id, TokenKey: token.Key, ChannelMeta: &relaycommon.ChannelMeta{ChannelId: channel.Id, ChannelOtherSettings: loaded.GetOtherSettings()}, OriginModelName: "simulation-test", UsingGroup: "default", UserGroup: "default", UserSetting: dto.UserSetting{BillingPreference: "wallet_only"}, ForcePreConsume: true, StartTime: time.Now(), RelayFormat: types.RelayFormatOpenAI,
 								PriceData: hosttypes.PriceData{ModelRatio: 1, CompletionRatio: 1, CacheRatio: 0.1, CacheCreationRatio: 1, CacheCreation5mRatio: 1, CacheCreation1hRatio: 2, GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}}}
 							usage := &dto.Usage{PromptTokens: 1000, CompletionTokens: 20, TotalTokens: 1020, PromptTokensDetails: dto.InputTokenDetails{CachedTokens: 200}}
+							if semantic == "reported" {
+								if ttl == "5m" {
+									usage.PromptTokensDetails.CacheWriteTokens = 400
+									usage.CacheCreation = &dto.ClaudeCacheCreationUsage{Ephemeral5mInputTokens: 400}
+								} else {
+									// A TTL-only report is also a measurement.
+									usage.CacheCreation = &dto.ClaudeCacheCreationUsage{Ephemeral1hInputTokens: 400}
+								}
+							}
 							usage.BillingUsage = dto.NewOpenAIChatBillingUsage(usage)
 							path := "/v1/chat/completions"
 							if semantic == "anthropic" {
@@ -292,6 +302,7 @@ func TestCacheWriteSimulationAccountingAcrossDatabases(t *testing.T) {
 							ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 							ctx.Request = httptest.NewRequest("POST", path, nil)
 							common.SetContextKey(ctx, constant.ContextKeyChannelOtherSetting, loaded.GetOtherSettings())
+							service.ConfigureChannelTrafficMonitoring(&loaded, info, info.OriginModelName)
 							require.Nil(t, service.PreConsumeBilling(ctx, 1000, info))
 							service.PostTextConsumeQuota(ctx, info, usage, nil)
 							want := 840
@@ -307,7 +318,24 @@ func TestCacheWriteSimulationAccountingAcrossDatabases(t *testing.T) {
 							require.NoError(t, logDB.Where("user_id = ?", user.Id).Take(&log).Error)
 							assert.Equal(t, want, log.Quota)
 							assert.Equal(t, int64(400), gjson.Get(log.Other, "cache_creation_tokens_"+ttl).Int())
+							measured := gjson.Get(log.Other, "admin_info.upstream_cache_write_tokens")
+							if semantic == "reported" {
+								assert.False(t, gjson.Get(log.Other, "admin_info.cache_write_simulation").Exists())
+								assert.Equal(t, int64(400), measured.Int())
+								result, err := perfmetrics.QueryChannelAnalytics(perfmetrics.ChannelAnalyticsQueryParams{
+									ChannelId: loaded.Id, StartTs: log.CreatedAt - 30, EndTs: log.CreatedAt + 90, BucketSeconds: 60,
+								})
+								require.NoError(t, err)
+								require.NotNil(t, result.Summary.CacheWriteTPM)
+								assert.Equal(t, 200.0, *result.Summary.CacheWriteTPM)
+								return
+							}
 							assert.Equal(t, int64(400), gjson.Get(log.Other, "admin_info.cache_write_simulation.tokens").Int())
+							if semantic == "anthropic" {
+								assert.Equal(t, "0", measured.Raw)
+							} else {
+								assert.False(t, measured.Exists())
+							}
 							assert.Equal(t, int64(400), info.PerformanceCacheWriteTokens)
 							original := usage
 							if usage.BillingUsage != nil {

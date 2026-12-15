@@ -154,13 +154,18 @@ func TestChannelTrafficCollectorRetriesAndBoundsMemory(t *testing.T) {
 func TestChannelTrafficRegistrationUsesChannelSwitchAndOriginalProtocol(t *testing.T) {
 	channel := &model.Channel{Models: "model-a,model-b", MonitorConfig: `{"targets":[{"model":"model-a","endpoint_type":"openai"}]}`}
 	info := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatClaude}
-	assert.Equal(t, "anthropic", ChannelTrafficMonitoringEndpoint(channel, info, "model-b"), "active target configuration does not filter real traffic")
-	assert.Equal(t, "anthropic", ChannelTrafficMonitoringEndpoint(channel, info, "model-a-high"), "routed model modifiers retain their public identity")
+	assert.Equal(t, "anthropic", ConfigureChannelTrafficMonitoring(channel, info, "model-b"), "active target configuration does not filter real traffic")
+	assert.True(t, info.ChannelTrafficMonitoringEnabled)
+	assert.Equal(t, "anthropic", ConfigureChannelTrafficMonitoring(channel, info, "model-a-high"), "routed model modifiers retain their public identity")
 	channel.MonitorConfig = `{"enabled":false}`
-	assert.Empty(t, ChannelTrafficMonitoringEndpoint(channel, info, "model-b"))
+	assert.Empty(t, ConfigureChannelTrafficMonitoring(channel, info, "model-b"))
+	assert.False(t, info.ChannelTrafficMonitoringEnabled, "retries must respect the selected channel's monitoring state")
 	channel.MonitorConfig = ""
+	assert.Equal(t, "anthropic", ConfigureChannelTrafficMonitoring(channel, info, "model-b"))
+	assert.True(t, info.ChannelTrafficMonitoringEnabled, "monitoring is on without channel configuration")
 	info.IsChannelTest = true
-	assert.Empty(t, ChannelTrafficMonitoringEndpoint(channel, info, "model-a"), "active probes must not be recorded twice")
+	assert.Empty(t, ConfigureChannelTrafficMonitoring(channel, info, "model-a"), "active probes must not be recorded twice")
+	assert.False(t, info.ChannelTrafficMonitoringEnabled)
 }
 
 func TestChannelTrafficFlushKeepsObservationsArrivingDuringWrite(t *testing.T) {

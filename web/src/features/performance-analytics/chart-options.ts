@@ -134,7 +134,15 @@ export function buildPerformanceChartOption(props: {
         type: 'line',
         smooth: false,
         connectNulls: false,
-        showSymbol: timestamps.length <= 2,
+        // A measurement between two gaps has no line segment to draw.
+        showSymbol:
+          timestamps.length <= 2 ||
+          timestamps.some(
+            (ts, i) =>
+              values.has(ts) &&
+              !values.has(timestamps[i - 1]) &&
+              !values.has(timestamps[i + 1])
+          ),
         symbolSize: 5,
         lineStyle: {
           width: name === 'MAX' ? 1.5 : 2,

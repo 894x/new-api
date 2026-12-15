@@ -109,6 +109,46 @@ export function ChannelBodySizeChart(props: {
   )
 }
 
+export function ChannelCacheWriteChart(props: {
+  data: ChannelAnalyticsData
+  formatTime: (ts: number) => string
+}) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const summary = props.data.summary
+  return (
+    <ChannelTrendChart
+      title={t('Cache write TPM')}
+      description={
+        summary.cache_write_tpm == null
+          ? t('No upstream cache write data was recorded in this time range.')
+          : t(
+              'Cache writes reported by upstream usage, excluding simulated writes. Tokens: {{tokens}} · Requests: {{samples}}',
+              {
+                tokens: formatNumber(summary.cache_write_tokens ?? 0, locale),
+                samples: formatNumber(summary.cache_write_samples ?? 0, locale),
+              }
+            )
+      }
+      values={props.data.series.flatMap((point) =>
+        point.cache_write_tpm == null
+          ? []
+          : [
+              {
+                ts: point.ts,
+                time: point.ts,
+                label: props.formatTime(point.ts),
+                value: point.cache_write_tpm,
+              },
+            ]
+      )}
+      timestamps={props.data.series.map((point) => point.ts)}
+      formatTime={props.formatTime}
+      formatValue={(value) => formatNumber(value, locale)}
+    />
+  )
+}
+
 export function ChannelLatencyChart(props: {
   title: string
   metric: keyof ChannelAnalyticsPoint['latency']

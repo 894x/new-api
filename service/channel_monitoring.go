@@ -16,10 +16,14 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 )
 
-// Active targets schedule synthetic requests. Enabling monitoring also listens
-// to ordinary traffic for its routed public models and HTTP protocols.
-func ChannelTrafficMonitoringEndpoint(channel *model.Channel, info *relaycommon.RelayInfo, publicModel string) string {
-	if channel == nil || info == nil || info.IsChannelTest || publicModel == "" || len(publicModel) > 128 ||
+// ConfigureChannelTrafficMonitoring applies the selected channel's monitoring
+// settings for this attempt. Active probe targets do not filter live traffic.
+func ConfigureChannelTrafficMonitoring(channel *model.Channel, info *relaycommon.RelayInfo, publicModel string) string {
+	if info == nil {
+		return ""
+	}
+	info.ChannelTrafficMonitoringEnabled = false
+	if channel == nil || info.IsChannelTest || publicModel == "" || len(publicModel) > 128 ||
 		model.CurrentRequestPolicy().Options["monitor_setting.channel_monitoring_enabled"] != "true" {
 		return ""
 	}
@@ -27,6 +31,7 @@ func ChannelTrafficMonitoringEndpoint(channel *model.Channel, info *relaycommon.
 	if err != nil || !enabled {
 		return ""
 	}
+	info.ChannelTrafficMonitoringEnabled = true
 	switch info.RelayFormat {
 	case types.RelayFormatOpenAI:
 		return string(constant.EndpointTypeOpenAI)

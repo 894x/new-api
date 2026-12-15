@@ -270,6 +270,8 @@ type RelayInfo struct {
 	FinalRequestRelayFormat types.RelayFormat
 
 	StreamStatus *StreamStatus
+	// ChannelTrafficMonitoringEnabled follows the selected channel on each attempt.
+	ChannelTrafficMonitoringEnabled bool
 	// PerformanceOutputTokens is captured by settlement and sampled once at
 	// the request boundary, independently of billing success or failure.
 	PerformanceOutputTokens       int64

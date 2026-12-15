@@ -413,7 +413,8 @@ func usageSemanticFromUsage(relayInfo *relaycommon.RelayInfo, usage *dto.Usage) 
 
 func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []string) {
 	originUsage := usage
-	billingUsage := cacheCreationUsageFromHeaders(ctx, effectiveBillingUsage(usage))
+	upstreamUsage := cacheCreationUsageFromHeaders(ctx, effectiveBillingUsage(usage))
+	billingUsage := upstreamUsage
 	if usage == nil {
 		extraContent = append(extraContent, "上游无计费信息")
 	}
@@ -557,7 +558,14 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	} else {
 		other = GenerateTextOtherInfo(ctx, relayInfo, summary.ModelRatio, summary.GroupRatio, summary.CompletionRatio, summary.CacheTokens, summary.CacheRatio, summary.ModelPrice, relayInfo.PriceData.GroupRatioInfo.GroupSpecialRatio)
 	}
-	appendUsageBillingPathForLog(other, common.GetContextKeyBool(ctx, constant.ContextKeyLocalCountTokens), originUsage)
+	localUsage := common.GetContextKeyBool(ctx, constant.ContextKeyLocalCountTokens)
+	appendUsageBillingPathForLog(other, localUsage, originUsage)
+	// Keep the upstream measurement separate from simulated or inferred billing quantities.
+	if relayInfo.ChannelTrafficMonitoringEnabled && !localUsage {
+		if tokens := normalizedPerformanceTokenUsage(upstreamUsage); tokens.CacheWriteKnown && tokens.CacheWriteTokens <= math.MaxInt32 {
+			other.SetAdmin("upstream_cache_write_tokens", tokens.CacheWriteTokens)
+		}
+	}
 	if simulatedCacheWriteTokens > 0 {
 		other.SetAdmin("cache_write_simulation", map[string]any{
 			"tokens": simulatedCacheWriteTokens,

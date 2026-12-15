@@ -39,6 +39,7 @@ import { formatNumber } from '@/lib/format'
 import {
   ChannelLatencyChart,
   ChannelBodySizeChart,
+  ChannelCacheWriteChart,
   ChannelActivityCharts,
   type TransportHistoryPoint,
 } from './channel-charts'
@@ -59,6 +60,12 @@ export function ChannelDiagnosticsContent(props: {
   const cards = [
     [t('Requests'), formatNumber(summary.request_count, locale)],
     [t('Errors'), formatNumber(summary.error_count, locale)],
+    [
+      t('Average cache write TPM'),
+      summary.cache_write_tpm == null
+        ? '—'
+        : formatNumber(summary.cache_write_tpm, locale),
+    ],
     [
       t('Average concurrency'),
       formatNumber(summary.active_concurrency.average, locale),
@@ -116,7 +123,7 @@ export function ChannelDiagnosticsContent(props: {
           )}
         </p>
       )}
-      <div className='grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7'>
+      <div className='grid grid-cols-2 gap-2 sm:grid-cols-4 2xl:grid-cols-8'>
         {cards.map(([label, value]) => (
           <Card key={label} size='sm'>
             <CardContent>
@@ -130,11 +137,17 @@ export function ChannelDiagnosticsContent(props: {
           </Card>
         ))}
       </div>
-      <ChannelBodySizeChart
-        points={props.data.series}
-        summary={summary.request_body_bytes}
-        formatTime={props.formatTime}
-      />
+      <div className='grid gap-3 xl:grid-cols-2'>
+        <ChannelBodySizeChart
+          points={props.data.series}
+          summary={summary.request_body_bytes}
+          formatTime={props.formatTime}
+        />
+        <ChannelCacheWriteChart
+          data={props.data}
+          formatTime={props.formatTime}
+        />
+      </div>
       <div
         role='group'
         aria-label={t('Request-stage latency')}

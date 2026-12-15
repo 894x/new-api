@@ -318,7 +318,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		c.Request.Body = io.NopCloser(bodyStorage)
 		priorityMonitor := service.PriorityRoutingMonitorEnabled(c)
 		observeAttempt := !priorityMonitor && service.RequestDynamicRoutingEnabled(c) && shouldObserveDynamicRoutingAttempt(c, relayInfo)
-		monitorEndpoint := service.ChannelTrafficMonitoringEndpoint(channel, relayInfo, publicModelName)
+		monitorEndpoint := service.ConfigureChannelTrafficMonitoring(channel, relayInfo, publicModelName)
 		if observeAttempt {
 			relayInfo.BeginDynamicRoutingAttempt(channel.Id, channel.Type, publicModelName, true)
 		} else if priorityMonitor || monitorEndpoint != "" {

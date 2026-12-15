@@ -268,6 +268,51 @@ test('shows all nine stage summaries with fractional averages and measured maxim
   ).toHaveClass('xl:grid-cols-3')
 })
 
+test('shows an unknown average and no cache write curve for logs without measurements', async () => {
+  renderDiagnostics()
+  const label = await screen.findByText('Average cache write TPM')
+  expect(label.closest('[data-slot=card]')).toHaveTextContent('—')
+  expect(
+    screen.queryByRole('img', { name: 'Cache write TPM' })
+  ).not.toBeInTheDocument()
+  expect(screen.getByText(/No upstream cache write data/)).toBeVisible()
+})
+
+test('shows the window average and isolated cache write rates without filling missing usage', async () => {
+  getChannelPerformanceAnalytics.mockResolvedValue({
+    success: true,
+    data: {
+      ...data,
+      summary: {
+        ...data.summary,
+        cache_write_tpm: 1234.56,
+        cache_write_tokens: 12346,
+        cache_write_samples: 2,
+      },
+      series: [
+        { ...data.summary, ts: 100, cache_write_tpm: 0 },
+        { ...data.summary, ts: 160, cache_write_tpm: null },
+        { ...data.summary, ts: 220, cache_write_tpm: 3500 },
+        { ...data.summary, ts: 280 },
+      ],
+    },
+  })
+  renderDiagnostics()
+  expect(await screen.findByText('1,234.56')).toBeVisible()
+  expect(screen.getByRole('img', { name: 'Cache write TPM' })).toBeVisible()
+  const option = chartSetOption.mock.calls
+    .map(([value]) => value)
+    .reverse()
+    .find((value) => value.aria?.description === 'Cache write TPM')
+  expect(option.series[0].showSymbol).toBe(true)
+  expect(option.series[0].data).toEqual([
+    [100_000, 0],
+    [160_000, null],
+    [220_000, 3500],
+    [280_000, null],
+  ])
+})
+
 test('shows six upstream body size statistics and curves with gaps for missing buckets and real zeroes', async () => {
   const stats = {
     avg: 1536,

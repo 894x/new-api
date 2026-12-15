@@ -64,6 +64,34 @@ func TestChannelAnalyticsSpansBucketsAndKeepsEmptyIntervals(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
+func TestChannelCacheWriteTPMUsesCompletionWindowAndActualBucketDuration(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.Log{}))
+	old := model.LOG_DB
+	model.LOG_DB = db
+	t.Cleanup(func() { model.LOG_DB = old })
+	require.NoError(t, db.Create(&[]model.Log{
+		{ChannelId: 7, Type: model.LogTypeConsume, CreatedAt: 101, Other: `{"cache_creation_tokens":999,"cache_write_tokens":999}`},
+		{ChannelId: 7, Type: model.LogTypeConsume, CreatedAt: 103, Other: `{"admin_info":{"upstream_cache_write_tokens":-1}}`},
+		{ChannelId: 7, Type: model.LogTypeConsume, CreatedAt: 104, Other: `{"admin_info":{"upstream_cache_write_tokens":"bad"}}`},
+		{ChannelId: 7, Type: model.LogTypeConsume, CreatedAt: 105, Other: `{"admin_info":{"upstream_cache_write_tokens":50,"request_timing":{"request_received_at_ms":105000,"request_completed_at_ms":122000}}}`},
+		{ChannelId: 7, Type: model.LogTypeConsume, CreatedAt: 115, Other: `{"admin_info":{"upstream_cache_write_tokens":0}}`},
+		{ChannelId: 7, Type: model.LogTypeConsume, CreatedAt: 124, Other: `{"admin_info":{"upstream_cache_write_tokens":25}}`},
+		{ChannelId: 7, Type: model.LogTypeError, CreatedAt: 124, Other: `{"admin_info":{"upstream_cache_write_tokens":999}}`},
+		{ChannelId: 8, Type: model.LogTypeConsume, CreatedAt: 124, Other: `{"admin_info":{"upstream_cache_write_tokens":999}}`},
+	}).Error)
+	result, err := QueryChannelAnalytics(ChannelAnalyticsQueryParams{ChannelId: 7, StartTs: 100, EndTs: 125, BucketSeconds: 10})
+	require.NoError(t, err)
+	require.Len(t, result.Series, 3)
+	assert.Nil(t, result.Series[0].CacheWriteTPM)
+	assert.Equal(t, common.GetPointer(0.0), result.Series[1].CacheWriteTPM)
+	assert.Equal(t, common.GetPointer(900.0), result.Series[2].CacheWriteTPM)
+	assert.Equal(t, common.GetPointer(180.0), result.Summary.CacheWriteTPM)
+	assert.Equal(t, int64(75), result.Summary.CacheWriteTokens)
+	assert.Equal(t, int64(3), result.Summary.CacheWriteSamples)
+}
+
 func TestChannelAnalyticsDoesNotInventZeroLatencyOrClipLongTail(t *testing.T) {
 	var h histogram
 	h.add(-1)

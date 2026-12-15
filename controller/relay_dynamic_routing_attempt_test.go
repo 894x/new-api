@@ -104,7 +104,7 @@ func TestGetChannelRestoresPublicModelBeforeRetrySetup(t *testing.T) {
 	assert.Equal(t, second.MonitorConfig, selected.MonitorConfig, "first-attempt context must retain the channel monitoring switch and targets")
 	assert.Equal(t, second.Models, selected.Models)
 	info.RelayFormat = types.RelayFormatGemini
-	assert.Equal(t, "gemini", service.ChannelTrafficMonitoringEndpoint(selected, info, publicModel))
+	assert.Equal(t, "gemini", service.ConfigureChannelTrafficMonitoring(selected, info, publicModel))
 	info.InitChannelMeta(c)
 	assert.Equal(t, publicModel, info.UpstreamModelName)
 }

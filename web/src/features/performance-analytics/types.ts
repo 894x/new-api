@@ -164,6 +164,9 @@ export type ChannelAnalyticsPoint = {
   error_count: number
   success_rate: number
   active_concurrency: ChannelAnalyticsConcurrency
+  cache_write_tpm?: number | null
+  cache_write_tokens?: number
+  cache_write_samples?: number
   latency: ChannelAnalyticsLatency
   request_body_bytes?: ChannelAnalyticsBodySize
 }
