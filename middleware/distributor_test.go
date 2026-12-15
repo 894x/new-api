@@ -341,6 +341,8 @@ func TestTokenModelLimitAllowsExemptAtNameByFullName(t *testing.T) {
 }
 
 func TestDistributeHidesTaskPluginDetailsButLogsDiagnostics(t *testing.T) {
+	setupTaskPluginRouteDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.ModelRoutingPool{}, &model.ChannelModelOverride{}))
 	require.NoError(t, i18n.Init())
 	previousHideDetails := operation_setting.ShouldHideErrorDetails()
 	operation_setting.UpdateHideErrorDetails(false)

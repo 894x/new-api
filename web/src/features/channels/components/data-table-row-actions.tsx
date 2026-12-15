@@ -17,7 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import type { Row } from '@tanstack/react-table'
+import { useContext, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   MoreHorizontal,
   Boxes,
@@ -34,10 +39,6 @@ import {
   RefreshCw,
   Loader2,
 } from '@/components/icons'
-import { useContext, useState } from 'react'
-import { useTranslation } from 'react-i18next'
-
-import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -272,6 +273,32 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
               <PlugZap size={16} />
             </DropdownMenuShortcut>
           </DropdownMenuItem>
+
+          {hasPermission(
+            currentUser,
+            ADMIN_PERMISSION_RESOURCES.CHANNEL,
+            ADMIN_PERMISSION_ACTIONS.READ
+          ) && (
+            <>
+              <DropdownMenuItem
+                disabled={!isEnabled}
+                onClick={() => {
+                  setCurrentRow(channel)
+                  setOpen('create-test-key')
+                }}
+              >
+                {t('Create test key')}
+                <DropdownMenuShortcut>
+                  <Key size={16} />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                render={<Link to='/keys' search={{ channel: channel.id }} />}
+              >
+                {t('View linked API keys')}
+              </DropdownMenuItem>
+            </>
+          )}
 
           {/* Query Balance */}
           <DropdownMenuItem onClick={handleQueryBalance}>

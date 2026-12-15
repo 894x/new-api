@@ -41,6 +41,7 @@ import {
   ApiKeyTimestampCell,
 } from './api-key-timestamp-cell'
 import {
+  BoundChannelCell,
   ApiKeyCell,
   IpRestrictionsCell,
   ModelLimitsCell,
@@ -69,7 +70,10 @@ function useGroupRatios(): Record<string, number | string> {
   return data ?? EMPTY_GROUP_RATIOS
 }
 
-export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
+export function useApiKeysColumns(
+  now: number,
+  showBinding = false
+): ColumnDef<ApiKey>[] {
   const { t, i18n } = useTranslation()
   useSystemConfigStore((state) => state.config.currency)
   const { meta: currency } = getCurrencyDisplay()
@@ -143,6 +147,16 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         enableSorting: false,
         size: 260,
       },
+      ...(showBinding
+        ? [
+            {
+              id: 'bound_channel_id',
+              header: t('Bound channel'),
+              cell: ({ row }) => <BoundChannelCell apiKey={row.original} />,
+              size: 200,
+            } satisfies ColumnDef<ApiKey>,
+          ]
+        : []),
       {
         id: 'quota',
         accessorKey: 'remain_quota',
@@ -259,6 +273,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
       shouldReduceMotion,
       locale,
       justNowLabel,
+      showBinding,
     ]
   )
 }

@@ -17,13 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useQuery } from '@tanstack/react-query'
-import { ChevronDown, KeyRound, Settings2, WalletCards } from '@/components/icons'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { useForm, type SubmitErrorHandler } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DateTimePicker } from '@/components/datetime-picker'
 import {
   SideDrawerSection,
@@ -34,6 +34,12 @@ import {
   sideDrawerHeaderClassName,
   sideDrawerSwitchItemClassName,
 } from '@/components/drawer-layout'
+import {
+  ChevronDown,
+  KeyRound,
+  Settings2,
+  WalletCards,
+} from '@/components/icons'
 import { MultiSelect } from '@/components/multi-select'
 import { Button } from '@/components/ui/button'
 import {
@@ -41,6 +47,8 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { Combobox } from '@/components/ui/combobox'
+import { Field, FieldLabel } from '@/components/ui/field'
 import {
   Form,
   FormControl,
@@ -63,15 +71,18 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { RelatedPolicyLink } from '@/features/system-settings/request-policies/related-policy-link'
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { useStatus } from '@/hooks/use-status'
 import { getUserModels, getUserGroups } from '@/lib/api'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
+import { quotaUnitsToDollars } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import {
   createApiKey,
+  getBindingChannels,
   updateApiKey,
   getApiKey,
   getTokenAutoGroups,
@@ -96,17 +107,23 @@ type ApiKeyMutateDrawerProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   currentRow?: ApiKey
+  testChannel?: { id: number; name: string; group: string; models: string }
 }
 
 export function ApiKeysMutateDrawer({
   open,
   onOpenChange,
   currentRow,
+  testChannel,
 }: ApiKeyMutateDrawerProps) {
   const { t } = useTranslation()
   const isUpdate = !!currentRow
   const currentRowId = currentRow?.id
-  const { triggerRefresh } = useApiKeys()
+  const { triggerRefresh, resolveRealKey } = useApiKeys()
+  const queryClient = useQueryClient()
+  const { copyToClipboard } = useCopyToClipboard({ notify: false })
+  const [binding, setBinding] = useState<number>()
+  const [confirmUnbind, setConfirmUnbind] = useState(false)
   const { status, loading: statusLoading } = useStatus()
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
@@ -158,16 +175,45 @@ export function ApiKeysMutateDrawer({
     staleTime: 0,
   })
 
-  const models = modelsData?.data || []
+  const originalBinding =
+    apiKeyData?.data?.bound_channel_id ?? currentRow?.bound_channel_id ?? 0
+  const channelId = testChannel?.id ?? binding ?? originalBinding
+  const { data: channelOptions } = useQuery({
+    queryKey: ['token-binding-channels'],
+    queryFn: async () => requireServerSuccess(await getBindingChannels()),
+    enabled: open && isUpdate && originalBinding > 0,
+  })
+  const selectedChannel = channelOptions?.data?.find(
+    (ch) => ch.id === channelId
+  )
+  const models = useMemo(() => {
+    const available = modelsData?.data ?? []
+    if (!testChannel) return available
+    const supported = new Set(
+      testChannel.models.split(',').map((model) => model.trim())
+    )
+    return available.filter((model) => supported.has(model))
+  }, [modelsData, testChannel])
   const groups = useMemo<ApiKeyGroupOption[]>(
     () =>
-      Object.entries(groupsData?.data || {}).map(([key, info]) => ({
-        value: key,
-        label: key,
-        desc: info.desc || key,
-        ratio: info.ratio,
-      })),
-    [groupsData]
+      Object.entries(groupsData?.data || {})
+        .filter(([key]) => {
+          if (!channelId) return true
+          if (key === 'auto') return false
+          if (testChannel) {
+            return testChannel.group
+              .split(',')
+              .some((group) => group.trim() === key)
+          }
+          return selectedChannel?.groups.includes(key) ?? false
+        })
+        .map(([key, info]) => ({
+          value: key,
+          label: key,
+          desc: info.desc || key,
+          ratio: info.ratio,
+        })),
+    [groupsData, channelId, selectedChannel, testChannel]
   )
   const backendHasAuto = groups.some((g) => g.value === 'auto')
   const availableAutoGroupNames = useMemo(
@@ -206,6 +252,8 @@ export function ApiKeysMutateDrawer({
   useEffect(() => {
     if (!open) {
       setInitializedTarget(null)
+      setBinding(undefined)
+      setConfirmUnbind(false)
       return
     }
     if (
@@ -233,9 +281,20 @@ export function ApiKeysMutateDrawer({
         setInitializedTarget(target)
       }
     } else {
-      form.reset(
-        getApiKeyFormDefaultValues(defaultUseAutoGroup && backendHasAuto)
+      const defaults = getApiKeyFormDefaultValues(
+        defaultUseAutoGroup && backendHasAuto
       )
+      if (testChannel) {
+        defaults.name = `${t('Test')} #${testChannel.id} - ${new Date().toISOString().slice(0, 10)}`
+        defaults.group = groups[0]?.value ?? ''
+        defaults.unlimited_quota = false
+        defaults.remain_quota_dollars = quotaUnitsToDollars(
+          10 * getCurrencyDisplay().config.quotaPerUnit
+        )
+        defaults.expired_time = new Date(Date.now() + 86_400_000)
+        defaults.cross_group_retry = false
+      }
+      form.reset(defaults)
       setInitializedTarget(target)
     }
   }, [
@@ -246,6 +305,9 @@ export function ApiKeysMutateDrawer({
     defaultUseAutoGroup,
     statusLoading,
     backendHasAuto,
+    testChannel,
+    groups,
+    t,
     groupsFetched,
     groupsFetching,
     autoGroupsFetched,
@@ -267,7 +329,10 @@ export function ApiKeysMutateDrawer({
   useEffect(() => {
     if (groups.length === 0) return
     const currentGroup = selectedGroup
-    if (currentGroup && !groups.some((g) => g.value === currentGroup)) {
+    if (
+      (currentGroup || channelId) &&
+      !groups.some((g) => g.value === currentGroup)
+    ) {
       const fallback =
         groups.find((g) => g.value === 'default')?.value ??
         groups[0]?.value ??
@@ -279,12 +344,22 @@ export function ApiKeysMutateDrawer({
         form.setValue('cross_group_retry', false)
       }
     }
-  }, [groups, form, selectedGroup])
+  }, [groups, form, selectedGroup, channelId])
 
+  const bindingUnavailable =
+    !!channelId &&
+    (groups.length === 0 || (!testChannel && selectedChannel?.status !== 1))
   const onSubmit = async (data: ApiKeyFormValues) => {
+    if (!isFormInitialized || isSubmitting || bindingUnavailable) return
+    if (originalBinding && !channelId && !confirmUnbind) {
+      setConfirmUnbind(true)
+      return
+    }
     setIsSubmitting(true)
     try {
       const basePayload = transformFormDataToPayload(data)
+      if (channelId || originalBinding) basePayload.bound_channel_id = channelId
+      if (originalBinding && !channelId) basePayload.confirm_unbind = true
 
       if (isUpdate && currentRow) {
         const result = await updateApiKey({
@@ -298,6 +373,22 @@ export function ApiKeysMutateDrawer({
         } else {
           handleServerError(result, t(ERROR_MESSAGES.UPDATE_FAILED))
         }
+      } else if (testChannel) {
+        const result = await createApiKey(basePayload)
+        if (!result.success) {
+          handleServerError(result, t(ERROR_MESSAGES.CREATE_FAILED))
+          return
+        }
+        void queryClient.invalidateQueries({ queryKey: ['keys'] })
+        const key = result.data?.id
+          ? await resolveRealKey(result.data.id)
+          : null
+        if (key && (await copyToClipboard(key))) {
+          toast.success(t('Test key created and copied'))
+        } else {
+          toast.warning(t('Key created. Copy it from API Keys.'))
+        }
+        onOpenChange(false)
       } else {
         // Create mode - handle batch creation
         const count = data.tokenCount || 1
@@ -332,6 +423,7 @@ export function ApiKeysMutateDrawer({
     } catch (error) {
       handleServerError(error, t(ERROR_MESSAGES.UNEXPECTED))
     } finally {
+      setConfirmUnbind(false)
       setIsSubmitting(false)
     }
   }
@@ -364,6 +456,8 @@ export function ApiKeysMutateDrawer({
   const autoGroupsMode = form.watch('auto_groups_mode')
   const unlimitedQuota = form.watch('unlimited_quota')
 
+  const createLabel = testChannel ? t('Create test key') : t('Create API Key')
+  const saveLabel = testChannel ? t('Create and copy key') : t('Save changes')
   return (
     <Sheet
       open={open}
@@ -379,7 +473,7 @@ export function ApiKeysMutateDrawer({
       >
         <SheetHeader className={sideDrawerHeaderClassName()}>
           <SheetTitle>
-            {isUpdate ? t('Update API Key') : t('Create API Key')}
+            {isUpdate ? t('Update API Key') : createLabel}
           </SheetTitle>
           <SheetDescription>
             {isUpdate
@@ -402,6 +496,50 @@ export function ApiKeysMutateDrawer({
                 icon={<KeyRound className='size-4' />}
                 iconTone='info'
               />
+              {testChannel && (
+                <div className='text-sm font-medium'>
+                  {t('Bound channel')} · #{testChannel.id} {testChannel.name}
+                </div>
+              )}
+              {!!originalBinding && !testChannel && (
+                <Field>
+                  <FieldLabel htmlFor='key-channel'>
+                    {t('Bound channel')}
+                  </FieldLabel>
+                  <Combobox
+                    id='key-channel'
+                    options={[
+                      { value: '0', label: t('Automatic routing') },
+                      ...(channelOptions?.data ?? [])
+                        .filter((ch) => ch.status === 1 && ch.groups.length > 0)
+                        .map((ch) => ({
+                          value: String(ch.id),
+                          label: `#${ch.id} ${ch.name}`,
+                        })),
+                    ]}
+                    value={String(channelId)}
+                    placeholder={`#${channelId} ${apiKeyData?.data?.bound_channel_name ?? ''}`}
+                    onValueChange={(value) => {
+                      if (value) setBinding(Number(value))
+                    }}
+                  />
+                </Field>
+              )}
+              {!!channelId && (
+                <p
+                  role='status'
+                  className={cn(
+                    'text-muted-foreground text-sm',
+                    bindingUnavailable && 'text-destructive'
+                  )}
+                >
+                  {bindingUnavailable
+                    ? t('Channel unavailable or no permitted group')
+                    : t(
+                        'Only this channel will be used. Failed requests will not switch channels.'
+                      )}
+                </p>
+              )}
               <FormField
                 control={form.control}
                 name='name'
@@ -574,7 +712,7 @@ export function ApiKeysMutateDrawer({
                 )}
               />
 
-              {!isUpdate && (
+              {!isUpdate && !testChannel && (
                 <FormField
                   control={form.control}
                   name='tokenCount'
@@ -764,13 +902,24 @@ export function ApiKeysMutateDrawer({
           <Button
             type='button'
             onClick={form.handleSubmit(onSubmit, onInvalid)}
-            disabled={!isFormInitialized || isSubmitting}
+            disabled={!isFormInitialized || isSubmitting || bindingUnavailable}
             className='w-full sm:w-auto'
           >
-            {isSubmitting ? t('Saving...') : t('Save changes')}
+            {isSubmitting ? t('Saving...') : saveLabel}
           </Button>
         </SheetFooter>
       </SheetContent>
+      <ConfirmDialog
+        open={confirmUnbind}
+        onOpenChange={setConfirmUnbind}
+        title={t('Remove channel binding?')}
+        desc={t(
+          'This key will gain normal routing and account access. Only continue if you trust everyone who has the key.'
+        )}
+        destructive
+        isLoading={isSubmitting}
+        handleConfirm={() => void form.handleSubmit(onSubmit, onInvalid)()}
+      />
     </Sheet>
   )
 }

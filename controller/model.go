@@ -215,6 +215,20 @@ func getModelListGroups(c *gin.Context) (modelListGroups, error) {
 	}, nil
 }
 
+func boundChannelAllowsModel(c *gin.Context, name string) bool {
+	id := common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId)
+	if id == 0 {
+		return true
+	}
+	if common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
+		limits, _ := common.GetContextKeyType[map[string]bool](c, constant.ContextKeyTokenModelLimit)
+		if !limits[name] && !limits[ratio_setting.RoutingMatchModelName(name)] {
+			return false
+		}
+	}
+	return service.ValidateSelectedChannelGroupPolicy(c, id, name) == nil
+}
+
 func ListModels(c *gin.Context, modelType int) {
 	acceptUnsetRatioModel := operation_setting.SelfUseModeEnabled
 	if !acceptUnsetRatioModel {
@@ -261,6 +275,9 @@ func ListModels(c *gin.Context, modelType int) {
 			}
 		}
 		if !acceptUnsetRatioModel && !helper.HasModelBillingConfig(modelName) {
+			continue
+		}
+		if id := common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId); id > 0 && service.ValidateSelectedChannelGroupPolicy(c, id, modelName) != nil {
 			continue
 		}
 		userModelNames = append(userModelNames, modelName)
@@ -351,7 +368,7 @@ func EnabledListModels(c *gin.Context) {
 
 func RetrieveModel(c *gin.Context, modelType int) {
 	modelId := c.Param("model")
-	if aiModel, ok := openAIModelsMap[modelId]; ok {
+	if aiModel, ok := openAIModelsMap[modelId]; ok && boundChannelAllowsModel(c, modelId) {
 		switch modelType {
 		case constant.ChannelTypeAnthropic:
 			c.JSON(200, dto.AnthropicModel{

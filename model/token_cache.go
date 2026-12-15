@@ -210,11 +210,13 @@ func cacheGetTokenByKey(key string) (*Token, error) {
 		return nil, fmt.Errorf("token cache quota version is missing")
 	}
 	token.Key = key
+	// Read the binding with the authoritative version, including for legacy hashes.
 	var persisted struct {
-		QuotaVersion int64
+		QuotaVersion   int64
+		BoundChannelId int
 	}
 	if err := DB.Model(&Token{}).
-		Select("COALESCE(quota_version, 0) AS quota_version").
+		Select("COALESCE(quota_version, 0) AS quota_version, bound_channel_id").
 		Where("id = ? AND "+commonKeyCol+" = ?", token.Id, key).
 		Take(&persisted).Error; err != nil {
 		return nil, err
@@ -225,5 +227,6 @@ func cacheGetTokenByKey(key string) (*Token, error) {
 		}
 		return nil, ErrTokenQuotaCacheStale
 	}
+	token.BoundChannelId = persisted.BoundChannelId
 	return &token, nil
 }

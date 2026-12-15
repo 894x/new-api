@@ -1,3 +1,7 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, test } from 'vitest'
+
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,8 +20,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, test } from 'vitest'
+import type { ApiKey } from '../../types'
 
 const { createInstance } = await import('i18next')
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
@@ -36,6 +39,7 @@ await i18n.use(initReactI18next).init({
 type ApiMethod = (url: string, data?: unknown) => Promise<{ data: unknown }>
 type MockableApi = {
   get: ApiMethod
+  put: ApiMethod
   post: ApiMethod
 }
 type RenderedDrawer = {
@@ -44,6 +48,7 @@ type RenderedDrawer = {
 
 const apiClient = api as unknown as MockableApi
 const originalGet = apiClient.get
+const originalPut = apiClient.put
 const originalPost = apiClient.post
 let renderedDrawer: RenderedDrawer | null = null
 
@@ -84,7 +89,15 @@ function installApiFixtures(createdPayloads: Array<Record<string, unknown>>) {
   }
 }
 
-async function renderCreateDrawer(): Promise<void> {
+async function renderCreateDrawer(
+  testChannel?: {
+    id: number
+    name: string
+    group: string
+    models: string
+  },
+  currentRow?: ApiKey
+): Promise<void> {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -125,14 +138,22 @@ async function renderCreateDrawer(): Promise<void> {
     <QueryClientProvider client={queryClient}>
       <I18nextProvider i18n={i18n}>
         <ApiKeysProvider>
-          <ApiKeysMutateDrawer open onOpenChange={() => undefined} />
+          <ApiKeysMutateDrawer
+            open
+            testChannel={testChannel}
+            currentRow={currentRow}
+            onOpenChange={() => undefined}
+          />
         </ApiKeysProvider>
       </I18nextProvider>
     </QueryClientProvider>
   )
   await waitFor(
     () => {
-      const saveButton = findButton('Save changes', false)
+      const saveButton = findButton(
+        testChannel ? 'Create and copy key' : 'Save changes',
+        false
+      )
       expect(saveButton).toBeEnabled()
     },
     { timeout: 1500 }
@@ -195,12 +216,125 @@ function selectComboboxOption(
 
 afterEach(() => {
   apiClient.get = originalGet
+  apiClient.put = originalPut
   apiClient.post = originalPost
   localStorage.clear()
   if (renderedDrawer) {
     renderedDrawer.queryClient.clear()
     renderedDrawer = null
   }
+})
+
+test('a channel test key uses a fixed permitted group, a one-day limit and copies only the new key', async () => {
+  const created: Array<Record<string, unknown>> = []
+  installApiFixtures(created)
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  const copied: string[] = []
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      writeText: async (text: string) => {
+        copied.push(text)
+      },
+    },
+  })
+  try {
+    apiClient.post = async (url, data) => {
+      if (url === '/api/token/73/key') {
+        return { data: { success: true, data: { key: 'only-this-key' } } }
+      }
+      expect(url).toBe('/api/token/')
+      created.push(data as Record<string, unknown>)
+      return { data: { success: true, data: { id: 73 } } }
+    }
+    const start = Math.floor(Date.now() / 1000)
+    await renderCreateDrawer({
+      id: 17,
+      name: 'Trial',
+      group: 'hidden,vip',
+      models: 'model-a',
+    })
+    expect(getControlByLabel('Group').textContent).toContain('vip')
+    fireEvent.click(findButton('Create and copy key', true))
+    await waitFor(() => expect(copied).toEqual(['sk-only-this-key']))
+    expect(created).toHaveLength(1)
+    expect(created[0]).toMatchObject({
+      bound_channel_id: 17,
+      group: 'vip',
+      auto_groups: [],
+      cross_group_retry: false,
+      unlimited_quota: false,
+      remain_quota: 5000000,
+    })
+    expect(created[0]?.expired_time).toBeGreaterThanOrEqual(start + 86400)
+    expect(created[0]?.expired_time).toBeLessThanOrEqual(
+      Math.floor(Date.now() / 1000) + 86400
+    )
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+  }
+})
+
+test('removing a binding only updates the key after explicit confirmation', async () => {
+  installApiFixtures([])
+  const row: ApiKey = {
+    id: 73,
+    name: 'Trial',
+    key: 'masked',
+    bound_channel_id: 17,
+    bound_channel_name: 'Tokyo',
+    bound_channel_status: 1,
+    status: 1,
+    remain_quota: 1000000,
+    used_quota: 0,
+    unlimited_quota: false,
+    expired_time: -1,
+    created_time: 1,
+    accessed_time: 1,
+    group: 'vip',
+    auto_groups: null,
+    cross_group_retry: false,
+    model_limits_enabled: false,
+    model_limits: '',
+    allow_ips: '',
+  }
+  const originalFixture = apiClient.get
+  apiClient.get = async (url) => {
+    if (url === '/api/token/73') return { data: { success: true, data: row } }
+    if (url === '/api/token/binding-channels') {
+      return {
+        data: {
+          success: true,
+          data: [{ id: 17, name: 'Tokyo', groups: ['vip'], status: 1 }],
+        },
+      }
+    }
+    return originalFixture(url)
+  }
+  const updates: unknown[] = []
+  apiClient.put = async (url, data) => {
+    expect(url).toBe('/api/token/')
+    updates.push(data)
+    return { data: { success: true } }
+  }
+  await renderCreateDrawer(undefined, row)
+  const input = screen.getByLabelText('Bound channel')
+  const user = userEvent.setup()
+  await user.click(input)
+  await user.click(
+    await screen.findByRole('option', { name: 'Automatic routing' })
+  )
+  fireEvent.click(findButton('Save changes', true))
+  expect(await screen.findByText('Remove channel binding?')).toBeVisible()
+  expect(updates).toHaveLength(0)
+  fireEvent.click(findButton('Continue', true))
+  await waitFor(() => expect(updates).toHaveLength(1))
+  expect(updates[0]).toMatchObject({
+    id: 73,
+    bound_channel_id: 0,
+    confirm_unbind: true,
+  })
 })
 
 describe('API keys mutate drawer Auto group integration', () => {

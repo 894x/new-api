@@ -16,6 +16,19 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// TokenMayAccessTask narrows account-level authorization for shared test keys.
+func TokenMayAccessTask(c *gin.Context, task *model.Task) bool {
+	if task == nil {
+		return false
+	}
+	channelID := common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId)
+	if channelID == 0 {
+		return true
+	}
+	return task.ChannelId == channelID && task.PrivateData.TokenId > 0 &&
+		task.PrivateData.TokenId == c.GetInt("token_id") && task.UserId == c.GetInt("id")
+}
+
 func GetChannelConstraints(c *gin.Context) *dto.ChannelConstraints {
 	if c == nil {
 		return &dto.ChannelConstraints{}
@@ -340,7 +353,11 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 		return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "user_channel_routing_unavailable"}
 	}
 	constraints := GetChannelConstraints(c)
-	if pin, found, overridden := constraints.ResolvedPin(); found {
+	pin, found, overridden := constraints.ResolvedPin()
+	if id := common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId); id > 0 && (!found || pin.ChannelId != id || len(overridden) > 0) {
+		return nil, "", &ChannelSelectError{StatusCode: http.StatusForbidden, Message: "channel_binding_conflict"}
+	}
+	if found {
 		override, member := userRouting[pin.ChannelId]
 		if len(userRouting) > 0 && !member || override.Disabled {
 			return nil, "", &ChannelSelectError{StatusCode: http.StatusForbidden, Message: "user_channel_disabled"}

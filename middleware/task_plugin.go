@@ -1084,7 +1084,7 @@ func applyOriginTaskIntent(c *gin.Context, intent map[string]any, meta pluginrun
 		if err != nil {
 			return &originTaskIntentError{Code: "origin_task_not_found", Message: "origin task not found or not owned by you", StatusCode: http.StatusInternalServerError}
 		}
-		if !exist || task == nil {
+		if !exist || !service.TokenMayAccessTask(c, task) {
 			return &originTaskIntentError{Code: "origin_task_not_found", Message: "origin task not found or not owned by you", StatusCode: http.StatusBadRequest}
 		}
 		if _, allowed := allowedPlatform[task.Platform]; !allowed {
@@ -1173,7 +1173,9 @@ func renderTaskPluginQuery(
 	)
 	tasksByID := make(map[string]*model.Task, len(tasks))
 	for _, task := range tasks {
-		tasksByID[task.TaskID] = task
+		if service.TokenMayAccessTask(c, task) {
+			tasksByID[task.TaskID] = task
+		}
 	}
 	views := make([]map[string]any, 0, len(taskIDs))
 	for _, taskID := range taskIDs {

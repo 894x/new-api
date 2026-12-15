@@ -45,6 +45,10 @@ func AssetLibraryRouting() gin.HandlerFunc {
 			c.Next()
 			return
 		}
+		if common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId) > 0 {
+			abortWithOpenAiMessage(c, http.StatusForbidden, "Account assets are not accessible with this API key", types.ErrorCodeAccessDenied)
+			return
+		}
 		storage, storageErr := system_setting.LoadAssetStorageConfig()
 		if storageErr != nil {
 			abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "Asset storage configuration is invalid")

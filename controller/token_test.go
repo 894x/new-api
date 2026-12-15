@@ -9,15 +9,19 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -433,6 +437,165 @@ func TestTokenMigrationFromChar48ToVarchar128Postgres(t *testing.T) {
 
 	db, managedTokensTable := openTokenControllerExternalDB(t, "postgres", dsn)
 	runTokenMigrationCompatibilityTest(t, db, "postgres", managedTokensTable)
+}
+
+func TestBoundChannelTokenLifecycle(t *testing.T) {
+	for _, engine := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(engine, func(t *testing.T) {
+			dsn := "local"
+			if engine != "sqlite" {
+				env := "AUDIT_" + strings.ToUpper(engine) + "_DSN"
+				if os.Getenv(env) == "" {
+					t.Skip(env + " is not configured")
+				}
+				_, dsn = newAuditTestDatabase(t, engine, os.Getenv(env))
+			}
+			t.Setenv("SQL_DSN", dsn)
+			runBoundChannelTokenLifecycle(t)
+		})
+	}
+}
+
+func runBoundChannelTokenLifecycle(t *testing.T) {
+	t.Helper()
+	previousDB, previousLog, cache, redis := model.DB, model.LOG_DB, common.MemoryCacheEnabled, common.RedisEnabled
+	mainType, logType := common.MainDatabaseType(), common.LogDatabaseType()
+	t.Cleanup(func() {
+		model.DB, model.LOG_DB, common.MemoryCacheEnabled, common.RedisEnabled = previousDB, previousLog, cache, redis
+		common.SetDatabaseTypes(mainType, logType)
+	})
+	common.MemoryCacheEnabled = false
+	require.NoError(t, i18n.Init())
+	path, master := common.SQLitePath, common.IsMasterNode
+	t.Cleanup(func() { common.SQLitePath, common.IsMasterNode = path, master })
+	common.SQLitePath, common.IsMasterNode, common.RedisEnabled = filepath.Join(t.TempDir(), "bound-token.db"), true, false
+	t.Setenv("LOG_SQL_DSN", "")
+	require.NoError(t, model.InitDB())
+	require.NoError(t, model.InitLogDB())
+	db := model.DB
+	conn, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	require.NoError(t, db.Create(&model.User{Id: 1, Username: "tester", Role: common.RoleRootUser, Group: "default", Status: common.UserStatusEnabled}).Error)
+	for _, id := range []int{11, 22} {
+		channel := model.Channel{Id: id, Type: constant.ChannelTypeOpenAI, Name: fmt.Sprintf("test-%d", id), Group: "default", Models: "allowed,restricted", Key: "private-upstream", Status: common.ChannelStatusEnabled}
+		require.NoError(t, db.Create(&channel).Error)
+		for _, name := range []string{"allowed", "restricted"} {
+			require.NoError(t, db.Create(&model.Ability{ChannelId: id, Group: "default", Model: name, Enabled: true, Priority: common.GetPointer(int64(id))}).Error)
+		}
+	}
+	body := gin.H{"name": "trial", "bound_channel_id": 11, "remain_quota": 500, "expired_time": common.GetTimestamp() + 86400, "model_limits_enabled": true, "model_limits": "allowed", "cross_group_retry": true}
+	manage := func(handler gin.HandlerFunc, method, path string, role int, data any) tokenAPIResponse {
+		c, w := newAuthenticatedContext(t, method, path, data, 1)
+		c.Set("role", role)
+		c.Set("group", "default")
+		handler(c)
+		assert.NotContains(t, w.Body.String(), "private-upstream")
+		return decodeAPIResponse(t, w)
+	}
+	assert.False(t, manage(AddToken, "POST", "/api/token/", common.RoleCommonUser, body).Success)
+	body["group"] = "auto"
+	assert.False(t, manage(AddToken, "POST", "/api/token/", common.RoleRootUser, body).Success)
+	delete(body, "group")
+	response := manage(AddToken, "POST", "/api/token/", common.RoleRootUser, body)
+	require.True(t, response.Success, response.Message)
+	var created struct{ Id int }
+	require.NoError(t, common.Unmarshal(response.Data, &created))
+	require.Positive(t, created.Id)
+	token, err := model.GetTokenById(created.Id)
+	require.NoError(t, err)
+	assert.NotContains(t, string(response.Data), token.Key)
+	assert.Equal(t, "default", token.Group)
+	assert.False(t, token.CrossGroupRetry)
+	assert.Equal(t, 11, token.BoundChannelId)
+	seedToken(t, db, 1, "ordinary", "ordinarytesttoken")
+	options := manage(GetTokenBindingChannels, "GET", "/api/token/binding-channels", common.RoleRootUser, nil)
+	require.True(t, options.Success, options.Message)
+	assert.Contains(t, string(options.Data), "test-11")
+	page := manage(SearchTokens, "GET", "/api/token/search?bound_channel_id=11", common.RoleRootUser, nil)
+	require.True(t, page.Success, page.Message)
+	assert.Contains(t, string(page.Data), `"bound_channel_name":"test-11"`)
+	assert.NotContains(t, string(page.Data), "ordinary")
+	assert.NotContains(t, string(page.Data), token.Key)
+	router := gin.New()
+	router.Use(middleware.TokenAuth())
+	router.POST("/v1/chat/completions", middleware.Distribute(), func(c *gin.Context) {
+		assert.True(t, service.GetChannelConstraints(c).SuppressesRetry())
+		c.String(200, "%d", c.GetInt("channel_id"))
+	})
+	previousSelfUse := operation_setting.SelfUseModeEnabled
+	operation_setting.SelfUseModeEnabled = true
+	t.Cleanup(func() { operation_setting.SelfUseModeEnabled = previousSelfUse })
+	router.GET("/v1/models", func(c *gin.Context) { ListModels(c, constant.ChannelTypeOpenAI) })
+	router.GET("/v1/tasks/:key", GetTask)
+	router.GET("/api/asset-library/storage", func(c *gin.Context) { c.Status(200) })
+	call := func(method, path, suffix, payload string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer sk-"+token.Key+suffix)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	const chat = "/v1/chat/completions"
+	const allowed = `{"model":"allowed","stream":true}`
+	w := call("POST", chat, "", allowed)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	assert.Equal(t, "11", w.Body.String())
+	assert.Equal(t, "11", call("POST", chat, "", `{"model":"allowed"}`).Body.String())
+	listed := call("GET", "/v1/models", "", "")
+	require.Equal(t, 200, listed.Code)
+	assert.Contains(t, listed.Body.String(), `"id":"allowed"`)
+	assert.NotContains(t, listed.Body.String(), "restricted")
+	assert.Equal(t, 403, call("POST", chat, "-22", allowed).Code)
+	assert.Equal(t, 403, call("POST", chat, "", `{"model":"restricted"}`).Code)
+	assert.Equal(t, 403, call("GET", "/api/asset-library/storage", "", "").Code)
+	for _, tc := range []struct {
+		name                 string
+		channel, key, status int
+	}{
+		{"mine", 11, token.Id, 200}, {"other-key", 11, token.Id + 1, 404}, {"other-channel", 22, token.Id, 404}, {"legacy", 11, 0, 404},
+	} {
+		task := model.Task{TaskID: tc.name, UserId: 1, ChannelId: tc.channel}
+		task.PrivateData.TokenId = tc.key
+		require.NoError(t, db.Create(&task).Error)
+		assert.Equal(t, tc.status, call("GET", "/v1/tasks/"+tc.name, "", "").Code, tc.name)
+	}
+	body["id"] = token.Id
+	delete(body, "bound_channel_id")
+	update := func(role int) bool { return manage(UpdateToken, "PUT", "/api/token/", role, body).Success }
+	require.True(t, update(common.RoleRootUser))
+	assert.Equal(t, "11", call("POST", chat, "", allowed).Body.String())
+	for _, limit := range []struct {
+		field        string
+		value, reset any
+		status       int
+	}{
+		{"expired_time", common.GetTimestamp() - 60, common.GetTimestamp() + 86400, 401},
+		{"remain_quota", 0, 500, 401},
+		{"allow_ips", "198.51.100.24", "", 403},
+	} {
+		body[limit.field] = limit.value
+		require.True(t, update(common.RoleRootUser))
+		assert.Equal(t, limit.status, call("POST", chat, "", allowed).Code, limit.field)
+		body[limit.field] = limit.reset
+		require.NoError(t, db.Model(&model.Token{}).Where("id = ?", token.Id).Update("status", common.TokenStatusEnabled).Error)
+	}
+	body["bound_channel_id"] = 22
+	assert.False(t, update(common.RoleCommonUser))
+	require.True(t, update(common.RoleRootUser))
+	assert.Equal(t, "22", call("POST", chat, "", allowed).Body.String())
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 22).Update("status", common.ChannelStatusManuallyDisabled).Error)
+	assert.Equal(t, 403, call("POST", chat, "", allowed).Code)
+	require.NoError(t, db.Delete(&model.Channel{}, 22).Error)
+	assert.Equal(t, 403, call("POST", chat, "", allowed).Code)
+	body["bound_channel_id"] = 0
+	assert.False(t, update(common.RoleRootUser))
+	body["confirm_unbind"] = true
+	require.True(t, update(common.RoleRootUser))
+	updated, err := model.GetTokenById(token.Id)
+	require.NoError(t, err)
+	assert.Zero(t, updated.BoundChannelId)
 }
 
 func TestGetAllTokensMasksKeyInResponse(t *testing.T) {

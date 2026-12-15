@@ -1619,6 +1619,12 @@ func (a *TaskAdaptor) buildSubmit(c *gin.Context, info *relaycommon.RelayInfo) (
 		)
 		return nil, err
 	}
+	// Check the decoded payload too, including multipart and deferred submissions.
+	if common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId) > 0 {
+		if err := service.RejectAssetReferences(descriptor.Body); err != nil {
+			return nil, err
+		}
+	}
 	if descriptor.ResponseType == "" {
 		descriptor.ResponseType = "json"
 	}

@@ -63,9 +63,9 @@ func Distribute() func(c *gin.Context) {
 		dynamicRoutingEligible := shouldSelectChannel && isDynamicRoutingRequestEligible(c.Request.URL.Path, modelRequest.Stream)
 		common.SetContextKey(c, constant.ContextKeyDynamicRoutingEligible, dynamicRoutingEligible)
 		_, pinned, _ := constraints.ResolvedPin()
-		if !pinned {
-			// Select a channel for the user
-			// check token model mapping
+		bound := common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId) > 0
+		if !pinned || bound {
+			// Persistent bindings still require model authorization.
 			modelLimitEnable := common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled)
 			if modelLimitEnable {
 				s, ok := common.GetContextKey(c, constant.ContextKeyTokenModelLimit)
@@ -109,7 +109,7 @@ func Distribute() func(c *gin.Context) {
 				}
 			}
 		}
-		if pinned || shouldSelectChannel {
+		if shouldSelectChannel || (pinned && !bound) {
 			usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 			var selectErr *service.ChannelSelectError
 			channel, _, selectErr = service.SelectChannelForRequest(c, modelRequest.Model, &service.RetryParam{
@@ -147,7 +147,7 @@ func Distribute() func(c *gin.Context) {
 			return
 		}
 		c.Next()
-		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest {
+		if !bound && channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest {
 			service.RecordChannelAffinity(c, channel.Id)
 		}
 	}
@@ -434,6 +434,9 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 		relayMode := relayconstant.RelayModeVideoSubmit
 		c.Set("relay_mode", relayMode)
 		shouldSelectChannel = false
+		if common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId) > 0 {
+			modelRequest.Model = getTaskOriginModelName(c)
+		}
 	} else if strings.Contains(c.Request.URL.Path, "/v1/videos") {
 		//curl https://api.openai.com/v1/videos \
 		//  -H "Authorization: Bearer $OPENAI_API_KEY" \
@@ -603,17 +606,20 @@ func TokenModelLimitAllows(limit map[string]bool, model string) bool {
 // modelRequest.Model 为空而误报 "This token has no access to model"。
 // 从已存储的任务记录中回填 OriginModelName 即可让校验走在正确的模型上。
 func getTaskOriginModelName(c *gin.Context) string {
-	if !common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
+	if !common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) && common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId) == 0 {
 		return ""
 	}
 
 	taskId := c.Param("task_id")
 	if taskId == "" {
+		taskId = c.Param("video_id")
+	}
+	if taskId == "" {
 		return ""
 	}
 
 	userId := c.GetInt("id")
-	if task, exist, err := model.GetByTaskId(userId, taskId); err == nil && exist && task != nil {
+	if task, exist, err := model.GetByTaskId(userId, taskId); err == nil && exist && service.TokenMayAccessTask(c, task) {
 		return task.Properties.OriginModelName
 	}
 	return ""

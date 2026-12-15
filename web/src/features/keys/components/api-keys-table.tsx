@@ -19,7 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { flexRender, type Table as TanstackTable } from '@tanstack/react-table'
-import { Database } from '@/components/icons'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -30,7 +29,9 @@ import {
   useDebouncedColumnFilter,
   useDataTable,
 } from '@/components/data-table'
+import { Database } from '@/components/icons'
 import { StatusBadge } from '@/components/status-badge'
+import { Combobox } from '@/components/ui/combobox'
 import {
   Empty,
   EmptyDescription,
@@ -41,10 +42,19 @@ import {
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
-import { createServerError } from '@/lib/server-error-message'
+import {
+  ADMIN_PERMISSION_ACTIONS,
+  ADMIN_PERMISSION_RESOURCES,
+  hasPermission,
+} from '@/lib/admin-permissions'
+import {
+  createServerError,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
-import { getApiKeys, searchApiKeys } from '../api'
+import { getApiKeys, searchApiKeys, getBindingChannels } from '../api'
 import {
   API_KEY_STATUS,
   API_KEY_STATUS_OPTIONS,
@@ -55,6 +65,7 @@ import type { ApiKey } from '../types'
 import { ApiKeyQuotaCell } from './api-key-quota-cell'
 import { ApiKeyActivityCell } from './api-key-timestamp-cell'
 import {
+  BoundChannelCell,
   ApiKeyCell,
   ModelLimitsCell,
   IpRestrictionsCell,
@@ -79,10 +90,7 @@ function ApiKeysMobileSkeleton() {
   return (
     <div className='min-w-0 space-y-3'>
       {API_KEYS_MOBILE_SKELETON_IDS.map((id) => (
-        <div
-          key={id}
-          className='studio-surface-card space-y-2 p-3.5'
-        >
+        <div key={id} className='studio-surface-card space-y-2 p-3.5'>
           <div className='flex items-center justify-between'>
             <Skeleton className='h-4 w-32' />
             <Skeleton className='h-5 w-16 rounded-md' />
@@ -160,6 +168,9 @@ function ApiKeysMobileList({
                 <div className='text-sm leading-5 font-semibold break-words'>
                   {apiKey.name}
                 </div>
+                {!!apiKey.bound_channel_id && (
+                  <BoundChannelCell apiKey={apiKey} />
+                )}
               </div>
               {statusConfig && (
                 <StatusBadge
@@ -227,7 +238,21 @@ export function ApiKeysTable() {
   const { t } = useTranslation()
   const { refreshTrigger } = useApiKeys()
   const [now, setNow] = useState(() => Date.now())
-  const columns = useApiKeysColumns(now)
+  const canBind = useAuthStore((s) =>
+    hasPermission(
+      s.auth.user,
+      ADMIN_PERMISSION_RESOURCES.CHANNEL,
+      ADMIN_PERMISSION_ACTIONS.READ
+    )
+  )
+  const columns = useApiKeysColumns(now, canBind)
+  const navigate = route.useNavigate()
+  const channel = route.useSearch().channel
+  const { data: channels } = useQuery({
+    queryKey: ['token-binding-channels'],
+    queryFn: async () => requireServerSuccess(await getBindingChannels()),
+    enabled: canBind,
+  })
 
   useEffect(() => {
     const intervalId = window.setInterval(() => {
@@ -265,7 +290,9 @@ export function ApiKeysTable() {
     columnId: '_tokenSearch',
     onColumnFiltersChange,
   })
-  const shouldSearch = Boolean(globalFilter?.trim() || tokenFilter.trim())
+  const shouldSearch = Boolean(
+    globalFilter?.trim() || tokenFilter.trim() || channel != null
+  )
 
   // Fetch data with React Query
   // eslint-disable-next-line @tanstack/query/exhaustive-deps
@@ -276,12 +303,14 @@ export function ApiKeysTable() {
       pagination.pageSize,
       globalFilter,
       tokenFilter,
+      channel,
       refreshTrigger,
     ],
     queryFn: async () => {
       const result = shouldSearch
         ? await searchApiKeys({
             keyword: globalFilter,
+            bound_channel_id: channel,
             token: tokenFilter,
             p: pagination.pageIndex + 1,
             size: pagination.pageSize,
@@ -362,13 +391,44 @@ export function ApiKeysTable() {
         searchPlaceholder: t('Filter by name...'),
         searchDebounceMs: 500,
         additionalSearch: (
-          <Input
-            placeholder={t('Filter by API key...')}
-            aria-label={t('Filter by API key...')}
-            value={tokenFilterInput}
-            onChange={(e) => setTokenFilterInput(e.target.value)}
-            className='w-full sm:w-50 lg:w-60'
-          />
+          <>
+            {canBind && (
+              <Combobox
+                aria-label={t('Bound channel')}
+                className='w-full sm:w-52'
+                value={channel == null ? 'all' : String(channel)}
+                placeholder={
+                  channel == null ? t('All channels') : `#${channel}`
+                }
+                options={[
+                  { value: 'all', label: t('All channels') },
+                  { value: '-1', label: t('Channel-bound keys') },
+                  { value: '0', label: t('Automatic routing') },
+                  ...(channels?.data ?? []).map((ch) => ({
+                    value: String(ch.id),
+                    label: `#${ch.id} ${ch.name}`,
+                  })),
+                ]}
+                onValueChange={(value) => {
+                  if (!value) return
+                  void navigate({
+                    search: (prev) => ({
+                      ...prev,
+                      page: 1,
+                      channel: value === 'all' ? undefined : Number(value),
+                    }),
+                  })
+                }}
+              />
+            )}
+            <Input
+              placeholder={t('Filter by API key...')}
+              aria-label={t('Filter by API key...')}
+              value={tokenFilterInput}
+              onChange={(e) => setTokenFilterInput(e.target.value)}
+              className='w-full sm:w-50 lg:w-60'
+            />
+          </>
         ),
         filters: [
           {

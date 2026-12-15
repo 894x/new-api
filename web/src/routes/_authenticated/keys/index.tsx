@@ -30,6 +30,7 @@ const apiKeySearchSchema = z.object({
     .optional()
     .catch([]),
   filter: z.string().optional().catch(''),
+  channel: z.coerce.number().int().min(-1).optional().catch(undefined),
   token: z.string().optional().catch(''),
 })
 

@@ -27,6 +27,7 @@ type Token struct {
 	AllowIps           *string        `json:"allow_ips" gorm:"default:''"`
 	UsedQuota          int            `json:"used_quota" gorm:"default:0"` // used quota
 	Group              string         `json:"group" gorm:"default:''"`
+	BoundChannelId     int            `json:"bound_channel_id" gorm:"index;default:0"`
 	CrossGroupRetry    bool           `json:"cross_group_retry"` // 跨分组重试，仅auto分组有效
 	AutoGroups         string         `json:"-" gorm:"type:text"`
 	DeletedAt          gorm.DeletedAt `gorm:"index"`
@@ -156,7 +157,7 @@ func validateLikePattern(input string) error {
 
 const searchHardLimit = 100
 
-func SearchUserTokens(userId int, keyword string, token string, offset int, limit int) (tokens []*Token, total int64, err error) {
+func SearchUserTokens(userId int, keyword string, token string, offset int, limit int, boundChannelID *int) (tokens []*Token, total int64, err error) {
 	// model 层强制截断
 	if limit <= 0 || limit > searchHardLimit {
 		limit = searchHardLimit
@@ -184,6 +185,13 @@ func SearchUserTokens(userId int, keyword string, token string, offset int, limi
 	}
 
 	baseQuery := DB.Model(&Token{}).Where("user_id = ?", userId)
+	if boundChannelID != nil {
+		if *boundChannelID == -1 {
+			baseQuery = baseQuery.Where("bound_channel_id > 0")
+		} else {
+			baseQuery = baseQuery.Where("bound_channel_id = ?", *boundChannelID)
+		}
+	}
 
 	// 非空才加 LIKE 条件，空则跳过（不过滤该字段）
 	if keyword != "" {
@@ -311,7 +319,8 @@ func (token *Token) Update() (err error) {
 	// 写库前失效缓存并设置 fence，防止并发读者把过期快照重新写回缓存。
 	prepareTokenQuotaCacheMutation(token.Key, "token update")
 	runQuotaCacheRaceHook(tokenQuotaCacheBeforeDBMutationHook())
-	if err := DB.Model(token).Updates(map[string]interface{}{
+	if err := DB.Model(token).Updates(map[string]any{
+		"bound_channel_id":     token.BoundChannelId,
 		"name":                 token.Name,
 		"status":               token.Status,
 		"expired_time":         token.ExpiredTime,

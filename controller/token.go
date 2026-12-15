@@ -3,6 +3,7 @@ package controller
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
@@ -34,12 +36,16 @@ func (input *tokenAutoGroupsInput) UnmarshalJSON(data []byte) error {
 
 type tokenRequest struct {
 	model.Token
-	AutoGroups tokenAutoGroupsInput `json:"auto_groups"`
+	BoundChannelId *int                 `json:"bound_channel_id"`
+	ConfirmUnbind  bool                 `json:"confirm_unbind"`
+	AutoGroups     tokenAutoGroupsInput `json:"auto_groups"`
 }
 
 type tokenResponse struct {
 	*model.Token
-	AutoGroups []string `json:"auto_groups"`
+	BoundChannelName   string   `json:"bound_channel_name,omitempty"`
+	BoundChannelStatus int      `json:"bound_channel_status,omitempty"`
+	AutoGroups         []string `json:"auto_groups"`
 }
 
 func maxTokenQuota() int {
@@ -69,12 +75,91 @@ func buildMaskedTokenResponse(token *model.Token) *tokenResponse {
 	return &tokenResponse{Token: &maskedToken, AutoGroups: autoGroups}
 }
 
-func buildMaskedTokenResponses(tokens []*model.Token) []*tokenResponse {
+func canBindChannel(c *gin.Context) bool {
+	role := c.GetInt("role")
+	return role >= common.RoleAdminUser && authz.Can(c.GetInt("id"), role, authz.ChannelRead)
+}
+
+func applyTokenBinding(c *gin.Context, token *model.Token, request tokenRequest) bool {
+	id := token.BoundChannelId
+	if request.BoundChannelId != nil {
+		id = *request.BoundChannelId
+	}
+	if id == 0 && token.BoundChannelId == 0 {
+		return true
+	}
+	if !canBindChannel(c) || (id == 0 && !request.ConfirmUnbind) {
+		common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
+		return false
+	}
+	if id == 0 {
+		token.BoundChannelId = 0
+		return true
+	}
+	if id < 0 {
+		common.ApiErrorI18n(c, i18n.MsgDistributorInvalidChannelId)
+		return false
+	}
+	channel, err := model.GetChannelById(id, false)
+	if err != nil {
+		common.ApiErrorI18n(c, i18n.MsgDistributorInvalidChannelId)
+		return false
+	}
+	if channel.Status != common.ChannelStatusEnabled {
+		common.ApiErrorI18n(c, i18n.MsgDistributorChannelDisabled)
+		return false
+	}
+	userGroup, err := getTokenRequestUserGroup(c)
+	if err != nil {
+		common.ApiError(c, err)
+		return false
+	}
+	groups := channel.GetGroups()
+	if token.Group == "" {
+		for _, group := range groups {
+			if service.IsUserSelectableGroup(userGroup, group) {
+				token.Group = group
+				break
+			}
+		}
+	}
+	if !slices.Contains(groups, token.Group) || !service.IsUserSelectableGroup(userGroup, token.Group) {
+		common.ApiErrorI18n(c, i18n.MsgDistributorGroupAccessDenied)
+		return false
+	}
+	token.BoundChannelId = id
+	token.CrossGroupRetry = false
+	token.AutoGroups = ""
+	return true
+}
+
+func buildMaskedTokenResponses(c *gin.Context, tokens []*model.Token) ([]*tokenResponse, error) {
+	ids := make([]int, 0)
+	for _, token := range tokens {
+		if token.BoundChannelId > 0 {
+			ids = append(ids, token.BoundChannelId)
+		}
+	}
+	channels := make(map[int]model.Channel)
+	if len(ids) > 0 && canBindChannel(c) {
+		var rows []model.Channel
+		if err := model.DB.Select("id", "name", "status").Where("id IN ?", ids).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			channels[row.Id] = row
+		}
+	}
 	maskedTokens := make([]*tokenResponse, 0, len(tokens))
 	for _, token := range tokens {
-		maskedTokens = append(maskedTokens, buildMaskedTokenResponse(token))
+		item := buildMaskedTokenResponse(token)
+		if channel, ok := channels[token.BoundChannelId]; ok {
+			item.BoundChannelName = channel.Name
+			item.BoundChannelStatus = channel.Status
+		}
+		maskedTokens = append(maskedTokens, item)
 	}
-	return maskedTokens
+	return maskedTokens, nil
 }
 
 func getTokenRequestUserGroup(c *gin.Context) (string, error) {
@@ -127,6 +212,37 @@ func setTokenAutoGroups(c *gin.Context, token *model.Token, groups []string) boo
 	return true
 }
 
+// GetTokenBindingChannels returns only routing labels and selectable groups.
+func GetTokenBindingChannels(c *gin.Context) {
+	if !canBindChannel(c) {
+		common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
+		return
+	}
+	group, err := getTokenRequestUserGroup(c)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	type option struct {
+		Id     int      `json:"id"`
+		Name   string   `json:"name"`
+		Status int      `json:"status"`
+		Groups []string `json:"groups"`
+	}
+	var channels []model.Channel
+	if err := model.DB.Select("id", "name", "status", "group").Order("id DESC").Find(&channels).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	options := make([]option, 0, len(channels))
+	for _, channel := range channels {
+		groups := channel.GetGroups()
+		groups = slices.DeleteFunc(groups, func(name string) bool { return !service.IsUserSelectableGroup(group, name) })
+		options = append(options, option{channel.Id, channel.Name, channel.Status, groups})
+	}
+	common.ApiSuccess(c, options)
+}
+
 func GetAllTokens(c *gin.Context) {
 	userId := c.GetInt("id")
 	pageInfo := common.GetPageQuery(c)
@@ -137,7 +253,12 @@ func GetAllTokens(c *gin.Context) {
 	}
 	total, _ := model.CountUserTokens(userId)
 	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(buildMaskedTokenResponses(tokens))
+	items, err := buildMaskedTokenResponses(c, tokens)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	pageInfo.SetItems(items)
 	common.ApiSuccess(c, pageInfo)
 }
 
@@ -148,13 +269,27 @@ func SearchTokens(c *gin.Context) {
 
 	pageInfo := common.GetPageQuery(c)
 
-	tokens, total, err := model.SearchUserTokens(userId, keyword, token, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	var boundChannelID *int
+	if raw := c.Query("bound_channel_id"); raw != "" {
+		id, err := strconv.Atoi(raw)
+		if err != nil || id < -1 || !canBindChannel(c) {
+			common.ApiErrorI18n(c, i18n.MsgDistributorInvalidChannelId)
+			return
+		}
+		boundChannelID = &id
+	}
+	tokens, total, err := model.SearchUserTokens(userId, keyword, token, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), boundChannelID)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(buildMaskedTokenResponses(tokens))
+	items, err := buildMaskedTokenResponses(c, tokens)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	pageInfo.SetItems(items)
 	common.ApiSuccess(c, pageInfo)
 }
 
@@ -170,7 +305,12 @@ func GetToken(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, buildMaskedTokenResponse(token))
+	items, err := buildMaskedTokenResponses(c, []*model.Token{token})
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, items[0])
 }
 
 func GetTokenAutoGroups(c *gin.Context) {
@@ -315,6 +455,9 @@ func AddToken(c *gin.Context) {
 		})
 		return
 	}
+	if !applyTokenBinding(c, &token, request) {
+		return
+	}
 	if token.Group == "auto" {
 		if !setTokenAutoGroups(c, &token, request.AutoGroups.Groups) {
 			return
@@ -342,6 +485,7 @@ func AddToken(c *gin.Context) {
 		ModelLimits:        token.ModelLimits,
 		AllowIps:           token.AllowIps,
 		Group:              token.Group,
+		BoundChannelId:     token.BoundChannelId,
 		CrossGroupRetry:    token.CrossGroupRetry,
 		AutoGroups:         token.AutoGroups,
 	}
@@ -351,11 +495,11 @@ func AddToken(c *gin.Context) {
 		return
 	}
 	params["id"] = cleanToken.Id
+	if cleanToken.BoundChannelId > 0 {
+		params["bound_channel_id"] = cleanToken.BoundChannelId
+	}
 	common.SetContextKey(c, constant.ContextKeyTokenAuditSucceeded, true)
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-	})
+	common.ApiSuccess(c, gin.H{"id": cleanToken.Id})
 }
 
 func DeleteToken(c *gin.Context) {
@@ -439,6 +583,12 @@ func UpdateToken(c *gin.Context) {
 		cleanToken.AllowIps = token.AllowIps
 		cleanToken.Group = token.Group
 		cleanToken.CrossGroupRetry = token.CrossGroupRetry
+		if !applyTokenBinding(c, cleanToken, request) {
+			return
+		}
+		if previous.BoundChannelId != cleanToken.BoundChannelId {
+			params["from_channel_id"], params["bound_channel_id"] = previous.BoundChannelId, cleanToken.BoundChannelId
+		}
 		if token.Group != "auto" {
 			cleanToken.CrossGroupRetry = false
 			_ = cleanToken.SetAutoGroups(nil)
@@ -471,6 +621,7 @@ func UpdateToken(c *gin.Context) {
 			{"allow_ips", (previous.AllowIps == nil) != (cleanToken.AllowIps == nil) ||
 				(previous.AllowIps != nil && cleanToken.AllowIps != nil && *previous.AllowIps != *cleanToken.AllowIps)},
 			{"group", previous.Group != cleanToken.Group},
+			{"bound_channel_id", previous.BoundChannelId != cleanToken.BoundChannelId},
 			{"cross_group_retry", previous.CrossGroupRetry != cleanToken.CrossGroupRetry},
 			{"auto_groups", previous.AutoGroups != cleanToken.AutoGroups},
 		} {

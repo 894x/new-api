@@ -25,6 +25,7 @@ import type {
   GetApiKeysResponse,
   SearchApiKeysParams,
   ApiKeyFormData,
+  BindingChannel,
   TokenAutoGroupsConfig,
 } from './types'
 
@@ -47,11 +48,21 @@ export async function searchApiKeys(
 ): Promise<GetApiKeysResponse> {
   const { keyword = '', token = '', p, size } = params
   const queryParams = new URLSearchParams()
+  if (params.bound_channel_id != null) {
+    queryParams.set('bound_channel_id', String(params.bound_channel_id))
+  }
   if (keyword) queryParams.set('keyword', keyword)
   if (token) queryParams.set('token', token)
   if (p != null) queryParams.set('p', String(p))
   if (size != null) queryParams.set('size', String(size))
   const res = await api.get(`/api/token/search?${queryParams.toString()}`)
+  return res.data
+}
+
+export async function getBindingChannels(): Promise<
+  ApiResponse<BindingChannel[]>
+> {
+  const res = await api.get('/api/token/binding-channels')
   return res.data
 }
 
@@ -72,7 +83,7 @@ export async function getTokenAutoGroups(): Promise<
 // Create a new API key
 export async function createApiKey(
   data: ApiKeyFormData
-): Promise<ApiResponse<ApiKey>> {
+): Promise<ApiResponse<{ id: number }>> {
   const res = await api.post('/api/token/', data)
   return res.data
 }

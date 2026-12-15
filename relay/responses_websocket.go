@@ -463,7 +463,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 					return rejected
 				}
 				if strings.HasPrefix(event.Type, "response.") {
-					if !accepted {
+					if !accepted && common.GetContextKeyInt(c, appconstant.ContextKeyTokenBoundChannelId) == 0 {
 						// Like HTTP, bind the session only once upstream accepted the request.
 						service.RecordChannelAffinity(c, s.lockedChannelID)
 					}

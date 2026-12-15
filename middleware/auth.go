@@ -322,9 +322,8 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 			return
 		}
 
-		// TokenAuthReadOnly must keep allowing other token states to query read-only
-		// data, such as token usage logs; only explicitly disabled tokens are denied.
-		if token.Status == common.TokenStatusDisabled {
+		// Ordinary expired/exhausted keys retain usage access. Test keys are relay-only.
+		if token.BoundChannelId != 0 || token.Status == common.TokenStatusDisabled {
 			c.JSON(http.StatusUnauthorized, gin.H{
 				"success": false,
 				"message": common.TranslateMessage(c, i18n.MsgTokenStatusUnavailable),
@@ -451,6 +450,18 @@ func TokenAuth() func(c *gin.Context) {
 			return
 		}
 
+		if token.BoundChannelId != 0 {
+			// Test keys do not grant access to the owner's account-wide resources.
+			path := c.FullPath()
+			if path == "" {
+				path = c.Request.URL.Path
+			}
+			if userCache.Role < common.RoleAdminUser || !authz.Can(token.UserId, userCache.Role, authz.ChannelRead) ||
+				strings.HasPrefix(path, "/api/asset-library") || strings.Contains(path, "/dashboard/billing/") || strings.Contains(path, "/mj/") {
+				abortWithOpenAiMessage(c, http.StatusForbidden, "This API key does not allow this operation", types.ErrorCodeAccessDenied)
+				return
+			}
+		}
 		userCache.WriteContext(c)
 		c.Request = c.Request.WithContext(model.WithAuditActor(c.Request.Context(), userCache.Id, userCache.Role, userCache.Username))
 
@@ -534,6 +545,25 @@ func SetupContextForToken(c *gin.Context, token *model.Token, parts ...string) e
 		} else if len(autoGroups) > 0 {
 			common.SetContextKey(c, constant.ContextKeyTokenAutoGroups, autoGroups)
 		}
+	}
+	if token.BoundChannelId != 0 {
+		if len(parts) > 1 || token.BoundChannelId < 0 || token.Group == "" || token.Group == "auto" {
+			abortWithOpenAiMessage(c, http.StatusForbidden, "Invalid channel binding", types.ErrorCodeAccessDenied)
+			return fmt.Errorf("invalid channel binding")
+		}
+		channel, err := model.CacheGetChannel(token.BoundChannelId)
+		if err != nil || channel == nil || channel.Status != common.ChannelStatusEnabled {
+			abortWithOpenAiMessage(c, http.StatusForbidden, "Bound channel unavailable", types.ErrorCodeAccessDenied)
+			return fmt.Errorf("bound channel unavailable")
+		}
+		common.SetContextKey(c, constant.ContextKeyTokenBoundChannelId, token.BoundChannelId)
+		// Capacity admission and retry handling also use this fixed-channel marker.
+		c.Set("specific_channel_id", token.BoundChannelId)
+		service.GetChannelConstraints(c).AddPin(dto.ChannelPin{
+			ChannelId: token.BoundChannelId, Source: dto.PinSourceToken,
+			Rank: dto.PinRankToken, RetryMode: dto.PinRetrySingleAttempt,
+		})
+		return nil
 	}
 	if len(parts) > 1 {
 		if model.IsAdmin(token.UserId) {

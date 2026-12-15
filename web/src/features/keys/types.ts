@@ -24,6 +24,9 @@ import { z } from 'zod'
 
 export const apiKeySchema = z.object({
   id: z.number(),
+  bound_channel_id: z.number().optional(),
+  bound_channel_name: z.string().optional(),
+  bound_channel_status: z.number().optional(),
   name: z.string(),
   key: z.string(),
   status: z.number(), // 1: enabled, 2: disabled, 3: expired, 4: exhausted
@@ -76,7 +79,15 @@ export interface GetApiKeysResponse {
   }
 }
 
+export interface BindingChannel {
+  id: number
+  name: string
+  status: number
+  groups: string[]
+}
+
 export interface SearchApiKeysParams {
+  bound_channel_id?: number
   keyword?: string
   token?: string
   p?: number
@@ -84,6 +95,8 @@ export interface SearchApiKeysParams {
 }
 
 export interface ApiKeyFormData {
+  bound_channel_id?: number
+  confirm_unbind?: boolean
   name: string
   remain_quota: number
   expired_time: number

@@ -16,11 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Check, Copy, Loader2 } from '@/components/icons'
+import { Link } from '@tanstack/react-router'
 import { useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { BadgeCell } from '@/components/data-table'
+import { Check, Copy, Loader2 } from '@/components/icons'
 import { MaskedValueTrigger } from '@/components/masked-value-display'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
@@ -39,6 +40,35 @@ import { copyToClipboard } from '@/lib/copy-to-clipboard'
 
 import type { ApiKey } from '../types'
 import { useApiKeys } from './api-keys-provider'
+
+export function BoundChannelCell({ apiKey }: { apiKey: ApiKey }) {
+  const { t } = useTranslation()
+  const id = apiKey.bound_channel_id
+  if (!id) {
+    return (
+      <span className='text-muted-foreground'>{t('Automatic routing')}</span>
+    )
+  }
+  if (!apiKey.bound_channel_status) {
+    return (
+      <span className='text-destructive'>
+        #{id} · {t('Binding unavailable')}
+      </span>
+    )
+  }
+  return (
+    <Link
+      to='/channels'
+      search={{ filter: String(id) }}
+      className='text-primary break-words hover:underline'
+    >
+      #{id} {apiKey.bound_channel_name}
+      {apiKey.bound_channel_status !== 1 && (
+        <span className='text-destructive'> · {t('Disabled')}</span>
+      )}
+    </Link>
+  )
+}
 
 export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
   const { t } = useTranslation()

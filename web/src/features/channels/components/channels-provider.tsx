@@ -38,6 +38,7 @@ type DialogType =
   | 'create-channel'
   | 'update-channel'
   | 'test-channel'
+  | 'create-test-key'
   | 'balance-query'
   | 'fetch-models'
   | 'ollama-models'

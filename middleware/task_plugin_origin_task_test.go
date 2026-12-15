@@ -366,6 +366,9 @@ func TestDistributeHonorsOriginTaskChannelPin(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/vendor/jobs", strings.NewReader(`{}`))
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Set("resolved_task_model", "resolved-model")
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+	require.NoError(t, model.DB.AutoMigrate(&model.Ability{}, &model.ChannelModelOverride{}, &model.ModelRoutingPool{}))
+	require.NoError(t, model.DB.Create(&model.Ability{Group: "default", Model: "resolved-model", ChannelId: channel.Id, Enabled: true}).Error)
 	service.GetChannelConstraints(c).AddPin(dto.ChannelPin{
 		ChannelId: channel.Id,
 		Source:    dto.PinSourceOriginTask,
@@ -399,6 +402,9 @@ func TestDistributeTokenPinBeatsOriginPin(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/vendor/jobs", strings.NewReader(`{}`))
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Set("resolved_task_model", "resolved-model")
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+	require.NoError(t, model.DB.AutoMigrate(&model.Ability{}, &model.ChannelModelOverride{}, &model.ModelRoutingPool{}))
+	require.NoError(t, model.DB.Create(&model.Ability{Group: "default", Model: "resolved-model", ChannelId: tokenChannel.Id, Enabled: true}).Error)
 	constraints := service.GetChannelConstraints(c)
 	constraints.AddPin(dto.ChannelPin{
 		ChannelId: tokenChannel.Id,

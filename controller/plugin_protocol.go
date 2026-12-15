@@ -967,7 +967,7 @@ func retrieveTaskPluginResponse(c *gin.Context, deps pluginProtocolBridgeDeps) {
 		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task protocol request failed")
 		return
 	}
-	if !exists || task == nil {
+	if !exists || !service.TokenMayAccessTask(c, task) {
 		writeTaskPluginResponseNotFound(c, responseID, "missing")
 		return
 	}

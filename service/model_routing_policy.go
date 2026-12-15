@@ -66,6 +66,9 @@ func (p *RetryParam) parameterCapabilityChecker() *relayparam.SelectionCapabilit
 // and task retries. Token-group membership is checked independently so policy
 // never grants access outside the token's own candidate groups.
 func ValidateSelectedChannelGroupPolicy(c *gin.Context, channelID int, modelName string) error {
+	if boundID := common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId); boundID != 0 && boundID != channelID {
+		return ErrGroupModelChannelDenied
+	}
 	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 	group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 	selectedGroup := common.GetContextKeyString(c, constant.ContextKeyAutoGroup)

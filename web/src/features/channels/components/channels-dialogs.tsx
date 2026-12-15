@@ -16,6 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { ApiKeysMutateDrawer } from '@/features/keys/components/api-keys-mutate-drawer'
+import { ApiKeysProvider } from '@/features/keys/components/api-keys-provider'
+
 import { CHANNEL_TYPE_VLLM, CHANNEL_TYPE_SGLANG } from '../constants'
 import { useChannels } from './channels-provider'
 import { BalanceQueryDialog } from './dialogs/balance-query-dialog'
@@ -56,6 +59,16 @@ export function ChannelsDialogs() {
         onOpenChange={(v) => !v && setOpen(null)}
         currentRow={open === 'update-channel' ? currentRow : null}
       />
+
+      {open === 'create-test-key' && currentRow && (
+        <ApiKeysProvider>
+          <ApiKeysMutateDrawer
+            open
+            testChannel={currentRow}
+            onOpenChange={(value) => !value && setOpen(null)}
+          />
+        </ApiKeysProvider>
+      )}
 
       {/* Test Channel Dialog */}
       <ChannelTestDialog

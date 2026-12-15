@@ -66,7 +66,7 @@ func DoubaoVideoRequestConvert() gin.HandlerFunc {
 				abortWithOpenAiMessage(c, http.StatusInternalServerError, "failed to resolve origin task")
 				return
 			}
-			if !exists || origin == nil {
+			if !exists || !service.TokenMayAccessTask(c, origin) {
 				abortWithOpenAiMessage(c, http.StatusBadRequest, "origin task not found or not owned by you")
 				return
 			}
