@@ -462,7 +462,8 @@ func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int, contexts ...
 			}
 		}
 		item := relay.TaskModel2Dto(c, task)
-		parameters := task.Properties.RequestParameters
+		properties := task.Properties
+		parameters := properties.RequestParameters
 		if task.Status == model.TaskStatusSuccess && (parameters == nil || parameters.Resolution == "" || parameters.Duration == 0 || parameters.Ratio == "") {
 			// Historical plugins retained display parameters in the response,
 			// rather than the request snapshot. Recover only the safe fields
@@ -489,15 +490,15 @@ func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int, contexts ...
 					}
 				}
 				if display.Resolution != "" || display.Duration != 0 || display.Ratio != "" {
-					properties := task.Properties
 					properties.RequestParameters = &display
-					item.Properties = properties
 				}
 			}
 		}
 		if viewerRole < common.RoleAdminUser {
 			item.Data = nil
+			properties.UpstreamModelName = ""
 		}
+		item.Properties = properties
 		item.LegacyVideoAvailable = legacyVideoAvailable(task)
 		item.ResultDiscarded = task.PrivateData.ResultDiscarded
 		if task.Status == model.TaskStatusSuccess {

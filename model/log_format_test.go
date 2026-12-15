@@ -55,8 +55,28 @@ func TestFormatUserLogsStripsAllUpstreamIdentifiers(t *testing.T) {
 	require.Empty(t, logs[0].UpstreamRequestId)
 }
 
+func TestModelMappingLogVisibility(t *testing.T) {
+	const mapping = `{"is_model_mapped":true,"upstream_model_name":"provider-k3"}`
+	const upstreamOnly = `{"upstream_model_name":"provider-k3"}`
+	logs := []*Log{
+		{Type: LogTypeConsume, ModelName: "kimi-k3", Other: mapping},
+		{Type: LogTypeError, ModelName: "kimi-k3", Other: upstreamOnly},
+	}
+	FormatRootLogs(logs)
+	assert.JSONEq(t, mapping, logs[0].Other)
+	assert.JSONEq(t, upstreamOnly, logs[1].Other)
+	FormatAdminLogs(logs)
+	assert.JSONEq(t, mapping, logs[0].Other)
+	assert.JSONEq(t, upstreamOnly, logs[1].Other)
+	formatUserLogs(logs, 0)
+	for _, log := range logs {
+		assert.Equal(t, "kimi-k3", log.ModelName)
+		assert.JSONEq(t, "{}", log.Other)
+	}
+}
+
 func TestResponseModelLogVisibility(t *testing.T) {
-	const observation = `{"requested_model":"kimi-k3","upstream_model":"kimi-k3","returned_model":"kimi/kimi-k2.8-preview"}`
+	const observation = `{"requested_model":"kimi-k3","upstream_model":"provider-k3","returned_model":"kimi/kimi-k2.8-preview"}`
 	for _, tc := range []struct{ name, stored string }{
 		{"legacy", `{"response_model":` + observation + `,"public_id":9007199254740993}`},
 		{"scoped", `{"admin_info":{"response_model":` + observation + `},"public_id":9007199254740993}`},
@@ -79,6 +99,7 @@ func TestResponseModelLogVisibility(t *testing.T) {
 				require.NoError(t, common.UnmarshalJsonStr(logs[0].Other, &other))
 				assert.NotContains(t, other, "response_model")
 				if role == "user" {
+					assert.NotContains(t, logs[0].Other, "provider-k3")
 					assert.NotContains(t, logs[0].Other, "kimi-k2.8-preview")
 					assert.NotContains(t, other, "admin_info")
 					return
@@ -87,6 +108,7 @@ func TestResponseModelLogVisibility(t *testing.T) {
 				require.True(t, ok)
 				responseModel, ok := adminInfo["response_model"].(map[string]any)
 				require.True(t, ok)
+				assert.Equal(t, "provider-k3", responseModel["upstream_model"])
 				assert.Equal(t, "kimi/kimi-k2.8-preview", responseModel["returned_model"])
 			})
 		}

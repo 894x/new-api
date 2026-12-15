@@ -55,7 +55,8 @@ func isReservedLogOtherKey(key string) bool {
 	}
 }
 
-// SetPublic records metadata that log owners may receive from self/token log APIs.
+// SetPublic records top-level metadata. Model mapping fields stay at this
+// level for admin views and exports, but are removed from self/token logs.
 // It rejects role-scoped and legacy-sensitive keys so new writers cannot recreate
 // the historical channel/reject-reason leak.
 func (o *LogOther) SetPublic(key string, value any) bool {
@@ -228,7 +229,10 @@ func formatLogOtherJSON(value string, visibility logOtherVisibility) string {
 
 	changed := false
 	if visibility == logOtherVisibilityUser {
-		for _, key := range []string{logOtherAdminInfoKey, logOtherRootInfoKey, logOtherAuditInfoKey} {
+		for _, key := range []string{
+			logOtherAdminInfoKey, logOtherRootInfoKey, logOtherAuditInfoKey,
+			"is_model_mapped", "upstream_model_name",
+		} {
 			if _, exists := values[key]; exists {
 				delete(values, key)
 				changed = true

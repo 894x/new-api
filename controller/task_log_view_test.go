@@ -15,6 +15,10 @@ func TestTaskLogDTOSeparatesUserAdminAndRootDetails(t *testing.T) {
 	task := &model.Task{
 		TaskID:   "task_public",
 		Platform: "document-parser",
+		Properties: model.Properties{
+			OriginModelName:   "request-model",
+			UpstreamModelName: "provider-model",
+		},
 		PrivateData: model.TaskPrivateData{
 			Key:            "channel-secret-canary",
 			UpstreamTaskID: "upstream-private",
@@ -40,6 +44,11 @@ func TestTaskLogDTOSeparatesUserAdminAndRootDetails(t *testing.T) {
 	userView := tasksToDto([]*model.Task{task}, false, common.RoleCommonUser)[0]
 	assert.Nil(t, userView.AdminInfo)
 	assert.Nil(t, userView.RootInfo)
+	userJSON, err := common.Marshal(userView)
+	require.NoError(t, err)
+	assert.Contains(t, string(userJSON), `"origin_model_name":"request-model"`)
+	assert.NotContains(t, string(userJSON), "upstream_model_name")
+	assert.NotContains(t, string(userJSON), "provider-model")
 
 	adminView := tasksToDto([]*model.Task{task}, false, common.RoleAdminUser)[0]
 	require.NotNil(t, adminView.AdminInfo)
@@ -65,11 +74,13 @@ func TestTaskLogDTOSeparatesUserAdminAndRootDetails(t *testing.T) {
 
 	adminJSON, err := common.Marshal(adminView)
 	require.NoError(t, err)
+	assert.Contains(t, string(adminJSON), `"upstream_model_name":"provider-model"`)
 	assert.NotContains(t, string(adminJSON), "channel-secret-canary")
 	assert.NotContains(t, string(adminJSON), "upstream-private")
 
 	rootJSON, err := common.Marshal(rootView)
 	require.NoError(t, err)
+	assert.Contains(t, string(rootJSON), `"upstream_model_name":"provider-model"`)
 	assert.NotContains(t, string(rootJSON), "channel-secret-canary")
 	assert.Contains(t, string(rootJSON), "upstream-private")
 }
