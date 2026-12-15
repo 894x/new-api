@@ -23,10 +23,20 @@ type UserQuotaAdjustment struct {
 }
 
 func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuotaAdjustment, error) {
-	if userID <= 0 || (mode != "add" && mode != "subtract" && mode != "override") {
+	if userID <= 0 {
 		return nil, ErrInvalidUserQuotaAdjustment
 	}
-	if mode != "override" && value <= 0 {
+	switch mode {
+	case "credit_limit":
+		if value < 0 {
+			return nil, ErrInvalidUserQuotaAdjustment
+		}
+	case "add", "subtract":
+		if value <= 0 {
+			return nil, ErrInvalidUserQuotaAdjustment
+		}
+	case "override":
+	default:
 		return nil, ErrInvalidUserQuotaAdjustment
 	}
 	if value > common.MaxWalletQuota || value < -common.MaxWalletQuota {
@@ -40,14 +50,18 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 		if err := lockForUpdate(tx).First(&user, userID).Error; err != nil {
 			return err
 		}
-		if operatorRole != common.RoleRootUser && operatorRole <= user.Role {
+		if operatorRole < common.RoleAdminUser || (operatorRole != common.RoleRootUser && operatorRole <= user.Role) {
 			return ErrUserQuotaPermission
 		}
 		if user.Quota > common.MaxWalletQuota || user.Quota < -common.MaxWalletQuota {
 			return ErrWalletQuotaLimitExceeded
 		}
+		column, before := "quota", user.Quota
 		quota := decimal.NewFromInt(int64(value))
 		switch mode {
+		case "credit_limit":
+			// Reducing the line (even to zero) never forgives outstanding debt.
+			column, before = "credit_limit", user.CreditLimit
 		case "add":
 			quota = decimal.NewFromInt(int64(user.Quota)).Add(quota)
 		case "subtract":
@@ -59,9 +73,9 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 		}
 		// An unchanged override is a successful operation, including on MySQL
 		// configurations that count only changed rows in RowsAffected.
-		if after != user.Quota {
-			result := tx.Model(&User{}).Where("id = ?", userID).Updates(map[string]interface{}{
-				"quota":         after,
+		if after != before {
+			result := tx.Model(&User{}).Where("id = ?", userID).Updates(map[string]any{
+				column:          after,
 				"quota_version": gorm.Expr("COALESCE(quota_version, 0) + 1"),
 			})
 			if result.Error != nil {
@@ -71,7 +85,7 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 				return gorm.ErrRecordNotFound
 			}
 		}
-		adjustment = UserQuotaAdjustment{UserID: user.Id, Username: user.Username, Before: user.Quota, After: after}
+		adjustment = UserQuotaAdjustment{UserID: user.Id, Username: user.Username, Before: before, After: after}
 		return nil
 	})
 	if err != nil {

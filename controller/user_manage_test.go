@@ -17,8 +17,12 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-redis/redis/v8"
 
@@ -270,6 +274,120 @@ func createQuotaTestOperator(t *testing.T, db *gorm.DB, role int) model.User {
 	operator := model.User{Id: 9999, Username: "root-operator", Role: role, Status: common.UserStatusEnabled, AuthVersion: 1, AffCode: "root-operator-aff"}
 	require.NoError(t, db.Create(&operator).Error)
 	return operator
+}
+
+func TestManageUserCreditLimitBilling(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.BillingAdmissionReserveOperation{}, &model.Token{}))
+	user := model.User{Username: "credit-owner", AffCode: "credit-owner", Quota: 30}
+	require.NoError(t, db.Create(&user).Error)
+	createQuotaTestOperator(t, db, common.RoleRootUser)
+	token := model.Token{UserId: user.Id, Key: "credit-test", RemainQuota: 200}
+	require.NoError(t, db.Create(&token).Error)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{UserId: user.Id, TokenId: token.Id, TokenKey: token.Key,
+		RequestId: "credit-request", UserSetting: dto.UserSetting{BillingPreference: "wallet_only"}}
+	_, rejected := service.NewBillingSession(ctx, info, 31)
+	require.NotNil(t, rejected)
+	assert.Equal(t, types.ErrorCodeInsufficientUserQuota, rejected.GetErrorCode())
+
+	resp := performManageUserRequest(t, fmt.Sprintf(`{"id":%d,"action":"set_credit_limit","credit_limit":70}`, user.Id))
+	require.Contains(t, resp.Body.String(), `"success":true`)
+	profile, err := model.GetSelfUserById(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 30, profile.Quota)
+	assert.Equal(t, 70, buildSelfUserData(profile)["credit_limit"])
+	var audit model.AuditLog
+	require.NoError(t, model.LOG_DB.First(&audit).Error)
+	assert.Equal(t, "user.credit_limit", audit.Action)
+	assert.True(t, audit.Success)
+	var logs []model.Log
+	require.NoError(t, model.LOG_DB.Find(&logs).Error)
+	require.Len(t, logs, 1)
+	assert.Equal(t, model.LogTypeSystem, logs[0].Type)
+
+	// Both the token and cash meet the trust threshold, but an estimate
+	// drawing on the credit line must still be reserved before dispatch.
+	settings := operation_setting.GetQuotaSetting()
+	previousTrust := settings.TrustQuotaUSD
+	t.Cleanup(func() { settings.TrustQuotaUSD = previousTrust })
+	settings.TrustQuotaUSD = 10 / common.QuotaPerUnit
+	ctx.Set("token_quota", 200)
+	session, apiErr := service.NewBillingSession(ctx, info, 80)
+	require.Nil(t, apiErr)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, -50, user.Quota)
+	assert.Equal(t, 70, user.CreditLimit)
+	require.Error(t, session.ReserveForAdmission(101))
+	require.NoError(t, session.ReserveForAdmission(100))
+	_, rejected = service.NewBillingSession(ctx, info, 1)
+	require.NotNil(t, rejected)
+	assert.Equal(t, types.ErrorCodeInsufficientUserQuota, rejected.GetErrorCode())
+	require.NoError(t, session.Settle(60))
+	require.NoError(t, db.First(&token, token.Id).Error)
+	assert.Equal(t, 140, token.RemainQuota)
+	wallet, err := model.GetBillingWallet(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, -30, wallet.Quota)
+	assert.Equal(t, 40, wallet.Available())
+	session, apiErr = service.NewBillingSession(ctx, info, 40)
+	require.Nil(t, apiErr)
+	require.NoError(t, session.Settle(40))
+	resp = performManageUserRequest(t, fmt.Sprintf(`{"id":%d,"action":"set_credit_limit","credit_limit":0}`, user.Id))
+	require.Contains(t, resp.Body.String(), `"success":true`)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, -70, user.Quota)
+	assert.Zero(t, user.CreditLimit)
+	require.NoError(t, model.IncreaseUserQuota(user.Id, 75, false))
+	wallet, err = model.GetBillingWallet(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 5, wallet.Available())
+}
+
+func TestManageUserCreditLimitConcurrentReservations(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	user := model.User{Username: "credit-race", AffCode: "credit-race", CreditLimit: 100}
+	require.NoError(t, db.Create(&user).Error)
+	type reservation struct {
+		applied bool
+		err     error
+	}
+	results := make(chan reservation, 2)
+	for range 2 {
+		go func() {
+			applied, err := model.TryReserveUserQuota(user.Id, 60)
+			results <- reservation{applied, err}
+		}()
+	}
+	first, second := <-results, <-results
+	require.NoError(t, first.err)
+	require.NoError(t, second.err)
+	assert.NotEqual(t, first.applied, second.applied)
+	wallet, err := model.GetBillingWallet(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 40, wallet.Available())
+}
+
+func TestManageUserCreditLimitValidation(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	user := model.User{Username: "credit-target", AffCode: "credit-target", Role: common.RoleAdminUser, Quota: 50, CreditLimit: 20}
+	require.NoError(t, db.Create(&user).Error)
+	createQuotaTestOperator(t, db, common.RoleRootUser)
+	for _, fields := range []string{
+		`"action":"set_credit_limit"`,
+		`"action":"set_credit_limit","credit_limit":null`,
+		`"action":"set_credit_limit","credit_limit":-1`,
+		`"action":"set_credit_limit","credit_limit":9007199254740992`,
+		`"action":"add_quota","mode":"credit_limit","value":90`,
+	} {
+		resp := performManageUserRequest(t, fmt.Sprintf(`{"id":%d,%s}`, user.Id, fields))
+		require.Contains(t, resp.Body.String(), `"success":false`)
+	}
+	_, err := model.AdjustUserQuota(user.Id, common.RoleAdminUser, "credit_limit", 100)
+	require.ErrorIs(t, err, model.ErrUserQuotaPermission)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, 20, user.CreditLimit)
+	assert.Equal(t, 50, user.Quota)
 }
 
 func TestManageUserQuotaRecordsTopupAndAudit(t *testing.T) {

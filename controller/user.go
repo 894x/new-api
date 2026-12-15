@@ -554,6 +554,7 @@ func buildSelfUserData(user *model.User) map[string]any {
 		"telegram_id":       user.TelegramId,
 		"group":             user.Group,
 		"quota":             user.Quota,
+		"credit_limit":      user.CreditLimit,
 		"used_quota":        user.UsedQuota,
 		"request_count":     user.RequestCount,
 		"aff_code":          user.AffCode,
@@ -1133,10 +1134,11 @@ func updateAdminPermissionsForUserInTx(c *gin.Context, tx *gorm.DB, userID int, 
 }
 
 type ManageRequest struct {
-	Id     int    `json:"id"`
-	Action string `json:"action"`
-	Value  int    `json:"value"`
-	Mode   string `json:"mode"`
+	Id          int    `json:"id"`
+	Action      string `json:"action"`
+	Value       int    `json:"value"`
+	Mode        string `json:"mode"`
+	CreditLimit *int   `json:"credit_limit"`
 }
 
 // ManageUser Only admin user can do this
@@ -1148,7 +1150,21 @@ func ManageUser(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
+	if req.Action == "set_credit_limit" {
+		if req.CreditLimit == nil {
+			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+			return
+		}
+		req.Mode = "credit_limit"
+		req.Value = *req.CreditLimit
+		manageUserQuota(c, req)
+		return
+	}
 	if req.Action == "add_quota" {
+		if req.Mode == "credit_limit" {
+			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+			return
+		}
 		manageUserQuota(c, req)
 		return
 	}

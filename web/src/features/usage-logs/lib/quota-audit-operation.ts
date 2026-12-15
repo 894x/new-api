@@ -21,6 +21,10 @@ import { formatLogQuota } from '@/lib/format'
 type Translate = (key: string, opts?: Record<string, unknown>) => string
 
 const QUOTA_OPERATIONS: Record<string, { label: string; named: string }> = {
+  'user.credit_limit': {
+    label: 'Set credit limit',
+    named: 'Set credit limit for user “{{name}}”',
+  },
   'user.quota_add': {
     label: 'Increase user quota',
     named: 'Increase quota for user “{{name}}”',

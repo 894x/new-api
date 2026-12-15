@@ -27,6 +27,7 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 type UserQuotaCellProps = {
   remaining: number
   used: number
+  creditLimit?: number
 }
 
 export function UserQuotaCell(props: UserQuotaCellProps) {
@@ -35,26 +36,43 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
 
   const { meta: currency } = getCurrencyDisplay()
   const quotaUnit = currency.kind === 'tokens' ? t('Tokens') : currency.symbol
-  const hasQuota = props.remaining !== 0 || props.used !== 0
+  const limit = props.creditLimit ?? 0
+  const hasQuota = props.remaining !== 0 || props.used !== 0 || limit > 0
+  const debt = Math.max(0, -props.remaining)
+  const availableCredit = formatQuotaWithCurrency(Math.max(0, limit - debt), {
+    showSymbol: false,
+  })
   const formattedRemaining = formatQuotaWithCurrency(props.remaining, {
     showSymbol: false,
   })
   const formattedUsed = formatQuotaWithCurrency(props.used, {
     showSymbol: false,
   })
+  const details = [
+    { label: t('Available Balance'), value: formattedRemaining },
+    { label: t('Total Used'), value: formattedUsed },
+  ]
+  let triggerLabel = `${t('Available Balance')} ${formattedRemaining}; ${t('Used amount')} ${formattedUsed}`
+  if (limit > 0) {
+    triggerLabel += `; ${t('Available credit')} ${availableCredit}`
+    details.push(
+      {
+        label: t('Credit limit'),
+        value: formatQuotaWithCurrency(limit, { showSymbol: false }),
+      },
+      {
+        label: t('Credit used'),
+        value: formatQuotaWithCurrency(debt, { showSymbol: false }),
+      },
+      { label: t('Available credit'), value: availableCredit }
+    )
+  }
 
   return (
     <QuotaDetailsPopover
       title={`${t('Quota')} (${quotaUnit})`}
-      triggerLabel={
-        hasQuota
-          ? `${t('Available Balance')} ${formattedRemaining}; ${t('Used amount')} ${formattedUsed}`
-          : t('No Quota')
-      }
-      details={[
-        { label: t('Available Balance'), value: formattedRemaining },
-        { label: t('Total Used'), value: formattedUsed },
-      ]}
+      triggerLabel={hasQuota ? triggerLabel : t('No Quota')}
+      details={details}
     >
       {hasQuota ? (
         <span className='grid min-w-0 grid-cols-1 gap-y-1 text-sm tabular-nums'>
@@ -65,6 +83,11 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
             )}
           >
             {formattedRemaining}
+            {limit > 0 && (
+              <span className='text-muted-foreground ms-2 text-xs'>
+                {t('Available credit')} {availableCredit}
+              </span>
+            )}
           </span>
           <span
             data-table-text='secondary'

@@ -101,6 +101,7 @@ type User struct {
 	QuotaVersion         int64                      `json:"-" gorm:"type:bigint;column:quota_version"`
 	ManagedByUserId      *int                       `json:"managed_by_user_id,omitempty" gorm:"column:managed_by_user_id;index"`
 	Quota                int                        `json:"quota" gorm:"type:int;default:0"`
+	CreditLimit          int                        `json:"credit_limit" gorm:"type:bigint;not null;default:0"`
 	UsedQuota            int                        `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
 	RequestCount         int                        `json:"request_count" gorm:"type:int;default:0;"`               // request number
 	Group                string                     `json:"group" gorm:"type:varchar(64);default:'default'"`
@@ -599,7 +600,7 @@ func GetSelfUserById(id int) (*User, error) {
 	err := DB.Model(&User{}).Select([]string{
 		"id", "username", "display_name", "role", "status", "email",
 		"github_id", "discord_id", "oidc_id", "wechat_id", "telegram_id",
-		"group", "quota", "used_quota", "request_count", "aff_code", "aff_count",
+		"group", "quota", "credit_limit", "used_quota", "request_count", "aff_code", "aff_count",
 		"aff_quota", "aff_history", "inviter_id", "linux_do_id", "setting",
 		"stripe_customer", "auth_version",
 		"CASE WHEN password <> '' THEN 1 ELSE 0 END AS has_password",
@@ -912,6 +913,7 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 	if err = tx.Model(&current).Omit(
 		"access_token",
 		"quota",
+		"credit_limit",
 		"used_quota",
 		"request_count",
 		"aff_count",
@@ -1318,6 +1320,26 @@ func ValidateAccessToken(token string) (*User, error) {
 	return user, nil
 }
 
+// BillingWallet keeps the signed balance separate from the credit line. A
+// debit below zero draws credit, and any refund or top-up repays it first.
+type BillingWallet struct {
+	Quota       int
+	CreditLimit int
+}
+
+func (w BillingWallet) Available() int {
+	// Both components are bounded by MaxWalletQuota, well inside int64.
+	return w.Quota + w.CreditLimit
+}
+
+// Read both values in one snapshot. The ordinary quota cache contains only
+// the signed balance and must never be treated as an available credit limit.
+func GetBillingWallet(id int) (BillingWallet, error) {
+	var wallet BillingWallet
+	err := DB.Model(&User{}).Select("quota", "credit_limit").Where("id = ?", id).Take(&wallet).Error
+	return wallet, err
+}
+
 // GetUserQuota gets quota from Redis first, falls back to DB if needed
 func GetUserQuota(id int, fromDB bool) (quota int, err error) {
 	if !fromDB && common.RedisEnabled {
@@ -1504,7 +1526,7 @@ func ReserveUserQuotaForBilling(id int, quota int, strict bool) (bool, error) {
 
 	query := DB.Model(&User{}).Where("id = ?", id)
 	if strict {
-		query = query.Where("quota >= ?", quota)
+		query = query.Where("quota + credit_limit >= ?", quota)
 	}
 	result := query.Updates(map[string]interface{}{
 		"quota":         gorm.Expr("quota - ?", quota),

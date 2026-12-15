@@ -25,6 +25,8 @@ func manageUserQuota(c *gin.Context, req ManageRequest) {
 		action = "user.quota_subtract"
 	case "override":
 		action = "user.quota_override"
+	case "credit_limit":
+		action = "user.credit_limit"
 	default:
 		params["action"] = "add_quota"
 		params["method"] = c.Request.Method
@@ -73,12 +75,16 @@ func manageUserQuota(c *gin.Context, req ManageRequest) {
 	params["target_username"] = adjustment.Username
 	params["from"] = adjustment.Before
 	params["to"] = adjustment.After
-	if req.Mode != "override" {
+	if req.Mode == "add" || req.Mode == "subtract" {
 		params["quota"] = req.Value
 	}
 	success = true
 	operation := model.AuditOperation{Action: action, Params: params}
-	model.RecordLogWithAdminInfo(adjustment.UserID, model.LogTypeTopup,
+	logType := model.LogTypeTopup
+	if req.Mode == "credit_limit" {
+		logType = model.LogTypeSystem
+	}
+	model.RecordLogWithAdminInfo(adjustment.UserID, logType,
 		auditContentEN(action, params), auditOperatorInfo(c), &operation, c)
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": ""})
 }

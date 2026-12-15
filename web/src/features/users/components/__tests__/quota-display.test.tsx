@@ -53,6 +53,7 @@ import {
 } from '@/stores/system-config-store'
 
 import type { User } from '../../types'
+import { UserQuotaDialog } from '../user-quota-dialog'
 import { useUsersColumns } from '../users-columns'
 import { UsersProvider } from '../users-provider'
 import { UsersTable } from '../users-table'
@@ -65,7 +66,11 @@ await i18n.init({
   initAsync: false,
 })
 
-function QuotaTable(props: { remaining: number; used: number }) {
+function QuotaTable(props: {
+  remaining: number
+  used: number
+  creditLimit?: number
+}) {
   const columns = useUsersColumns().filter((column) =>
     ['quota', 'used_quota'].includes(
       column.id ?? ('accessorKey' in column ? String(column.accessorKey) : '')
@@ -81,6 +86,7 @@ function QuotaTable(props: { remaining: number; used: number }) {
         role: 1,
         status: 1,
         quota: props.remaining,
+        credit_limit: props.creditLimit,
         used_quota: props.used,
         request_count: 0,
         group: 'default',
@@ -133,6 +139,66 @@ afterEach(() => {
     .getState()
     .setConfig({ currency: { ...DEFAULT_CURRENCY_CONFIG } })
 })
+
+it('shows the unused credit line separately from a negative wallet balance', async () => {
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QuotaTable remaining={-500000} used={2000000} creditLimit={1500000} />
+    </I18nextProvider>
+  )
+  await userEvent.click(
+    screen.getByRole('button', { name: /Available Balance/ })
+  )
+  const detail = await screen.findByRole('dialog', { name: 'Quota ($)' })
+  expect(detail).toHaveTextContent(
+    /Credit limit3.*Credit used1.*Available credit2/
+  )
+})
+
+it.each([
+  ['0', 0],
+  ['2.5', 1250000],
+] as const)(
+  'sets an independent credit limit of %s without changing balance',
+  async (amount, expected) => {
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValue({ data: { success: true } })
+    const saved = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <I18nextProvider i18n={i18n}>
+        <UserQuotaDialog
+          open
+          onOpenChange={vi.fn()}
+          currentQuota={500000}
+          creditLimit={1000000}
+          userId={42}
+          onSuccess={saved}
+        />
+      </I18nextProvider>
+    )
+    const input = await screen.findByRole('spinbutton', {
+      name: /Credit limit/,
+    })
+    const confirm = screen.getByRole('button', { name: 'Confirm' })
+    expect(screen.queryByText('Override')).not.toBeInTheDocument()
+    expect(confirm).toBeDisabled()
+    await user.type(input, '-1{Enter}')
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(confirm).toBeDisabled()
+    expect(post).not.toHaveBeenCalled()
+    await user.clear(input)
+    await user.type(input, amount)
+    await user.click(confirm)
+    await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+    expect(post).toHaveBeenCalledWith('/api/user/manage', {
+      id: 42,
+      action: 'set_credit_limit',
+      credit_limit: expected,
+    })
+  }
+)
 
 it('shows balance above secondary usage text and opens quota details on click', async () => {
   render(

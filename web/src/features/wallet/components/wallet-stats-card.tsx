@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,11 +19,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Activity, BarChart3, WalletCards } from '@/components/icons'
-import { useTranslation } from 'react-i18next'
-
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
-import { formatQuota } from '@/lib/format'
+import { formatLogQuota, formatQuota } from '@/lib/format'
 
 import type { UserWalletData } from '../types'
 
@@ -49,6 +49,9 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
     )
   }
 
+  const balance = props.user?.quota ?? 0
+  const creditLimit = props.user?.credit_limit ?? 0
+  const debt = Math.max(0, -balance)
   const stats: {
     label: string
     value: string
@@ -58,7 +61,7 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
   }[] = [
     {
       label: t('Current Balance'),
-      value: formatQuota(props.user?.quota ?? 0),
+      value: formatQuota(creditLimit > 0 ? Math.max(0, balance) : balance),
       description: t('Remaining quota'),
       icon: WalletCards,
       tone: 'success',
@@ -103,6 +106,25 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
           </div>
         </div>
       ))}
+      {creditLimit > 0 && (
+        <dl className='studio-surface-card col-span-3 grid grid-cols-3 gap-2.5 px-3 py-3 text-sm sm:gap-4 sm:px-5'>
+          {[
+            { label: t('Credit limit'), value: creditLimit },
+            { label: t('Credit used'), value: debt },
+            {
+              label: t('Available credit'),
+              value: Math.max(0, creditLimit - debt),
+            },
+          ].map((item) => (
+            <div key={item.label} className='min-w-0'>
+              <dt className='text-muted-foreground text-xs'>{item.label}</dt>
+              <dd className='mt-1 font-mono font-semibold break-all tabular-nums'>
+                {formatLogQuota(item.value)}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
     </div>
   )
 }

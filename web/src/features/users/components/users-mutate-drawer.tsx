@@ -18,7 +18,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery } from '@tanstack/react-query'
-import { Pencil } from '@/components/icons'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -31,6 +30,7 @@ import {
   sideDrawerFormClassName,
   sideDrawerHeaderClassName,
 } from '@/components/drawer-layout'
+import { Pencil } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Combobox } from '@/components/ui/combobox'
@@ -73,7 +73,11 @@ import {
   normalizeAdminPermissions,
 } from '@/lib/admin-permissions'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
-import { formatQuota, parseQuotaFromDollars } from '@/lib/format'
+import {
+  formatLogQuota,
+  formatQuota,
+  parseQuotaFromDollars,
+} from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { accountPasswordSchema } from '@/lib/password-policy'
 import { ROLE } from '@/lib/roles'
@@ -118,7 +122,9 @@ export function UsersMutateDrawer({
   const { setCurrentRow, setOpen, triggerRefresh } = useUsers()
   const currentUser = useAuthStore((s) => s.auth.user)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [quotaDialogOpen, setQuotaDialogOpen] = useState(false)
+  const [quotaDialog, setQuotaDialog] = useState<'balance' | 'credit' | null>(
+    null
+  )
   const isAdmin = (currentUser?.role ?? 0) >= ROLE.ADMIN
   const canEditAdminPermissions = currentUser?.role === ROLE.SUPER_ADMIN
   const canReadGroupConfig =
@@ -177,6 +183,7 @@ export function UsersMutateDrawer({
   const tokensOnly = currencyMeta.kind === 'tokens'
 
   const currentQuotaRaw = form.watch('quota_dollars') || 0
+  const creditLimit = form.watch('credit_limit') ?? 0
   const selectedRole = form.watch('role')
   const targetRole = selectedRole ?? currentRow?.role ?? ROLE.USER
 
@@ -243,7 +250,9 @@ export function UsersMutateDrawer({
     try {
       const result = requireServerSuccess(await getUser(currentRow.id))
       if (result.success && result.data) {
-        form.reset(transformUserToFormDefaults(result.data))
+        const updated = transformUserToFormDefaults(result.data)
+        form.setValue('quota_dollars', updated.quota_dollars)
+        form.setValue('credit_limit', updated.credit_limit)
       }
       triggerRefresh()
     } catch (error) {
@@ -480,7 +489,7 @@ export function UsersMutateDrawer({
                           <Button
                             type='button'
                             variant='outline'
-                            onClick={() => setQuotaDialogOpen(true)}
+                            onClick={() => setQuotaDialog('balance')}
                           >
                             <Pencil className='mr-1 h-4 w-4' />
                             {t('Adjust Quota')}
@@ -493,6 +502,24 @@ export function UsersMutateDrawer({
                       </FormItem>
                     )}
                   />
+
+                  {isAdmin && (
+                    <div className='flex items-center justify-between gap-2'>
+                      <div className='min-w-0 text-sm'>
+                        <div className='font-medium'>{t('Credit limit')}</div>
+                        <div className='text-muted-foreground break-all tabular-nums'>
+                          {formatLogQuota(creditLimit)}
+                        </div>
+                      </div>
+                      <Button
+                        type='button'
+                        variant='outline'
+                        onClick={() => setQuotaDialog('credit')}
+                      >
+                        {t('Set credit limit')}
+                      </Button>
+                    </div>
+                  )}
 
                   <FormField
                     control={form.control}
@@ -656,12 +683,15 @@ export function UsersMutateDrawer({
       </Sheet>
 
       {/* Adjust Quota Dialog */}
-      {currentRow && (
+      {currentRow && quotaDialog && (
         <UserQuotaDialog
-          open={quotaDialogOpen}
-          onOpenChange={setQuotaDialogOpen}
+          open
+          onOpenChange={(next) => {
+            if (!next) setQuotaDialog(null)
+          }}
           userId={currentRow.id}
           currentQuota={parseQuotaFromDollars(currentQuotaRaw || 0)}
+          creditLimit={quotaDialog === 'credit' ? creditLimit : undefined}
           onSuccess={refreshUserData}
         />
       )}

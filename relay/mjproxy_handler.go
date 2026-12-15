@@ -228,11 +228,11 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 	info.PriceData = priceData
 
 	if info.GroupModelDiscountSnapshot == nil {
-		userQuota, quotaErr := model.GetUserQuota(info.UserId, false)
+		wallet, quotaErr := model.GetBillingWallet(info.UserId)
 		if quotaErr != nil {
 			return &dto.MidjourneyResponse{Code: 4, Description: quotaErr.Error()}
 		}
-		if userQuota-priceData.Quota < 0 {
+		if wallet.Available() < priceData.Quota {
 			return &dto.MidjourneyResponse{Code: 4, Description: "quota_not_enough"}
 		}
 	}
@@ -566,11 +566,11 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 	relayInfo.PriceData = priceData
 
 	if consumeQuota && relayInfo.GroupModelDiscountSnapshot == nil {
-		userQuota, quotaErr := model.GetUserQuota(relayInfo.UserId, false)
+		wallet, quotaErr := model.GetBillingWallet(relayInfo.UserId)
 		if quotaErr != nil {
 			return &dto.MidjourneyResponse{Code: 4, Description: quotaErr.Error()}
 		}
-		if userQuota-priceData.Quota < 0 {
+		if wallet.Available() < priceData.Quota {
 			return &dto.MidjourneyResponse{Code: 4, Description: "quota_not_enough"}
 		}
 	}

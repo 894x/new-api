@@ -44,7 +44,8 @@ export const userFormSchema = z.object({
   display_name: z.string().optional(),
   password: z.string().optional(),
   role: z.number().optional(),
-  quota_dollars: z.number().min(0).optional(),
+  quota_dollars: z.number().optional(),
+  credit_limit: z.number().optional(),
   group: z.string().optional(),
   remark: z.string().optional(),
   log_query_rate_limit: z
@@ -72,6 +73,7 @@ export const USER_FORM_DEFAULT_VALUES: UserFormValues = {
   password: '',
   role: 1, // Default to common user
   quota_dollars: 0,
+  credit_limit: 0,
   group: DEFAULT_GROUP,
   remark: '',
   // Filled against the backend catalog at render time; see UsersMutateDrawer.
@@ -134,6 +136,7 @@ export function transformUserToFormDefaults(user: User): UserFormValues {
     password: '',
     role: user.role,
     quota_dollars: quotaUnitsToDollars(user.quota),
+    credit_limit: user.credit_limit ?? 0,
     group: user.group || DEFAULT_GROUP,
     remark: user.remark || '',
     log_query_rate_limit: user.log_query_rate_limit ?? 0,
