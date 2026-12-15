@@ -19,12 +19,16 @@ For commercial licensing, please contact support@quantumnous.com
 export function applyFaviconToDom(url: string) {
   if (typeof document === 'undefined' || !url) return
   try {
-    const next = new URL(url, window.location.href).href
+    const parsed = new URL(url, window.location.href)
+    const next = parsed.href
     const existing =
       document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"]')
     if (existing.length === 1 && existing[0].href === next) return
     const link = document.createElement('link')
     link.rel = 'icon'
+    if (parsed.pathname.toLowerCase().endsWith('.svg')) {
+      link.type = 'image/svg+xml'
+    }
     link.href = url
     existing.forEach((l) => l.remove())
     document.head.appendChild(link)
