@@ -50,6 +50,7 @@ function LogCells(props: { log: UsageLog }) {
         .map((c) => {
           const Cell = c.cell as ComponentType<CellContext<UsageLog, unknown>>
           const context = {
+            column: { columnDef: c },
             row: { original: props.log, getValue: () => props.log.created_at },
           } as unknown as CellContext<UsageLog, unknown>
           return (

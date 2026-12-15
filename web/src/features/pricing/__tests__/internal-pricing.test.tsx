@@ -82,7 +82,7 @@ const log: UsageLog = {
 function LogPricePreview() {
   const table = useReactTable({
     data: [log],
-    columns: useCommonLogsColumns(true, false),
+    columns: useCommonLogsColumns(true, false, false, true),
     getCoreRowModel: getCoreRowModel(),
   })
   const cell = table

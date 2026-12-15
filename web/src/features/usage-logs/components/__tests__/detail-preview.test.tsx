@@ -73,9 +73,13 @@ function makeLog(other: LogOtherData): UsageLog {
   }
 }
 
-function DetailPreview(props: { other: LogOtherData; isAdmin: boolean }) {
+function DetailPreview(props: {
+  other: LogOtherData
+  isAdmin: boolean
+  requestId?: string
+}) {
   const table = useReactTable({
-    data: [makeLog(props.other)],
+    data: [{ ...makeLog(props.other), request_id: props.requestId ?? 'req-1' }],
     columns: useCommonLogsColumns(props.isAdmin, false),
     getCoreRowModel: getCoreRowModel(),
   })
@@ -183,7 +187,40 @@ test.each([
   }
 )
 
-test('keeps log details open when the parent refreshes with unchanged data', async () => {
+test('keeps the selected log open when account pricing arrives after the click', async () => {
+  const trigger = renderPreview(
+    {
+      is_task: true,
+      billing_mode: 'tiered_expr',
+      expr_b64: btoa('tier("images", u("images") * 0.25)'),
+      matched_tier: 'images',
+    },
+    false
+  )
+  fireEvent.click(trigger)
+  expect(await screen.findByRole('dialog')).toBeVisible()
+
+  client.setQueryData(['pricing', 'account', undefined], {
+    data: [
+      {
+        model_name: 'wan2.5-i2v-preview',
+        billing_usage_schema: {
+          images: { type: 'number', unit: 'count', unitLabel: { en: 'image' } },
+        },
+      },
+    ],
+    vendors: [],
+  })
+  await screen.findByText('images · images $0.25/image')
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).getByText('req-1')).toBeVisible()
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: /images · images/ }))
+  expect(await screen.findByRole('dialog')).toBeVisible()
+})
+
+test('keeps details open for the same log and closes them when another request replaces it', async () => {
   const other = { model_price: 0.25 }
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <I18nextProvider i18n={i18n}>
@@ -197,6 +234,8 @@ test('keeps log details open when the parent refreshes with unchanged data', asy
   expect(await screen.findByRole('dialog')).toBeVisible()
   rerender(<DetailPreview other={other} isAdmin />)
   expect(screen.getByRole('dialog')).toBeVisible()
+  rerender(<DetailPreview other={other} isAdmin requestId='req-2' />)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
 
 test.each([

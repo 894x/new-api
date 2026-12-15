@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { GroupBadge } from '@/components/group-badge'
@@ -71,18 +71,16 @@ import {
   isPerCallBilling,
 } from '../../lib/utils'
 import type { LogOtherData } from '../../types'
-import { DetailsDialog } from '../dialogs/details-dialog'
 import { LogCostDisplay } from '../log-cost-display'
 import { ModelBadge } from '../model-badge'
 import { TimingMetricsCell, StreamTpsCell } from '../timing-metrics-cell'
 import { UsageCell } from '../usage-cell'
 import { useUsageLogsContext } from '../usage-logs-provider'
-
-interface DetailSegment {
-  text: string
-  muted?: boolean
-  danger?: boolean
-}
+import {
+  DetailsCell,
+  type DetailsMeta,
+  type DetailSegment,
+} from './common-log-details-cell'
 
 function formatRatioCompact(ratio: number | undefined): string {
   if (ratio == null || !Number.isFinite(ratio)) return '-'
@@ -345,11 +343,31 @@ export function useCommonLogsColumns(
   showBillingSource = false,
   needsTaskPricing = false
 ): ColumnDef<UsageLog>[] {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { models } = usePricingData(needsTaskPricing, 'account')
   const currency = useSystemConfigStore((state) => state.config.currency)
   return useMemo(() => {
     const byModel = new Map(models.map((model) => [model.model_name, model]))
+    const detailsMeta: DetailsMeta = {
+      label: t('Details'),
+      isAdmin,
+      isRoot,
+      getSegments(log) {
+        const other = getLogOther(log)
+        const usageSchema = pluginUsageSchema(
+          byModel.get(log.model_name),
+          other?.admin_info?.task_plugin?.key
+        )
+        return buildDetailSegments(
+          log,
+          other,
+          t,
+          isAdmin,
+          i18n.language,
+          usageSchema
+        )
+      },
+    }
     const columns: ColumnDef<UsageLog>[] = [
       {
         accessorKey: 'created_at',
@@ -794,82 +812,9 @@ export function useCommonLogsColumns(
 
       {
         accessorKey: 'content',
-        header: t('Details'),
-        cell: function DetailsCell({ row }) {
-          const { t, i18n } = useTranslation()
-          const [dialogOpen, setDialogOpen] = useState(false)
-          const log = row.original
-          const other = getLogOther(log)
-
-          const usageSchema = pluginUsageSchema(
-            byModel.get(log.model_name),
-            other?.admin_info?.task_plugin?.key
-          )
-          const segments = buildDetailSegments(
-            log,
-            other,
-            t,
-            isAdmin,
-            i18n.language,
-            usageSchema
-          )
-          const primary = segments[0]
-          const hasMore = segments.length > 1
-          let primaryTextClass = 'text-foreground'
-          if (primary?.muted) {
-            primaryTextClass = 'text-muted-foreground/60'
-          } else if (primary?.danger) {
-            primaryTextClass = 'text-red-600 dark:text-red-400'
-          }
-          let detailPreview = (
-            <span className='text-muted-foreground/40'>—</span>
-          )
-          if (primary) {
-            detailPreview = (
-              <span
-                className={cn(
-                  'truncate leading-snug group-hover:underline',
-                  primaryTextClass
-                )}
-              >
-                {primary.text}
-                {hasMore && (
-                  <span className='text-muted-foreground/40 ml-0.5'>
-                    +{segments.length - 1}
-                  </span>
-                )}
-              </span>
-            )
-          } else if (log.content) {
-            detailPreview = (
-              <span className='text-muted-foreground truncate group-hover:underline'>
-                {log.content}
-              </span>
-            )
-          }
-
-          return (
-            <>
-              <button
-                type='button'
-                className='group flex max-w-[200px] items-center gap-1 text-left text-xs'
-                onClick={() => setDialogOpen(true)}
-                title={t('Click to view full details')}
-              >
-                {detailPreview}
-              </button>
-              {dialogOpen && (
-                <DetailsDialog
-                  log={log}
-                  isAdmin={isAdmin}
-                  isRoot={isRoot}
-                  open={dialogOpen}
-                  onOpenChange={setDialogOpen}
-                />
-              )}
-            </>
-          )
-        },
+        header: detailsMeta.label,
+        meta: detailsMeta,
+        cell: DetailsCell,
         size: 180,
         maxSize: 200,
       }
@@ -878,5 +823,5 @@ export function useCommonLogsColumns(
     return columns
     // Log formatters read currency settings from the store.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t, isAdmin, isRoot, showBillingSource, currency, models])
+  }, [t, i18n.language, isAdmin, isRoot, showBillingSource, currency, models])
 }
