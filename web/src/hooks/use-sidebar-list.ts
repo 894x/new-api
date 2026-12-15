@@ -17,35 +17,67 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
+import dayjs from 'dayjs'
 import { useCallback, useState } from 'react'
 
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
-const adminLists = {
+const lists = {
+  keys: '/api/token/',
   users: '/api/user/',
   redemptions: '/api/redemption/',
   'admin-subscription-plans': '/api/subscription/admin/plans',
 } as const
 
-type AdminList = keyof typeof adminLists
+type SidebarList = keyof typeof lists
 
-export function adminListCountQuery(list: AdminList, userId: number) {
+async function fetchCount(
+  url: string,
+  range?: { start_timestamp: number; end_timestamp: number }
+) {
+  const response = await api.get<{
+    success: boolean
+    data?: { total: number }
+  }>(url, {
+    params: { count_only: true, p: 1, page_size: 1, ...range },
+  })
+  return requireServerSuccess(response.data).data?.total ?? null
+}
+
+export function sidebarListCountQuery(list: SidebarList, userId: number) {
   return {
     queryKey: [list, 'sidebar', userId] as const,
-    queryFn: async () => {
-      const response = await api.get<{
-        success: boolean
-        data?: { total: number }
-      }>(adminLists[list], {
-        params: { count_only: true, p: 1, page_size: 1 },
+    queryFn: () => fetchCount(lists[list]),
+  }
+}
+
+const logLists = {
+  common: { all: '/api/log/', self: '/api/log/self' },
+  audit: { all: '/api/audit', self: '/api/audit/self' },
+  task: { all: '/api/task', self: '/api/task/self' },
+}
+
+export function sidebarLogCountQuery(
+  category: keyof typeof logLists,
+  userId: number,
+  role: number,
+  scope: 'all' | 'self'
+) {
+  return {
+    queryKey: [category, userId, scope, 'sidebar', role] as const,
+    refetchInterval: 5 * 60_000,
+    queryFn: () => {
+      const now = dayjs()
+      return fetchCount(logLists[category][scope], {
+        start_timestamp: now.startOf('day').unix(),
+        end_timestamp: now.unix(),
       })
-      return requireServerSuccess(response.data).data?.total ?? null
     },
   }
 }
 
-export function useAdminListRefresh(list: AdminList) {
+export function useSidebarListRefresh(list: SidebarList) {
   const client = useQueryClient()
   const [refreshTrigger, setRefreshTrigger] = useState(0)
   const triggerRefresh = useCallback(() => {

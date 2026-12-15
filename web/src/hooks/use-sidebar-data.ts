@@ -34,7 +34,11 @@ import {
   Wallet,
 } from '@/components/icons'
 import { getAdminNavGroups } from '@/components/layout/config/admin.config'
-import type { SidebarData } from '@/components/layout/types'
+import type { NavCount, SidebarData } from '@/components/layout/types'
+import {
+  sidebarListCountQuery,
+  sidebarLogCountQuery,
+} from '@/hooks/use-sidebar-list'
 import {
   hasPermission,
   ADMIN_PERMISSION_RESOURCES,
@@ -46,6 +50,24 @@ import { useAuthStore } from '@/stores/auth-store'
 export function useSidebarData(): SidebarData {
   const { t } = useTranslation()
   const user = useAuthStore((state) => state.auth.user)
+  const logCount = (
+    category: 'common' | 'audit' | 'task'
+  ): NavCount | undefined => {
+    if (!user) return
+    const canReadAll =
+      user.role >= ROLE.ADMIN &&
+      (category !== 'audit' ||
+        hasPermission(
+          user,
+          ADMIN_PERMISSION_RESOURCES.AUDIT,
+          ADMIN_PERMISSION_ACTIONS.READ
+        ))
+    const scope = canReadAll ? 'all' : 'self'
+    return {
+      label: `${t('Today')} · ${canReadAll ? t('All') : t('Only Mine')}`,
+      ...sidebarLogCountQuery(category, user.id, user.role, scope),
+    }
+  }
   const canReadManagedUsers = hasPermission(
     user,
     ADMIN_PERMISSION_RESOURCES.USER,
@@ -87,16 +109,24 @@ export function useSidebarData(): SidebarData {
             title: t('API Keys'),
             url: '/keys',
             icon: Key,
+            count: user
+              ? {
+                  label: t('All API keys'),
+                  ...sidebarListCountQuery('keys', user.id),
+                }
+              : undefined,
           },
           {
             title: t('Usage Logs'),
             url: '/usage-logs/common',
             icon: FileText,
+            count: logCount('common'),
           },
           {
             title: t('Audit Logs'),
             url: '/usage-logs/audit',
             icon: ClipboardList,
+            count: logCount('audit'),
           },
           {
             title: t('Task Logs'),
@@ -104,6 +134,7 @@ export function useSidebarData(): SidebarData {
             activeUrls: ['/usage-logs/drawing'],
             configUrls: ['/usage-logs/drawing', '/usage-logs/task'],
             icon: ListTodo,
+            count: logCount('task'),
           },
           ...((user?.role ?? 0) >= ROLE.ADMIN
             ? [

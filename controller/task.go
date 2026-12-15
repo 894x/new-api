@@ -417,8 +417,17 @@ func GetAllTask(c *gin.Context) {
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
 	queryParams := model.SyncTaskQueryParams{Platform: constant.TaskPlatform(c.Query("platform")), TaskID: c.Query("task_id"), Status: c.Query("status"), Action: c.Query("action"), StartTimestamp: startTimestamp, EndTimestamp: endTimestamp, ChannelID: c.Query("channel_id")}
+	total, err := model.TaskCountAllTasks(queryParams)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if c.Query("count_only") == "true" {
+		common.ApiSuccess(c, gin.H{"total": total})
+		return
+	}
 	items := model.TaskGetAllTasks(pageInfo.GetStartIdx(), pageInfo.GetPageSize(), queryParams)
-	pageInfo.SetTotal(int(model.TaskCountAllTasks(queryParams)))
+	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(tasksToDto(items, true, c.GetInt("role"), c))
 	common.ApiSuccess(c, pageInfo)
 }
@@ -429,8 +438,17 @@ func GetUserTask(c *gin.Context) {
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
 	queryParams := model.SyncTaskQueryParams{Platform: constant.TaskPlatform(c.Query("platform")), TaskID: c.Query("task_id"), Status: c.Query("status"), Action: c.Query("action"), StartTimestamp: startTimestamp, EndTimestamp: endTimestamp}
+	total, err := model.TaskCountAllUserTask(userID, queryParams)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if c.Query("count_only") == "true" {
+		common.ApiSuccess(c, gin.H{"total": total})
+		return
+	}
 	items := model.TaskGetAllUserTask(userID, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), queryParams)
-	pageInfo.SetTotal(int(model.TaskCountAllUserTask(userID, queryParams)))
+	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(tasksToDto(items, false, common.RoleCommonUser, c))
 	common.ApiSuccess(c, pageInfo)
 }

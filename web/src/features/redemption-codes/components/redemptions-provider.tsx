@@ -18,8 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import React, { useState } from 'react'
 
-import { useAdminListRefresh } from '@/hooks/use-admin-list'
 import useDialogState from '@/hooks/use-dialog'
+import { useSidebarListRefresh } from '@/hooks/use-sidebar-list'
 
 import type { Redemption, RedemptionsDialogType } from '../types'
 
@@ -43,7 +43,8 @@ export function RedemptionsProvider({
 }) {
   const [open, setOpen] = useDialogState<RedemptionsDialogType>(null)
   const [currentRow, setCurrentRow] = useState<Redemption | null>(null)
-  const { refreshTrigger, triggerRefresh } = useAdminListRefresh('redemptions')
+  const { refreshTrigger, triggerRefresh } =
+    useSidebarListRefresh('redemptions')
 
   return (
     <RedemptionsContext

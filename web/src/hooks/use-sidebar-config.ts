@@ -255,6 +255,14 @@ function filterNavItems(
 ): NavItem[] {
   return items
     .map((item) => {
+      // A secondary tab can keep the link visible when its primary list is hidden.
+      if (
+        item.url &&
+        item.count &&
+        !isModuleEnabled(item.url, adminConfig, userConfig)
+      ) {
+        return { ...item, count: undefined }
+      }
       // If collapsible item, also filter its sub-items
       if ('items' in item && item.items) {
         const filteredSubItems = item.items.filter((subItem) =>

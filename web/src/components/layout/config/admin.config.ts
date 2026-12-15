@@ -37,7 +37,7 @@ import { channelsQueryKeys } from '@/features/channels/lib/channel-actions'
 import { listRoutingPools, routingPoolKeys } from '@/features/model-routing/api'
 import { getModels } from '@/features/models/api'
 import { modelsQueryKeys } from '@/features/models/lib/query-keys'
-import { adminListCountQuery } from '@/hooks/use-admin-list'
+import { sidebarListCountQuery } from '@/hooks/use-sidebar-list'
 import {
   ADMIN_PERMISSION_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
@@ -136,7 +136,7 @@ export function getAdminNavGroups(
       url: '/users',
       icon: User,
       count: canReadUsers
-        ? { label: t('All users'), ...adminListCountQuery('users', user.id) }
+        ? { label: t('All users'), ...sidebarListCountQuery('users', user.id) }
         : undefined,
     },
   ]
@@ -154,7 +154,7 @@ export function getAdminNavGroups(
       icon: Ticket,
       count: {
         label: t('Redemption Codes'),
-        ...adminListCountQuery('redemptions', user.id),
+        ...sidebarListCountQuery('redemptions', user.id),
       },
     },
     {
@@ -163,7 +163,7 @@ export function getAdminNavGroups(
       icon: CreditCard,
       count: {
         label: t('Subscription Plans'),
-        ...adminListCountQuery('admin-subscription-plans', user.id),
+        ...sidebarListCountQuery('admin-subscription-plans', user.id),
       },
     }
   )

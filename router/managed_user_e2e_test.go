@@ -291,8 +291,8 @@ func itemIDs(t *testing.T, items []any, key string) []int {
 
 func TestAdminListCountsExcludeRecordsAndRespectVisibility(t *testing.T) {
 	f := setupManagedUserE2E(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Redemption{}, &model.SubscriptionPlan{}, &model.AuditLog{}))
 	grantManagedUserPermissions(t, f, f.managerA)
-	require.NoError(t, model.DB.AutoMigrate(&model.Redemption{}, &model.SubscriptionPlan{}))
 	require.NoError(t, model.DB.Create(&model.Redemption{Key: "private-code"}).Error)
 	require.NoError(t, model.DB.Create(&model.SubscriptionPlan{Title: "Starter"}).Error)
 	require.NoError(t, model.DB.Create(&model.SubscriptionPlan{Title: "Pro"}).Error)
@@ -318,6 +318,40 @@ func TestAdminListCountsExcludeRecordsAndRespectVisibility(t *testing.T) {
 	items := pageItems(t, response)
 	require.Len(t, items, 1)
 	assert.Equal(t, "private-code", items[0].(map[string]any)["key"])
+}
+
+func TestGeneralSidebarCountsRespectScopeAndTimeRange(t *testing.T) {
+	f := setupManagedUserE2E(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Token{}, &model.Task{}, &model.AuditLog{}))
+	for _, user := range []model.User{f.managerA, f.managerB} {
+		require.NoError(t, model.DB.Create(&model.Token{UserId: user.Id, Key: user.Username}).Error)
+		for _, timestamp := range []int64{100, 200} {
+			id := user.Username + strconv.FormatInt(timestamp, 10)
+			require.NoError(t, model.DB.Create(&model.Log{UserId: user.Id, CreatedAt: timestamp}).Error)
+			require.NoError(t, model.DB.Create(&model.Task{UserId: user.Id, TaskID: id, SubmitTime: timestamp}).Error)
+			require.NoError(t, model.DB.Create(&model.AuditLog{UserId: user.Id, ActorRole: user.Role, EventId: id, CreatedAt: timestamp}).Error)
+		}
+	}
+
+	for _, tc := range []struct {
+		path  string
+		user  int
+		total float64
+	}{
+		{"/api/token/", f.managerA.Id, 1},
+		{"/api/token/", f.root.Id, 0},
+		{"/api/log/self", f.managerA.Id, 1},
+		{"/api/audit/self", f.managerA.Id, 1},
+		{"/api/task/self", f.managerA.Id, 1},
+		{"/api/log/", f.root.Id, 2},
+		{"/api/audit", f.root.Id, 2},
+		{"/api/task", f.root.Id, 2},
+	} {
+		status, response := f.request(t, http.MethodGet, tc.path+"?count_only=true&page_size=1&start_timestamp=150&end_timestamp=250", tc.user, nil)
+		require.Equal(t, http.StatusOK, status, tc.path)
+		require.Equal(t, true, response["success"], tc.path)
+		assert.Equal(t, map[string]any{"total": tc.total}, response["data"], tc.path)
+	}
 }
 
 func TestManagedUserPermissionsEndToEnd(t *testing.T) {

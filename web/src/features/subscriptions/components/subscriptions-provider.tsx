@@ -22,8 +22,8 @@ import {
   getOptionValue,
   useSystemOptions,
 } from '@/features/system-settings/hooks/use-system-options'
-import { useAdminListRefresh } from '@/hooks/use-admin-list'
 import useDialogState from '@/hooks/use-dialog'
+import { useSidebarListRefresh } from '@/hooks/use-sidebar-list'
 
 import type { PlanRecord, SubscriptionsDialogType } from '../types'
 
@@ -49,7 +49,7 @@ export function SubscriptionsProvider({
 }) {
   const [open, setOpen] = useDialogState<SubscriptionsDialogType>(null)
   const [currentRow, setCurrentRow] = useState<PlanRecord | null>(null)
-  const { refreshTrigger, triggerRefresh } = useAdminListRefresh(
+  const { refreshTrigger, triggerRefresh } = useSidebarListRefresh(
     'admin-subscription-plans'
   )
   const { data } = useSystemOptions()

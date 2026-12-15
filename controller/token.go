@@ -245,6 +245,15 @@ func GetTokenBindingChannels(c *gin.Context) {
 
 func GetAllTokens(c *gin.Context) {
 	userId := c.GetInt("id")
+	if c.Query("count_only") == "true" {
+		total, err := model.CountUserTokens(userId)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		common.ApiSuccess(c, gin.H{"total": total})
+		return
+	}
 	pageInfo := common.GetPageQuery(c)
 	tokens, err := model.GetAllUserTokens(userId, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 	if err != nil {

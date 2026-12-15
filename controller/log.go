@@ -93,6 +93,14 @@ func GetLogStatusCodeStats(c *gin.Context) {
 	common.ApiSuccess(c, stats)
 }
 
+// A zero limit lets log queries stop after counting the same filtered rows.
+func logPageLimit(c *gin.Context, page *common.PageInfo) int {
+	if c.Query("count_only") == "true" {
+		return 0
+	}
+	return page.GetPageSize()
+}
+
 func GetAllLogs(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 	logType, _ := strconv.Atoi(c.Query("type"))
@@ -114,9 +122,14 @@ func GetAllLogs(c *gin.Context) {
 			return
 		}
 	}
-	logs, total, err := model.GetAllLogs(logType, startTimestamp, endTimestamp, modelName, username, tokenName, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), channel, group, requestId, upstreamRequestId, statusCode)
+	limit := logPageLimit(c, pageInfo)
+	logs, total, err := model.GetAllLogs(logType, startTimestamp, endTimestamp, modelName, username, tokenName, pageInfo.GetStartIdx(), limit, channel, group, requestId, upstreamRequestId, statusCode)
 	if err != nil {
 		common.ApiError(c, err)
+		return
+	}
+	if limit == 0 {
+		common.ApiSuccess(c, gin.H{"total": total})
 		return
 	}
 	if c.GetInt("role") < common.RoleRootUser {
@@ -141,9 +154,14 @@ func GetUserLogs(c *gin.Context) {
 	modelName := c.Query("model_name")
 	group := c.Query("group")
 	requestId := c.Query("request_id")
-	logs, total, err := model.GetUserLogs(userId, logType, startTimestamp, endTimestamp, modelName, tokenName, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), group, requestId)
+	limit := logPageLimit(c, pageInfo)
+	logs, total, err := model.GetUserLogs(userId, logType, startTimestamp, endTimestamp, modelName, tokenName, pageInfo.GetStartIdx(), limit, group, requestId)
 	if err != nil {
 		common.ApiError(c, err)
+		return
+	}
+	if limit == 0 {
+		common.ApiSuccess(c, gin.H{"total": total})
 		return
 	}
 	sanitizeUserErrorLogs(c, logs)

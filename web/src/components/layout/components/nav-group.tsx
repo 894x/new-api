@@ -135,6 +135,7 @@ function NavCountBadge(props: { count: NavCount }) {
   const { data, isError } = useQuery({
     queryKey: props.count.queryKey,
     queryFn: props.count.queryFn,
+    refetchInterval: props.count.refetchInterval,
     staleTime: 60_000,
     retry: false,
     meta: { errorToast: false, redirectOnServerError: false },
@@ -158,7 +159,7 @@ function NavCountBadge(props: { count: NavCount }) {
  * Sidebar menu link item
  */
 function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
-  const { isMobile, setOpenMobile } = useSidebar()
+  const { state, isMobile, setOpenMobile } = useSidebar()
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
@@ -175,6 +176,9 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
         {item.icon && <item.icon className='shrink-0' />}
         <span className='min-w-0 flex-1 truncate'>{item.title}</span>
         {item.badge && <NavBadge>{item.badge}</NavBadge>}
+        {item.count && (isMobile || state === 'expanded') && (
+          <NavCountBadge count={item.count} />
+        )}
       </SidebarMenuButton>
     </SidebarMenuItem>
   )

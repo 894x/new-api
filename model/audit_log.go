@@ -199,6 +199,9 @@ func GetAuditLogs(filter AuditLogFilter, start, limit, viewerRole int) ([]*Audit
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
+	if limit == 0 {
+		return nil, total, nil
+	}
 	logs := make([]*AuditLog, 0)
 	if err := query.Order("created_at DESC").Order("event_id DESC").Offset(start).Limit(limit).Find(&logs).Error; err != nil {
 		return nil, 0, err

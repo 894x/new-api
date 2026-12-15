@@ -20,6 +20,7 @@ import React, { useState, useCallback, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import useDialogState from '@/hooks/use-dialog'
+import { useSidebarListRefresh } from '@/hooks/use-sidebar-list'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { fetchTokenKey, fetchTokenKeysBatch } from '../api'
@@ -49,7 +50,7 @@ export function ApiKeysProvider({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation()
   const [open, setOpen] = useDialogState<ApiKeysDialogType>(null)
   const [currentRow, setCurrentRow] = useState<ApiKey | null>(null)
-  const [refreshTrigger, setRefreshTrigger] = useState(0)
+  const { refreshTrigger, triggerRefresh } = useSidebarListRefresh('keys')
   const [resolvedKey, setResolvedKey] = useState('')
 
   const [resolvedKeys, setResolvedKeys] = useState<Record<number, string>>({})
@@ -67,10 +68,6 @@ export function ApiKeysProvider({ children }: { children: React.ReactNode }) {
     setCopiedKeyId(id)
     clearTimeout(copiedTimerRef.current)
     copiedTimerRef.current = setTimeout(() => setCopiedKeyId(null), 2000)
-  }, [])
-
-  const triggerRefresh = useCallback(() => {
-    setRefreshTrigger((prev) => prev + 1)
   }, [])
 
   const resolveRealKey = useCallback(

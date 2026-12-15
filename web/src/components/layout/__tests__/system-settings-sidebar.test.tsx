@@ -40,6 +40,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { SidebarProvider } from '@/components/ui/sidebar'
 import {
+  ApiKeysProvider,
+  useApiKeys,
+} from '@/features/keys/components/api-keys-provider'
+import {
   RedemptionsProvider,
   useRedemptions,
 } from '@/features/redemption-codes/components/redemptions-provider'
@@ -62,15 +66,23 @@ function renderSettingsSidebar({
   path = '/',
   role = ROLE.SUPER_ADMIN,
   admin = {},
+  consoleModules = {
+    token: false,
+    log: false,
+    audit: false,
+    task: false,
+    midjourney: false,
+  },
 }: {
   client?: QueryClient
   open?: boolean
   path?: string
   role?: RoleValue
   admin?: Record<string, boolean>
+  consoleModules?: Record<string, boolean>
 } = {}) {
   client.setQueryData(['status'], {
-    SidebarModulesAdmin: JSON.stringify({ admin }),
+    SidebarModulesAdmin: JSON.stringify({ admin, console: consoleModules }),
   })
   useAuthStore.getState().auth.setUser({ id: 1, username: 'alex', role })
   const root = createRootRoute({
@@ -119,6 +131,96 @@ it('keeps the main navigation when opening a settings page and returning to chan
     await screen.findByRole('link', { name: 'Channels', current: 'page' })
   ).toBeVisible()
   expect(screen.getByText('System Settings')).toBeVisible()
+})
+
+it('shows personal key and daily log totals on the right and refreshes the key count with the list', async () => {
+  const totals: Record<string, number> = {
+    '/api/token/': 2,
+    '/api/log/self': 12345,
+    '/api/audit/self': 0,
+    '/api/task/self': 7,
+  }
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: { success: true, data: { total: totals[url] } },
+  }))
+  const client = new QueryClient()
+  renderSettingsSidebar({ client, role: ROLE.USER, consoleModules: {} })
+  const { result } = renderHook(useApiKeys, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>
+        <ApiKeysProvider>{children}</ApiKeysProvider>
+      </QueryClientProvider>
+    ),
+  })
+  const keys = await screen.findByRole('link', {
+    name: /^API Keys.*All API keys 2/,
+  })
+  expect(within(keys).getByTitle('All API keys')).toHaveClass(
+    'ms-auto',
+    'shrink-0'
+  )
+  expect(within(keys).getByText('API Keys')).toHaveClass('flex-1', 'truncate')
+  expect(
+    screen.getByRole('link', { name: /^Usage Logs.*Today · Only Mine 12,345/ })
+  ).toBeVisible()
+  expect(
+    screen.getByRole('link', { name: /^Audit Logs.*Today · Only Mine 0/ })
+  ).toBeVisible()
+  expect(
+    screen.getByRole('link', { name: /^Task Logs.*Today · Only Mine 7/ })
+  ).toBeVisible()
+  expect(get).toHaveBeenCalledTimes(4)
+  for (const [url, config] of get.mock.calls) {
+    expect(config?.params.count_only).toBe(true)
+    if (url !== '/api/token/') {
+      expect(config?.params.start_timestamp).toBe(
+        new Date().setHours(0, 0, 0, 0) / 1000
+      )
+      expect(config?.params.end_timestamp).toBeGreaterThanOrEqual(
+        config?.params.start_timestamp
+      )
+    }
+  }
+  totals['/api/token/'] = 1
+  act(() => result.current.triggerRefresh())
+  expect(
+    await screen.findByRole('link', { name: /^API Keys.*All API keys 1/ })
+  ).toBeVisible()
+  expect(get).toHaveBeenCalledTimes(5)
+})
+
+it('uses permitted log scopes, skips hidden lists and leaves a failed count navigable', async () => {
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: { success: url === '/api/log/', data: { total: 42 } },
+  }))
+  renderSettingsSidebar({
+    role: ROLE.ADMIN,
+    consoleModules: { token: false, task: false, midjourney: true },
+  })
+  expect(
+    await screen.findByRole('link', { name: /^Usage Logs.*Today · All 42/ })
+  ).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Audit Logs' })).toHaveAttribute(
+    'href',
+    '/usage-logs/audit'
+  )
+  expect(screen.getByRole('link', { name: 'Task Logs' })).toBeVisible()
+  expect(get.mock.calls.map(([url]) => url).sort()).toEqual([
+    '/api/audit/self',
+    '/api/log/',
+  ])
+})
+
+it('does not request top-level totals in icon-only mode', async () => {
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValue({ data: { success: true, data: { total: 7 } } })
+  renderSettingsSidebar({ open: false, consoleModules: {} })
+  expect(await screen.findByRole('link', { name: 'API Keys' })).toHaveAttribute(
+    'href',
+    '/keys'
+  )
+  expect(get).not.toHaveBeenCalled()
 })
 
 it('loads counts when expanded and distinguishes enabled channels from all channels', async () => {

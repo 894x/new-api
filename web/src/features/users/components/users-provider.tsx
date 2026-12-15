@@ -22,8 +22,8 @@ import {
   SecureVerificationDialog,
   useSecureVerification,
 } from '@/features/auth/secure-verification'
-import { useAdminListRefresh } from '@/hooks/use-admin-list'
 import useDialogState from '@/hooks/use-dialog'
+import { useSidebarListRefresh } from '@/hooks/use-sidebar-list'
 
 import type { User, UsersDialogType } from '../types'
 
@@ -47,7 +47,7 @@ const UsersContext = React.createContext<UsersContextType | null>(null)
 export function UsersProvider({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useDialogState<UsersDialogType>(null)
   const [currentRow, setCurrentRow] = useState<User | null>(null)
-  const { refreshTrigger, triggerRefresh } = useAdminListRefresh('users')
+  const { refreshTrigger, triggerRefresh } = useSidebarListRefresh('users')
   // The dialog mounts once here; consumers only receive the proof token, and
   // the memoized value keeps dialog keystrokes from re-rendering the table.
   const verification = useSecureVerification()

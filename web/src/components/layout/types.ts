@@ -34,6 +34,7 @@ type BaseNavItem = {
  */
 export type NavLink = BaseNavItem & {
   url: LinkProps['to'] | (string & {})
+  count?: NavCount
   items?: never
   type?: never
 }
@@ -42,7 +43,7 @@ export type NavLink = BaseNavItem & {
  * Navigation collapsible type - collapsible navigation with sub-items
  */
 export type NavCollapsible = BaseNavItem & {
-  items: (NavLink & { count?: NavCount })[]
+  items: NavLink[]
   url?: never
   type?: never
 }
@@ -51,6 +52,7 @@ export type NavCount = {
   label: string
   queryKey: readonly unknown[]
   queryFn: () => Promise<number | null>
+  refetchInterval?: number
 }
 
 /**
