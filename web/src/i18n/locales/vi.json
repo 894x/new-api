@@ -4332,6 +4332,7 @@
     "Map request model names to actual provider model names (JSON format)": "Ánh xạ tên mô hình yêu cầu đến tên mô hình thực tế của nhà cung cấp (định dạng JSON)",
     "Map response status codes (JSON format)": "Ánh xạ mã trạng thái phản hồi (định dạng JSON)",
     "Map upstream status codes to different codes": "Ánh xạ mã trạng thái upstream sang các mã khác",
+    "Mark as read": "Đánh dấu đã đọc",
     "Markdown": "Markdown",
     "Market Share": "Thị phần",
     "Marketing": "Tiếp thị",

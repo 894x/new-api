@@ -17,175 +17,174 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { useState, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
-import { useStatus } from '@/hooks/use-status'
 import { getNotice } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { statusQueryOptions } from '@/lib/status-query'
+import { useAuthStore } from '@/stores/auth-store'
 import { useNotificationStore } from '@/stores/notification-store'
 
-function hashString(input: string): string {
-  let hash = 0
-  if (!input) return '0'
-
-  for (let i = 0; i < input.length; i += 1) {
-    const chr = input.charCodeAt(i)
-    hash = (hash << 5) - hash + chr
-    hash |= 0
-  }
-
-  return hash.toString(36)
+export interface AnnouncementItem {
+  id?: number | string
+  type?: string
+  content: string
+  extra?: string
+  publishDate?: string
 }
 
-/**
- * Generate a unique key for an announcement
- * Prefer backend id, fall back to a content hash so edits register
- */
-function getAnnouncementKey(item: Record<string, unknown>): string {
-  if (!item) return ''
+// IDs may be reused after a deletion. Include the published content as well.
+export function getAnnouncementKey(item: AnnouncementItem): string {
+  return JSON.stringify([
+    item.id,
+    item.publishDate,
+    item.content,
+    item.extra,
+    item.type,
+  ])
+}
 
-  if (item.id !== undefined && item.id !== null) {
-    return `id:${item.id}`
-  }
+const notificationPolling = {
+  staleTime: 60_000,
+  refetchInterval: 60_000,
+  refetchOnWindowFocus: true,
+  // Background checks must not interrupt the user's work during an outage.
+  meta: { errorToast: false, redirectOnServerError: false },
+}
 
-  const fingerprint = JSON.stringify({
-    publishDate: (item?.publishDate as string) || '',
-    content: ((item?.content as string) || '').trim(),
-    extra: ((item?.extra as string) || '').trim(),
-    type: (item?.type as string) || '',
-    title: ((item?.title as string) || '').trim(),
-    link: ((item?.link as string) || '').trim(),
+interface Reminder {
+  login: string
+  notice: string
+  announcements: AnnouncementItem[]
+}
+
+export function useNotifications(historyOpen = false) {
+  const reader = useAuthStore((state) => String(state.auth.user?.id ?? 'guest'))
+  const login = useAuthStore(({ auth }) => {
+    const session = auth.session
+    if (!session) return reader
+    // Login timestamps have second precision. Distinguish rapid re-logins
+    // without persisting the session ID or any credentials.
+    let tag = 0
+    for (const char of session.sid) {
+      tag = (tag * 31 + char.charCodeAt(0)) >>> 0
+    }
+    return `${reader}:${session.created_at}:${tag}`
   })
-  return `hash:${hashString(fingerprint)}`
-}
+  const { lastReadNotice, readAnnouncementKeys, confirmRead, deferred, defer } =
+    useNotificationStore(reader)
+  const postponed = deferred?.login === login ? deferred : null
+  const [manualLogin, setManualLogin] = useState<string | null>(null)
+  const [reminder, setReminder] = useState<Reminder | null>(null)
 
-/**
- * Hook to manage notifications (Notice + Announcements)
- * Provides unread counts and read status management
- */
-export function useNotifications() {
-  const [popoverOpen, setPopoverOpen] = useState(false)
-  const [activeTab, setActiveTab] = useState<'notice' | 'announcements'>(
-    'notice'
-  )
-
-  // Fetch Notice from API
-  const {
-    data: noticeResponse,
-    isLoading: noticeLoading,
-    refetch: refetchNotice,
-  } = useQuery({
+  const noticeQuery = useQuery({
     queryKey: ['notice'],
     queryFn: async () => requireServerSuccess(await getNotice()),
-    staleTime: 1000 * 60 * 5, // 5 minutes
+    ...notificationPolling,
+  })
+  // Subscribe to the shared query without showing stale localStorage placeholders.
+  const statusQuery = useQuery({
+    ...statusQueryOptions,
+    ...notificationPolling,
   })
 
-  // Fetch Announcements from status
-  const { status, loading: statusLoading } = useStatus()
-  const announcementsEnabled = status?.announcements_enabled ?? false
-  const announcements = useMemo<Record<string, unknown>[]>(() => {
-    if (!announcementsEnabled) return []
-    return ((status?.announcements || []) as Record<string, unknown>[]).slice(
-      0,
-      20
+  const notice = noticeQuery.data?.data?.trim() ?? ''
+  const unreadNotice = notice !== lastReadNotice ? notice : ''
+  const status = statusQuery.data
+  const announcements = useMemo(() => {
+    if (
+      !status?.announcements_enabled ||
+      !Array.isArray(status.announcements)
+    ) {
+      return []
+    }
+    return status.announcements.filter(
+      (item): item is AnnouncementItem =>
+        typeof item?.content === 'string' && item.content.trim() !== ''
     )
-  }, [announcementsEnabled, status?.announcements])
+  }, [status])
+  const unreadAnnouncements = useMemo(() => {
+    const read = new Set(readAnnouncementKeys)
+    return announcements.filter((item) => !read.has(getAnnouncementKey(item)))
+  }, [announcements, readAnnouncementKeys])
+  const unreadCount = Number(Boolean(unreadNotice)) + unreadAnnouncements.length
+  const loading = noticeQuery.isLoading || statusQuery.isLoading
 
-  // Notification store
-  const {
-    lastReadNotice,
-    markNoticeRead,
-    markAnnouncementsRead,
-    isAnnouncementRead,
-  } = useNotificationStore()
-
-  // Extract notice content
-  const noticeContent = noticeResponse?.success
-    ? (noticeResponse.data || '').trim()
-    : ''
-
-  // Calculate unread counts
-  const unreadCounts = useMemo(() => {
-    const noticeUnread =
-      noticeContent && noticeContent !== lastReadNotice ? 1 : 0
-
-    const announcementsUnread = announcements.filter(
-      (item: Record<string, unknown>) => {
-        const key = getAnnouncementKey(item)
-        return !isAnnouncementRead(key)
-      }
-    ).length
-
-    return {
-      notice: noticeUnread,
-      announcements: announcementsUnread,
-      total: noticeUnread + announcementsUnread,
-    }
-  }, [noticeContent, lastReadNotice, announcements, isAnnouncementRead])
-
-  const markAnnouncementsAsRead = () => {
-    if (announcements.length > 0) {
-      const allKeys = announcements.map((item: Record<string, unknown>) =>
-        getAnnouncementKey(item)
-      )
-      markAnnouncementsRead(allKeys)
-    }
-  }
-
-  // Handle popover open
-  const handleOpenPopover = (tab?: 'notice' | 'announcements') => {
-    const nextTab = tab || activeTab
-
-    // Mark currently visible content as read when opening the notification center
-    if (noticeContent) {
-      markNoticeRead(noticeContent)
-    }
-    if (nextTab === 'announcements') {
-      markAnnouncementsAsRead()
-    }
-
-    setActiveTab(nextTab)
-    setPopoverOpen(true)
-  }
-
-  const handlePopoverOpenChange = (open: boolean) => {
-    if (open) {
-      handleOpenPopover(activeTab)
+  useEffect(() => {
+    if (loading || historyOpen || !unreadCount) {
+      setReminder(null)
       return
     }
 
-    setPopoverOpen(false)
-  }
-
-  // Handle tab change - mark announcements as read when switching to that tab
-  const handleTabChange = (tab: 'notice' | 'announcements') => {
-    setActiveTab(tab)
-
-    if (tab === 'announcements') {
-      markAnnouncementsAsRead()
-    }
-  }
+    const skip = manualLogin === login ? null : postponed
+    const pendingNotice = unreadNotice === skip?.notice ? '' : unreadNotice
+    const skipped = new Set(skip?.announcementKeys)
+    const pending = unreadAnnouncements.filter(
+      (item) => !skipped.has(getAnnouncementKey(item))
+    )
+    const keys = new Set(pending.map(getAnnouncementKey))
+    setReminder((current) => {
+      if (!pendingNotice && !pending.length) return null
+      // Keep the batch stable while reading. Newly arrived items need their
+      // own confirmation, but withdrawn or already confirmed items must go.
+      if (
+        current?.login === login &&
+        (!current.notice || current.notice === pendingNotice) &&
+        current.announcements.every((item) =>
+          keys.has(getAnnouncementKey(item))
+        )
+      ) {
+        return current
+      }
+      return {
+        login,
+        notice: pendingNotice,
+        announcements: pending,
+      }
+    })
+  }, [
+    postponed,
+    manualLogin,
+    historyOpen,
+    loading,
+    login,
+    unreadAnnouncements,
+    unreadCount,
+    unreadNotice,
+  ])
 
   return {
-    // Data
-    notice: noticeContent,
+    notice,
     announcements,
-    loading: noticeLoading || statusLoading,
-
-    // Unread counts
-    unreadCount: unreadCounts.total,
-    unreadNoticeCount: unreadCounts.notice,
-    unreadAnnouncementsCount: unreadCounts.announcements,
-
-    // Popover state
-    popoverOpen,
-    setPopoverOpen: handlePopoverOpenChange,
-    activeTab,
-    setActiveTab: handleTabChange,
-
-    // Actions
-    openPopover: handleOpenPopover,
-    closePopover: () => setPopoverOpen(false),
-    refetchNotice,
+    loading,
+    unreadCount,
+    reminder: reminder?.login === login ? reminder : null,
+    remindLater: () => {
+      if (reminder?.login !== login) return
+      const keys = new Set(postponed?.announcementKeys)
+      for (const item of reminder.announcements) {
+        keys.add(getAnnouncementKey(item))
+      }
+      defer({
+        login,
+        notice: reminder.notice || postponed?.notice || '',
+        announcementKeys: unreadAnnouncements
+          .map(getAnnouncementKey)
+          .filter((key) => keys.has(key)),
+      })
+      setManualLogin(null)
+      setReminder(null)
+    },
+    showNow: () => setManualLogin(login),
+    confirmRead: () => {
+      if (reminder?.login !== login) return
+      confirmRead(
+        reminder.notice,
+        reminder.announcements.map(getAnnouncementKey),
+        announcements.map(getAnnouncementKey)
+      )
+      setReminder(null)
+      setManualLogin(null)
+    },
   }
 }

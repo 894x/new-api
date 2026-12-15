@@ -4332,6 +4332,7 @@
     "Map request model names to actual provider model names (JSON format)": "リクエストのモデル名を実際のプロバイダーのモデル名にマッピング (JSON 形式)",
     "Map response status codes (JSON format)": "応答ステータスコードをマッピング（JSON形式）",
     "Map upstream status codes to different codes": "アップストリームのステータスコードを別のコードにマッピングする",
+    "Mark as read": "既読にする",
     "Markdown": "Markdown",
     "Market Share": "マーケットシェア",
     "Marketing": "マーケティング",

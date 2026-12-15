@@ -47,6 +47,8 @@ const STATUS_RELATED_KEYS = new Set([
   'FriendLinks',
   'SidebarModulesAdmin',
   'Notice',
+  'console_setting.announcements',
+  'console_setting.announcements_enabled',
   'LogConsumeEnabled',
   'QuotaPerUnit',
   'USDExchangeRate',
@@ -94,6 +96,10 @@ export function useUpdateOption(options?: UseUpdateOptionOptions) {
           } catch {
             /* empty */
           }
+        }
+
+        if (variables.key === 'Notice') {
+          void queryClient.invalidateQueries({ queryKey: ['notice'] })
         }
 
         // If updating frontend-display-related config, also refresh status

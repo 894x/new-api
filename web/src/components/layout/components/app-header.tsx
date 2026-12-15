@@ -25,7 +25,6 @@ import { ThemeSwitch } from '@/components/theme-switch'
 import { useSidebar } from '@/components/ui/sidebar'
 import { useLayout } from '@/context/layout-provider'
 import { SystemUpdateAction } from '@/features/system-update/system-update-action'
-import { useNotifications } from '@/hooks/use-notifications'
 import { useTopNavLinks } from '@/hooks/use-top-nav-links'
 
 import { defaultTopNavLinks } from '../config/top-nav.config'
@@ -110,8 +109,6 @@ export function AppHeader(props: AppHeaderProps) {
   const dynamicLinks = useTopNavLinks()
   const links = dynamicLinks.length > 0 ? dynamicLinks : navLinks
 
-  // Notifications hook
-  const notifications = useNotifications()
   const { isMobile, state } = useSidebar()
   const { collapsible } = useLayout()
 
@@ -152,18 +149,7 @@ export function AppHeader(props: AppHeaderProps) {
               />
             </>
           )}
-          {showNotifications && (
-            <NotificationPopover
-              open={notifications.popoverOpen}
-              onOpenChange={notifications.setPopoverOpen}
-              unreadCount={notifications.unreadCount}
-              activeTab={notifications.activeTab}
-              onTabChange={notifications.setActiveTab}
-              notice={notifications.notice}
-              announcements={notifications.announcements}
-              loading={notifications.loading}
-            />
-          )}
+          {showNotifications && <NotificationPopover />}
           {showTopNav && <FriendLinks />}
           <LanguageSwitcher />
           <ThemeSwitch />

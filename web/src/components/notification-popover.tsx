@@ -17,9 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { TFunction } from 'i18next'
-import { Bell, Megaphone } from '@/components/icons'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { Bell, Megaphone } from '@/components/icons'
 import { RichContent } from '@/components/rich-content'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -40,29 +42,16 @@ import {
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  getAnnouncementKey,
+  useNotifications,
+  type AnnouncementItem,
+} from '@/hooks/use-notifications'
+import { toIntlLocale } from '@/i18n/languages'
 import { getAnnouncementColorClass } from '@/lib/colors'
+import { formatNumber } from '@/lib/format'
 import { formatDateTimeObject } from '@/lib/time'
 import { cn } from '@/lib/utils'
-
-interface AnnouncementItem {
-  id?: number | string
-  type?: string
-  content?: string
-  extra?: string
-  publishDate?: string | Date
-}
-
-interface NotificationPopoverProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  unreadCount: number
-  activeTab: 'notice' | 'announcements'
-  onTabChange: (tab: 'notice' | 'announcements') => void
-  notice: string
-  announcements: AnnouncementItem[]
-  loading: boolean
-  className?: string
-}
 
 /**
  * Get relative time string from a date
@@ -135,19 +124,6 @@ function AnnouncementDot({ type }: { type?: string }) {
       )}
     />
   )
-}
-
-function getAnnouncementRenderKey(announcement: AnnouncementItem): string {
-  if (announcement.id !== undefined && announcement.id !== null) {
-    return `id:${announcement.id}`
-  }
-
-  return JSON.stringify({
-    content: announcement.content ?? '',
-    extra: announcement.extra ?? '',
-    publishDate: announcement.publishDate ?? '',
-    type: announcement.type ?? '',
-  })
 }
 
 /**
@@ -239,138 +215,174 @@ function AnnouncementsContent({
   }
 
   return (
-    <ScrollArea className='h-[min(52vh,28rem)] pr-3'>
-      <div className='flex flex-col'>
-        {announcements.map((item, idx) => {
-          const announcementKey = getAnnouncementRenderKey(item)
-          const publishDate = item.publishDate
-            ? new Date(item.publishDate)
-            : null
-          const relativeTime = publishDate
-            ? getRelativeTime(publishDate, t)
-            : ''
-          const absoluteTime = publishDate
-            ? formatDateTimeObject(publishDate)
-            : ''
+    <div className='flex flex-col'>
+      {announcements.map((item, idx) => {
+        const announcementKey = getAnnouncementKey(item)
+        const publishDate = item.publishDate ? new Date(item.publishDate) : null
+        const relativeTime = publishDate ? getRelativeTime(publishDate, t) : ''
+        const absoluteTime = publishDate
+          ? formatDateTimeObject(publishDate)
+          : ''
 
-          return (
-            <div key={announcementKey}>
-              <div className='py-3'>
-                <div className='flex items-start gap-3'>
-                  <AnnouncementDot type={item.type} />
-                  <div className='flex min-w-0 flex-1 flex-col gap-2'>
-                    <div className='text-sm'>
-                      <RichContent breaks content={item.content || ''} />
-                    </div>
-
-                    {item.extra ? (
-                      <div className='text-muted-foreground text-xs'>
-                        <RichContent breaks content={item.extra} />
-                      </div>
-                    ) : null}
-
-                    {absoluteTime ? (
-                      <div className='text-muted-foreground text-xs'>
-                        {relativeTime ? `${relativeTime} • ` : null}
-                        {absoluteTime}
-                      </div>
-                    ) : null}
+        return (
+          <div key={announcementKey}>
+            <div className='py-3'>
+              <div className='flex items-start gap-3'>
+                <AnnouncementDot type={item.type} />
+                <div className='flex min-w-0 flex-1 flex-col gap-2'>
+                  <div className='text-sm'>
+                    <RichContent breaks content={item.content || ''} />
                   </div>
+
+                  {item.extra ? (
+                    <div className='text-muted-foreground text-xs'>
+                      <RichContent breaks content={item.extra} />
+                    </div>
+                  ) : null}
+
+                  {absoluteTime ? (
+                    <div className='text-muted-foreground text-xs'>
+                      {relativeTime ? `${relativeTime} • ` : null}
+                      {absoluteTime}
+                    </div>
+                  ) : null}
                 </div>
               </div>
-              {idx < announcements.length - 1 ? <Separator /> : null}
             </div>
-          )
-        })}
-      </div>
-    </ScrollArea>
+            {idx < announcements.length - 1 ? <Separator /> : null}
+          </div>
+        )
+      })}
+    </div>
   )
 }
 
 /**
  * Notification popover with Notice and Announcements tabs
  */
-export function NotificationPopover({
-  open,
-  onOpenChange,
-  unreadCount,
-  activeTab,
-  onTabChange,
-  notice,
-  announcements,
-  loading,
-  className,
-}: NotificationPopoverProps) {
-  const { t } = useTranslation()
+export function NotificationPopover() {
+  const { t, i18n } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const [activeTab, setActiveTab] = useState('notice')
+  const notifications = useNotifications(open)
+  const { unreadCount, reminder, loading } = notifications
+  const unreadNotice = reminder?.notice
+  const unreadAnnouncements = reminder?.announcements ?? []
+
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger
-        render={
-          <Button
-            variant='ghost'
-            size='icon'
-            className={cn('relative size-9', className)}
-            aria-label={t('Notifications')}
-          />
-        }
+    <>
+      <ConfirmDialog
+        open={!!reminder}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) notifications.remindLater()
+        }}
+        title={t('System Announcements')}
+        desc={t('Latest platform updates and notices')}
+        cancelBtnText={t('Later')}
+        confirmText={t('Mark as read')}
+        handleConfirm={notifications.confirmRead}
+        className='grid-cols-1 data-[size=default]:sm:max-w-lg'
       >
-        <Bell className='size-[1.2rem]' />
-        {unreadCount > 0 ? (
-          <Badge
-            variant='destructive'
-            className='absolute -top-1 -right-1 flex h-5 min-w-5 items-center justify-center px-1 text-[10px] font-semibold tabular-nums'
-          >
-            {unreadCount > 99 ? '99+' : unreadCount}
-          </Badge>
-        ) : null}
-      </PopoverTrigger>
-
-      <PopoverContent
-        align='end'
-        sideOffset={8}
-        className='w-[min(26rem,calc(100vw-1rem))] gap-3 p-3'
-      >
-        <PopoverHeader className='gap-1 px-1'>
-          <PopoverTitle>{t('System Announcements')}</PopoverTitle>
-          <p className='text-muted-foreground text-xs'>
-            {t('Latest platform updates and notices')}
-          </p>
-        </PopoverHeader>
-
-        <Tabs
-          value={activeTab}
-          onValueChange={onTabChange as (value: string) => void}
-        >
-          <TabsList className='grid w-full grid-cols-2'>
-            <TabsTrigger value='notice' className='gap-1.5'>
-              <Bell className='size-3.5' />
-              {t('Notice')}
-            </TabsTrigger>
-            <TabsTrigger value='announcements' className='gap-1.5'>
-              <Megaphone className='size-3.5' />
-              {t('Timeline')}
-            </TabsTrigger>
-          </TabsList>
-
-          <TabsContent value='notice' className='mt-2'>
-            <NoticeContent notice={notice} loading={loading} t={t} />
-          </TabsContent>
-
-          <TabsContent value='announcements' className='mt-2'>
+        <div className='max-h-[55dvh] min-w-0 overflow-y-auto overscroll-contain text-sm wrap-anywhere'>
+          {unreadNotice && <RichContent breaks content={unreadNotice} />}
+          {unreadNotice && unreadAnnouncements.length > 0 && (
+            <Separator className='mt-3' />
+          )}
+          {unreadAnnouncements.length > 0 && (
             <AnnouncementsContent
-              announcements={announcements}
-              loading={loading}
+              announcements={unreadAnnouncements}
+              loading={false}
               t={t}
             />
-          </TabsContent>
-        </Tabs>
-
-        <div className='flex justify-end'>
-          <Button size='sm' onClick={() => onOpenChange(false)}>
-            {t('Close')}
-          </Button>
+          )}
         </div>
-      </PopoverContent>
-    </Popover>
+      </ConfirmDialog>
+      <Popover
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (nextOpen && unreadCount > 0) {
+            notifications.showNow()
+            return
+          }
+          setOpen(nextOpen)
+        }}
+      >
+        <PopoverTrigger
+          render={
+            <Button
+              variant='ghost'
+              size='icon'
+              className='relative size-9'
+              aria-label={t('Notifications')}
+            />
+          }
+        >
+          <Bell className='size-[1.2rem]' />
+          {unreadCount > 0 ? (
+            <Badge
+              variant='destructive'
+              className='absolute -top-1 -right-1 flex h-5 min-w-5 items-center justify-center px-1 text-[10px] font-semibold tabular-nums'
+            >
+              {unreadCount > 99
+                ? '99+'
+                : formatNumber(
+                    unreadCount,
+                    toIntlLocale(i18n.resolvedLanguage || i18n.language)
+                  )}
+            </Badge>
+          ) : null}
+        </PopoverTrigger>
+
+        <PopoverContent
+          align='end'
+          sideOffset={8}
+          className='w-[min(26rem,calc(100vw-1rem))] gap-3 p-3'
+        >
+          <PopoverHeader className='gap-1 px-1'>
+            <PopoverTitle>{t('System Announcements')}</PopoverTitle>
+            <p className='text-muted-foreground text-xs'>
+              {t('Latest platform updates and notices')}
+            </p>
+          </PopoverHeader>
+
+          <Tabs value={activeTab} onValueChange={setActiveTab}>
+            <TabsList className='grid w-full grid-cols-2'>
+              <TabsTrigger value='notice' className='gap-1.5'>
+                <Bell className='size-3.5' />
+                {t('Notice')}
+              </TabsTrigger>
+              <TabsTrigger value='announcements' className='gap-1.5'>
+                <Megaphone className='size-3.5' />
+                {t('Timeline')}
+              </TabsTrigger>
+            </TabsList>
+
+            <TabsContent value='notice' className='mt-2'>
+              <NoticeContent
+                notice={notifications.notice}
+                loading={loading}
+                t={t}
+              />
+            </TabsContent>
+
+            <TabsContent value='announcements' className='mt-2'>
+              <ScrollArea className='max-h-[min(52vh,28rem)] pr-3'>
+                <AnnouncementsContent
+                  announcements={notifications.announcements}
+                  loading={loading}
+                  t={t}
+                />
+              </ScrollArea>
+            </TabsContent>
+          </Tabs>
+
+          <div className='flex justify-end'>
+            <Button size='sm' onClick={() => setOpen(false)}>
+              {t('Close')}
+            </Button>
+          </div>
+        </PopoverContent>
+      </Popover>
+    </>
   )
 }

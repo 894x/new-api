@@ -4332,6 +4332,7 @@
     "Map request model names to actual provider model names (JSON format)": "Mapper les noms de modèles de requête aux noms réels de modèles du fournisseur (format JSON)",
     "Map response status codes (JSON format)": "Mapper les codes de statut de réponse (format JSON)",
     "Map upstream status codes to different codes": "Mapper les codes de statut amont à différents codes",
+    "Mark as read": "Marquer comme lu",
     "Markdown": "Markdown",
     "Market Share": "Part de marché",
     "Marketing": "Marketing",

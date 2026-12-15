@@ -16,73 +16,63 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { create } from 'zustand'
+import { useEffect, useMemo } from 'react'
+import { createStore, useStore } from 'zustand'
 import { persist } from 'zustand/middleware'
 
-interface NotificationState {
-  // Last read Notice content signature (full trimmed message)
-  lastReadNotice: string
-  // Array of read announcement keys (id or content hash)
-  readAnnouncementKeys: string[]
-  // Timestamp of last "Close Today" action
-  closedUntilDate: string | null
-
-  // Actions
-  markNoticeRead: (noticeContent: string) => void
-  markAnnouncementsRead: (keys: string[]) => void
-  setClosedUntilDate: (date: string | null) => void
-  isAnnouncementRead: (key: string) => boolean
-  isNoticeClosed: () => boolean
+interface DeferredNotifications {
+  login: string
+  notice: string
+  announcementKeys: string[]
 }
 
-/**
- * Notification store for tracking read status of Notice and Announcements
- * Persists to localStorage to maintain state across sessions
- */
-export const useNotificationStore = create<NotificationState>()(
-  persist(
-    (set, get) => ({
-      lastReadNotice: '',
-      readAnnouncementKeys: [],
-      closedUntilDate: null,
+interface NotificationState {
+  lastReadNotice: string
+  readAnnouncementKeys: string[]
+  deferred: DeferredNotifications | null
+  defer: (batch: DeferredNotifications) => void
+  confirmRead: (notice: string, keys: string[], publishedKeys: string[]) => void
+}
 
-      markNoticeRead: (noticeContent: string) => {
-        // Persist the full trimmed content so edits beyond 100 chars register
-        const normalizedContent = noticeContent.trim()
-        set({ lastReadNotice: normalizedContent })
-      },
-
-      markAnnouncementsRead: (keys: string[]) => {
-        set((state) => ({
-          readAnnouncementKeys: [
-            ...new Set([...state.readAnnouncementKeys, ...keys]),
-          ],
-        }))
-      },
-
-      setClosedUntilDate: (date: string | null) => {
-        set({ closedUntilDate: date })
-      },
-
-      isAnnouncementRead: (key: string) => {
-        return get().readAnnouncementKeys.includes(key)
-      },
-
-      isNoticeClosed: () => {
-        const { closedUntilDate } = get()
-        if (!closedUntilDate) return false
-
-        const today = new Date().toDateString()
-        return closedUntilDate === today
-      },
-    }),
-    {
-      name: 'notification-storage',
-      partialize: (state) => ({
-        lastReadNotice: state.lastReadNotice,
-        readAnnouncementKeys: state.readAnnouncementKeys,
-        closedUntilDate: state.closedUntilDate,
-      }),
-    }
+// The legacy, browser-wide read flags were set by simply opening the bell.
+// Only explicit confirmations belong in this account's history.
+export function useNotificationStore(reader: string) {
+  const name = `notification-confirmations:${reader}`
+  const store = useMemo(
+    () =>
+      createStore<NotificationState>()(
+        persist(
+          (set) => ({
+            lastReadNotice: '',
+            readAnnouncementKeys: [],
+            deferred: null,
+            defer: (batch) => set({ deferred: batch }),
+            confirmRead: (notice, keys, publishedKeys) => {
+              set((state) => {
+                const read = new Set([...state.readAnnouncementKeys, ...keys])
+                return {
+                  lastReadNotice: notice || state.lastReadNotice,
+                  // Drop obsolete revisions when confirming a new timeline batch.
+                  readAnnouncementKeys: keys.length
+                    ? publishedKeys.filter((key) => read.has(key))
+                    : state.readAnnouncementKeys,
+                }
+              })
+            },
+          }),
+          { name }
+        )
+      ),
+    [name]
   )
-)
+
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === name && event.newValue) void store.persist.rehydrate()
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [name, store])
+
+  return useStore(store)
+}
