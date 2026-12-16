@@ -114,7 +114,7 @@ func BeginChatEarlyChunkAttempt(p *RetryParam, info *relaycommon.RelayInfo, chan
 		stream.info = info
 		stream.mu.Unlock()
 	}
-	if !info.IsStream || info.RelayFormat != types.RelayFormatOpenAI || c.Request.Method != "POST" || c.Request.URL.Path != "/v1/chat/completions" || info.IsPlayground {
+	if !info.IsStream || info.RelayFormat != types.RelayFormatOpenAI || c.Request.Method != "POST" || c.Request.URL.Path != "/v1/chat/completions" {
 		return
 	}
 	request := p.chatPrefixRequest()
