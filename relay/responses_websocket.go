@@ -295,7 +295,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	} else {
 		for ; retry.GetRetry() <= retry.MaxRetries(); retry.IncreaseRetry() {
 			var channel *appmodel.Channel
-			channel, apiErr = selectResponsesWSChannel(c, modelName, retry)
+			channel, apiErr = selectResponsesWSChannel(c, retry, apiErr)
 			if apiErr != nil {
 				return apiErr
 			}
@@ -1008,17 +1008,20 @@ func checkResponsesWSModelAccess(c *gin.Context, modelName string) *types.NewAPI
 }
 
 // selectResponsesWSChannel narrows the shared HTTP selection to channels that
-// speak the Responses WebSocket protocol and renders its outcome as a
-// non-retryable NewAPIError.
-func selectResponsesWSChannel(c *gin.Context, modelName string, retryParam *service.RetryParam) (*appmodel.Channel, *types.NewAPIError) {
+// speak the Responses WebSocket protocol. An empty fallback search preserves
+// the last dial failure, while an initial selection failure still returns 503.
+func selectResponsesWSChannel(c *gin.Context, retryParam *service.RetryParam, lastErr *types.NewAPIError) (*appmodel.Channel, *types.NewAPIError) {
 	constraints := service.GetChannelConstraints(c)
 	if !slices.ContainsFunc(constraints.Filters, func(filter appdto.ChannelFilter) bool {
 		return filter.Kind == appdto.FilterResponsesWebSocket
 	}) {
 		constraints.AddFilter(appdto.ChannelFilter{Kind: appdto.FilterResponsesWebSocket})
 	}
-	channel, _, selectErr := service.SelectChannelForRequest(c, modelName, retryParam)
+	channel, _, selectErr := service.SelectChannelForRequest(c, retryParam.ModelName, retryParam)
 	if selectErr != nil {
+		if lastErr != nil && selectErr.NoAvailableChannel && selectErr.Channel == nil {
+			return nil, lastErr
+		}
 		message := selectErr.Message
 		if selectErr.MessageID != "" {
 			message = i18n.T(c, selectErr.MessageID, selectErr.Params)
@@ -1029,7 +1032,7 @@ func selectResponsesWSChannel(c *gin.Context, modelName string, retryParam *serv
 		}
 		return nil, types.NewErrorWithStatusCode(errors.New(message), code, selectErr.StatusCode, types.ErrOptionWithSkipRetry())
 	}
-	if err := middleware.SetupContextForSelectedChannel(c, channel, modelName); err != nil {
+	if err := middleware.SetupContextForSelectedChannel(c, channel, retryParam.ModelName); err != nil {
 		return nil, err
 	}
 	return channel, nil

@@ -276,7 +276,14 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.LastError = nil
 
 	for ; retryParam.GetRetry() <= retryParam.MaxRetries(); retryParam.IncreaseRetry() {
-		relayInfo.OriginModelName = retryParam.ModelName
+		retryIndex := retryParam.GetRetry()
+		channel, channelErr := getChannel(c, relayInfo, retryParam)
+		if channel == nil && channelErr == nil {
+			// An empty fallback search is not another upstream attempt.
+			newAPIError = relayInfo.LastError
+			break
+		}
+		relayInfo.RetryIndex = retryIndex
 		relayInfo.StreamStatus = nil
 		relayInfo.PerformanceBusinessRejection = false
 		relayInfo.PerformanceOutputTokens = 0
@@ -287,10 +294,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		relayInfo.PerformanceCacheWrite1hTokens = 0
 		relayInfo.PerformanceCacheReadKnown = false
 		relayInfo.PerformanceCacheWriteKnown = false
-		relayInfo.RetryIndex = retryParam.GetRetry()
 		service.ResetUpstreamResponseMetadata(c)
 		failureStage = "channel_selection"
-		channel, channelErr := getChannel(c, relayInfo, retryParam)
 		if channelErr != nil {
 			logger.LogError(c, channelErr.Error())
 			newAPIError = channelErr
@@ -500,6 +505,8 @@ var upgrader = websocket.Upgrader{
 	},
 }
 
+// getChannel returns (nil, nil) only when a failed attempt has no fallback.
+// Callers keep the original relay or task error in that case.
 func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service.RetryParam) (*model.Channel, *types.NewAPIError) {
 	retryParam.Ctx = c
 	// Provider-specific billing aliases may mutate OriginModelName during an
@@ -551,6 +558,9 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		return nil, types.NewError(errors.New(i18n.T(c, i18n.MsgRelayRetryGetChannelFailed, map[string]any{"Group": selectGroup, "Model": info.OriginModelName, "Error": err.Error()})), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}
 	if channel == nil {
+		if info.LastError != nil {
+			return nil, nil
+		}
 		return nil, types.NewError(errors.New(i18n.T(c, i18n.MsgRelayRetryNoAvailableChannel, map[string]any{"Group": selectGroup, "Model": info.OriginModelName})), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}
 
@@ -798,7 +808,6 @@ func executeTaskSubmissionWith(
 	}
 
 	for ; retryParam.GetRetry() <= retryParam.MaxRetries(); retryParam.IncreaseRetry() {
-		service.ResetUpstreamResponseMetadata(c)
 		stage = "select_channel"
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
 			diagnostics.cancelled("before_attempt", retryParam.GetRetry()+1)
@@ -827,12 +836,17 @@ func executeTaskSubmissionWith(
 		} else {
 			var channelErr *types.NewAPIError
 			channel, channelErr = getChannel(c, relayInfo, retryParam)
+			if channel == nil && channelErr == nil {
+				stage = "submit"
+				break
+			}
 			if channelErr != nil {
 				logger.LogError(c, channelErr.Error())
 				taskErr = service.TaskErrorWrapperLocal(channelErr.Err, "get_channel_failed", channelErr.StatusCode)
 				break
 			}
 		}
+		service.ResetUpstreamResponseMetadata(c)
 		diagnostics.attempt(retryParam.GetRetry()+1, channel, relayInfo.LockedChannel != nil)
 
 		service.AppendUsedChannel(c, channel.Id)
