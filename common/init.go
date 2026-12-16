@@ -135,6 +135,12 @@ func InitEnv() {
 	SearchRateLimitEnable = GetEnvOrDefaultBool("SEARCH_RATE_LIMIT_ENABLE", true)
 	SearchRateLimitNum = GetEnvOrDefault("SEARCH_RATE_LIMIT", 10)
 	SearchRateLimitDuration = int64(GetEnvOrDefault("SEARCH_RATE_LIMIT_DURATION", 60))
+
+	LoginRateLimit = rateLimitFromEnv("LOGIN_RATE_LIMIT", CriticalRateLimitEnable, 20, 1200)
+	RefreshRateLimit = rateLimitFromEnv("REFRESH_RATE_LIMIT", true, 120, 60)
+	RefreshIPRateLimit = rateLimitFromEnv("REFRESH_IP_RATE_LIMIT", CriticalRateLimitEnable, 360, 60)
+	DashboardAPIRateLimit = rateLimitFromEnv("DASHBOARD_API_RATE_LIMIT", GlobalApiRateLimitEnable, 360, 180)
+
 	LogQueryRateLimitEnable = GetEnvOrDefaultBool("LOG_QUERY_RATE_LIMIT_ENABLE", true)
 	LogQueryRateLimitNum = GetEnvOrDefault("LOG_QUERY_RATE_LIMIT", 60)
 	LogQueryRateLimitDuration = int64(GetEnvOrDefault("LOG_QUERY_RATE_LIMIT_DURATION", 60))
@@ -142,6 +148,18 @@ func InitEnv() {
 		log.Fatal("LOG_QUERY_RATE_LIMIT must be between 1 and 60000; LOG_QUERY_RATE_LIMIT_DURATION must be between 1 and 1200 seconds")
 	}
 	initConstantEnv()
+}
+
+func rateLimitFromEnv(name string, enabled bool, limit, seconds int) RateLimitConfig {
+	cfg := RateLimitConfig{
+		Enabled:  GetEnvOrDefaultBool(name+"_ENABLE", enabled),
+		Limit:    GetEnvOrDefault(name, limit),
+		Duration: int64(GetEnvOrDefault(name+"_DURATION", seconds)),
+	}
+	if cfg.Limit < 1 || cfg.Limit > MaxUserRateLimit || cfg.Duration < 1 || cfg.Duration > 1200 {
+		log.Fatalf("%s must be between 1 and %d and %s_DURATION must be between 1 and 1200 seconds", name, MaxUserRateLimit, name)
+	}
+	return cfg
 }
 
 func initUserSessionSettings() {

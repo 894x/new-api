@@ -148,6 +148,9 @@ func recordLoginAudit(user *model.User, c *gin.Context) {
 // pending legacy GitHub binding rewrite travels inside the challenge and is
 // written only when the verification completes.
 func setupLogin(user *model.User, migration *service.LegacyGitHubMigration, c *gin.Context) {
+	if !middleware.AllowLogin(c, user) {
+		return
+	}
 	challenge, err := service.StartLoginVerification(user, loginMethodFromContext(c), migration)
 	if err != nil {
 		writeSecurityOperationError(c, err)
@@ -429,24 +432,34 @@ func GetUser(c *gin.Context) {
 		return
 	}
 	user.AdminPermissions = authz.Capabilities(user.Id, user.Role)
+	defaults := model.GetDashboardRateLimits()
+	var limits *dto.DashboardRateLimits
+	var policies *middleware.DashboardPolicies
 	var streamUsage *dto.UserStreamUsage
 	if myRole >= common.RoleAdminUser {
 		settings := user.GetSetting()
 		streamUsage = &settings.StreamUsage
+		limits = &settings.DashboardRateLimits
+		userPolicies := middleware.DashboardRateLimitPolicies(defaults)
+		policies = &userPolicies
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
 		"data": struct {
 			*model.User
-			LogQueryRateLimitPolicy gin.H                `json:"log_query_rate_limit_policy"`
-			StreamUsage             *dto.UserStreamUsage `json:"stream_usage,omitempty"`
+			DashboardRateLimits        *dto.DashboardRateLimits      `json:"dashboard_rate_limits,omitempty"`
+			DashboardRateLimitPolicies *middleware.DashboardPolicies `json:"dashboard_rate_limit_policies,omitempty"`
+			LogQueryRateLimitPolicy    gin.H                         `json:"log_query_rate_limit_policy"`
+			StreamUsage                *dto.UserStreamUsage          `json:"stream_usage,omitempty"`
 		}{
-			User: user,
+			User:                       user,
+			DashboardRateLimits:        limits,
+			DashboardRateLimitPolicies: policies,
 			LogQueryRateLimitPolicy: gin.H{
-				"enabled":        common.LogQueryRateLimitEnable,
-				"default_limit":  common.LogQueryRateLimitNum,
-				"window_seconds": common.LogQueryRateLimitDuration,
+				"enabled":        defaults.LogQuery.Enabled,
+				"default_limit":  defaults.LogQuery.Limit,
+				"window_seconds": defaults.LogQuery.Duration,
 				"max_limit":      common.MaxLogQueryRateLimit,
 			},
 			StreamUsage: streamUsage,
@@ -698,7 +711,8 @@ func GetUserModels(c *gin.Context) {
 func UpdateUser(c *gin.Context) {
 	var input struct {
 		model.User
-		StreamUsage *dto.UserStreamUsage `json:"stream_usage"`
+		StreamUsage         *dto.UserStreamUsage `json:"stream_usage"`
+		DashboardRateLimits map[string]*int      `json:"dashboard_rate_limits"`
 	}
 	err := common.DecodeJson(c.Request.Body, &input)
 	updatedUser := input.User
@@ -707,7 +721,7 @@ func UpdateUser(c *gin.Context) {
 		return
 	}
 	myRole := c.GetInt("role")
-	if input.StreamUsage != nil && myRole < common.RoleAdminUser {
+	if (input.StreamUsage != nil || input.DashboardRateLimits != nil) && myRole < common.RoleAdminUser {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege)})
 		return
 	}
@@ -765,11 +779,11 @@ func UpdateUser(c *gin.Context) {
 		if err := updatedUser.EditWithTx(tx, updatePassword); err != nil {
 			return err
 		}
-		if input.StreamUsage != nil {
+		if input.StreamUsage != nil || input.DashboardRateLimits != nil {
 			if !canManageTargetRole(myRole, updatedUser.Role) {
 				return errors.New(common.TranslateMessage(c, i18n.MsgUserNoPermissionHigherLevel))
 			}
-			if err := updatedUser.UpdateStreamUsageWithTx(tx, *input.StreamUsage); err != nil {
+			if err := updatedUser.UpdateAdminSettingsWithTx(tx, input.StreamUsage, input.DashboardRateLimits); err != nil {
 				return err
 			}
 		}
@@ -798,6 +812,9 @@ func UpdateUser(c *gin.Context) {
 	}
 	if input.StreamUsage != nil {
 		auditParams["stream_usage"] = *input.StreamUsage
+	}
+	if input.DashboardRateLimits != nil {
+		auditParams["dashboard_rate_limits"] = input.DashboardRateLimits
 	}
 	recordManageAuditFor(c, updatedUser.Id, "user.update", auditParams)
 	c.JSON(http.StatusOK, gin.H{
@@ -859,7 +876,9 @@ func UpdateSelf(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
-	if _, exists := requestData["log_query_rate_limit"]; exists {
+	_, hasLogLimit := requestData["log_query_rate_limit"]
+	_, hasDashboardLimits := requestData["dashboard_rate_limits"]
+	if hasLogLimit || hasDashboardLimits {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege)})
 		return
 	}

@@ -121,7 +121,7 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
                   <FormLabel>{t('Enable rate limiting')}</FormLabel>
                   <FormDescription>
                     {t(
-                      'This controls model request rate limiting. Web/API route throttling is configured by environment variables and may still return 429.'
+                      'This setting applies to model requests. Configure login, session refresh and API limits under Dashboard rate limits.'
                     )}
                   </FormDescription>
                 </SettingsSwitchContent>

@@ -16,8 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { FileWarning, Globe, Key, Timer } from '@/components/icons'
+import { FileWarning, Gauge, Globe, Key, Timer } from '@/components/icons'
 
+import { DashboardRateLimitsSection } from '../request-limits/dashboard-rate-limits-section'
 import { ErrorDetailSection } from '../request-limits/error-detail-section'
 import { RateLimitSection } from '../request-limits/rate-limit-section'
 import { SSRFSection } from '../request-limits/ssrf-section'
@@ -43,6 +44,14 @@ const SECURITY_SECTIONS = [
           ModelRequestRateLimitGroup: settings.ModelRequestRateLimitGroup,
         }}
       />
+    ),
+  },
+  {
+    id: 'dashboard-rate-limits',
+    icon: Gauge,
+    titleKey: 'Dashboard rate limits',
+    build: (settings: SecuritySettings) => (
+      <DashboardRateLimitsSection raw={settings.DashboardRateLimits} />
     ),
   },
   {

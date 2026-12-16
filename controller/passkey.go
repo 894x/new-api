@@ -436,6 +436,9 @@ func PasskeyLoginFinish(c *gin.Context) {
 		return
 	}
 
+	if !middleware.AllowLogin(c, modelUser) {
+		return
+	}
 	c.Set("login_verification_method", service.VerificationMethodPasskey)
 	setupLoginAtAuthVersion(modelUser, modelUser.AuthVersion, c)
 }

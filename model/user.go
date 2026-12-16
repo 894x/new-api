@@ -202,7 +202,9 @@ func UpdateUserSetting(userId int, setting dto.UserSetting) error {
 			return err
 		}
 		// This path writes customer preferences. Keep the administrator's policy.
-		setting.StreamUsage = current.GetSetting().StreamUsage
+		stored := current.GetSetting()
+		setting.StreamUsage = stored.StreamUsage
+		setting.DashboardRateLimits = stored.DashboardRateLimits
 		settingBytes, err := common.Marshal(setting)
 		if err != nil {
 			return err
@@ -219,9 +221,33 @@ func UpdateUserSetting(userId int, setting dto.UserSetting) error {
 	return updateUserSettingCache(userId, current.Setting)
 }
 
-func (user *User) UpdateStreamUsageWithTx(tx *gorm.DB, usage dto.UserStreamUsage) error {
-	setting := user.GetSetting()
-	setting.StreamUsage = usage
+func (user *User) UpdateAdminSettingsWithTx(tx *gorm.DB, usage *dto.UserStreamUsage, limits map[string]*int) error {
+	var current User
+	if err := lockForUpdate(tx).Select("id", "setting").First(&current, user.Id).Error; err != nil {
+		return err
+	}
+	setting := current.GetSetting()
+	if usage != nil {
+		setting.StreamUsage = *usage
+	}
+	for name, limit := range limits {
+		if limit == nil || *limit < 0 || *limit > common.MaxUserRateLimit {
+			return errors.New("dashboard rate limit must be between 0 and 60000")
+		}
+		value := *limit
+		switch name {
+		case "login":
+			setting.DashboardRateLimits.Login = value
+		case "refresh":
+			setting.DashboardRateLimits.Refresh = value
+		case "api":
+			setting.DashboardRateLimits.API = value
+		case "search":
+			setting.DashboardRateLimits.Search = value
+		default:
+			return errors.New("unknown dashboard rate limit")
+		}
+	}
 	settingBytes, err := common.Marshal(setting)
 	if err != nil {
 		return err

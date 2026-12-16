@@ -29,6 +29,9 @@ import { ROLE } from '@/lib/roles'
 
 import { DEFAULT_GROUP } from '../constants'
 import {
+  dashboardRateLimitPoliciesSchema,
+  dashboardRateLimitsSchema,
+  userRateLimitSchema,
   logQueryRateLimitPolicySchema,
   userStreamUsageSchema,
   type UserFormData,
@@ -48,12 +51,9 @@ export const userFormSchema = z.object({
   credit_limit: z.number().optional(),
   group: z.string().optional(),
   remark: z.string().optional(),
-  log_query_rate_limit: z
-    .number()
-    .int('Enter a whole number from 0 to 60000')
-    .min(0, 'Enter a whole number from 0 to 60000')
-    .max(60000, 'Enter a whole number from 0 to 60000')
-    .optional(),
+  dashboard_rate_limits: dashboardRateLimitsSchema.optional(),
+  dashboard_rate_limit_policies: dashboardRateLimitPoliciesSchema.optional(),
+  log_query_rate_limit: userRateLimitSchema.optional(),
   log_query_rate_limit_policy: logQueryRateLimitPolicySchema.optional(),
   stream_usage: userStreamUsageSchema.optional(),
   admin_permissions: z
@@ -90,7 +90,10 @@ export const USER_FORM_DEFAULT_VALUES: UserFormValues = {
 export function transformFormDataToPayload(
   data: UserFormValues,
   userId?: number,
-  catalog?: PermissionCatalog
+  catalog?: PermissionCatalog,
+  dirtyLimits?: Partial<
+    Record<keyof NonNullable<UserFormValues['dashboard_rate_limits']>, boolean>
+  >
 ): UserFormData & { id?: number } {
   const payload: UserFormData & { id?: number } = {
     username: data.username,
@@ -119,6 +122,17 @@ export function transformFormDataToPayload(
     payload.remark = data.remark || undefined
     payload.id = userId
     payload.log_query_rate_limit = data.log_query_rate_limit
+    if (
+      data.dashboard_rate_limit_policies &&
+      data.dashboard_rate_limits &&
+      dirtyLimits
+    ) {
+      const changes: UserFormData['dashboard_rate_limits'] = {}
+      for (const key of ['login', 'refresh', 'api', 'search'] as const) {
+        if (dirtyLimits[key]) changes[key] = data.dashboard_rate_limits[key]
+      }
+      if (Object.keys(changes).length) payload.dashboard_rate_limits = changes
+    }
   }
 
   return payload
@@ -139,6 +153,8 @@ export function transformUserToFormDefaults(user: User): UserFormValues {
     credit_limit: user.credit_limit ?? 0,
     group: user.group || DEFAULT_GROUP,
     remark: user.remark || '',
+    dashboard_rate_limits: user.dashboard_rate_limits,
+    dashboard_rate_limit_policies: user.dashboard_rate_limit_policies,
     log_query_rate_limit: user.log_query_rate_limit ?? 0,
     log_query_rate_limit_policy: user.log_query_rate_limit_policy,
     stream_usage: user.stream_usage,

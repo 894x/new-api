@@ -1,6 +1,17 @@
 package dto
 
+// DashboardRateLimits are administrator-managed counts per user. Zero inherits
+// the corresponding server policy. Windows are never user-controlled.
+type DashboardRateLimits struct {
+	Login   int `json:"login"`
+	Refresh int `json:"refresh"`
+	API     int `json:"api"`
+	Search  int `json:"search"`
+}
+
 type UserSetting struct {
+	DashboardRateLimits DashboardRateLimits `json:"admin_dashboard_rate_limits,omitzero"`
+
 	NotifyType                       string          `json:"notify_type,omitempty"`                          // QuotaWarningType 额度预警类型
 	QuotaWarningThreshold            float64         `json:"quota_warning_threshold,omitempty"`              // QuotaWarningThreshold 额度预警阈值
 	WebhookUrl                       string          `json:"webhook_url,omitempty"`                          // WebhookUrl webhook地址

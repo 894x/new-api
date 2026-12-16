@@ -457,6 +457,12 @@ func ListActiveUserSessions(userID int, currentSID string, now int64) ([]UserSes
 // recognized previous digest outside its grace window is treated as reuse;
 // an unknown secret never revokes the victim session.
 func RotateUserSessionRefresh(userID int, sid, presentedHash, nextHash string, now int64, grace time.Duration) (*UserSession, error) {
+	return RotateUserSessionRefreshWithGuard(userID, sid, presentedHash, nextHash, now, grace, nil)
+}
+
+// RotateUserSessionRefreshWithGuard checks admission only for a valid secret,
+// before rotation. Never charge a forged cookie or bypass replay revocation.
+func RotateUserSessionRefreshWithGuard(userID int, sid, presentedHash, nextHash string, now int64, grace time.Duration, admit func() error) (*UserSession, error) {
 	if userID <= 0 || sid == "" || presentedHash == "" || nextHash == "" || hmac.Equal([]byte(presentedHash), []byte(nextHash)) {
 		return nil, ErrUserSessionInvalid
 	}
@@ -477,7 +483,15 @@ func RotateUserSessionRefresh(userID int, sid, presentedHash, nextHash string, n
 			return nil, ErrUserSessionInactive
 		}
 
-		if hmac.Equal([]byte(session.RefreshHash), []byte(presentedHash)) {
+		current := hmac.Equal([]byte(session.RefreshHash), []byte(presentedHash))
+		previous := session.PreviousRefreshHash != "" && hmac.Equal([]byte(session.PreviousRefreshHash), []byte(presentedHash))
+		if admit != nil && (current || (previous && now <= session.PreviousValidUntil)) {
+			if err := admit(); err != nil {
+				return nil, err
+			}
+			admit = nil // A compare-and-swap retry belongs to the same HTTP request.
+		}
+		if current {
 			result := DB.Model(&UserSession{}).
 				Where("sid = ? AND user_id = ? AND status = ? AND revoked_at = ? AND expires_at > ? AND refresh_hash = ?",
 					sid, userID, UserSessionStatusActive, 0, now, presentedHash).
@@ -511,7 +525,7 @@ func RotateUserSessionRefresh(userID int, sid, presentedHash, nextHash string, n
 			return &session, nil
 		}
 
-		if session.PreviousRefreshHash == "" || !hmac.Equal([]byte(session.PreviousRefreshHash), []byte(presentedHash)) {
+		if !previous {
 			return nil, ErrUserSessionRefreshInvalid
 		}
 		if now <= session.PreviousValidUntil {

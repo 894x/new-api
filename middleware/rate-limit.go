@@ -9,8 +9,10 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 )
 
@@ -175,18 +177,38 @@ func GlobalWebRateLimit() func(c *gin.Context) {
 	}
 }
 
-func GlobalAPIRateLimit() func(c *gin.Context) {
-	if common.GlobalApiRateLimitEnable {
-		return rateLimitFactory(common.GlobalApiRateLimitNum, common.GlobalApiRateLimitDuration, "GA")
+// Use the original key until a window is reconfigured, so count edits
+// preserve consumption and new windows never inherit an obsolete Redis TTL.
+func windowMark(mark string, seconds, initial int64) string {
+	if seconds == initial {
+		return mark
 	}
-	return defNext
+	return mark + ":" + strconv.FormatInt(seconds, 10) + ":"
 }
 
-func CriticalRateLimit() func(c *gin.Context) {
-	if common.CriticalRateLimitEnable {
-		return rateLimitFactory(common.CriticalRateLimitNum, common.CriticalRateLimitDuration, "CT")
+func dashboardIPLimit(c *gin.Context, cfg common.RateLimitConfig, mark string, initial int64) {
+	if !cfg.Enabled {
+		return
 	}
-	return defNext
+	mark = windowMark(mark, cfg.Duration, initial)
+	if common.RedisEnabled {
+		redisRateLimiter(c, cfg.Limit, cfg.Duration, mark)
+		return
+	}
+	inMemoryRateLimiter.Init(common.RateLimitKeyExpirationDuration)
+	memoryRateLimiter(c, cfg.Limit, cfg.Duration, mark)
+}
+
+func GlobalAPIRateLimit() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		dashboardIPLimit(c, model.GetDashboardRateLimits().APIIP, "GA", common.GlobalApiRateLimitDuration)
+	}
+}
+
+func CriticalRateLimit() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		dashboardIPLimit(c, model.GetDashboardRateLimits().CriticalIP, "CT", common.CriticalRateLimitDuration)
+	}
 }
 
 func UserCriticalRateLimit(scope string) func(c *gin.Context) {
@@ -212,32 +234,8 @@ func UploadRateLimit() func(c *gin.Context) {
 // instead of client IP, making it resistant to proxy rotation attacks.
 // Must be used AFTER authentication middleware (UserAuth).
 func userRateLimitFactory(maxRequestNum int, duration int64, mark string) func(c *gin.Context) {
-	if common.RedisEnabled {
-		return func(c *gin.Context) {
-			userID := c.GetInt("id")
-			if userID == 0 {
-				c.Status(http.StatusUnauthorized)
-				c.Abort()
-				return
-			}
-			userRedisRateLimiter(c, maxRequestNum, duration, redisUserRateLimitKey(mark, userID))
-		}
-	}
-	// It's safe to call multi times.
-	inMemoryRateLimiter.Init(common.RateLimitKeyExpirationDuration)
-	return func(c *gin.Context) {
-		userID := c.GetInt("id")
-		if userID == 0 {
-			c.Status(http.StatusUnauthorized)
-			c.Abort()
-			return
-		}
-		key := fmt.Sprintf("%s:user:%d", mark, userID)
-		if !inMemoryRateLimiter.Request(key, maxRequestNum, duration) {
-			writeRateLimited(c, duration)
-			return
-		}
-	}
+	policy := UserRateLimitPolicy{Enabled: true, DefaultLimit: maxRequestNum, WindowSeconds: duration}
+	return func(c *gin.Context) { policy.allow(c, c.GetInt("id"), mark, 0) }
 }
 
 // userRedisRateLimiter is like redisRateLimiter but accepts a pre-built key
@@ -255,26 +253,105 @@ func userRedisRateLimiter(c *gin.Context, maxRequestNum int, duration int64, key
 	}
 }
 
-// SearchRateLimit returns a per-user rate limiter for search endpoints.
-// Configurable via SEARCH_RATE_LIMIT_ENABLE / SEARCH_RATE_LIMIT / SEARCH_RATE_LIMIT_DURATION.
-func SearchRateLimit() func(c *gin.Context) {
-	if !common.SearchRateLimitEnable {
-		return defNext
-	}
-	return userRateLimitFactory(common.SearchRateLimitNum, common.SearchRateLimitDuration, "SR")
+// UserRateLimitPolicy describes a per-account limit. The anonymous IP
+// protections run independently, before credentials can be trusted.
+type UserRateLimitPolicy struct {
+	Enabled       bool  `json:"enabled"`
+	DefaultLimit  int   `json:"default_limit"`
+	WindowSeconds int64 `json:"window_seconds"`
+	MaxLimit      int   `json:"max_limit"`
 }
 
-// LogQueryRateLimit must run after TokenAuthReadOnly. All tokens belonging to
-// one user share this bucket; login and other critical operations do not.
-func LogQueryRateLimit() gin.HandlerFunc {
-	if !common.LogQueryRateLimitEnable {
-		return defNext
+type DashboardPolicies struct {
+	Login   UserRateLimitPolicy `json:"login"`
+	Refresh UserRateLimitPolicy `json:"refresh"`
+	API     UserRateLimitPolicy `json:"api"`
+	Search  UserRateLimitPolicy `json:"search"`
+}
+
+func userPolicy(cfg common.RateLimitConfig) UserRateLimitPolicy {
+	return UserRateLimitPolicy{cfg.Enabled, cfg.Limit, cfg.Duration, common.MaxUserRateLimit}
+}
+
+func DashboardRateLimitPolicies(limits model.DashboardRateLimitSettings) DashboardPolicies {
+	return DashboardPolicies{
+		Login:   userPolicy(limits.Login),
+		Refresh: userPolicy(limits.Refresh),
+		API:     userPolicy(limits.API),
+		Search:  userPolicy(limits.Search),
 	}
-	var memoryLimiter common.InMemoryRateLimiter
-	if !common.RedisEnabled {
-		memoryLimiter.Init(common.RateLimitKeyExpirationDuration)
-	}
+}
+
+func RefreshIPRateLimit() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		dashboardIPLimit(c, model.GetDashboardRateLimits().RefreshIP, "refresh", common.RefreshIPRateLimit.Duration)
+	}
+}
+
+func (p UserRateLimitPolicy) allow(c *gin.Context, userID int, mark string, override int) bool {
+	if !p.Enabled {
+		return true
+	}
+	if userID <= 0 {
+		c.AbortWithStatus(http.StatusUnauthorized)
+		return false
+	}
+	limit := p.DefaultLimit
+	if override > 0 && override <= p.MaxLimit {
+		limit = override
+	}
+	if common.RedisEnabled {
+		userRedisRateLimiter(c, limit, p.WindowSeconds, redisUserRateLimitKey(mark, userID))
+		return !c.IsAborted()
+	}
+	inMemoryRateLimiter.Init(common.RateLimitKeyExpirationDuration)
+	if !inMemoryRateLimiter.Request(fmt.Sprintf("%s:user:%d", mark, userID), limit, p.WindowSeconds) {
+		writeRateLimited(c, p.WindowSeconds)
+		return false
+	}
+	return true
+}
+
+// AllowLogin is called once after verifying the primary credential and
+// before creating a login challenge or issuing a session.
+func AllowLogin(c *gin.Context, user *model.User) bool {
+	cfg := model.GetDashboardRateLimits().Login
+	return userPolicy(cfg).allow(c, user.Id, windowMark("login", cfg.Duration, common.LoginRateLimit.Duration), user.GetSetting().DashboardRateLimits.Login)
+}
+
+func AllowRefresh(c *gin.Context, user *model.User) bool {
+	cfg := model.GetDashboardRateLimits().Refresh
+	return userPolicy(cfg).allow(c, user.Id, windowMark("refresh", cfg.Duration, common.RefreshRateLimit.Duration), user.GetSetting().DashboardRateLimits.Refresh)
+}
+
+func allowDashboardAPI(c *gin.Context, userID int) bool {
+	// Some routes compose more than one dashboard authentication middleware.
+	if _, counted := c.Get("dashboard_api_counted"); counted || !strings.HasPrefix(c.Request.URL.Path, "/api/") {
+		return true
+	}
+	c.Set("dashboard_api_counted", true)
+	setting, _ := common.GetContextKeyType[dto.UserSetting](c, constant.ContextKeyUserSetting)
+	cfg := model.GetDashboardRateLimits().API
+	return userPolicy(cfg).allow(c, userID, windowMark("dashboard", cfg.Duration, common.DashboardAPIRateLimit.Duration), setting.DashboardRateLimits.API)
+}
+
+// SearchRateLimit returns a per-user rate limiter for search endpoints.
+func SearchRateLimit() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		cfg := model.GetDashboardRateLimits().Search
+		setting, _ := common.GetContextKeyType[dto.UserSetting](c, constant.ContextKeyUserSetting)
+		userPolicy(cfg).allow(c, c.GetInt("id"), windowMark("SR", cfg.Duration, common.SearchRateLimitDuration), setting.DashboardRateLimits.Search)
+	}
+}
+
+// LogQueryRateLimit must run after TokenAuthReadOnly. All API keys belonging
+// to one user share a single quota independent of dashboard searches.
+func LogQueryRateLimit() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		cfg := model.GetDashboardRateLimits().LogQuery
+		if !cfg.Enabled {
+			return
+		}
 		userID := c.GetInt("id")
 		if userID <= 0 {
 			c.AbortWithStatus(http.StatusUnauthorized)
@@ -286,15 +363,6 @@ func LogQueryRateLimit() gin.HandlerFunc {
 			c.AbortWithStatus(http.StatusInternalServerError)
 			return
 		}
-		if limit <= 0 || limit > common.MaxLogQueryRateLimit {
-			limit = common.LogQueryRateLimitNum
-		}
-		if common.RedisEnabled {
-			userRedisRateLimiter(c, limit, common.LogQueryRateLimitDuration, redisUserRateLimitKey("LQ", userID))
-			return
-		}
-		if !memoryLimiter.Request(fmt.Sprintf("LQ:user:%d", userID), limit, common.LogQueryRateLimitDuration) {
-			writeRateLimited(c, common.LogQueryRateLimitDuration)
-		}
+		userPolicy(cfg).allow(c, userID, windowMark("LQ", cfg.Duration, common.LogQueryRateLimitDuration), limit)
 	}
 }

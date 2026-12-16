@@ -40,6 +40,20 @@ export const logQueryRateLimitPolicySchema = z.object({
   max_limit: z.number(),
 })
 
+export const userRateLimitSchema = z.number().int().min(0).max(60000)
+export const dashboardRateLimitsSchema = z.object({
+  login: userRateLimitSchema,
+  refresh: userRateLimitSchema,
+  api: userRateLimitSchema,
+  search: userRateLimitSchema,
+})
+export const dashboardRateLimitPoliciesSchema = z.object({
+  login: logQueryRateLimitPolicySchema,
+  refresh: logQueryRateLimitPolicySchema,
+  api: logQueryRateLimitPolicySchema,
+  search: logQueryRateLimitPolicySchema,
+})
+
 export const userStreamUsageSchema = z.object({
   merge_stream_usage_with_finish_reason: z.boolean(),
   stream_usage_in_first_choice: z.boolean(),
@@ -74,6 +88,8 @@ export const userSchema = z.object({
   last_login_at: z.number().optional(),
   DeletedAt: z.any().nullable().optional(),
   remark: z.string().optional(),
+  dashboard_rate_limits: dashboardRateLimitsSchema.optional(),
+  dashboard_rate_limit_policies: dashboardRateLimitPoliciesSchema.optional(),
   log_query_rate_limit: z.number().nullable().optional(),
   log_query_rate_limit_policy: logQueryRateLimitPolicySchema.optional(),
   stream_usage: userStreamUsageSchema.optional(),
@@ -143,6 +159,7 @@ export interface UserFormData {
   quota?: number // Only used when updating user
   group?: string // Only used when updating user
   remark?: string // Only used when updating user
+  dashboard_rate_limits?: Partial<z.infer<typeof dashboardRateLimitsSchema>>
   log_query_rate_limit?: number // 0 inherits the global limit; admin edits only
   stream_usage?: z.infer<typeof userStreamUsageSchema>
   admin_permissions?: AdminPermissionMatrix

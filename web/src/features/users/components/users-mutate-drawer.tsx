@@ -210,7 +210,8 @@ export function UsersMutateDrawer({
       const payload = transformFormDataToPayload(
         data,
         currentRow?.id,
-        canEditAdminPermissions ? permissionCatalog : undefined
+        canEditAdminPermissions ? permissionCatalog : undefined,
+        isAdmin ? dirtyFields.dashboard_rate_limits : undefined
       )
       if (isUpdate && isAdmin && dirtyFields.stream_usage) {
         payload.stream_usage = data.stream_usage

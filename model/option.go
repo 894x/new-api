@@ -57,6 +57,9 @@ func InitOptionMap() {
 	common.OptionMap[GroupModelAccessOptionKey] = "{}"
 	common.OptionMap[LogExportMaxRowsOptionKey] = strconv.Itoa(DefaultLogExportMaxRows)
 	common.OptionMap[RequestCaptureStorageOptionKey] = DefaultRequestCaptureStorageJSON
+	dashboardRateLimits = defaultDashboardRateLimits()
+	encodedLimits, _ := common.Marshal(dashboardRateLimits)
+	common.OptionMap[DashboardRateLimitsOptionKey] = string(encodedLimits)
 
 	// 添加原有的系统配置
 	common.OptionMap["FileUploadPermission"] = strconv.Itoa(common.FileUploadPermission)
@@ -353,6 +356,10 @@ func validateOptionValue(key string, value string) error {
 	if key == retiredAssetQuotaOptionKey {
 		return errors.New("asset storage quotas have been removed")
 	}
+	if key == DashboardRateLimitsOptionKey {
+		_, err := parseDashboardRateLimits(value)
+		return err
+	}
 	if key == RequestCaptureStorageOptionKey {
 		_, err := ParseRequestCaptureStorageSettings(value)
 		return err
@@ -607,6 +614,17 @@ func updateOptionMap(key string, value string) (err error) {
 	if key == DNSPodConfigOptionKey || key == legacyAccessTokenRetireAtKey {
 		common.OptionMapRWMutex.Lock()
 		delete(common.OptionMap, key)
+		common.OptionMapRWMutex.Unlock()
+		return nil
+	}
+	if key == DashboardRateLimitsOptionKey {
+		limits, err := parseDashboardRateLimits(value)
+		if err != nil {
+			return err
+		}
+		common.OptionMapRWMutex.Lock()
+		dashboardRateLimits = limits
+		common.OptionMap[key] = value
 		common.OptionMapRWMutex.Unlock()
 		return nil
 	}

@@ -78,6 +78,9 @@ func authHelper(c *gin.Context, minRole int) {
 		return
 	}
 	setDashboardAuthContext(c, user, identity, useAccessToken)
+	if c.IsAborted() {
+		return
+	}
 	if lookup != nil {
 		setAccessTokenContext(c, lookup)
 	}
@@ -368,6 +371,9 @@ func setDashboardAuthContext(c *gin.Context, user *model.UserBase, identity serv
 	c.Set("session_version", identity.SessionVersion)
 	c.Set(authIdentityContextKey, identity)
 	user.WriteContext(c)
+	if !allowDashboardAPI(c, user.Id) {
+		return
+	}
 	c.Request = c.Request.WithContext(model.WithAuditActor(c.Request.Context(), user.Id, user.Role, user.Username))
 }
 

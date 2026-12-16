@@ -592,6 +592,7 @@ export type ErrorResponseReplacementRule = {
 }
 
 export type SecuritySettings = {
+  DashboardRateLimits: string
   ModelRequestRateLimitEnabled: boolean
   ModelRequestRateLimitCount: number
   ModelRequestRateLimitSuccessCount: number

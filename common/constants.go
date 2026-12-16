@@ -235,13 +235,25 @@ var (
 	SearchRateLimitNum            = 10
 	SearchRateLimitDuration int64 = 60
 
+	LoginRateLimit        RateLimitConfig
+	RefreshRateLimit      RateLimitConfig
+	RefreshIPRateLimit    RateLimitConfig
+	DashboardAPIRateLimit RateLimitConfig
+
 	LogQueryRateLimitEnable         = true
 	LogQueryRateLimitNum            = 60
 	LogQueryRateLimitDuration int64 = 60
 )
 
-// MaxLogQueryRateLimit bounds administrator overrides and environment defaults.
-const MaxLogQueryRateLimit = 60000
+type RateLimitConfig struct {
+	Enabled  bool  `json:"enabled"`
+	Limit    int   `json:"limit"`
+	Duration int64 `json:"window_seconds"`
+}
+
+// MaxUserRateLimit bounds administrator overrides and log query defaults.
+const MaxUserRateLimit = 60000
+const MaxLogQueryRateLimit = MaxUserRateLimit
 
 var RateLimitKeyExpirationDuration = 20 * time.Minute
 
