@@ -29,7 +29,14 @@ test('saves the log filter choices independently of recording and refreshes the 
     render(
       <QueryClientProvider client={client}>
         <SettingsPageProvider actionsContainer={actions}>
-          <LogSettingsSection defaultEnabled defaultStatusCodes='200,429' />
+          <LogSettingsSection
+            defaultValues={{
+              LogConsumeEnabled: true,
+              LogFilterStatusCodes: '200,429',
+              'log_setting.user_export_enabled': true,
+              'log_setting.max_range_days': 365,
+            }}
+          />
         </SettingsPageProvider>
       </QueryClientProvider>
     )

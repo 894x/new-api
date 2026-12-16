@@ -17,10 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import i18next from 'i18next'
-import { CreditCard, Landmark } from '@/components/icons'
 import type { ReactNode } from 'react'
-import { SiAlipay, SiWechat, SiStripe } from 'react-icons/si'
 
+import { IconAlipay, IconWeChat, IconStripe } from '@/assets/brand-icons'
+import { CreditCard, Landmark } from '@/components/icons'
 import { ReactIconByName } from '@/components/react-icon-by-name'
 
 import { PAYMENT_TYPES, PAYMENT_ICON_COLORS } from '../constants'
@@ -100,7 +100,7 @@ export function getPaymentIcon(
   switch (paymentType) {
     case PAYMENT_TYPES.ALIPAY:
       return (
-        <SiAlipay
+        <IconAlipay
           className={className}
           style={{ color: PAYMENT_ICON_COLORS[PAYMENT_TYPES.ALIPAY] }}
         />
@@ -108,14 +108,14 @@ export function getPaymentIcon(
     case PAYMENT_TYPES.WECHAT:
     case PAYMENT_TYPES.WECHAT_NATIVE:
       return (
-        <SiWechat
+        <IconWeChat
           className={className}
           style={{ color: PAYMENT_ICON_COLORS[PAYMENT_TYPES.WECHAT_NATIVE] }}
         />
       )
     case PAYMENT_TYPES.STRIPE:
       return (
-        <SiStripe
+        <IconStripe
           className={className}
           style={{ color: PAYMENT_ICON_COLORS[PAYMENT_TYPES.STRIPE] }}
         />

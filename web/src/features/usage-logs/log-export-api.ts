@@ -1,10 +1,13 @@
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import type { CurrencyDisplayType } from '@/stores/system-config-store'
 
 import type { LogExportRequest } from './types'
 
 export interface LogExportConfig {
   max_rows: number
+  quick_max_rows?: number
+  currency?: { type: CurrencyDisplayType; symbol: string; rate: number }
   retention_days: number
   max_file_bytes: number
 }

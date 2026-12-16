@@ -20,8 +20,11 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/clickhouse"
@@ -32,6 +35,9 @@ import (
 )
 
 func TestAsyncLogExportDurableLifecycle(t *testing.T) {
+	oldRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = oldRedis })
 	var driver gorm.Dialector
 	dialect := common.DatabaseType(os.Getenv("TEST_TASK_DB_DIALECT"))
 	switch dialect {
@@ -122,8 +128,8 @@ func TestAsyncLogExportDurableLifecycle(t *testing.T) {
 				require.Error(t, err, "existing uniqueness must survive repeated migration")
 			}
 			logs := []model.Log{
-				{UserId: 41, CreatedAt: 100, Type: model.LogTypeConsume, RequestId: "mine", ModelName: "model-a", Quota: 10},
-				{UserId: 42, CreatedAt: 100, Type: model.LogTypeConsume, RequestId: "OTHER_USER_SECRET", ModelName: "model-a", Quota: 99},
+				{UserId: 41, CreatedAt: 100, Type: model.LogTypeConsume, RequestId: "mine", ModelName: "model-a", Group: "group-a", Quota: 10, Other: `{"quota_per_unit":100}`},
+				{UserId: 42, CreatedAt: 100, Type: model.LogTypeConsume, Group: "group-a", RequestId: "OTHER_USER_SECRET", ModelName: "model-a", Quota: 99},
 			}
 			require.NoError(t, logDB.Create(&logs).Error)
 			router := gin.New()
@@ -131,7 +137,12 @@ func TestAsyncLogExportDurableLifecycle(t *testing.T) {
 			router.POST("/self/exports", CreateSelfLogExportJob)
 			router.GET("/self/exports", ListSelfLogExportJobs)
 			router.GET("/self/exports/:task_id/file", DownloadSelfLogExportFile)
-			body := `{"view":"self","fields":["request_id","charged_quota"],"username":"other","channel":99,"upstream_request_id":"private","start_timestamp":1,"end_timestamp":200}`
+			settings := operation_setting.GetGeneralSetting()
+			oldSettings, oldRate := *settings, operation_setting.USDExchangeRate
+			t.Cleanup(func() { *settings = oldSettings; operation_setting.USDExchangeRate = oldRate })
+			settings.QuotaDisplayType = operation_setting.QuotaDisplayTypeCNY
+			operation_setting.USDExchangeRate = 7.2
+			body := `{"view":"self","fields":["request_id","charged_quota","actual_amount_usd"],"export_currency":{"type":"CUSTOM","rate":999},"group":"group-a","type":2,"username":"other","channel":99,"upstream_request_id":"private","start_timestamp":1,"end_timestamp":200}`
 			response := httptest.NewRecorder()
 			router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/self/exports", strings.NewReader(body)))
 			require.Equal(t, http.StatusAccepted, response.Code, response.Body.String())
@@ -144,6 +155,9 @@ func TestAsyncLogExportDurableLifecycle(t *testing.T) {
 			task, err := model.GetSystemTaskByTaskID(queued.Data.TaskID)
 			require.NoError(t, err)
 			assert.Equal(t, model.SystemTaskStatusPending, task.Status)
+			busy := callLogHandler(t, ExportUserLogs, 41, common.RoleCommonUser, "start_timestamp=1&end_timestamp=200")
+			require.Len(t, busy, 1)
+			assert.Equal(t, "Another log export is running. Try again after it finishes.", busy[0]["message_key"])
 			assert.NotContains(t, task.Payload, "private")
 			assert.NotContains(t, task.Payload, "other")
 			_, err = service.QueueLogExport(41, service.LogExportRequest{View: service.LogExportViewSelf})
@@ -168,6 +182,8 @@ func TestAsyncLogExportDurableLifecycle(t *testing.T) {
 			assert.Equal(t, 45, runningHistory.Data[0].Progress.Percent)
 			assert.EqualValues(t, 45, runningHistory.Data[0].Progress.Processed)
 			assert.NotContains(t, running.Body.String(), "locked_by")
+			settings.QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
+			operation_setting.USDExchangeRate = 8
 			service.RunLogExportJob(context.Background(), claimed, "export-test")
 			record, err := model.GetLogExportRecord(context.Background(), task.TaskID, 41, true)
 			require.NoError(t, err)
@@ -191,7 +207,10 @@ func TestAsyncLogExportDurableLifecycle(t *testing.T) {
 			download := httptest.NewRecorder()
 			router.ServeHTTP(download, httptest.NewRequest(http.MethodGet, "/self/exports/"+task.TaskID+"/file", nil))
 			files := readSelfLogExportArchive(t, download)
-			assert.Equal(t, []string{"mine", "10"}, files["self-details.csv"][1])
+			assert.Equal(t, []string{"request_id", "charged_quota", "actual_amount_cny"}, files["self-details.csv"][0])
+			assert.Equal(t, []string{"mine", "10", "0.72"}, files["self-details.csv"][1])
+			assert.Equal(t, "known_actual_amount_cny", files["self-summary.csv"][0][9])
+			assert.Equal(t, "0.72", files["self-summary.csv"][1][9])
 			// Exercise a real file crossing the storage chunk boundary, without
 			// relying on compression ratios or synthetic performance workloads.
 			var largeArchive bytes.Buffer
@@ -338,6 +357,8 @@ func TestExportLogsRejectsUpstreamFieldsInDownstreamView(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	context, _ := gin.CreateTestContext(recorder)
+	context.Set("id", 3)
+	context.Set("role", common.RoleAdminUser)
 	context.Request = httptest.NewRequest(http.MethodPost, "/api/log/export", strings.NewReader(`{"view":"downstream","fields":["request_id","channel_id"]}`))
 	context.Request.Header.Set("Content-Type", "application/json")
 
@@ -386,7 +407,10 @@ func readSelfLogExportArchive(t *testing.T, recorder *httptest.ResponseRecorder)
 }
 
 func TestExportSelfLogsOwnConsumptionLedgerAndRedaction(t *testing.T) {
-	db, dialect := openTaskDialectDatabase(t, &model.Log{})
+	oldRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = oldRedis })
+	db, dialect := openTaskDialectDatabase(t, &model.Log{}, &model.SystemTask{})
 	logDB, logDialect := db, dialect
 	if dsn := os.Getenv("TEST_TASK_LOG_CLICKHOUSE_DSN"); dsn != "" {
 		var err error
@@ -463,6 +487,26 @@ func TestExportSelfLogsOwnConsumptionLedgerAndRedaction(t *testing.T) {
 		{"'=client-model", "5", "3", "1", "1", "111", "40", "25", "1200", "0.0023", "1"},
 	}, files["self-summary.csv"])
 
+	t.Run("custom currency and raw tokens", func(t *testing.T) {
+		settings := operation_setting.GetGeneralSetting()
+		previous := *settings
+		t.Cleanup(func() { *settings = previous })
+		settings.QuotaDisplayType = operation_setting.QuotaDisplayTypeCustom
+		settings.CustomCurrencySymbol = "€"
+		settings.CustomCurrencyExchangeRate = 1.5
+		custom := readSelfLogExportArchive(t, selfLogExportTestRequest(t, 7, request))
+		assert.Equal(t, "actual_amount_custom_€", custom["self-details.csv"][0][9])
+		assert.Equal(t, "0.003", custom["self-details.csv"][1][9])
+		assert.Equal(t, "-0.0006", custom["self-details.csv"][4][9])
+		assert.Empty(t, custom["self-details.csv"][5][9])
+		assert.Equal(t, "0.00345", custom["self-summary.csv"][1][9])
+		settings.QuotaDisplayType = operation_setting.QuotaDisplayTypeTokens
+		tokens := readSelfLogExportArchive(t, selfLogExportTestRequest(t, 7, request))
+		assert.Equal(t, "actual_amount_tokens", tokens["self-details.csv"][0][9])
+		assert.Equal(t, "-200", tokens["self-details.csv"][4][9])
+		assert.Equal(t, "50", tokens["self-details.csv"][5][9])
+		assert.Equal(t, "1200", tokens["self-summary.csv"][1][9])
+	})
 	for _, view := range []service.LogExportView{service.LogExportViewSelf, service.LogExportViewDownstream} {
 		var output bytes.Buffer
 		var updates [][2]int64
@@ -542,6 +586,9 @@ func TestExportSelfLogsRejectsUnsafeViewsFieldsAndMissingIdentity(t *testing.T) 
 }
 
 func TestExportSelfLogsHistoricalAmountsAndSafeErrors(t *testing.T) {
+	oldRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = oldRedis })
 	for _, prefix := range []string{"=", "+", "-", "@", "\t", "\r", "\n", "\x00"} {
 		t.Run("CSV prefix "+prefix, func(t *testing.T) {
 			text := prefix + "formula"
@@ -568,7 +615,10 @@ func TestExportSelfLogsHistoricalAmountsAndSafeErrors(t *testing.T) {
 			assert.Equal(t, 1, summary[0].UnpricedRequestCount)
 		})
 	}
-	db, _ := openTaskDialectDatabase(t, &model.Log{})
+	db, _ := openTaskDialectDatabase(t, &model.Log{}, &model.SystemTask{})
+	previousDB := model.DB
+	model.DB = db
+	t.Cleanup(func() { model.DB = previousDB })
 	previousLogDB := model.LOG_DB
 	model.LOG_DB = db
 	t.Cleanup(func() { model.LOG_DB = previousLogDB })
@@ -581,7 +631,7 @@ func TestExportSelfLogsHistoricalAmountsAndSafeErrors(t *testing.T) {
 }
 
 func TestExportSelfLogsDashboardAuthenticationAndAdminBoundary(t *testing.T) {
-	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.UserSession{}, &model.Log{})
+	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.UserSession{}, &model.Log{}, &model.SystemTask{})
 	previousDB, previousLogDB := model.DB, model.LOG_DB
 	previousMainType, previousLogType := common.MainDatabaseType(), common.LogDatabaseType()
 	previousRedis, previousSearchLimit := common.RedisEnabled, common.SearchRateLimitEnable
@@ -627,7 +677,7 @@ func TestExportSelfLogsDashboardAuthenticationAndAdminBoundary(t *testing.T) {
 			if tc.name == "active" {
 				activeToken = token
 			}
-			request := httptest.NewRequest(http.MethodPost, "/api/log/self/export", strings.NewReader(`{"request_id":"shared-request","user_id":999}`))
+			request := httptest.NewRequest(http.MethodPost, "/api/log/self/export", strings.NewReader(`{"request_id":"shared-request","user_id":999,"start_timestamp":1,"end_timestamp":200}`))
 			request.Header.Set("Authorization", "Bearer "+token)
 			recorder := httptest.NewRecorder()
 			router.ServeHTTP(recorder, request)
@@ -660,9 +710,12 @@ func TestExportSelfLogsDashboardAuthenticationAndAdminBoundary(t *testing.T) {
 }
 
 func TestExportLogsDownstreamUsesTrueTerminalRecordBeforeReportFilters(t *testing.T) {
+	oldRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = oldRedis })
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "controller-log-export.db")), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.Log{}))
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.SystemTask{}))
 	require.NoError(t, db.Exec("CREATE TABLE channels (id INTEGER PRIMARY KEY, name TEXT)").Error)
 
 	previousDB, previousLogDB := model.DB, model.LOG_DB
@@ -679,8 +732,8 @@ func TestExportLogsDownstreamUsesTrueTerminalRecordBeforeReportFilters(t *testin
 	})
 
 	logs := []*model.Log{
-		{Id: 1, CreatedAt: 100, Type: model.LogTypeError, RequestId: "req-success", ChannelId: 10, ModelName: "gpt-x"},
-		{Id: 2, CreatedAt: 101, Type: model.LogTypeConsume, RequestId: "req-success", ChannelId: 12, ModelName: "gpt-x"},
+		{Id: 1, CreatedAt: 100, Type: model.LogTypeError, RequestId: "req-success", ChannelId: 10, ModelName: "gpt-x", StatusCode: 502},
+		{Id: 2, CreatedAt: 101, Type: model.LogTypeConsume, RequestId: "req-success", ChannelId: 12, ModelName: "gpt-x", StatusCode: 200},
 		{Id: 3, CreatedAt: 150, Type: model.LogTypeError, RequestId: "req-outside", ChannelId: 10, ModelName: "gpt-x"},
 		{Id: 4, CreatedAt: 250, Type: model.LogTypeConsume, RequestId: "req-outside", ChannelId: 12, ModelName: "gpt-x"},
 	}
@@ -689,6 +742,8 @@ func TestExportLogsDownstreamUsesTrueTerminalRecordBeforeReportFilters(t *testin
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	context, _ := gin.CreateTestContext(recorder)
+	context.Set("id", 3)
+	context.Set("role", common.RoleAdminUser)
 	context.Request = httptest.NewRequest(http.MethodPost, "/api/log/export", strings.NewReader(`{"view":"downstream","fields":["request_id","status"],"start_timestamp":90,"end_timestamp":200,"channel":10}`))
 	context.Request.Header.Set("Content-Type", "application/json")
 
@@ -707,10 +762,19 @@ func TestExportLogsDownstreamUsesTrueTerminalRecordBeforeReportFilters(t *testin
 	records, err := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(detailBytes, []byte{0xEF, 0xBB, 0xBF}))).ReadAll()
 	require.NoError(t, err)
 	assert.Equal(t, [][]string{{"request_id", "status"}, {"req-success", "success"}}, records)
+	for _, filter := range []service.LogExportRequest{{Type: model.LogTypeError}, {StatusCode: 502}} {
+		filter.View = service.LogExportViewDownstream
+		filter.StartTimestamp, filter.EndTimestamp = 90, 200
+		filter.RequestID = "req-success"
+		var output bytes.Buffer
+		count, _, err := service.StreamLogExportArchive(t.Context(), &output, filter, 3, 100, nil)
+		require.NoError(t, err)
+		assert.Zero(t, count, "a failed retry must not become the final result")
+	}
 }
 
 func TestDownstreamLogExportDatabasePagination(t *testing.T) {
-	db, dialect := openTaskDialectDatabase(t, &model.Log{})
+	db, dialect := openTaskDialectDatabase(t, &model.Log{}, &model.SystemTask{})
 	previousDB, previousLogDB := model.DB, model.LOG_DB
 	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
 	model.DB, model.LOG_DB = db, db
@@ -795,4 +859,251 @@ func TestDownstreamLogExportDatabasePagination(t *testing.T) {
 	require.Positive(t, appended.Id)
 	assert.NotContains(t, visited, appended.Id)
 	assert.Equal(t, [][2]int64{{0, 1004}, {1000, 1004}, {1004, 1004}}, progressUpdates, "progress counts matching candidates, not expanded or duplicate histories")
+}
+
+// callLogHandler runs a log handler as the given user and returns the JSON
+// lines of the response.
+func callLogHandler(t *testing.T, handler gin.HandlerFunc, userId int, role int, query string) []map[string]any {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/log?"+query, nil)
+	ctx.Set("id", userId)
+	ctx.Set("role", role)
+	handler(ctx)
+	var lines []map[string]any
+	for line := range strings.SplitSeq(strings.TrimSpace(recorder.Body.String()), "\n") {
+		var value map[string]any
+		require.NoError(t, common.UnmarshalJsonStr(line, &value))
+		lines = append(lines, value)
+	}
+	return lines
+}
+
+func exportedRequestIds(lines []map[string]any) []any {
+	ids := make([]any, 0, len(lines))
+	for _, line := range lines[:len(lines)-1] {
+		ids = append(ids, line["request_id"])
+	}
+	return ids
+}
+
+// seedExportLogs stores logs of two users: three in the last hour and one
+// from 400 days ago.
+func seedExportLogs(t *testing.T, mainDB *gorm.DB, logDB *gorm.DB, now int64) {
+	t.Helper()
+	require.NoError(t, mainDB.Create(&model.Channel{Id: 9, Name: "primary"}).Error)
+	logs := []model.Log{
+		{UserId: 1, Username: "alice", CreatedAt: now - 3600, Type: model.LogTypeConsume, ModelName: "gpt-a", ChannelId: 9, Quota: 10, RequestId: "a-1", StatusCode: 201, UpstreamRequestId: "private-1", Other: `{"admin_info":{"use_channel":["9"]},"upstream_model_name":"PRIVATE_MODEL"}`},
+		{UserId: 2, Username: "bob", CreatedAt: now - 1800, Type: model.LogTypeConsume, ModelName: "gpt-b", ChannelId: 9, Quota: 20, RequestId: "b-1"},
+		{UserId: 1, Username: "alice", CreatedAt: now - 60, Type: model.LogTypeError, ModelName: "gpt-a", RequestId: "a-2"},
+		{UserId: 1, Username: "alice", CreatedAt: now - 400*24*3600, Type: model.LogTypeConsume, ModelName: "gpt-a", RequestId: "a-old"},
+	}
+	for i := range logs {
+		require.NoError(t, logDB.Create(&logs[i]).Error)
+	}
+}
+
+func useLogExportDatabases(t *testing.T, mainDB *gorm.DB, logDB *gorm.DB, mainType common.DatabaseType, logType common.DatabaseType) {
+	t.Helper()
+	previousDB, previousLogDB := model.DB, model.LOG_DB
+	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
+	previousRedis, previousMemory := common.RedisEnabled, common.MemoryCacheEnabled
+	model.DB, model.LOG_DB = mainDB, logDB
+	common.SetDatabaseTypes(mainType, logType)
+	common.RedisEnabled, common.MemoryCacheEnabled = false, false
+	t.Cleanup(func() {
+		model.DB, model.LOG_DB = previousDB, previousLogDB
+		common.SetDatabaseTypes(previousMain, previousLog)
+		common.RedisEnabled, common.MemoryCacheEnabled = previousRedis, previousMemory
+	})
+}
+
+func TestLogExportDatabaseMatrix(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	previousMaster := common.IsMasterNode
+	common.IsMasterNode = true
+	t.Cleanup(func() { common.IsMasterNode = previousMaster })
+	for _, tc := range []struct {
+		kind, env string
+		typ       common.DatabaseType
+	}{
+		{"sqlite", "", common.DatabaseTypeSQLite},
+		{"mysql", "AUDIT_MYSQL_DSN", common.DatabaseTypeMySQL},
+		{"postgres", "AUDIT_POSTGRES_DSN", common.DatabaseTypePostgreSQL},
+		{"clickhouse", "AUDIT_CLICKHOUSE_DSN", common.DatabaseTypeClickHouse},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			dsn := os.Getenv(tc.env)
+			if tc.env != "" && dsn == "" {
+				t.Skip(tc.env + " is not configured")
+			}
+			db, isolatedDSN := newAuditTestDatabase(t, tc.kind, dsn)
+			mainDB, mainType := db, tc.typ
+			if tc.kind == "clickhouse" {
+				mainDB, _ = newAuditTestDatabase(t, "sqlite", "")
+				mainType = common.DatabaseTypeSQLite
+			}
+			useLogExportDatabases(t, mainDB, db, mainType, tc.typ)
+			require.NoError(t, mainDB.AutoMigrate(&model.Channel{}, &model.SystemTask{}))
+			if tc.kind == "clickhouse" {
+				t.Setenv("LOG_SQL_DSN", isolatedDSN)
+				require.NoError(t, model.InitLogDB())
+			} else {
+				require.NoError(t, db.AutoMigrate(&model.Log{}))
+			}
+			versionSQL := "SELECT version()"
+			if tc.kind == "sqlite" {
+				versionSQL = "SELECT sqlite_version()"
+			}
+			var version string
+			require.NoError(t, model.LOG_DB.Raw(versionSQL).Scan(&version).Error)
+			t.Logf("log database: %s %s", tc.kind, version)
+			now := time.Now().Unix()
+			seedExportLogs(t, mainDB, model.LOG_DB, now)
+			query := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-2*24*3600, now+3600)
+
+			listed := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, query)[0]
+			require.Equal(t, true, listed["success"])
+			assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])
+			listed = callLogHandler(t, GetAllLogs, 3, common.RoleAdminUser, query+"&username=alice")[0]
+			require.Equal(t, true, listed["success"])
+			assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])
+
+			own := callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, query)
+			require.Len(t, own, 3)
+			assert.Equal(t, []any{"a-2", "a-1"}, exportedRequestIds(own))
+			assert.Equal(t, map[string]any{"success": true, "message": "", "data": map[string]any{"count": float64(2)}}, own[2])
+			assert.Equal(t, float64(1), own[0]["id"], "user exports carry list positions, not row ids")
+			assert.Empty(t, own[1]["channel_name"])
+			assert.NotContains(t, own[1]["other"], "admin_info")
+			assert.Empty(t, own[1]["upstream_request_id"])
+			assert.Zero(t, own[1]["channel"])
+			assert.NotContains(t, own[1]["other"], "PRIVATE_MODEL")
+			filtered := callLogHandler(t, ExportAllLogs, 3, common.RoleAdminUser, query+"&type=2&status_code=201")
+			assert.Equal(t, []any{"a-1"}, exportedRequestIds(filtered))
+
+			all := callLogHandler(t, ExportAllLogs, 3, common.RoleAdminUser, query+"&model_name=gpt-%25")
+			require.Len(t, all, 4)
+			assert.Equal(t, []any{"a-2", "b-1", "a-1"}, exportedRequestIds(all))
+			assert.Equal(t, "primary", all[2]["channel_name"])
+			assert.Contains(t, all[2]["other"], "admin_info")
+			assert.Equal(t, true, all[3]["success"])
+		})
+	}
+}
+
+func TestLogExportRules(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, _ := newAuditTestDatabase(t, "sqlite", "")
+	useLogExportDatabases(t, db, db, common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Log{}, &model.QuotaData{}, &model.SystemTask{}))
+	now := time.Now().Unix()
+	seedExportLogs(t, db, db, now)
+	logSetting := operation_setting.GetLogSetting()
+	previousSetting := *logSetting
+	t.Cleanup(func() { *logSetting = previousSetting })
+	recent := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-2*24*3600, now)
+	tooLong := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-366*24*3600, now)
+
+	t.Run("time range", func(t *testing.T) {
+		rejected := callLogHandler(t, ExportAllLogs, 3, common.RoleAdminUser, tooLong)
+		require.Len(t, rejected, 1)
+		assert.Equal(t, false, rejected[0]["success"])
+		assert.Equal(t, "The time range cannot exceed {{days}} days", rejected[0]["message_key"])
+		assert.Equal(t, map[string]any{"days": float64(365)}, rejected[0]["message_params"])
+
+		assert.Equal(t, false, callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, tooLong)[0]["success"])
+		assert.Equal(t, false, callLogHandler(t, GetLogsSelfStat, 1, common.RoleCommonUser, tooLong)[0]["success"])
+		assert.Equal(t, true, callLogHandler(t, GetUserLogs, 3, common.RoleAdminUser, tooLong)[0]["success"], "administrators search their own logs without a limit")
+
+		// The dashboard follows the same range instead of its old one-month limit.
+		fortyDays := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-40*24*3600, now)
+		for _, handler := range []gin.HandlerFunc{GetUserQuotaDates, GetUserFlowQuotaDates} {
+			assert.Equal(t, "The time range cannot exceed {{days}} days", callLogHandler(t, handler, 1, common.RoleCommonUser, tooLong)[0]["message_key"])
+			assert.Equal(t, true, callLogHandler(t, handler, 1, common.RoleCommonUser, fortyDays)[0]["success"])
+		}
+
+		// Without a start, a user's search reaches back the whole range.
+		listed := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, "")[0]
+		assert.Equal(t, true, listed["success"])
+		assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])
+
+		logSetting.MaxRangeDays = 400
+		assert.Equal(t, true, callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, tooLong)[0]["success"])
+		logSetting.MaxRangeDays = previousSetting.MaxRangeDays
+	})
+
+	t.Run("user export switch", func(t *testing.T) {
+		logSetting.UserExportEnabled = false
+		t.Cleanup(func() { logSetting.UserExportEnabled = previousSetting.UserExportEnabled })
+		disabled := callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, recent)
+		require.Len(t, disabled, 1)
+		assert.Equal(t, "Log export is disabled", disabled[0]["message_key"])
+		for _, handler := range []gin.HandlerFunc{ExportSelfLogs, CreateSelfLogExportJob, DownloadSelfLogExportFile} {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodPost, "/api/log/self/exports", strings.NewReader("{}"))
+			c.Set("id", 1)
+			c.Set("role", common.RoleCommonUser)
+			handler(c)
+			assert.Contains(t, w.Body.String(), "Log export is disabled")
+		}
+		assert.Equal(t, true, callLogHandler(t, ExportUserLogs, 3, common.RoleAdminUser, recent)[0]["success"], "administrators export their own logs even when users cannot")
+	})
+
+	t.Run("quick export never reports a partial file as complete", func(t *testing.T) {
+		common.OptionMapRWMutex.Lock()
+		old := common.OptionMap
+		common.OptionMap = map[string]string{model.LogExportMaxRowsOptionKey: "1"}
+		common.OptionMapRWMutex.Unlock()
+		t.Cleanup(func() { common.OptionMapRWMutex.Lock(); common.OptionMap = old; common.OptionMapRWMutex.Unlock() })
+		lines := callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, recent)
+		require.Len(t, lines, 2)
+		assert.Equal(t, false, lines[1]["success"])
+		assert.Contains(t, lines[1]["message"], "background export")
+	})
+	t.Run("one export per user", func(t *testing.T) {
+		release, ok, err := service.AcquireLogExportLock(1)
+		require.NoError(t, err)
+		require.True(t, ok)
+		busy := callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, recent)
+		require.Len(t, busy, 1)
+		assert.Equal(t, "Another log export is running. Try again after it finishes.", busy[0]["message_key"])
+		other := callLogHandler(t, ExportUserLogs, 2, common.RoleCommonUser, recent)
+		assert.Equal(t, true, other[len(other)-1]["success"], "other users are not blocked")
+		release()
+		assert.Len(t, callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, recent), 3)
+	})
+}
+
+func TestAcquireLogExportLock(t *testing.T) {
+	for _, useRedis := range []bool{false, true} {
+		t.Run(fmt.Sprintf("redis=%v", useRedis), func(t *testing.T) {
+			previousRedis, previousClient := common.RedisEnabled, common.RDB
+			common.RedisEnabled = useRedis
+			if useRedis {
+				server := miniredis.RunT(t)
+				common.RDB = redis.NewClient(&redis.Options{Addr: server.Addr()})
+				require.NoError(t, common.RDB.Ping(context.Background()).Err())
+			}
+			t.Cleanup(func() { common.RedisEnabled, common.RDB = previousRedis, previousClient })
+
+			release, ok, err := service.AcquireLogExportLock(1)
+			require.NoError(t, err)
+			require.True(t, ok)
+			_, ok, err = service.AcquireLogExportLock(1)
+			require.NoError(t, err)
+			assert.False(t, ok, "a second export of the same user must wait")
+			releaseOther, ok, err := service.AcquireLogExportLock(2)
+			require.NoError(t, err)
+			assert.True(t, ok)
+			releaseOther()
+			release()
+			releaseAgain, ok, err := service.AcquireLogExportLock(1)
+			require.NoError(t, err)
+			assert.True(t, ok, "a finished export frees the user")
+			releaseAgain()
+		})
+	}
 }

@@ -12,23 +12,34 @@ import (
 	"github.com/QuantumNous/new-api/model"
 )
 
+type logExportPayload struct {
+	LogExportRequest
+	Currency LogExportCurrency `json:"export_currency"`
+}
+
 type LogExportRequest struct {
-	View              LogExportView `json:"view"`
-	Fields            []string      `json:"fields"`
-	StartTimestamp    int64         `json:"start_timestamp"`
-	EndTimestamp      int64         `json:"end_timestamp"`
-	ModelName         string        `json:"model_name"`
-	Username          string        `json:"username,omitempty"`
-	TokenName         string        `json:"token_name"`
-	ChannelID         int           `json:"channel,omitempty"`
-	Group             string        `json:"group,omitempty"`
-	RequestID         string        `json:"request_id"`
-	UpstreamRequestID string        `json:"upstream_request_id,omitempty"`
+	Type              int               `json:"type,omitempty"`
+	StatusCode        int               `json:"status_code,omitempty"`
+	currency          LogExportCurrency // server-owned, never decoded from client requests
+	View              LogExportView     `json:"view"`
+	Fields            []string          `json:"fields"`
+	StartTimestamp    int64             `json:"start_timestamp"`
+	EndTimestamp      int64             `json:"end_timestamp"`
+	ModelName         string            `json:"model_name"`
+	Username          string            `json:"username,omitempty"`
+	TokenName         string            `json:"token_name"`
+	ChannelID         int               `json:"channel,omitempty"`
+	Group             string            `json:"group,omitempty"`
+	RequestID         string            `json:"request_id"`
+	UpstreamRequestID string            `json:"upstream_request_id,omitempty"`
 }
 
 func (request *LogExportRequest) Validate() error {
 	if request.View != LogExportViewSelf && request.View != LogExportViewUpstream && request.View != LogExportViewDownstream {
 		return errors.New("unsupported export view")
+	}
+	if request.StatusCode != 0 && (request.StatusCode < 100 || request.StatusCode > 599) {
+		return errors.New("invalid HTTP status code")
 	}
 	if request.StartTimestamp < 0 || request.EndTimestamp < 0 {
 		return errors.New("invalid export time range")
@@ -60,9 +71,11 @@ func RunLogExportJob(ctx context.Context, task *model.SystemTask, runnerID strin
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Hour)
 	defer cancel()
 	defer notifySystemTaskRunner()
-	var request LogExportRequest
+	var payload logExportPayload
 	var record model.LogExportRecord
-	err := task.DecodePayload(&request)
+	err := task.DecodePayload(&payload)
+	request := payload.LogExportRequest
+	request.currency = payload.Currency
 	if err == nil {
 		err = model.DB.WithContext(ctx).Where("task_id = ?", task.TaskID).Take(&record).Error
 	}
@@ -227,7 +240,7 @@ func QueueLogExport(userID int, request LogExportRequest) (*model.LogExportRecor
 	if request.EndTimestamp == 0 {
 		request.EndTimestamp = common.GetTimestamp()
 	}
-	record, err := model.CreateLogExportRecord(userID, string(request.View), request)
+	record, err := model.CreateLogExportRecord(userID, string(request.View), logExportPayload{LogExportRequest: request, Currency: CurrentLogExportCurrency()})
 	if err == nil {
 		notifySystemTaskRunner()
 	}

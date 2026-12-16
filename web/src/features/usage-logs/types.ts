@@ -127,6 +127,7 @@ export interface RequestTimingInfo {
 }
 
 export interface LogOtherData {
+  quota_per_unit?: number
   /** HTTP status committed to the downstream, independent of the relay error. */
   client_status_code?: number
   admin_info?: {
@@ -534,7 +535,7 @@ export type LogExportView = 'upstream' | 'downstream' | 'self'
 
 export interface LogExportRequest extends Omit<
   GetLogsParams,
-  'p' | 'page_size' | 'type'
+  'p' | 'page_size'
 > {
   view: LogExportView
   fields: string[]

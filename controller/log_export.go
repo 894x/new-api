@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
 )
@@ -69,7 +70,54 @@ func ExportLogs(c *gin.Context) {
 	writeUsageLogArchive(c, request)
 }
 
+const quickExportMaxRows = 10000
+
+// The short lock covers synchronous exports and queue insertion. The unique
+// system-task key covers each queued job until it reaches a terminal state.
+func beginLogExport(c *gin.Context, start *int64, end int64) func() {
+	userID := c.GetInt("id")
+	if userID <= 0 {
+		c.AbortWithStatus(http.StatusUnauthorized)
+		return nil
+	}
+	if c.GetInt("role") < common.RoleAdminUser && !operation_setting.GetLogSetting().UserExportEnabled {
+		common.ApiErrorT(c, "Log export is disabled")
+		return nil
+	}
+	if *start < 0 || end < 0 || (end != 0 && *start > end) {
+		common.ApiErrorT(c, "Invalid time range")
+		return nil
+	}
+	bounded, err := limitLogTimeRange(*start, end)
+	if err != nil {
+		common.ApiError(c, err)
+		return nil
+	}
+	*start = max(0, bounded)
+	release, ok, err := service.AcquireLogExportLock(userID)
+	if err == nil && ok {
+		var active bool
+		active, err = model.HasActiveLogExport(c.Request.Context(), userID)
+		if err == nil && !active {
+			return release
+		}
+		release()
+	}
+	if err != nil {
+		common.SysError(common.LogText("failed to lock log export: %s", err.Error()))
+		common.ApiErrorT(c, "Failed to export logs")
+	} else {
+		common.ApiErrorT(c, "Another log export is running. Try again after it finishes.")
+	}
+	return nil
+}
+
 func writeUsageLogArchive(c *gin.Context, request service.LogExportRequest) {
+	release := beginLogExport(c, &request.StartTimestamp, request.EndTimestamp)
+	if release == nil {
+		return
+	}
+	defer release()
 	file, err := os.CreateTemp("", "new-api-log-export-*.zip")
 	if err != nil {
 		common.ApiError(c, errors.New("unable to export consumption data; try again later"))

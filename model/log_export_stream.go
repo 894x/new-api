@@ -20,7 +20,7 @@ func VisitLogsForExport(ctx context.Context, query LogExportQuery, userID int, d
 	var scope *gorm.DB
 	var err error
 	if userID > 0 {
-		scope, err = userConsumptionExportScope(ctx, userID, SelfLogExportQuery{StartTimestamp: query.StartTimestamp, EndTimestamp: query.EndTimestamp, ModelName: query.ModelName, TokenName: query.TokenName, RequestID: query.RequestID})
+		scope, err = userConsumptionExportScope(ctx, userID, SelfLogExportQuery{Type: query.Type, Group: query.Group, StartTimestamp: query.StartTimestamp, EndTimestamp: query.EndTimestamp, ModelName: query.ModelName, TokenName: query.TokenName, RequestID: query.RequestID})
 	} else {
 		if downstream {
 			query.ChannelID = 0
@@ -70,17 +70,11 @@ func VisitLogsForExport(ctx context.Context, query LogExportQuery, userID int, d
 			source = source.Where("logs.id <= ?", snapshotID)
 		}
 	}
-	channelNames := make(map[int]string)
+	var channelNames map[int]string
 	if userID == 0 && !downstream {
-		var channels []struct {
-			ID   int
-			Name string
-		}
-		if err = DB.WithContext(ctx).Table(DB.NamingStrategy.TableName("Channel")).Select("id, name").Find(&channels).Error; err != nil {
+		channelNames, err = logExportChannelNames(ctx)
+		if err != nil {
 			return 0, err
-		}
-		for _, channel := range channels {
-			channelNames[channel.ID] = channel.Name
 		}
 	}
 	if userID > 0 {
@@ -271,6 +265,12 @@ func userConsumptionExportScope(ctx context.Context, userID int, query SelfLogEx
 	tx = LOG_DB.WithContext(ctx).Model(&Log{}).
 		Where("user_id = ?", userID).
 		Where("type IN ?", []int{LogTypeConsume, LogTypeRefund})
+	if query.Type != LogTypeUnknown {
+		tx = tx.Where("type = ?", query.Type)
+	}
+	if query.Group != "" {
+		tx = tx.Where(map[string]any{"group": query.Group})
+	}
 	if tx, err = applyExplicitLogTextFilter(tx, "model_name", query.ModelName); err != nil {
 		return nil, err
 	}
@@ -291,32 +291,23 @@ func userConsumptionExportScope(ctx context.Context, userID int, query SelfLogEx
 
 func administrativeLogExportScope(ctx context.Context, query LogExportQuery) (tx *gorm.DB, err error) {
 	tx = LOG_DB.WithContext(ctx).Model(&Log{}).Where("logs.type IN ?", []int{LogTypeConsume, LogTypeError})
-	if tx, err = applyExplicitLogTextFilter(tx, "logs.model_name", query.ModelName); err != nil {
+	filter := LogFilter{Type: query.Type, StatusCode: query.StatusCode, StartTimestamp: query.StartTimestamp, EndTimestamp: query.EndTimestamp, ModelName: query.ModelName, Username: query.Username, TokenName: query.TokenName, Channel: query.ChannelID, Group: query.Group, RequestId: query.RequestID, UpstreamRequestId: query.UpstreamRequestID}
+	return filter.apply(tx)
+}
+
+// Resolve names before opening the log cursor. Both databases can share a
+// single connection, so looking them up while iterating rows can deadlock.
+func logExportChannelNames(ctx context.Context) (map[int]string, error) {
+	var channels []struct {
+		ID   int
+		Name string
+	}
+	if err := DB.WithContext(ctx).Table(DB.NamingStrategy.TableName("Channel")).Select("id, name").Find(&channels).Error; err != nil {
 		return nil, err
 	}
-	if tx, err = applyExplicitLogTextFilter(tx, "logs.username", query.Username); err != nil {
-		return nil, err
+	names := make(map[int]string, len(channels))
+	for _, channel := range channels {
+		names[channel.ID] = channel.Name
 	}
-	if query.TokenName != "" {
-		tx = tx.Where("logs.token_name = ?", query.TokenName)
-	}
-	if query.RequestID != "" {
-		tx = tx.Where("logs.request_id = ?", query.RequestID)
-	}
-	if query.UpstreamRequestID != "" {
-		tx = tx.Where("logs.upstream_request_id = ?", query.UpstreamRequestID)
-	}
-	if query.StartTimestamp != 0 {
-		tx = tx.Where("logs.created_at >= ?", query.StartTimestamp)
-	}
-	if query.EndTimestamp != 0 {
-		tx = tx.Where("logs.created_at <= ?", query.EndTimestamp)
-	}
-	if query.ChannelID != 0 {
-		tx = tx.Where("logs.channel_id = ?", query.ChannelID)
-	}
-	if query.Group != "" {
-		tx = tx.Where("logs."+logGroupCol+" = ?", query.Group)
-	}
-	return tx, nil
+	return names, nil
 }

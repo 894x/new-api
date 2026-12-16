@@ -51,11 +51,11 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { LOG_TYPE_ALL_VALUE, LOG_TYPE_FILTERS } from '../constants'
 import { buildSearchParams } from '../lib/filter'
-import { buildApiParams, getDefaultTimeRange } from '../lib/utils'
+import { getDefaultTimeRange } from '../lib/utils'
 import type { CommonLogFilters } from '../types'
 import { CommonLogsStats } from './common-logs-stats'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
-import { LogExportDialog } from './log-export-dialog'
+import { ExportLogsDialog } from './dialogs/export-logs-dialog'
 import { LogsFilterField, LogsFilterToolbar } from './logs-filter-toolbar'
 import { TaskBillingHistoryButton } from './task-billing-history'
 import { useLogsViewScope, useUsageLogsContext } from './usage-logs-provider'
@@ -335,16 +335,6 @@ export function CommonLogsFilterBar<TData>(
       })),
     [t]
   )
-  const exportParams = useMemo(
-    () =>
-      buildApiParams({
-        page: 1,
-        pageSize: 1,
-        searchParams,
-        isAdmin: true,
-      }),
-    [searchParams]
-  )
   const selectedLogType = logTypeItems.find((type) => type.value === logType)
   const statusCodeItems = useMemo(() => {
     const options = [...filterOptions.statusCodeOptions]
@@ -622,11 +612,7 @@ export function CommonLogsFilterBar<TData>(
             requestId={filters.requestId || undefined}
             isAdmin={isAdmin}
           />
-          <LogExportDialog
-            key={isAdmin ? 'all' : 'self'}
-            scope={isAdmin ? 'all' : 'self'}
-            params={exportParams}
-          />
+          <ExportLogsDialog />
         </>
       }
       primaryFilters={

@@ -16,12 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Laptop } from '@/components/icons'
 import { useTranslation } from 'react-i18next'
 
+import { Laptop } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { toIntlLocale } from '@/i18n/languages'
 import dayjs from '@/lib/dayjs'
+import { formatTimestampRelative } from '@/lib/format'
 import type { LoginSession } from '@/stores/auth-store'
 
 import { loginMethodLabel, sessionDevice } from './login-session-utils'
@@ -32,7 +34,8 @@ interface LoginSessionItemProps {
 }
 
 export function LoginSessionItem({ session, onRevoke }: LoginSessionItemProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const maxTouchPoints =
     session.current && typeof navigator !== 'undefined'
       ? navigator.maxTouchPoints
@@ -63,7 +66,11 @@ export function LoginSessionItem({ session, onRevoke }: LoginSessionItemProps) {
         </p>
         <p className='text-muted-foreground mt-1 text-xs'>
           {t('Last active {{time}} · Expires {{expires}}', {
-            time: dayjs.unix(session.last_active_at).fromNow(),
+            time: formatTimestampRelative(
+              session.last_active_at,
+              'seconds',
+              locale
+            ),
             expires: dayjs.unix(session.expires_at).format('YYYY-MM-DD HH:mm'),
           })}
         </p>

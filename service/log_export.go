@@ -2,6 +2,7 @@ package service
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -10,10 +11,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/shopspring/decimal"
 )
 
@@ -24,6 +27,57 @@ const (
 	LogExportViewDownstream LogExportView = "downstream"
 	LogExportViewSelf       LogExportView = "self"
 )
+
+// LogExportCurrency is captured by the server when an export starts. The
+// historical quota_per_unit still belongs to each individual log entry.
+type LogExportCurrency struct {
+	Type   string  `json:"type"`
+	Symbol string  `json:"symbol"`
+	Rate   float64 `json:"rate"`
+}
+
+func CurrentLogExportCurrency() LogExportCurrency {
+	unit := operation_setting.GetQuotaDisplayType()
+	rate := operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate)
+	if rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
+		rate = 1
+	}
+	return LogExportCurrency{Type: unit, Symbol: operation_setting.GetCurrencySymbol(), Rate: rate}
+}
+
+// Field identifiers in saved requests remain stable. CSV columns identify
+// their actual unit, while amounts stay numeric for spreadsheet calculations.
+func (currency LogExportCurrency) headers(fields []string) []string {
+	if currency.Type == operation_setting.QuotaDisplayTypeUSD {
+		return fields
+	}
+	suffix := strings.ToLower(currency.Type)
+	if currency.Type == operation_setting.QuotaDisplayTypeCustom {
+		suffix = "custom_" + currency.Symbol
+	}
+	out := make([]string, len(fields))
+	for i, field := range fields {
+		switch field {
+		case "model_price":
+			out[i] = field + "_" + suffix
+		case "actual_amount_usd", "original_amount_usd", "known_actual_amount_usd", "known_original_amount_usd":
+			out[i] = strings.TrimSuffix(field, "usd") + suffix
+		default:
+			out[i] = field
+		}
+	}
+	return out
+}
+
+func (currency LogExportCurrency) amount(value *float64) string {
+	if value == nil || math.IsInf(*value, 0) || math.IsNaN(*value) {
+		return ""
+	}
+	if currency.Rate == 1 {
+		return formatLogExportAmount(value)
+	}
+	return decimal.NewFromFloat(*value).Mul(decimal.NewFromFloat(currency.Rate)).Round(10).String()
+}
 
 type LogExportRow struct {
 	CreatedAt         int64
@@ -70,6 +124,7 @@ type LogExportSummary struct {
 	PricedRequestCount     int
 	UnpricedRequestCount   int
 	KnownOriginalAmountUSD float64
+	originalQuota          decimal.Decimal
 	ConsumptionCount       int
 	ViolationFeeCount      int
 	RefundCount            int
@@ -100,14 +155,14 @@ var logExportFields = map[string]logExportField{
 	"input_tokens":        {value: func(row LogExportRow) string { return strconv.Itoa(row.InputTokens) }},
 	"cached_input_tokens": {value: func(row LogExportRow) string { return strconv.Itoa(row.CachedInputTokens) }},
 	"output_tokens":       {value: func(row LogExportRow) string { return strconv.Itoa(row.OutputTokens) }},
-	"model_price":         {value: func(row LogExportRow) string { return formatOptionalFloat(row.ModelPrice) }},
+	"model_price":         {},
 	"model_ratio":         {value: func(row LogExportRow) string { return formatOptionalFloat(row.ModelRatio) }},
 	"completion_ratio":    {value: func(row LogExportRow) string { return formatOptionalFloat(row.CompletionRatio) }},
 	"cache_ratio":         {value: func(row LogExportRow) string { return formatOptionalFloat(row.CacheRatio) }},
 	"group_ratio":         {value: func(row LogExportRow) string { return formatOptionalFloat(row.GroupRatio) }},
 	"quota_per_unit":      {value: func(row LogExportRow) string { return formatOptionalFloat(row.QuotaPerUnit) }},
-	"original_amount_usd": {value: func(row LogExportRow) string { return formatLogExportAmount(row.OriginalAmountUSD) }},
-	"actual_amount_usd":   {value: func(row LogExportRow) string { return formatLogExportAmount(row.ActualAmountUSD) }},
+	"original_amount_usd": {},
+	"actual_amount_usd":   {},
 	"error_message":       {upstreamOnly: true, text: true, value: func(row LogExportRow) string { return row.ErrorMessage }},
 	"consumption_type":    {text: true, value: func(row LogExportRow) string { return row.ConsumptionType }},
 	"charged_quota":       {value: func(row LogExportRow) string { return strconv.FormatInt(row.ChargedQuota, 10) }},
@@ -325,6 +380,9 @@ func (accumulator *logExportSummaryAccumulator) Add(rows []LogExportRow) {
 			} else {
 				summary.PricedRequestCount++
 				summary.KnownOriginalAmountUSD += *row.OriginalAmountUSD
+				if row.GroupRatio != nil && *row.GroupRatio > 0 {
+					summary.originalQuota = summary.originalQuota.Add(decimal.NewFromInt(row.ChargedQuota).DivRound(decimal.NewFromFloat(*row.GroupRatio), 10))
+				}
 			}
 		} else {
 			summary.FailureCount++
@@ -362,19 +420,20 @@ func WriteLogExportArchive(writer io.Writer, view LogExportView, fields []string
 		return err
 	}
 
+	currency := CurrentLogExportCurrency()
 	archive := zip.NewWriter(writer)
 	detailFile, err := archive.Create(fmt.Sprintf("%s-details.csv", view))
 	if err != nil {
 		return err
 	}
-	if err = writeLogExportDetails(detailFile, fields, rows); err != nil {
+	if err = writeLogExportDetails(detailFile, fields, rows, currency); err != nil {
 		return err
 	}
 	summaryFile, err := archive.Create(fmt.Sprintf("%s-summary.csv", view))
 	if err != nil {
 		return err
 	}
-	if err = writeLogExportSummary(summaryFile, view, summaries); err != nil {
+	if err = writeLogExportSummary(summaryFile, view, summaries, currency); err != nil {
 		return err
 	}
 	return archive.Close()
@@ -404,6 +463,7 @@ func buildLogExportRow(log *model.Log, hideUpstream bool) LogExportRow {
 		row.CacheRatio = optionalFloat(other, "cache_ratio")
 		row.GroupRatio = optionalFloat(other, "group_ratio")
 		row.QuotaPerUnit = optionalFloat(other, "quota_per_unit")
+		row.ChargedQuota = int64(log.Quota)
 		if row.QuotaPerUnit != nil && *row.QuotaPerUnit > 0 {
 			amount := float64(log.Quota) / *row.QuotaPerUnit
 			row.ActualAmountUSD = &amount
@@ -496,22 +556,22 @@ func formatLogExportAmount(value *float64) string {
 	return strings.TrimRight(formatted, ".")
 }
 
-func writeLogExportDetails(writer io.Writer, fields []string, rows []LogExportRow) error {
+func writeLogExportDetails(writer io.Writer, fields []string, rows []LogExportRow, currency LogExportCurrency) error {
 	if _, err := writer.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
 		return err
 	}
 	csvWriter := csv.NewWriter(writer)
-	if err := csvWriter.Write(fields); err != nil {
+	if err := csvWriter.Write(currency.headers(fields)); err != nil {
 		return err
 	}
-	if err := writeLogExportDetailRows(csvWriter, fields, rows); err != nil {
+	if err := writeLogExportDetailRows(csvWriter, fields, rows, currency); err != nil {
 		return err
 	}
 	csvWriter.Flush()
 	return csvWriter.Error()
 }
 
-func writeLogExportSummary(writer io.Writer, view LogExportView, summaries []LogExportSummary) error {
+func writeLogExportSummary(writer io.Writer, view LogExportView, summaries []LogExportSummary, currency LogExportCurrency) error {
 	if _, err := writer.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
 		return err
 	}
@@ -524,14 +584,17 @@ func writeLogExportSummary(writer io.Writer, view LogExportView, summaries []Log
 	} else {
 		header = append([]string{"user_id", "username"}, header...)
 	}
-	if err := csvWriter.Write(header); err != nil {
+	if err := csvWriter.Write(currency.headers(header)); err != nil {
 		return err
 	}
 	for _, summary := range summaries {
 		if view == LogExportViewSelf {
 			knownActualAmount := ""
 			if summary.PricedRequestCount > 0 {
-				knownActualAmount = formatLogExportAmount(&summary.KnownActualAmountUSD)
+				knownActualAmount = currency.amount(&summary.KnownActualAmountUSD)
+			}
+			if currency.Type == operation_setting.QuotaDisplayTypeTokens {
+				knownActualAmount = summary.ChargedQuota.String()
 			}
 			record := []string{
 				safeSpreadsheetText(summary.ModelName),
@@ -553,7 +616,10 @@ func writeLogExportSummary(writer io.Writer, view LogExportView, summaries []Log
 		}
 		knownOriginalAmount := ""
 		if summary.PricedRequestCount > 0 {
-			knownOriginalAmount = formatLogExportAmount(&summary.KnownOriginalAmountUSD)
+			knownOriginalAmount = currency.amount(&summary.KnownOriginalAmountUSD)
+			if currency.Type == operation_setting.QuotaDisplayTypeTokens {
+				knownOriginalAmount = summary.originalQuota.String()
+			}
 		}
 		record := []string{
 			safeSpreadsheetText(summary.ModelName),
@@ -588,12 +654,38 @@ func safeSpreadsheetText(value string) string {
 	return value
 }
 
-func writeLogExportDetailRows(csvWriter *csv.Writer, fields []string, rows []LogExportRow) error {
+func writeLogExportDetailRows(csvWriter *csv.Writer, fields []string, rows []LogExportRow, currency LogExportCurrency) error {
 	for _, row := range rows {
 		record := make([]string, 0, len(fields))
 		for _, name := range fields {
 			field := logExportFields[name]
-			value := field.value(row)
+			var value string
+			switch name {
+			case "actual_amount_usd":
+				value = currency.amount(row.ActualAmountUSD)
+				if currency.Type == operation_setting.QuotaDisplayTypeTokens && row.Status != "failed" {
+					value = strconv.FormatInt(row.ChargedQuota, 10)
+				}
+			case "original_amount_usd":
+				value = currency.amount(row.OriginalAmountUSD)
+				if currency.Type == operation_setting.QuotaDisplayTypeTokens && row.OriginalAmountUSD != nil && row.GroupRatio != nil && *row.GroupRatio > 0 {
+					value = decimal.NewFromInt(row.ChargedQuota).DivRound(decimal.NewFromFloat(*row.GroupRatio), 10).String()
+				}
+			case "model_price":
+				if row.ModelPrice != nil && *row.ModelPrice >= 0 {
+					priceUnit := currency
+					if currency.Type == operation_setting.QuotaDisplayTypeTokens {
+						if row.QuotaPerUnit == nil || *row.QuotaPerUnit <= 0 {
+							record = append(record, "")
+							continue
+						}
+						priceUnit.Rate = *row.QuotaPerUnit
+					}
+					value = priceUnit.amount(row.ModelPrice)
+				}
+			default:
+				value = field.value(row)
+			}
 			if field.text {
 				value = safeSpreadsheetText(value)
 			}
@@ -604,4 +696,60 @@ func writeLogExportDetailRows(csvWriter *csv.Writer, fields []string, rows []Log
 		}
 	}
 	return nil
+}
+
+const logExportLockTTL = time.Minute
+
+const logExportLockRenewScript = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('PEXPIRE', KEYS[1], ARGV[2])
+end
+return 0`
+
+const logExportLockReleaseScript = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0`
+
+// logExportLocks holds the running exports when Redis is disabled.
+var logExportLocks sync.Map
+
+// AcquireLogExportLock reserves the one log export a user may run at a time.
+// With Redis the reservation spans all nodes and lapses within a minute if
+// this node dies. ok is false while another export of the user is running;
+// otherwise release must be called when the export ends.
+func AcquireLogExportLock(userId int) (release func(), ok bool, err error) {
+	if !common.RedisEnabled {
+		if _, running := logExportLocks.LoadOrStore(userId, struct{}{}); running {
+			return nil, false, nil
+		}
+		return func() { logExportLocks.Delete(userId) }, true, nil
+	}
+
+	ctx := context.Background()
+	key := fmt.Sprintf("log_export:%d", userId)
+	owner := common.GetRandomString(16)
+	acquired, err := common.RDB.SetNX(ctx, key, owner, logExportLockTTL).Result()
+	if err != nil || !acquired {
+		return nil, false, err
+	}
+
+	stop := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(logExportLockTTL / 3)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				common.RDB.Eval(ctx, logExportLockRenewScript, []string{key}, owner, logExportLockTTL.Milliseconds())
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		common.RDB.Eval(ctx, logExportLockReleaseScript, []string{key}, owner)
+	}, true, nil
 }

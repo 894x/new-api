@@ -28,6 +28,7 @@ import { I18nextProvider } from 'react-i18next'
 import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import en from '@/i18n/locales/en.json'
+import zh from '@/i18n/locales/zh.json'
 import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
@@ -104,8 +105,9 @@ const plugin = {
 }
 const previousConfig = useSystemConfigStore.getState().config
 let client: QueryClient
-const i18n = createInstance()
+let i18n: ReturnType<typeof createInstance>
 beforeEach(async () => {
+  i18n = createInstance()
   await i18n.init({
     lng: 'en',
     resources: { en },
@@ -270,6 +272,15 @@ test.each([
     expected: 'priority · Per-call $0.01/request',
   },
   {
+    name: 'parsed token expression',
+    other: {
+      billing_mode: 'tiered_expr',
+      matched_tier: 'standard',
+      expr_b64: btoa('tier("standard", p * 2 + c * 10)'),
+    },
+    expected: 'standard · $2 / $10/M',
+  },
+  {
     name: 'per-call',
     other: { model_price: 0.25 },
     expected: 'Per-call · $0.25',
@@ -292,6 +303,90 @@ test.each([
   })
   expect(preview.textContent).toBe(expected)
 })
+
+test.each([
+  {
+    tier: 'standard',
+    billingUnit: 'token' as const,
+    fixedPrice: undefined,
+    expected: 'Dynamic Pricing · standard',
+  },
+  {
+    tier: 'long_context',
+    billingUnit: 'token' as const,
+    fixedPrice: undefined,
+    expected: 'Dynamic Pricing · long_context',
+  },
+  {
+    tier: 'free_small_output',
+    billingUnit: 'request' as const,
+    fixedPrice: 0,
+    expected: 'free_small_output · Per-call $0/request',
+  },
+])(
+  'nested expression preserves the recorded $tier settlement in the list',
+  ({ tier, billingUnit, fixedPrice, expected }) => {
+    const expression = `len <= 272000
+      ? (c > 5
+        ? tier("standard", p * 2 + c * 10 + cr * 0.1 + cc * 2.5)
+        : tier("free_small_output", fixed(0)))
+      : (c > 5
+        ? tier("long_context", p * 5 + c * 22.5 + cr * 0.5)
+        : tier("free_small_output", fixed(0)))`
+    const preview = renderPreview({
+      billing_mode: 'tiered_expr',
+      billing_unit: billingUnit,
+      fixed_price: fixedPrice,
+      matched_tier: tier,
+      expr_b64: btoa(expression),
+    })
+    expect(preview.textContent).toBe(expected)
+  }
+)
+
+test.each([
+  { name: 'missing expression', expr: undefined },
+  { name: 'invalid encoded expression', expr: '%' },
+  {
+    name: 'tier absent from the parsed expression',
+    expr: btoa('tier("different", p * 99 + c * 99)'),
+  },
+])(
+  'token pricing with $name preserves the saved tier without guessing prices',
+  ({ expr }) => {
+    const preview = renderPreview({
+      billing_mode: 'tiered_expr',
+      matched_tier: 'recorded',
+      expr_b64: expr,
+    })
+    expect(preview.textContent).toBe('Dynamic Pricing · recorded')
+  }
+)
+
+test.each([false, true])(
+  'dynamic pricing without a saved tier uses a localized neutral fallback for task=%s',
+  async (isTask) => {
+    i18n.addResourceBundle('zh', 'translation', zh.translation)
+    const preview = renderPreview({
+      is_task: isTask,
+      billing_mode: 'tiered_expr',
+      expr_b64: btoa(
+        isTask
+          ? 'tier("base", u("clips") * 0.25)'
+          : 'tier("base", p * 2 + c * 10)'
+      ),
+    })
+    expect(preview.textContent).toBe(
+      'Dynamic Pricing · Special billing expression'
+    )
+    act(() => {
+      void i18n.changeLanguage('zh')
+    })
+    expect(
+      await screen.findByRole('button', { name: '动态计费 · 特殊计费表达式' })
+    ).toBeVisible()
+  }
+)
 
 test('top-up content_parts render in the viewer language', async () => {
   i18n.addResourceBundle('zh', 'translation', {
@@ -435,9 +530,11 @@ test('task log prices use localized unit labels from pricing metadata', async ()
     matched_tier: 'images',
   })
   expect(preview).toHaveTextContent('images · images $0.25/image')
-  await act(() => i18n.changeLanguage('zh-CN'))
+  act(() => {
+    void i18n.changeLanguage('zh-CN')
+  })
   expect(
-    screen.getByRole('button', { name: /images · images/ })
+    await screen.findByRole('button', { name: /images · images .*张/ })
   ).toHaveTextContent('images · images $0.25/张')
 })
 
@@ -478,7 +575,7 @@ test('task log prices select the executing provider’s schema', () => {
 })
 
 test.each(['missing schema', 'unsupported expression', 'unknown tier'])(
-  'task pricing with %s shows an explicit unavailable summary',
+  'task pricing with %s preserves the saved tier without guessing prices',
   (scenario) => {
     if (scenario !== 'missing schema') {
       client.setQueryData(['pricing', 'account', undefined], {
@@ -501,6 +598,8 @@ test.each(['missing schema', 'unsupported expression', 'unknown tier'])(
       expr_b64: Buffer.from(expression).toString('base64'),
       matched_tier: scenario === 'unknown tier' ? 'old' : 'music',
     })
-    expect(preview.textContent).toBe('Dynamic Pricing · No matching results')
+    expect(preview.textContent).toBe(
+      `Dynamic Pricing · ${scenario === 'unknown tier' ? 'old' : 'music'}`
+    )
   }
 )

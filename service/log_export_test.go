@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -309,5 +310,39 @@ func TestLogExportActualAmountUsesRecordedChargeWithoutRemovingGroupRatio(t *tes
 				})
 			}
 		})
+	}
+}
+
+func TestLogExportConfiguredCurrencyPreservesRatiosAndRecordedUnit(t *testing.T) {
+	settings := operation_setting.GetGeneralSetting()
+	old, rate := *settings, operation_setting.USDExchangeRate
+	t.Cleanup(func() { *settings = old; operation_setting.USDExchangeRate = rate })
+	settings.QuotaDisplayType = operation_setting.QuotaDisplayTypeCNY
+	operation_setting.USDExchangeRate = 7.25
+	rows := BuildLogExportRows(LogExportViewUpstream, []*model.Log{
+		{Type: model.LogTypeConsume, ModelName: "demo", Quota: 25, Other: `{"group_ratio":0.5,"model_price":0.1,"quota_per_unit":100}`},
+	})
+	var buf bytes.Buffer
+	require.NoError(t, WriteLogExportArchive(&buf, LogExportViewUpstream, []string{"model_price", "group_ratio", "quota_per_unit", "actual_amount_usd", "original_amount_usd"}, rows, BuildLogExportSummary(LogExportViewUpstream, rows)))
+	archive, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	require.NoError(t, err)
+	require.Len(t, archive.File, 2)
+	for _, file := range archive.File {
+		r, err := file.Open()
+		require.NoError(t, err)
+		data, err := io.ReadAll(r)
+		require.NoError(t, r.Close())
+		require.NoError(t, err)
+		records, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(data), "\uFEFF"))).ReadAll()
+		require.NoError(t, err)
+		require.Len(t, records, 2)
+		if file.Name == "upstream-details.csv" {
+			assert.Equal(t, []string{"model_price_cny", "group_ratio", "quota_per_unit", "actual_amount_cny", "original_amount_cny"}, records[0])
+			assert.Equal(t, []string{"0.725", "0.5", "100", "1.8125", "3.625"}, records[1])
+		} else {
+			require.Equal(t, "upstream-summary.csv", file.Name)
+			assert.Equal(t, "known_original_amount_cny", records[0][11])
+			assert.Equal(t, "3.625", records[1][11])
+		}
 	}
 }

@@ -268,6 +268,7 @@ test('personal exports show only safe selectable columns and keep the self scope
   await waitFor(() =>
     expect(exporter).toHaveBeenCalledWith({
       view: 'self',
+      group: 'internal',
       fields: [
         'created_at',
         'request_id',
@@ -323,11 +324,11 @@ test('personal exports disable submission with no selected columns and while a r
 
 test('history retains statuses and downloads completed files through the authenticated API while expired files cannot be downloaded', async () => {
   let filename = ''
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(
-    function (this: HTMLAnchorElement) {
-      filename = this.download
-    }
-  )
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement
+  ) {
+    filename = this.download
+  })
   const now = Math.floor(Date.now() / 1000)
   const base = {
     view: 'self',

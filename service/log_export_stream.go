@@ -16,6 +16,7 @@ var ErrLogExportFileTooLarge = errors.New("Export file exceeds 1 GiB. Narrow the
 // LogExportArchiveWriter retains only grouped summary counters. Detail records
 // are written to the ZIP stream as they arrive, never collected in a slice.
 type LogExportArchiveWriter struct {
+	currency LogExportCurrency
 	archive  *zip.Writer
 	details  *csv.Writer
 	fields   []string
@@ -24,6 +25,10 @@ type LogExportArchiveWriter struct {
 }
 
 func NewLogExportArchiveWriter(writer io.Writer, view LogExportView, fields []string) (*LogExportArchiveWriter, error) {
+	return newLogExportArchiveWriter(writer, view, fields, CurrentLogExportCurrency())
+}
+
+func newLogExportArchiveWriter(writer io.Writer, view LogExportView, fields []string, currency LogExportCurrency) (*LogExportArchiveWriter, error) {
 	if err := ValidateLogExportFields(view, fields); err != nil {
 		return nil, err
 	}
@@ -36,14 +41,14 @@ func NewLogExportArchiveWriter(writer io.Writer, view LogExportView, fields []st
 		return nil, err
 	}
 	details := csv.NewWriter(file)
-	if err = details.Write(fields); err != nil {
+	if err = details.Write(currency.headers(fields)); err != nil {
 		return nil, err
 	}
-	return &LogExportArchiveWriter{archive: archive, details: details, fields: fields, summary: logExportSummaryAccumulator{view: view}}, nil
+	return &LogExportArchiveWriter{currency: currency, archive: archive, details: details, fields: fields, summary: logExportSummaryAccumulator{view: view}}, nil
 }
 
 func (writer *LogExportArchiveWriter) WriteRows(rows []LogExportRow) error {
-	if err := writeLogExportDetailRows(writer.details, writer.fields, rows); err != nil {
+	if err := writeLogExportDetailRows(writer.details, writer.fields, rows, writer.currency); err != nil {
 		return err
 	}
 	writer.details.Flush()
@@ -64,7 +69,7 @@ func (writer *LogExportArchiveWriter) Close() error {
 	if err != nil {
 		return err
 	}
-	if err = writeLogExportSummary(file, writer.summary.view, writer.summary.Summaries()); err != nil {
+	if err = writeLogExportSummary(file, writer.summary.view, writer.summary.Summaries(), writer.currency); err != nil {
 		return err
 	}
 	return writer.archive.Close()
@@ -109,6 +114,10 @@ func (stream *logExportRowStream) FlushTerminal() error {
 	}
 	item := stream.terminal
 	stream.terminal = nil
+	// Apply result filters only after choosing the true terminal attempt.
+	if stream.request.Type != 0 && item.Type != stream.request.Type || stream.request.StatusCode != 0 && item.StatusCode != stream.request.StatusCode {
+		return nil
+	}
 	if stream.request.StartTimestamp != 0 && item.CreatedAt < stream.request.StartTimestamp {
 		return nil
 	}
@@ -126,12 +135,16 @@ func StreamLogExportArchive(ctx context.Context, writer io.Writer, request LogEx
 		return 0, 0, errors.New("authentication required")
 	}
 	bounded := &logExportFileWriter{ctx: ctx, writer: writer}
-	archive, err := NewLogExportArchiveWriter(bounded, request.View, request.Fields)
+	currency := request.currency
+	if currency.Type == "" {
+		currency = CurrentLogExportCurrency()
+	}
+	archive, err := newLogExportArchiveWriter(bounded, request.View, request.Fields, currency)
 	if err != nil {
 		return 0, 0, err
 	}
 	stream := logExportRowStream{request: request, archive: archive}
-	query := model.LogExportQuery{StartTimestamp: request.StartTimestamp, EndTimestamp: request.EndTimestamp, ModelName: request.ModelName, Username: request.Username, TokenName: request.TokenName, ChannelID: request.ChannelID, Group: request.Group, RequestID: request.RequestID, UpstreamRequestID: request.UpstreamRequestID}
+	query := model.LogExportQuery{Type: request.Type, StatusCode: request.StatusCode, StartTimestamp: request.StartTimestamp, EndTimestamp: request.EndTimestamp, ModelName: request.ModelName, Username: request.Username, TokenName: request.TokenName, ChannelID: request.ChannelID, Group: request.Group, RequestID: request.RequestID, UpstreamRequestID: request.UpstreamRequestID}
 	ownerID := 0
 	if request.View == LogExportViewSelf {
 		ownerID = userID

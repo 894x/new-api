@@ -236,6 +236,38 @@ it('keeps Search visible while loading and prevents repeated searches', async ()
   expect(onSearch).toHaveBeenCalledTimes(1)
 })
 
+it('places the end action between Search and View on desktop', () => {
+  function DesktopFixture() {
+    const table = useReactTable({
+      data: [],
+      columns: [],
+      getCoreRowModel: getCoreRowModel(),
+    })
+    return (
+      <LogsFilterToolbar
+        table={table}
+        primaryFilters={null}
+        actionEnd={<button type='button'>Export</button>}
+        hasActiveFilters={false}
+        onReset={() => {}}
+        onSearch={() => {}}
+      />
+    )
+  }
+  render(<DesktopFixture />)
+  const search = screen.getByRole('button', { name: 'Search' })
+  const exportButton = screen.getByRole('button', { name: 'Export' })
+  const view = screen.getByLabelText('View')
+  expect(
+    search.compareDocumentPosition(exportButton) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy()
+  expect(
+    exportButton.compareDocumentPosition(view) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy()
+})
+
 it('collapses only date and statistics while keeping the right-hand quick actions visible', async () => {
   await renderMobileFilter()
   const user = userEvent.setup()
@@ -303,3 +335,36 @@ it.each([
     })
   }
 )
+
+it('keeps the seconds of the current range when it is confirmed again', async () => {
+  const user = userEvent.setup()
+  const onChange = vi.fn()
+  render(
+    <CompactDateTimeRangePicker
+      start={new Date(2026, 8, 7, 9, 30, 15)}
+      end={new Date(2026, 8, 8, 17, 45, 59)}
+      onChange={onChange}
+    />
+  )
+  await user.click(screen.getByRole('button', { name: /^2026/ }))
+  await user.click(screen.getByRole('button', { name: 'Confirm' }))
+  expect(onChange).toHaveBeenCalledWith({
+    start: new Date(2026, 8, 7, 9, 30, 15),
+    end: new Date(2026, 8, 8, 17, 45, 59),
+  })
+})
+
+it('shows the seconds of the selected range on the trigger', () => {
+  render(
+    <CompactDateTimeRangePicker
+      start={new Date(2026, 8, 7, 9, 30, 15)}
+      end={new Date(2026, 8, 8, 17, 45, 59)}
+      onChange={() => undefined}
+    />
+  )
+  expect(
+    screen.getByRole('button', {
+      name: '2026-09-07 09:30:15 ~ 2026-09-08 17:45:59',
+    })
+  ).toBeVisible()
+})

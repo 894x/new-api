@@ -71,6 +71,8 @@ describe('usage log export', () => {
     expect(request).toEqual({
       view: 'self',
       fields: ['request_id', 'charged_quota'],
+      group: 'internal-group',
+      type: 5,
       start_timestamp: 100,
       end_timestamp: 200,
       model_name: 'gpt-x',
@@ -154,7 +156,7 @@ describe('usage log export', () => {
     assert.equal(downstreamKeys.has('error_message'), false)
   })
 
-  test('uses active reconciliation filters without table pagination or log type', () => {
+  test('uses active reconciliation including log type and HTTP status without table pagination', () => {
     const request = buildLogExportRequest(
       'upstream',
       ['request_id', 'channel_id'],
@@ -162,6 +164,7 @@ describe('usage log export', () => {
         p: 3,
         page_size: 100,
         type: 5,
+        status_code: 502,
         start_timestamp: 100,
         end_timestamp: 200,
         model_name: 'gpt-x',
@@ -172,6 +175,8 @@ describe('usage log export', () => {
     assert.deepEqual(request, {
       view: 'upstream',
       fields: ['request_id', 'channel_id'],
+      type: 5,
+      status_code: 502,
       start_timestamp: 100,
       end_timestamp: 200,
       model_name: 'gpt-x',

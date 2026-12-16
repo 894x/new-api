@@ -9,13 +9,21 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
 )
 
 func GetLogExportConfig(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"max_rows": model.GetLogExportMaxRows(), "retention_days": model.LogExportRetentionSeconds / 86400, "max_file_bytes": model.LogExportMaxFileBytes}})
+	maxRows := model.GetLogExportMaxRows()
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{
+		"max_rows":       maxRows,
+		"quick_max_rows": min(maxRows, quickExportMaxRows),
+		"currency":       service.CurrentLogExportCurrency(),
+		"retention_days": model.LogExportRetentionSeconds / 86400,
+		"max_file_bytes": model.LogExportMaxFileBytes,
+	}})
 }
 
 func CreateLogExportJob(c *gin.Context)     { createLogExportJob(c, false) }
@@ -38,7 +46,7 @@ func createLogExportJob(c *gin.Context, self bool) {
 			common.ApiError(c, errors.New("only the self export view is available"))
 			return
 		}
-		request = service.LogExportRequest{View: service.LogExportViewSelf, Fields: request.Fields, StartTimestamp: request.StartTimestamp, EndTimestamp: request.EndTimestamp, ModelName: request.ModelName, TokenName: request.TokenName, RequestID: request.RequestID}
+		request = service.LogExportRequest{View: service.LogExportViewSelf, Fields: request.Fields, Type: request.Type, Group: request.Group, StartTimestamp: request.StartTimestamp, EndTimestamp: request.EndTimestamp, ModelName: request.ModelName, TokenName: request.TokenName, RequestID: request.RequestID}
 	} else if request.View != service.LogExportViewUpstream && request.View != service.LogExportViewDownstream {
 		common.ApiError(c, errors.New("unsupported administrative export view"))
 		return
@@ -47,6 +55,11 @@ func createLogExportJob(c *gin.Context, self bool) {
 		common.ApiError(c, err)
 		return
 	}
+	release := beginLogExport(c, &request.StartTimestamp, request.EndTimestamp)
+	if release == nil {
+		return
+	}
+	defer release()
 	record, err := service.QueueLogExport(userID, request)
 	if err != nil {
 		common.SysError("failed to queue log export: " + err.Error())
@@ -86,6 +99,10 @@ func DownloadLogExportFile(c *gin.Context)     { downloadLogExportFile(c, false)
 func DownloadSelfLogExportFile(c *gin.Context) { downloadLogExportFile(c, true) }
 
 func downloadLogExportFile(c *gin.Context, self bool) {
+	if self && c.GetInt("role") < common.RoleAdminUser && !operation_setting.GetLogSetting().UserExportEnabled {
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Log export is disabled"))
+		return
+	}
 	c.Header("Cache-Control", "private, no-store")
 	c.Header("X-Content-Type-Options", "nosniff")
 	userID := c.GetInt("id")

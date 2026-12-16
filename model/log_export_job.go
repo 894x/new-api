@@ -98,6 +98,12 @@ func GetLogExportMaxRows() int {
 	return limit
 }
 
+func HasActiveLogExport(ctx context.Context, userID int) (bool, error) {
+	var n int64
+	err := DB.WithContext(ctx).Model(&SystemTask{}).Where("active_key = ?", fmt.Sprintf("log_export:%d", userID)).Count(&n).Error
+	return n > 0, err
+}
+
 func CreateLogExportRecord(userID int, view string, request any) (*LogExportRecord, error) {
 	if userID <= 0 {
 		return nil, errors.New("authentication required")

@@ -319,14 +319,14 @@ func TestUsageLogPaginationAndTotals(t *testing.T) {
 		{UserId: 1, Username: "alice", CreatedAt: 103, Type: model.LogTypeConsume, RequestId: "outside", Quota: 23},
 	}).Error)
 	for offset, want := range []string{"error", "early", "late"} {
-		rows, total, err := model.GetUserLogs(1, 0, 100, 102, "", "", offset, 1, "", "")
+		rows, total, err := model.GetUserLogs(1, model.LogFilter{StartTimestamp: 100, EndTimestamp: 102}, offset, 1)
 		require.NoError(t, err)
 		require.Len(t, rows, 1)
 		assert.Equal(t, int64(3), total)
 		assert.Equal(t, want, rows[0].RequestId)
 		assert.Equal(t, offset+1, rows[0].Id)
 	}
-	rows, total, err := model.GetAllLogs(0, 100, 102, "", "alice", "", 1, 1, 0, "", "", "", 0)
+	rows, total, err := model.GetAllLogs(model.LogFilter{StartTimestamp: 100, EndTimestamp: 102, Username: "alice"}, 1, 1)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, int64(3), total)

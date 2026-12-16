@@ -279,7 +279,9 @@ export type DynamicRoutingSettings = {
 }
 
 export type DynamicRoutingFlatSettings = {
-  [Key in keyof DynamicRoutingSettings as `dynamic_routing_setting.${Key & string}`]: DynamicRoutingSettings[Key]
+  [
+    Key in keyof DynamicRoutingSettings as `dynamic_routing_setting.${Key & string}`
+  ]: DynamicRoutingSettings[Key]
 }
 
 export const DYNAMIC_ROUTING_FLAT_DEFAULTS: DynamicRoutingFlatSettings = {
@@ -553,6 +555,8 @@ export type OperationsSettings = {
   WorkerAllowHttpImageRequestEnabled: boolean
   LogConsumeEnabled: boolean
   LogFilterStatusCodes: string
+  'log_setting.user_export_enabled': boolean
+  'log_setting.max_range_days': number
   'performance_setting.disk_cache_enabled': boolean
   'performance_setting.disk_cache_threshold_mb': number
   'performance_setting.disk_cache_max_size_mb': number

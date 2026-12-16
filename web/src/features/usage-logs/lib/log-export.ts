@@ -159,6 +159,8 @@ export function buildLogExportRequest(
     return {
       view,
       fields: fields.filter((field) => allowedFields.has(field)),
+      type: params.type,
+      group: params.group,
       start_timestamp: params.start_timestamp,
       end_timestamp: params.end_timestamp,
       model_name: params.model_name,
@@ -166,7 +168,7 @@ export function buildLogExportRequest(
       request_id: params.request_id,
     }
   }
-  const { p: _page, page_size: _pageSize, type: _type, ...filters } = params
+  const { p: _page, page_size: _pageSize, ...filters } = params
   if (view === 'downstream') {
     const {
       channel: _channel,
