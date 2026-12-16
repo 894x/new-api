@@ -85,6 +85,7 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 	streamErr := (*types.NewAPIError)(nil)
 	var clientWriteErr error
 	responsesStarted := false
+	var businessError bool
 
 	sendEvent := func(event relayconvert.ChatToResponsesStreamEvent) bool {
 		data, err := common.Marshal(event.Payload)
@@ -93,7 +94,11 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			return false
 		}
 		if err := helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: event.Type}, string(data)); err != nil {
-			clientWriteErr = err
+			if helper.IsDownstreamWriteError(err) {
+				clientWriteErr = err
+				streamErr = markStreamErrorIfCommitted(c, types.NewClientGoneError(err))
+				return false
+			}
 			streamErr = markStreamErrorIfCommitted(c, types.NewError(err, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry()))
 			return false
 		}
@@ -137,10 +142,10 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		if err := common.UnmarshalJsonStr(data, &errorResp); err == nil {
 			if oaiError := errorResp.GetOpenAIError(); oaiError.IsPresent() {
 				streamErr = markStreamErrorIfCommitted(c, types.WithOpenAIError(*oaiError, helper.ResolveUpstreamStreamErrorStatus(data, resp.StatusCode)))
-				if failResponsesStream(fmt.Errorf("%s", oaiError.Message)) {
-					sr.Stop(streamErr)
-					return
-				}
+				// Some providers return a code-only business rejection in HTTP 200
+				// (e.g. Xunfei). It is not a billable OpenAI stream failure.
+				businessError = oaiError.Type == ""
+				failResponsesStream(fmt.Errorf("%s", oaiError.Message))
 				sr.Stop(streamErr)
 				return
 			}
@@ -187,14 +192,26 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		}
 	})
 
-	if streamErr != nil {
-		return nil, markStreamErrorIfCommitted(c, streamErr)
-	}
-
 	usage := state.Usage()
+	reason, endErr := info.StreamStatus.End()
+	if streamErr == nil && reason == relaycommon.StreamEndReasonClientGone {
+		streamErr = types.NewClientGoneError(endErr)
+	}
+	// Only settle observed output or upstream usage. In particular, a
+	// response.created event alone must not incur an estimated prompt charge.
+	if streamErr != nil {
+		hasOutput := service.ValidUsage(usage) || state.UsageText() != ""
+		if businessError || !hasOutput || (!responsesStarted && clientWriteErr == nil) {
+			return nil, markStreamErrorIfCommitted(c, streamErr)
+		}
+	}
 	if usage == nil || usage.TotalTokens == 0 {
 		usage = service.ResponseText2Usage(c, state.UsageText(), info.UpstreamModelName, info.GetEstimatePromptTokens())
 		state.SetUsage(usage)
+	}
+
+	if streamErr != nil {
+		return usage, markStreamErrorIfCommitted(c, streamErr)
 	}
 
 	finalResults, err := service.FinalizeStreamResponse(c, info, state)
@@ -213,7 +230,7 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			if clientWriteErr != nil && info.StreamStatus != nil {
 				info.StreamStatus.SetClientGone(clientWriteErr)
 			}
-			return nil, streamErr
+			return usage, streamErr
 		}
 	}
 

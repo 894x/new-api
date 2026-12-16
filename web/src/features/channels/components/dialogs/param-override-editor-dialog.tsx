@@ -88,6 +88,7 @@ type ParamOverrideOperation = {
   keep_origin: boolean
   logic: string
   conditions: ParamOverrideCondition[]
+  prune_draft: PruneObjectsDraft | null
 }
 
 export type ParamOverrideEditorDialogProps = {
@@ -146,6 +147,7 @@ const CONDITION_MODE_OPTIONS = [
   { label: 'Prefix', value: 'prefix' },
   { label: 'Suffix', value: 'suffix' },
   { label: 'Contains', value: 'contains' },
+  { label: 'Regex', value: 'regex' },
   { label: 'Greater Than', value: 'gt' },
   { label: 'Greater Than or Equal', value: 'gte' },
   { label: 'Less Than', value: 'lt' },
@@ -492,6 +494,14 @@ const parseLooseValue = (valueText: string): unknown => {
   }
 }
 
+const parseConditionValue = (
+  condition: Pick<ParamOverrideCondition, 'mode' | 'value_text'>
+): unknown => {
+  // Regex patterns are literal strings, even when they look like JSON values.
+  if (condition.mode === 'regex') return condition.value_text
+  return parseLooseValue(condition.value_text)
+}
+
 const verifyJSON = (text: string): boolean => {
   try {
     JSON.parse(text)
@@ -530,6 +540,10 @@ const normalizeOperation = (
     ? (operation.mode as string)
     : 'set',
   value_text: toValueText(operation.value),
+  prune_draft:
+    operation.mode === 'prune_objects'
+      ? parsePruneObjectsDraft(toValueText(operation.value))
+      : null,
   keep_origin: operation.keep_origin === true,
   from: typeof operation.from === 'string' ? operation.from : '',
   to: typeof operation.to === 'string' ? operation.to : '',
@@ -784,15 +798,7 @@ const buildReturnErrorValueText = (
 
 // prune_objects helpers
 
-type PruneRule = {
-  id: string
-  path: string
-  mode: string
-  value_text: string
-  value_path: string
-  invert: boolean
-  pass_missing_key: boolean
-}
+type PruneRule = ParamOverrideCondition
 
 type PruneObjectsDraft = {
   simpleMode: boolean
@@ -801,18 +807,6 @@ type PruneObjectsDraft = {
   recursive: boolean
   rules: PruneRule[]
 }
-
-const normalizePruneRule = (rule: Record<string, unknown> = {}): PruneRule => ({
-  id: nextLocalId(),
-  path: typeof rule.path === 'string' ? rule.path : '',
-  mode: CONDITION_MODE_VALUES.has(rule.mode as string)
-    ? (rule.mode as string)
-    : 'full',
-  value_text: toValueText(rule.value),
-  value_path: typeof rule.value_path === 'string' ? rule.value_path : '',
-  invert: rule.invert === true,
-  pass_missing_key: rule.pass_missing_key === true,
-})
 
 const parsePruneObjectsDraft = (valueText: string): PruneObjectsDraft => {
   const defaults: PruneObjectsDraft = {
@@ -839,13 +833,13 @@ const parsePruneObjectsDraft = (valueText: string): PruneObjectsDraft => {
         for (const [path, value] of Object.entries(
           parsed.where as Record<string, unknown>
         )) {
-          rules.push(normalizePruneRule({ path, mode: 'full', value }))
+          rules.push(normalizeCondition({ path, mode: 'full', value }))
         }
       }
       if (Array.isArray(parsed.conditions)) {
         for (const item of parsed.conditions) {
           if (item && typeof item === 'object') {
-            rules.push(normalizePruneRule(item))
+            rules.push(normalizeCondition(item))
           }
         }
       } else if (
@@ -856,7 +850,7 @@ const parsePruneObjectsDraft = (valueText: string): PruneObjectsDraft => {
         for (const [path, value] of Object.entries(
           parsed.conditions as Record<string, unknown>
         )) {
-          rules.push(normalizePruneRule({ path, mode: 'full', value }))
+          rules.push(normalizeCondition({ path, mode: 'full', value }))
         }
       }
       const typeText =
@@ -903,11 +897,10 @@ const buildPruneObjectsValueText = (draft: PruneObjectsDraft): string => {
         path: String(rule.path || '').trim(),
         mode: CONDITION_MODE_VALUES.has(rule.mode) ? rule.mode : 'full',
       }
-      const valueRaw = String(rule.value_text || '').trim()
       if (rule.value_path.trim()) {
         conditionPayload.value_path = rule.value_path.trim()
-      } else if (valueRaw !== '') {
-        conditionPayload.value = parseLooseValue(valueRaw)
+      } else if (rule.mode === 'regex' || rule.value_text.trim() !== '') {
+        conditionPayload.value = parseConditionValue(rule)
       }
       if (rule.invert) conditionPayload.invert = true
       if (rule.pass_missing_key) conditionPayload.pass_missing_key = true
@@ -959,7 +952,7 @@ const buildConditionPayload = (
   if (condition.value_path.trim()) {
     payload.value_path = condition.value_path.trim()
   } else {
-    payload.value = parseLooseValue(condition.value_text)
+    payload.value = parseConditionValue(condition)
   }
   if (condition.invert) payload.invert = true
   if (condition.pass_missing_key) payload.pass_missing_key = true
@@ -1019,7 +1012,18 @@ const validateOperations = (
 
     if (mode === 'prune_objects') {
       const raw = op.value_text.trim()
-      if (!raw) {
+      const draft = op.prune_draft
+      const hasDraftCondition =
+        draft &&
+        (draft.typeText.trim() ||
+          (!draft.simpleMode && draft.rules.some((rule) => rule.path.trim())))
+      const parsed = parseLooseValue(raw)
+      // Imported object rules can explicitly match an empty type string.
+      const hasExplicitType =
+        parsed !== null &&
+        typeof parsed === 'object' &&
+        Object.hasOwn(parsed, 'type')
+      if (!raw || (draft && !hasDraftCondition && !hasExplicitType)) {
         return t('Rule {{line}} prune_objects is missing conditions', { line })
       }
     }
@@ -1309,12 +1313,7 @@ export function ParamOverrideEditorDialog(
     return parseReturnErrorDraft(selectedOperation.value_text)
   }, [selectedOperation])
 
-  const pruneObjectsDraft = useMemo(() => {
-    if (!selectedOperation || selectedOperation.mode !== 'prune_objects') {
-      return null
-    }
-    return parsePruneObjectsDraft(selectedOperation.value_text)
-  }, [selectedOperation])
+  const pruneObjectsDraft = selectedOperation?.prune_draft ?? null
 
   const topOperationModes = useMemo(() => {
     const counts: Record<string, number> = {}
@@ -1334,7 +1333,17 @@ export function ParamOverrideEditorDialog(
   const updateOperation = useCallback(
     (operationId: string, patch: Partial<ParamOverrideOperation>) => {
       setOperations((prev) =>
-        prev.map((o) => (o.id === operationId ? { ...o, ...patch } : o))
+        prev.map((op) => {
+          if (op.id !== operationId) return op
+          const next = { ...op, ...patch }
+          if (next.mode !== op.mode || patch.value_text !== undefined) {
+            next.prune_draft =
+              next.mode === 'prune_objects'
+                ? parsePruneObjectsDraft(next.value_text)
+                : null
+          }
+          return next
+        })
       )
     },
     []
@@ -1363,6 +1372,15 @@ export function ParamOverrideEditorDialog(
         logic: source.logic,
         conditions: source.conditions.map(buildConditionPayload),
       })
+      if (source.prune_draft) {
+        cloned.prune_draft = {
+          ...source.prune_draft,
+          rules: source.prune_draft.rules.map((rule) => ({
+            ...rule,
+            id: nextLocalId(),
+          })),
+        }
+      }
       insertedId = cloned.id
       const next = [...prev]
       next.splice(idx + 1, 0, cloned)
@@ -1458,13 +1476,17 @@ export function ParamOverrideEditorDialog(
       setOperations((prev) =>
         prev.map((op) => {
           if (op.id !== operationId) return op
-          const draft = parsePruneObjectsDraft(op.value_text)
+          const draft = op.prune_draft
+          if (!draft) return op
           const nextDraft =
             typeof updater === 'function'
               ? updater(draft)
               : { ...draft, ...updater }
           return {
             ...op,
+            // Keep unfinished rows and their IDs in local state. The serialized
+            // value is only the valid payload, never the source of the next edit.
+            prune_draft: nextDraft,
             value_text: buildPruneObjectsValueText(nextDraft),
           }
         })
@@ -1478,7 +1500,7 @@ export function ParamOverrideEditorDialog(
       updatePruneObjectsDraft(operationId, (draft) => ({
         ...draft,
         simpleMode: false,
-        rules: [...draft.rules, normalizePruneRule({})],
+        rules: [...draft.rules, createDefaultCondition()],
       }))
     },
     [updatePruneObjectsDraft]
@@ -2645,6 +2667,7 @@ function ConditionEditor(conditionEditorProps: ConditionEditorProps) {
                   {t('Match Mode')}
                 </label>
                 <Combobox
+                  aria-label={t('Match Mode')}
                   options={CONDITION_MODE_OPTIONS.map((o) => ({
                     value: o.value,
                     label: t(o.label),
@@ -2666,8 +2689,8 @@ function ConditionEditor(conditionEditorProps: ConditionEditorProps) {
                   {t('Match Value')}
                 </label>
                 <Input
-                  value={condition.value_text}
                   aria-label={t('Match Value')}
+                  value={condition.value_text}
                   disabled={Boolean(condition.value_path.trim())}
                   onChange={(e) =>
                     conditionEditorProps.updateCondition(
@@ -2676,7 +2699,7 @@ function ConditionEditor(conditionEditorProps: ConditionEditorProps) {
                       { value_text: e.target.value }
                     )
                   }
-                  placeholder='gpt'
+                  placeholder={condition.mode === 'regex' ? '^gpt-' : 'gpt'}
                   className='h-8 text-xs'
                 />
               </div>
@@ -3174,6 +3197,7 @@ function PruneObjectsEditor(pruneObjectsEditorProps: PruneObjectsEditorProps) {
                           {t('Match Mode')}
                         </label>
                         <Combobox
+                          aria-label={t('Match Mode')}
                           options={CONDITION_MODE_OPTIONS.map((o) => ({
                             value: o.value,
                             label: t(o.label),
@@ -3195,8 +3219,8 @@ function PruneObjectsEditor(pruneObjectsEditorProps: PruneObjectsEditorProps) {
                           {t('Match Value (optional)')}
                         </label>
                         <Input
-                          value={rule.value_text}
                           aria-label={t('Match Value (optional)')}
+                          value={rule.value_text}
                           disabled={Boolean(rule.value_path.trim())}
                           onChange={(e) =>
                             pruneObjectsEditorProps.updateRule(

@@ -14,7 +14,7 @@ Transitive dependencies should be audited before a final external release.
 | backend     | production  | Go        | `github.com/coreos/go-oidc/v3`                        | `v3.21.0`                            | Apache-2.0                                         |
 | backend     | production  | Go        | `github.com/klauspost/compress`                      | `v1.18.3`                            | BSD-3-Clause; Apache-2.0 for gzhttp                  |
 | backend     | production  | Go        | `golang.org/x/oauth2`                                | `v0.36.0`                            | BSD-3-Clause                                       |
-| backend     | production  | Go        | `github.com/Calcium-Ion/go-epay`                      | `v0.0.4`                             | Proprietary/Internal - owned by project maintainer |
+| backend     | production  | Go        | `github.com/Calcium-Ion/go-epay`                      | `v0.0.5`                             | Proprietary/Internal - owned by project maintainer |
 | backend     | test        | Go        | `github.com/DATA-DOG/go-sqlmock`                      | `v1.5.2`                             | BSD-3-Clause                                       |
 | backend     | production  | Go        | `github.com/abema/go-mp4`                             | `v1.4.1`                             | MIT                                                |
 | backend     | test        | Go        | `github.com/alicebob/miniredis/v2`                    | `v2.38.0`                            | MIT                                                |
@@ -39,7 +39,7 @@ Transitive dependencies should be audited before a final external release.
 | backend     | production  | Go        | `github.com/google/uuid`                              | `v1.6.0`                             | BSD-3-Clause                                       |
 | backend     | production  | Go        | `github.com/gorilla/websocket`                        | `v1.5.0`                             | BSD-2-Clause                                       |
 | backend     | production  | Go        | `github.com/grafana/pyroscope-go`                     | `v1.2.7`                             | Apache-2.0                                         |
-| backend  | production  | Go        | `github.com/Calcium-Ion/moejs`                        | `v0.1.0-alpha.3`                     | Apache-2.0                                         |
+| backend  | production  | Go        | `github.com/Calcium-Ion/moejs`                        | `v0.1.0-alpha.6`                     | Apache-2.0                                         |
 | backend     | production  | Go        | `github.com/jfreymuth/oggvorbis`                      | `v1.0.5`                             | MIT                                                |
 | backend     | production  | Go        | `github.com/jinzhu/copier`                            | `v0.4.0`                             | MIT                                                |
 | backend     | production  | Go        | `github.com/joho/godotenv`                            | `v1.5.1`                             | MIT                                                |
@@ -58,7 +58,7 @@ Transitive dependencies should be audited before a final external release.
 | backend     | production  | Go        | `github.com/thanhpk/randstr`                          | `v1.0.6`                             | MIT                                                |
 | backend     | production  | Go        | `github.com/tidwall/gjson`                            | `v1.18.0`                            | MIT                                                |
 | backend     | production  | Go        | `github.com/tidwall/sjson`                            | `v1.2.5`                             | MIT                                                |
-| backend     | production  | Go        | `github.com/tiktoken-go/tokenizer`                    | `v0.6.2`                             | MIT                                                |
+| backend     | production  | Go        | `github.com/tiktoken-go/tokenizer`                    | `v0.8.1`                             | MIT                                                |
 | backend     | production  | Go        | `github.com/waffo-com/waffo-go`                       | `v1.3.1`                             | MIT                                                |
 | backend     | production  | Go        | `github.com/yapingcat/gomedia`                        | `v0.0.0-20240906162731-17feea57090c` | MIT                                                |
 | backend     | production  | Go        | `golang.org/x/crypto`                                 | `v0.45.0`                            | BSD-3-Clause                                       |

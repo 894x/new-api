@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -13,6 +15,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -40,6 +43,26 @@ type requestDescriptor struct {
 	Method         string            `json:"method"`
 	Headers        map[string]string `json:"headers"`
 	Body           any               `json:"body"`
+	Credentialless bool              `json:"credentialless"`
+	Action         string            `json:"action"`
+	Model          string            `json:"model"`
+	RewriteModel   string            `json:"rewriteModel"`
+	BodyType       string            `json:"bodyType"`
+	Parts          []requestPart     `json:"parts"`
+	// BodyText is the body as JSON.stringify wrote it, for a plugin that
+	// preserves JSON order: the upstream gets the members in that order.
+	BodyText json.RawMessage `json:"-"`
+}
+
+// orderedRequestDescriptor is requestDescriptor as a plugin that preserves
+// JSON order returns it: decoded from the JSON.stringify text of the result,
+// with the body kept as that text.
+type orderedRequestDescriptor struct {
+	ResponseType   string            `json:"responseType"`
+	URL            string            `json:"url"`
+	Method         string            `json:"method"`
+	Headers        map[string]string `json:"headers"`
+	Body           json.RawMessage   `json:"body"`
 	Credentialless bool              `json:"credentialless"`
 	Action         string            `json:"action"`
 	Model          string            `json:"model"`
@@ -98,6 +121,12 @@ type TaskAdaptor struct {
 	files                []map[string]any
 	modelMappingResolved bool
 	requestPrepared      bool
+	// hookRequestBody is hookRequestSource as hooks receive it.
+	hookRequestSource map[string]any
+	hookRequestBody   any
+	// requestBodyText is the decoded requestBody as JSON text, which hooks
+	// of a plugin that preserves JSON order receive instead.
+	requestBodyText json.RawMessage
 }
 
 func New(plugin *pluginruntime.LoadedPlugin) *TaskAdaptor { return &TaskAdaptor{plugin: plugin} }
@@ -113,12 +142,21 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 	// Custody rewrites the request after routing, before validation. Decode the
 	// stored/signed references, not the routing-time snapshot of source URLs.
 	var managedBody map[string]any
+	var managedText json.RawMessage
 	if _, managed := c.Get("managed_video_request"); managed && nativeFormat == "" {
 		if err := common.UnmarshalBodyReusable(c, &managedBody); err != nil || managedBody == nil {
 			return service.TaskErrorWrapperLocal(fmt.Errorf("invalid managed task request"), "invalid_request", http.StatusBadRequest)
 		}
 	}
 	if managedBody != nil {
+		// Replace both routing-time snapshots. Ordered hooks must never see
+		// the original URLs after custody has rewritten the request.
+		if a.plugin.Meta.PreservesJSONOrder() {
+			if err := common.UnmarshalBodyReusable(c, &managedText); err != nil {
+				return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+			}
+		}
+		c.Set(pluginruntime.ContextKeyRequestBodyText, managedText)
 		if pinnedValue, exists := c.Get(pluginruntime.ContextKeyPinnedRoute); exists {
 			if pinned, ok := pinnedValue.(pluginruntime.PinnedRoute); ok && pinned.Plugin == a.plugin {
 				requestValue, _ := c.Get(pluginruntime.ContextKeyRouteRequest)
@@ -127,7 +165,9 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 					return service.TaskErrorWrapperLocal(fmt.Errorf("missing native task decoder"), "plugin_request_invalid", http.StatusBadRequest)
 				}
 				requestContext.Body = map[string]any{"kind": "json", "value": managedBody}
-				value, err := a.plugin.Engine.CallMember(c.Request.Context(), "native", pinned.Route.Decode, requestContext.JSValue())
+				requestContext.BodyText = managedText
+				value, bodyText, err := a.plugin.Engine.CallPathWithMemberJSON(c.Request.Context(), 0,
+					a.plugin.Meta.JSONTextMember("requestBody"), "native", []string{pinned.Route.Decode}, requestContext.JSValueFor(a.plugin.Meta))
 				resolved, valid := value.(map[string]any)
 				if err != nil || !valid || resolved["kind"] != "submit" || resolved["model"] != info.OriginModelName {
 					return service.TaskErrorWrapperLocal(fmt.Errorf("final native task decoder rejected the pinned model"), "plugin_request_invalid", http.StatusBadRequest)
@@ -138,6 +178,7 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 				requestContext.RequestBody = managedBody
 				if replacement, present := resolved["requestBody"]; present {
 					requestContext.RequestBody = replacement
+					c.Set(pluginruntime.ContextKeyRequestBodyText, bodyText)
 				}
 				c.Set(pluginruntime.ContextKeyRouteRequest, requestContext)
 				c.Set("task_request", requestContext.RequestBody)
@@ -153,11 +194,15 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 			if protocolValue, present := c.Get(pluginruntime.ContextKeyProtocolRequest); present {
 				if protocolContext, valid := protocolValue.(pluginruntime.ProtocolRequestContext); valid {
 					if managedBody != nil {
+						protocolContext.BodyText = managedText
 						protocolContext.Body = map[string]any{"kind": "json", "value": managedBody}
 						c.Set(pluginruntime.ContextKeyProtocolRequest, protocolContext)
 						c.Set("task_request", managedBody)
 					}
-					resolvedValue, callErr := a.plugin.Engine.CallPath(context.WithoutCancel(c.Request.Context()), "protocols", []string{pinned.Protocol, "decodeRequest"}, protocolContext.JSValue())
+					resolvedValue, requestBodyText, callErr := a.plugin.Engine.CallPathWithMemberJSON(
+						context.WithoutCancel(c.Request.Context()), 0, a.plugin.Meta.JSONTextMember("requestBody"),
+						"protocols", []string{pinned.Protocol, "decodeRequest"}, protocolContext.JSValueFor(a.plugin.Meta),
+					)
 					resolved, resolvedOK := resolvedValue.(map[string]any)
 					resolvedModel, modelOK := resolved["model"].(string)
 					if callErr != nil || !resolvedOK || !modelOK || resolvedModel != pinned.Model {
@@ -168,6 +213,9 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 					}
 					if body, present := resolved["requestBody"]; present {
 						c.Set("task_request", body)
+					}
+					if requestBodyText != nil {
+						c.Set(pluginruntime.ContextKeyRequestBodyText, requestBodyText)
 					}
 					if action, valid := resolved["action"].(string); valid && strings.TrimSpace(action) != "" {
 						c.Set("task_action", action)
@@ -282,6 +330,7 @@ func (a *TaskAdaptor) ValidateMappedRequest(c *gin.Context, info *relaycommon.Re
 		// Media I/O runs after the durable SLS receipt. Admission still validates
 		// the mapped payload and every billing multiplier before reservation.
 		descriptor.Body = prepared
+		descriptor.BodyText = nil
 	}
 	a.requestPrepared = true
 	return nil
@@ -497,7 +546,13 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 	if text, ok := descriptor.Body.(string); ok {
 		return strings.NewReader(text), nil
 	}
-	inlined, err := inlineJSONFilePlaceholders(c, descriptor.Body)
+	value := descriptor.Body
+	if descriptor.BodyText != nil {
+		if a.plugin.Meta.Key != "doubao" && !bytes.Contains(descriptor.BodyText, []byte(`"__fileRef":`)) {
+			return bytes.NewReader(descriptor.BodyText), nil
+		}
+	}
+	inlined, err := inlineJSONFilePlaceholders(c, value)
 	if err != nil {
 		return nil, err
 	}
@@ -837,11 +892,11 @@ func (a *TaskAdaptor) FetchBatchTasks(baseURL, key string, tasks []*model.Task, 
 	if err != nil {
 		return nil, err
 	}
-	value, err := a.plugin.Engine.Call(context.Background(), "buildBatchQueryRequest", ctx, taskContexts)
+	descriptor, err := a.requestDescriptor(context.Background(), "buildBatchQueryRequest", ctx, taskContexts)
 	if err != nil {
 		return nil, err
 	}
-	return a.doFetchDescriptor(baseURL, proxy, value, false)
+	return a.doFetchDescriptor(baseURL, proxy, descriptor, false)
 }
 
 func (a *TaskAdaptor) FetchTask(baseURL, key string, task *model.Task, proxy string) (*http.Response, error) {
@@ -853,18 +908,14 @@ func (a *TaskAdaptor) fetchTask(baseURL, key string, task *model.Task, proxy str
 	if err != nil {
 		return nil, err
 	}
-	value, err := a.plugin.Engine.Call(context.Background(), "buildQueryRequest", ctx)
+	descriptor, err := a.requestDescriptor(context.Background(), "buildQueryRequest", ctx)
 	if err != nil {
 		return nil, err
 	}
-	return a.doFetchDescriptor(baseURL, proxy, value, artifactRefresh)
+	return a.doFetchDescriptor(baseURL, proxy, descriptor, artifactRefresh)
 }
 
-func (a *TaskAdaptor) doFetchDescriptor(baseURL, proxy string, value any, artifactRefresh bool) (*http.Response, error) {
-	descriptor, err := decodeRequestDescriptor(value)
-	if err != nil {
-		return nil, err
-	}
+func (a *TaskAdaptor) doFetchDescriptor(baseURL, proxy string, descriptor requestDescriptor, artifactRefresh bool) (*http.Response, error) {
 	if err := pluginruntime.ValidateRequestURL(descriptor.URL, baseURL, a.plugin.Meta.AllowedHosts); err != nil {
 		return nil, err
 	}
@@ -872,6 +923,8 @@ func (a *TaskAdaptor) doFetchDescriptor(baseURL, proxy string, value any, artifa
 	if descriptor.Body != nil {
 		if bodyText, ok := descriptor.Body.(string); ok {
 			requestBody = strings.NewReader(bodyText)
+		} else if descriptor.BodyText != nil {
+			requestBody = bytes.NewReader(descriptor.BodyText)
 		} else {
 			encoded, marshalErr := common.Marshal(descriptor.Body)
 			if marshalErr != nil {
@@ -947,11 +1000,6 @@ func (a *TaskAdaptor) ParseBatchResult(tasks []*model.Task, resp *http.Response,
 	if err != nil {
 		return nil, err
 	}
-	value, err := a.plugin.Engine.Call(context.Background(), "parseBatchResult", ctx, input, hookHTTPResponse(resp))
-	if err != nil {
-		logger.LogDebug(context.Background(), "task_plugin subsystem=adaptor event=parse_batch_failed plugin=%q reason=hook_failed body_bytes=%d elapsed_ms=%d", a.plugin.Meta.Key, len(body), time.Since(started).Milliseconds())
-		return nil, err
-	}
 	var parsed []struct {
 		TaskID     string           `json:"taskId"`
 		Action     string           `json:"action"`
@@ -966,8 +1014,13 @@ func (a *TaskAdaptor) ParseBatchResult(tasks []*model.Task, resp *http.Response,
 		Usage      *types.TaskUsage `json:"usage"`
 		State      any              `json:"state"`
 	}
-	if err = convert(value, &parsed); err != nil {
-		logger.LogDebug(context.Background(), "task_plugin subsystem=adaptor event=parse_batch_failed plugin=%q reason=invalid_result body_bytes=%d elapsed_ms=%d", a.plugin.Meta.Key, len(body), time.Since(started).Milliseconds())
+	if err = a.plugin.Engine.CallInto(context.Background(), &parsed, "parseBatchResult", ctx, input, hookHTTPResponse(resp)); err != nil {
+		reason := "hook_failed"
+		var invalid *pluginruntime.ResultError
+		if errors.As(err, &invalid) {
+			reason = "invalid_result"
+		}
+		logger.LogDebug(context.Background(), "task_plugin subsystem=adaptor event=parse_batch_failed plugin=%q reason=%s body_bytes=%d elapsed_ms=%d", a.plugin.Meta.Key, reason, len(body), time.Since(started).Milliseconds())
 		return nil, err
 	}
 	results := make(map[string]*service.BatchTaskResult, len(parsed))
@@ -1179,16 +1232,15 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	value, err := a.plugin.Engine.CallPath(context.Background(), "protocols", []string{"openai_video", "render"}, map[string]any{"protocol": "openai_video", "operation": "retrieve"}, pluginruntime.RawJSON(encodedView))
+	// Decoding into any leaves only encoding failures to CallPathInto, so they
+	// keep the codec's message.
+	var value any
+	err = a.plugin.Engine.CallPathInto(context.Background(), &value, "protocols", []string{"openai_video", "render"}, map[string]any{"protocol": "openai_video", "operation": "retrieve"}, pluginruntime.RawJSON(encodedView))
 	if err != nil {
 		return nil, err
 	}
-	encoded, err := common.Marshal(value)
-	if err != nil {
-		return nil, err
-	}
-	var rendered map[string]any
-	if err = common.Unmarshal(encoded, &rendered); err != nil || rendered == nil {
+	rendered, _ := value.(map[string]any)
+	if rendered == nil {
 		return nil, fmt.Errorf("plugin returned an invalid OpenAI video object")
 	}
 	// Keep provider extensions intact while the host owns the public task's
@@ -1279,11 +1331,13 @@ func (a *TaskAdaptor) BuildContentRequest(task *model.Task, artifactKey string, 
 	if err = a.applyUpstreamCredentials(ctx, a.info.ChannelType, a.info.ApiKey, a.info.ChannelSetting.Proxy); err != nil {
 		return nil, err
 	}
-	value, err := a.plugin.Engine.Call(context.Background(), "buildContentRequest", ctx)
+	value, bodyText, err := a.plugin.Engine.CallPathWithMemberJSON(context.Background(), 0,
+		a.plugin.Meta.JSONTextMember("body"), "buildContentRequest", nil, ctx)
 	if err != nil {
 		return nil, err
 	}
 	intent, _ := value.(map[string]any)
+	var descriptor requestDescriptor
 	refresh := intent["refreshTask"] == true
 	if refresh {
 		if len(intent) != 1 || task.Status != model.TaskStatusSuccess || a.plugin.Meta.FetchMode != "per_task" ||
@@ -1306,12 +1360,11 @@ func (a *TaskAdaptor) BuildContentRequest(task *model.Task, artifactKey string, 
 		}
 		ctx = maps.Clone(ctx)
 		ctx["refreshedData"] = data
-		value, err = a.plugin.Engine.Call(context.Background(), "buildContentRequest", ctx)
-		if err != nil {
-			return nil, err
-		}
+		descriptor, err = a.requestDescriptor(context.Background(), "buildContentRequest", ctx)
+	} else {
+		err = convert(value, &descriptor)
+		descriptor.BodyText = bodyText
 	}
-	descriptor, err := decodeRequestDescriptor(value)
 	if err != nil {
 		return nil, err
 	}
@@ -1346,6 +1399,8 @@ func (a *TaskAdaptor) BuildContentRequest(task *model.Task, artifactKey string, 
 	if descriptor.Body != nil {
 		if text, ok := descriptor.Body.(string); ok {
 			body = []byte(text)
+		} else if descriptor.BodyText != nil {
+			body = descriptor.BodyText
 		} else {
 			body, err = common.Marshal(descriptor.Body)
 			if err != nil {
@@ -1584,27 +1639,60 @@ func validateTaskArtifacts(value any) ([]channel.TaskArtifact, error) {
 	return artifacts, nil
 }
 
+// requestDescriptor runs a request-building hook. A plugin that preserves JSON
+// order has its descriptor decoded from the JSON.stringify text of the result,
+// with the body kept as that text (BodyText) for the upstream.
+func (a *TaskAdaptor) requestDescriptor(ctx context.Context, hook string, args ...any) (requestDescriptor, error) {
+	if !a.plugin.Meta.PreservesJSONOrder() {
+		var descriptor requestDescriptor
+		err := a.plugin.Engine.CallInto(ctx, &descriptor, hook, args...)
+		return descriptor, err
+	}
+	var ordered orderedRequestDescriptor
+	if err := a.plugin.Engine.CallJSONInto(ctx, &ordered, hook, args...); err != nil {
+		return requestDescriptor{}, err
+	}
+	descriptor := requestDescriptor{
+		ResponseType: ordered.ResponseType, URL: ordered.URL, Method: ordered.Method, Headers: ordered.Headers,
+		Credentialless: ordered.Credentialless, Action: ordered.Action, Model: ordered.Model,
+		RewriteModel: ordered.RewriteModel, BodyType: ordered.BodyType, Parts: ordered.Parts,
+	}
+	switch {
+	case len(ordered.Body) == 0 || string(ordered.Body) == "null":
+	case ordered.Body[0] == '"':
+		// A string body is the plugin's own text, sent as it is.
+		var text string
+		if err := common.Unmarshal(ordered.Body, &text); err != nil {
+			return requestDescriptor{}, err
+		}
+		descriptor.Body = text
+	default:
+		// Keep the decoded value for host validation and the original bytes for transport.
+		if err := common.Unmarshal(ordered.Body, &descriptor.Body); err != nil {
+			return requestDescriptor{}, err
+		}
+		descriptor.BodyText = ordered.Body
+	}
+	return descriptor, nil
+}
+
 func (a *TaskAdaptor) buildSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*requestDescriptor, error) {
 	if a.submit != nil {
 		return a.submit, nil
 	}
 	started := time.Now()
-	value, err := a.plugin.Engine.Call(c.Request.Context(), "buildSubmitRequest", a.submitContext(c, info))
+	descriptor, err := a.requestDescriptor(c.Request.Context(), "buildSubmitRequest", a.submitContext(c, info))
 	if err != nil {
+		reason := "hook_failed"
+		var invalid *pluginruntime.ResultError
+		if errors.As(err, &invalid) {
+			reason = "invalid_descriptor"
+		}
 		logger.LogDebug(
 			c,
-			"task_plugin subsystem=adaptor event=build_submit_failed plugin=%q stage=build_submit_request reason=hook_failed elapsed_ms=%d",
+			"task_plugin subsystem=adaptor event=build_submit_failed plugin=%q stage=build_submit_request reason=%s elapsed_ms=%d",
 			a.plugin.Meta.Key,
-			time.Since(started).Milliseconds(),
-		)
-		return nil, err
-	}
-	descriptor, err := decodeRequestDescriptor(value)
-	if err != nil {
-		logger.LogDebug(
-			c,
-			"task_plugin subsystem=adaptor event=build_submit_failed plugin=%q stage=build_submit_request reason=invalid_descriptor elapsed_ms=%d",
-			a.plugin.Meta.Key,
+			reason,
 			time.Since(started).Milliseconds(),
 		)
 		return nil, err
@@ -1715,6 +1803,10 @@ func (a *TaskAdaptor) submitContext(c *gin.Context, info *relaycommon.RelayInfo)
 		if taskRequest, exists := c.Get("task_request"); exists {
 			routeRequest.RequestBody = taskRequest
 		}
+		a.requestBodyText = nil
+		if text, exists := c.Get(pluginruntime.ContextKeyRequestBodyText); exists && a.plugin.Meta.PreservesJSONOrder() {
+			a.requestBodyText, _ = text.(json.RawMessage)
+		}
 		if c.Request != nil {
 			if routeRequest.Path == "" {
 				routeRequest.Path = c.Request.URL.Path
@@ -1757,9 +1849,23 @@ func (a *TaskAdaptor) submitContext(c *gin.Context, info *relaycommon.RelayInfo)
 		a.files = append(a.files[:0], files...)
 	}
 	ctx := routeRequest.JSValue()
+	// Hooks never write into the request body, so the same object normalizes
+	// to the same value on every hook call of this request.
 	requestBody := routeRequest.RequestBody
-	if !isPlainJSONValue(requestBody, 0) {
-		requestBody = jsonValue(requestBody)
+	source, isObject := requestBody.(map[string]any)
+	if a.requestBodyText != nil {
+		// Driver hooks read the request body, so the engine parses the text
+		// in place for each of them, members in order.
+		requestBody = pluginruntime.RawJSON(a.requestBodyText)
+	} else if isObject && a.hookRequestSource != nil && reflect.ValueOf(source).UnsafePointer() == reflect.ValueOf(a.hookRequestSource).UnsafePointer() {
+		requestBody = a.hookRequestBody
+	} else {
+		if !isPlainJSONValue(requestBody, 0) {
+			requestBody = jsonValue(requestBody)
+		}
+		if isObject {
+			a.hookRequestSource, a.hookRequestBody = source, requestBody
+		}
 	}
 	ctx["requestBody"] = requestBody
 	ctx["requestHeaders"] = requestHeaders
@@ -2047,8 +2153,10 @@ func usageNumber(value any, allowNumericString bool) (float64, bool) {
 	}
 }
 
+var usageKeySeparators = strings.NewReplacer("_", "", "-", "")
+
 func canonicalUsageLimit(key string) (int, bool) {
-	normalized := strings.NewReplacer("_", "", "-", "").Replace(strings.ToLower(key))
+	normalized := usageKeySeparators.Replace(strings.ToLower(key))
 	switch normalized {
 	case "duration", "durationseconds", "second", "seconds":
 		return relaycommon.MaxTaskDurationSeconds, true
@@ -2065,39 +2173,6 @@ func (a *TaskAdaptor) logRejectedUsage(hook string, _ error) {
 
 func (a *TaskAdaptor) hasHook(_ context.Context, hook string) bool {
 	return a.plugin.Engine.HasExport(hook)
-}
-
-// decodeRequestDescriptor reads the result of a request-building hook. Fields
-// other than body keep the codec's semantics: case-insensitive names, and type
-// errors reject the descriptor. A plain JSON body is copied instead of encoded
-// and decoded again; anything else takes the codec path unchanged.
-func decodeRequestDescriptor(value any) (requestDescriptor, error) {
-	var descriptor requestDescriptor
-	fields, ok := value.(map[string]any)
-	if !ok {
-		return descriptor, convert(value, &descriptor)
-	}
-	body, plain := fields["body"]
-	for key := range fields {
-		// The codec picks among case variants by its own rule; keep it.
-		if key != "body" && strings.EqualFold(key, "body") {
-			plain = false
-			break
-		}
-	}
-	if plain {
-		body, plain = cloneJSONValue(body, 1)
-	}
-	if !plain {
-		return descriptor, convert(value, &descriptor)
-	}
-	rest := maps.Clone(fields)
-	delete(rest, "body")
-	if err := convert(rest, &descriptor); err != nil {
-		return descriptor, err
-	}
-	descriptor.Body = body
-	return descriptor, nil
 }
 
 func convert(value any, target any) error {

@@ -121,3 +121,14 @@ func TestRemoveDisabledFieldsPreservesRawValues(t *testing.T) {
 		})
 	}
 }
+
+func TestWildcardRegexUsesEachItemsPattern(t *testing.T) {
+	input := []byte(`{"items":[{"name":"abc","pattern":"^a"},{"name":"abc","pattern":"^b"}]}`)
+	operations := []ParamOperation{{
+		Mode: "set", Path: "items.*.selected", Value: true,
+		Conditions: []ConditionOperation{{Path: "items.*.name", Mode: "regex", ValuePath: "items.*.pattern"}},
+	}}
+	got, err := applyOperations(input, operations, nil)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"items":[{"name":"abc","pattern":"^a","selected":true},{"name":"abc","pattern":"^b"}]}`, string(got))
+}

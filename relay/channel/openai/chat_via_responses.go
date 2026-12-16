@@ -262,6 +262,8 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 	}
 	streamErr := (*types.NewAPIError)(nil)
 	var clientWriteErr error
+	var failedUsage *dto.Usage
+	var upstreamFailed bool
 	recordWriteError := func(err error) {
 		if helper.IsDownstreamWriteError(err) {
 			clientWriteErr = err
@@ -342,14 +344,13 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			return
 		}
 		_, isStreamError := service.StreamErrorDataForClient(c, data)
-		if isStreamError {
-			streamErr = markStreamErrorIfCommitted(c, newResponsesStreamError(data, resp.StatusCode))
-			sr.Stop(streamErr)
-			return
-		}
-
 		var streamResp dto.ResponsesStreamResponse
 		if err := common.UnmarshalJsonStr(data, &streamResp); err != nil {
+			if isStreamError {
+				streamErr = markStreamErrorIfCommitted(c, newResponsesStreamError(data, resp.StatusCode))
+				sr.Stop(streamErr)
+				return
+			}
 			logger.LogError(c, "failed to unmarshal responses stream event: "+err.Error())
 			sr.ScannerError(err)
 			return
@@ -359,8 +360,12 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			info.ObserveResponseModel(streamResp.Response.Model)
 		}
 		service.ObserveResponsesOutcome(info, &streamResp)
-		if streamResp.Type == "response.error" || streamResp.Type == "response.failed" {
-			streamErr = newResponsesStreamError(data, resp.StatusCode)
+		if isStreamError {
+			upstreamFailed = streamResp.Type == "response.error" || streamResp.Type == "response.failed"
+			if streamResp.Response != nil {
+				failedUsage = streamResp.Response.Usage
+			}
+			streamErr = markStreamErrorIfCommitted(c, newResponsesStreamError(data, resp.StatusCode))
 			sr.Stop(streamErr)
 			return
 		}
@@ -388,7 +393,43 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 
 	info.StreamStatus.RequireTerminal()
 	if streamErr != nil && streamErr.GetErrorCode() != types.ErrorCodeClientGone {
-		return nil, streamErr
+		if !upstreamFailed || state.UsageText() == "" || !types.IsResponseCommittedError(streamErr) {
+			return nil, streamErr
+		}
+		// The upstream failed after output reached the client: bill the
+		// delivered output (upstream usage when reported, otherwise the
+		// estimate) and send the client the same error the failed request
+		// path writes. stream_status already records the failure.
+		usage := relayconvert.UsageFromResponsesUsage(failedUsage)
+		if usage.TotalTokens == 0 {
+			usage = state.Usage()
+		}
+		if usage == nil || usage.TotalTokens == 0 {
+			usage = service.ResponseText2Usage(c, state.UsageText(), info.UpstreamModelName, info.GetEstimatePromptTokens())
+		} else if usage.CompletionTokens == 0 || usage.PromptTokens == 0 {
+			// As in the native Responses accumulator, reported usage that
+			// omits the output or the prompt is completed from the estimate of
+			// the delivered output and the prompt.
+			estimate := service.ResponseText2Usage(c, state.UsageText(), info.UpstreamModelName, info.GetEstimatePromptTokens())
+			if usage.CompletionTokens == 0 {
+				usage.CompletionTokens = estimate.CompletionTokens
+			}
+			if usage.PromptTokens == 0 {
+				usage.PromptTokens = estimate.PromptTokens
+			}
+			usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+			if usage.BillingUsage != nil {
+				usage.BillingUsage = dto.CloneBillingUsageWithEstimatedCompletion(usage.BillingUsage, usage.CompletionTokens)
+			}
+		}
+		// The scanner retains the failure for routing. Return usage for normal
+		// settlement and send one filtered error without a success terminal.
+		if info.RelayFormat == types.RelayFormatClaude {
+			_ = helper.ObjectData(c, gin.H{"type": "error", "error": service.ClaudeErrorForClient(c, streamErr)})
+		} else {
+			_ = helper.ObjectData(c, gin.H{"error": service.OpenAIErrorForClient(c, streamErr)})
+		}
+		return usage, nil
 	}
 
 	endReason, endErr := info.StreamStatus.End()
