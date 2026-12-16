@@ -30,8 +30,12 @@ func TestGenBaseRelayInfoCreatesUUIDOnlyForV1ChatCompletions(t *testing.T) {
 	assert.Empty(t, common.GetContextKeyString(responsesContext, constant.ContextKeyResponseId))
 
 	playgroundContext, _ := gin.CreateTestContext(httptest.NewRecorder())
-	playgroundContext.Request = httptest.NewRequest(http.MethodPost, "/pg/chat/completions", nil)
+	playgroundContext.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	common.SetContextKey(playgroundContext, constant.ContextKeyIsPlayground, true)
 	playgroundInfo := genBaseRelayInfo(playgroundContext, nil)
-	assert.Empty(t, playgroundInfo.ResponseId)
-	assert.Empty(t, common.GetContextKeyString(playgroundContext, constant.ContextKeyResponseId))
+	assert.True(t, playgroundInfo.IsPlayground)
+	assert.False(t, chatInfo.IsPlayground)
+	assert.Equal(t, chatInfo.RequestURLPath, playgroundInfo.RequestURLPath)
+	assert.NotEmpty(t, playgroundInfo.ResponseId)
+	assert.Equal(t, playgroundInfo.ResponseId, common.GetContextKeyString(playgroundContext, constant.ContextKeyResponseId))
 }

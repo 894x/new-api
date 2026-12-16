@@ -20,6 +20,7 @@ const (
 	ContextKeyTokenId                ContextKey = "token_id"
 	ContextKeyTokenBoundChannelId    ContextKey = "token_bound_channel_id"
 	ContextKeyTokenGroup             ContextKey = "token_group"
+	ContextKeyIsPlayground           ContextKey = "is_playground"
 	ContextKeyOriginTasks            ContextKey = "origin_tasks"
 	ContextKeyChannelConstraints     ContextKey = "channel_constraints"
 	ContextKeyTokenModelLimitEnabled ContextKey = "token_model_limit_enabled"

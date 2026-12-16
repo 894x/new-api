@@ -13,7 +13,11 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	sqlmysql "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
@@ -95,6 +99,114 @@ func TestListModelsSupportsOpenAIAndGeminiAuthentication(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestChatCompletionsSessionAndAPIKey(t *testing.T) {
+	setupModelSpecialRatioE2E(t)
+	require.NoError(t, i18n.Init())
+	require.NoError(t, model.DB.AutoMigrate(&model.UserSession{}))
+	require.NoError(t, model.MigrateGrossProfit(model.DB))
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"playground-chat":0.1}`))
+	user := model.User{
+		Username: "playground-user", Role: common.RoleCommonUser, Status: common.UserStatusEnabled,
+		AuthVersion: 1, Group: "pool-b", Quota: 10000, AccessToken: common.GetPointer("dashboardpat"),
+	}
+	require.NoError(t, model.DB.Create(&user).Error)
+	session, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "test")
+	require.NoError(t, err)
+	key := model.Token{
+		UserId: user.Id, Key: "chatclientkey", Name: "client", Group: "pool-a",
+		Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 10000,
+		ModelLimitsEnabled: true, ModelLimits: "playground-chat",
+	}
+	require.NoError(t, model.DB.Create(&key).Error)
+
+	const path = "/v1/chat/completions"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, path, r.URL.Path)
+		assert.Empty(t, r.Header.Get("Cookie"))
+		assert.False(t, strings.Contains(r.Header.Get("Authorization"), session.AccessToken))
+		var body map[string]any
+		if !assert.NoError(t, common.DecodeJson(r.Body, &body)) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		assert.Equal(t, "playground-chat", body["model"])
+		assert.NotContains(t, body, "group")
+		if body["stream"] == true {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: "+`{"id":"chatcmpl-test","object":"chat.completion.chunk","model":"playground-chat","choices":[{"index":0,"delta":{"content":"ok"}}],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}`+"\n\ndata: [DONE]\n\n")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"id":"chatcmpl-test","object":"chat.completion","model":"playground-chat","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}`)
+	}))
+	t.Cleanup(upstream.Close)
+	channel := model.Channel{
+		Type: constant.ChannelTypeAdvancedCustom, Name: "v1-only", Key: "upstream-key", Status: common.ChannelStatusEnabled,
+		BaseURL: &upstream.URL, Models: "playground-chat", Group: "pool-a",
+		OtherSettings: `{"advanced_custom":{"advanced_routes":[{"incoming_path":"/v1/chat/completions","upstream_path":"/v1/chat/completions","pass_through_body_enabled":true}]}}`,
+	}
+	require.NoError(t, model.DB.Create(&channel).Error)
+	require.NoError(t, channel.AddAbilities(nil))
+	model.InitChannelCache()
+	engine := gin.New()
+	SetRelayRouter(engine)
+	send := func(endpoint, credential, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(&http.Cookie{Name: "browser", Value: "private"})
+		if credential != "" {
+			req.Header.Set("Authorization", "Bearer "+credential)
+		}
+		resp := httptest.NewRecorder()
+		engine.ServeHTTP(resp, req)
+		return resp
+	}
+	const chat = `{"model":"playground-chat","messages":[{"role":"user","content":"hello"}]}`
+	const browser = `{"model":"playground-chat","group":"pool-a","messages":[{"role":"user","content":"hello"}]}`
+	for _, tc := range []struct{ credential, body, want string }{
+		{session.AccessToken, browser, "ok"},
+		{session.AccessToken, strings.Replace(browser, "{", `{"stream":true,`, 1), "[DONE]"},
+		{key.Key, chat, "ok"},
+	} {
+		resp := send(path, tc.credential, tc.body)
+		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+		assert.Contains(t, resp.Body.String(), tc.want)
+	}
+	var logs []model.Log
+	require.NoError(t, model.DB.Where("type = ?", model.LogTypeConsume).Order("id").Find(&logs).Error)
+	require.Len(t, logs, 3)
+	for i, log := range logs {
+		assert.Equal(t, "pool-a", log.Group)
+		assert.Equal(t, channel.Id, log.ChannelId)
+		assert.Equal(t, 200, log.Quota)
+		if i < 2 {
+			assert.Zero(t, log.TokenId)
+			assert.Equal(t, "playground-pool-a", log.TokenName)
+		} else {
+			assert.Equal(t, key.Id, log.TokenId)
+		}
+	}
+	assert.Equal(t, http.StatusForbidden, send(path, session.AccessToken, strings.Replace(browser, "pool-a", "private", 1)).Code)
+	assert.Equal(t, http.StatusBadRequest, send(path, session.AccessToken, `{"model":"playground-chat","group":"pool-a","group":"private"}`).Code)
+	assert.Equal(t, http.StatusForbidden, send(path, key.Key, `{"model":"forbidden","group":"pool-a","is_playground":true}`).Code)
+	assert.Equal(t, http.StatusUnauthorized, send(path, "", browser).Code)
+	assert.Equal(t, http.StatusUnauthorized, send(path, *user.AccessToken, browser).Code)
+	assert.Equal(t, http.StatusUnauthorized, send("/v1/completions", session.AccessToken, browser).Code)
+	assert.Equal(t, http.StatusUnauthorized, send(path, session.AccessToken+"x", browser).Code)
+	revoked, err := model.RevokeUserSession(user.Id, session.Session.SID, "logout")
+	require.NoError(t, err)
+	require.True(t, revoked)
+	assert.Equal(t, http.StatusUnauthorized, send(path, session.AccessToken, browser).Code)
+	expired, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "expired")
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Model(&model.UserSession{}).Where("sid = ?", expired.Session.SID).Update("expires_at", time.Now().Add(-time.Minute).Unix()).Error)
+	assert.Equal(t, http.StatusUnauthorized, send(path, expired.AccessToken, browser).Code)
+	require.NoError(t, model.DB.First(&user, user.Id).Error)
+	require.NoError(t, model.DB.First(&key, key.Id).Error)
+	assert.Equal(t, 9400, user.Quota)
+	assert.Equal(t, 9800, key.RemainQuota)
 }
 
 func TestRelayRouterDisablesClaudeTokenCountingEndpoint(t *testing.T) {

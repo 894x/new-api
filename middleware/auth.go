@@ -3,6 +3,7 @@ package middleware
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/sjson"
 	"gorm.io/gorm"
 )
 
@@ -441,33 +443,115 @@ func WssAuth(c *gin.Context) {
 
 }
 
+// authenticateRelaySession handles dashboard JWTs, aborting on validation
+// failure. Only unrecognized credentials may fall through to relay key auth.
+func authenticateRelaySession(c *gin.Context) bool {
+	raw, ok := authorizationToken(c.GetHeader("Authorization"))
+	if !ok || !strings.Contains(raw, ".") {
+		return false
+	}
+	identity, internal, err := service.ParseDashboardAccessToken(raw)
+	if !internal {
+		return false
+	}
+	if err != nil {
+		writeDashboardAuthError(c, err)
+		return true
+	}
+	_, user, err := service.ValidateLoginSession(identity)
+	if err != nil {
+		writeDashboardAuthError(c, err)
+		return true
+	}
+	setDashboardAuthContext(c, user, identity, false)
+	return true
+}
+
 // TokenOrUserAuth allows either session-based user auth or API token auth.
-// Used for endpoints that need to be accessible from both the dashboard and API clients.
 func TokenOrUserAuth() func(c *gin.Context) {
 	return func(c *gin.Context) {
-		raw, ok := authorizationToken(c.GetHeader("Authorization"))
-		if ok {
-			identity, internal, err := service.ParseDashboardAccessToken(raw)
-			if !internal {
-				TokenAuth()(c)
-				return
-			}
-			if err != nil {
-				writeDashboardAuthError(c, err)
-				return
-			}
-			_, user, err := service.ValidateLoginSession(identity)
-			if err != nil {
-				writeDashboardAuthError(c, err)
-				return
-			}
-			setDashboardAuthContext(c, user, identity, false)
-			c.Next()
+		if !authenticateRelaySession(c) {
+			TokenAuth()(c)
 			return
 		}
-		// Opaque credentials are relay API keys here, never dashboard PATs.
-		TokenAuth()(c)
+		if !c.IsAborted() {
+			c.Next()
+		}
 	}
+}
+
+// V1RelayAuth accepts a browser session only on the chat endpoint. API keys
+// always retain their own group, model limits, channel binding and quota.
+func V1RelayAuth() gin.HandlerFunc {
+	tokenAuth := TokenAuth()
+	return func(c *gin.Context) {
+		chat := c.Request.Method == http.MethodPost && c.FullPath() == "/v1/chat/completions"
+		if !chat || !authenticateRelaySession(c) {
+			tokenAuth(c)
+			return
+		}
+		if c.IsAborted() {
+			return
+		}
+		role := c.GetInt("role")
+		if role < common.RoleCommonUser || !validUserInfo(c.GetString("username"), role) {
+			abortWithWebMessage(c, http.StatusForbidden, "AUTH_INSUFFICIENT_PRIVILEGE", common.NewMessage("Unauthorized, insufficient privileges"))
+			return
+		}
+		// Never forward browser credentials, even on a header-passthrough channel.
+		c.Request.Header.Del("Authorization")
+		c.Request.Header.Del("Cookie")
+		group, ok := playgroundRoutingGroup(c)
+		if !ok {
+			return
+		}
+		// Bill the session owner without creating or debiting an API key.
+		token := &model.Token{UserId: c.GetInt("id"), Name: "playground-" + group, Group: group}
+		if err := SetupContextForToken(c, token); err != nil {
+			return
+		}
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, group)
+		common.SetContextKey(c, constant.ContextKeyIsPlayground, true)
+		c.Next()
+	}
+}
+
+// playgroundRoutingGroup validates the console's selection and removes it from
+// the request before capture, routing and upstream body passthrough.
+func playgroundRoutingGroup(c *gin.Context) (string, bool) {
+	request, err := getModelFromJSONBody(c)
+	if err != nil {
+		abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
+		return "", false
+	}
+	group := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+	if request.Group != "" {
+		if !service.GroupInUserUsableGroups(group, request.Group) || (request.Group != "auto" && !ratio_setting.ContainsGroupRatio(request.Group)) {
+			abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorGroupAccessDenied))
+			return "", false
+		}
+		group = request.Group
+	}
+	if countTopLevelJSONKey(request.RequestBody, "group") == 0 {
+		return group, true
+	}
+	body, err := sjson.DeleteBytes(request.RequestBody, "group")
+	if err != nil || countTopLevelJSONKey(body, "group") != 0 {
+		abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidPlayground, map[string]any{"Error": "invalid group"}))
+		return "", false
+	}
+	storage, err := common.CreateBodyStorage(body)
+	if err != nil {
+		abortWithOpenAiMessage(c, http.StatusInternalServerError, http.StatusText(http.StatusInternalServerError))
+		return "", false
+	}
+	common.CleanupBodyStorage(c)
+	c.Set(common.KeyBodyStorage, storage)
+	c.Set(common.KeyRequestBody, nil)
+	c.Request.Body = io.NopCloser(storage)
+	c.Request.ContentLength = storage.Size()
+	common.SetContextKey(c, constant.ContextKeySelectionBodySize, storage.Size())
+	return group, true
 }
 
 // TokenAuthReadOnly 宽松版本的令牌认证中间件，用于只读查询接口。

@@ -22,7 +22,6 @@ func TestDynamicRoutingRequestEligibleOnlyForStreamingTextGeneration(t *testing.
 		{name: "legacy completion stream", path: "/v1/completions", stream: true, want: true},
 		{name: "claude stream", path: "/v1/messages", stream: true, want: true},
 		{name: "responses stream", path: "/v1/responses", stream: true, want: true},
-		{name: "playground stream", path: "/pg/chat/completions", stream: true, want: true},
 		{name: "gemini stream action", path: "/v1beta/models/gemini-2.5-flash:streamGenerateContent", want: true},
 		{name: "non-stream chat", path: "/v1/chat/completions", want: false},
 		{name: "responses compaction", path: "/v1/responses/compact", stream: true, want: false},
