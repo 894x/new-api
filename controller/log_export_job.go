@@ -16,10 +16,8 @@ import (
 
 func GetLogExportConfig(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
-	maxRows := model.GetLogExportMaxRows()
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{
-		"max_rows":       maxRows,
-		"quick_max_rows": min(maxRows, quickExportMaxRows),
+		"max_rows":       model.GetLogExportMaxRows(),
 		"currency":       service.CurrentLogExportCurrency(),
 		"retention_days": model.LogExportRetentionSeconds / 86400,
 		"max_file_bytes": model.LogExportMaxFileBytes,

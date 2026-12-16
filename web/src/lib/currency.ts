@@ -407,12 +407,11 @@ export function getCurrencyDisplay() {
  */
 export function formatCurrencyFromUSD(
   amountUSD: number | null | undefined,
-  options?: CurrencyFormatOptions,
-  config: CurrencyConfig = getConfig()
+  options?: CurrencyFormatOptions
 ): string {
   if (amountUSD == null || Number.isNaN(amountUSD)) return '-'
 
-  const meta = getDisplayMeta(config)
+  const { config, meta } = getCurrencyDisplay()
   const merged = mergeOptions(options)
 
   if (meta.kind === 'tokens') {

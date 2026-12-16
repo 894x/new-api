@@ -22,6 +22,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  defaultStringifySearch,
   RouterProvider,
 } from '@tanstack/react-router'
 import {
@@ -48,34 +49,25 @@ const animations = Object.getOwnPropertyDescriptor(
   'getAnimations'
 )
 const DAY_MS = 24 * 60 * 60 * 1000
-const createObjectURL = vi.fn((_blob: Blob) => 'blob:logs')
+
+const exportConfig = {
+  max_rows: 100000,
+  currency: { type: 'CNY', symbol: '¥', rate: 7.2 },
+  retention_days: 7,
+  max_file_bytes: 1073741824,
+}
 
 beforeEach(() => {
   Object.defineProperty(Element.prototype, 'getAnimations', {
     configurable: true,
     value: () => [],
   })
-  vi.spyOn(api, 'get').mockResolvedValue({
-    data: {
-      success: true,
-      data: {
-        max_rows: 100000,
-        quick_max_rows: 10000,
-        currency: { type: 'CNY', symbol: '¥', rate: 7.2 },
-        retention_days: 7,
-        max_file_bytes: 1073741824,
-      },
-    },
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/log/export/config') {
+      return { data: { success: true, data: exportConfig } }
+    }
+    return { data: { success: true, data: [], total: 0 } }
   })
-  Object.defineProperty(URL, 'createObjectURL', {
-    configurable: true,
-    value: createObjectURL,
-  })
-  Object.defineProperty(URL, 'revokeObjectURL', {
-    configurable: true,
-    value: vi.fn(),
-  })
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
 })
 
 afterEach(() => {
@@ -83,15 +75,14 @@ afterEach(() => {
     Object.defineProperty(Element.prototype, 'getAnimations', animations)
   } else Reflect.deleteProperty(Element.prototype, 'getAnimations')
   cleanup()
-  Reflect.deleteProperty(URL, 'createObjectURL')
-  Reflect.deleteProperty(URL, 'revokeObjectURL')
+  vi.restoreAllMocks()
   useAuthStore.getState().auth.reset()
 })
 
 function renderExport(options: {
   role: number
   status?: Record<string, unknown>
-  search: Record<string, string | number>
+  search: Record<string, string | number | string[]>
 }) {
   useAuthStore.setState((state) => ({
     auth: {
@@ -118,13 +109,11 @@ function renderExport(options: {
     ),
     validateSearch: (search: Record<string, unknown>) => search,
   })
-  const query = new URLSearchParams(
-    Object.entries(options.search).map(([key, value]) => [key, String(value)])
-  )
+  const query = defaultStringifySearch(options.search)
   const router = createRouter({
     routeTree: root.addChildren([auth.addChildren([logs])]),
     history: createMemoryHistory({
-      initialEntries: [`/usage-logs/common?${query}`],
+      initialEntries: [`/usage-logs/common${query}`],
     }),
   })
   render(
@@ -133,14 +122,6 @@ function renderExport(options: {
     </QueryClientProvider>
   )
   return router
-}
-
-function mockExportResponse(lines: unknown[]) {
-  return vi
-    .spyOn(globalThis, 'fetch')
-    .mockResolvedValue(
-      new Response(lines.map((line) => JSON.stringify(line)).join('\n'))
-    )
 }
 
 const recentRange = () => ({
@@ -170,7 +151,7 @@ it('keeps Export for administrators when user export is off', async () => {
 })
 
 it('blocks a range longer than the configured limit before any request', async () => {
-  const fetchSpy = vi.spyOn(globalThis, 'fetch')
+  const post = vi.spyOn(api, 'post')
   const user = userEvent.setup()
   renderExport({
     role: ROLE.USER,
@@ -179,7 +160,6 @@ it('blocks a range longer than the configured limit before any request', async (
   })
 
   await user.click(await screen.findByRole('button', { name: 'Export' }))
-  await user.click(await screen.findByRole('tab', { name: 'Quick CSV' }))
 
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'The time range cannot exceed 7 days'
@@ -187,136 +167,68 @@ it('blocks a range longer than the configured limit before any request', async (
   expect(
     within(screen.getByRole('dialog')).getByRole('button', { name: 'Export' })
   ).toBeDisabled()
-  expect(fetchSpy).not.toHaveBeenCalled()
+  expect(post).not.toHaveBeenCalled()
 })
 
-it('downloads the streamed logs of the current filters as CSV', async () => {
-  const fetchSpy = mockExportResponse([
-    {
-      id: 1,
-      created_at: 1760000000,
-      type: 2,
-      content: '',
-      token_name: 'prod',
-      model_name: 'gpt-4o',
-      quota: 100,
-      other: JSON.stringify({ quota_per_unit: 100 }),
-      request_id: 'req-2',
-    },
-    {
-      id: 2,
-      created_at: 1759990000,
-      type: 2,
-      content: '',
-      token_name: 'prod',
-      model_name: 'gpt-4o',
-      quota: 0,
-      other: '',
-      request_id: 'req-1',
-    },
-    { success: true, message: '', data: { count: 2 } },
-  ])
-  const success = vi.spyOn(toast, 'success')
+it('queues the filtered ZIP in the configured currency and opens history', async () => {
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: true, data: { task_id: 'queued' } },
+  })
   const user = userEvent.setup()
   const range = recentRange()
   renderExport({ role: ROLE.USER, search: { ...range, model: 'gpt-4o' } })
-
   await user.click(await screen.findByRole('button', { name: 'Export' }))
-  await user.click(await screen.findByRole('tab', { name: 'Quick CSV' }))
-  await user.click(
-    within(screen.getByRole('dialog')).getByRole('button', { name: 'Export' })
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(await dialog.findByText('Export currency: CNY')).toBeVisible()
+  expect(dialog.getAllByRole('tab')).toHaveLength(2)
+  expect(dialog.getByRole('tab', { name: 'Background ZIP' })).toHaveAttribute(
+    'aria-selected',
+    'true'
   )
-
-  await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1))
-  const [url] = fetchSpy.mock.calls[0]
-  const params = new URL(String(url), 'http://localhost').searchParams
-  expect(String(url)).toMatch(/^\/api\/log\/self\/export\?/)
-  expect(params.get('model_name')).toBe('gpt-4o')
-  expect(params.get('start_timestamp')).toBe(
-    String(Math.floor(range.startTime / 1000))
-  )
-  expect(params.has('p')).toBe(false)
-  const file = createObjectURL.mock.calls[0][0]
-  const bytes = new Uint8Array(await file.arrayBuffer())
-  expect(bytes.subarray(0, 3)).toEqual(new Uint8Array([0xef, 0xbb, 0xbf]))
-  const rows = (await file.text()).trimEnd().split('\r\n')
-  expect(rows).toHaveLength(3)
-  expect(rows[1]).toContain('"req-2"')
-  expect(rows[1]).toContain('¥7.2')
-  expect(rows[2]).toContain('"req-1"')
-  expect(success).toHaveBeenCalledWith('Exported 2 logs')
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-})
-
-it('reports a server refusal and keeps the dialog open without a download', async () => {
-  mockExportResponse([
-    {
-      success: false,
-      message: 'Another log export is running. Try again after it finishes.',
-      message_key:
-        'Another log export is running. Try again after it finishes.',
-    },
-  ])
-  const error = vi.spyOn(toast, 'error')
-  const user = userEvent.setup()
-  renderExport({ role: ROLE.ADMIN, search: recentRange() })
-
-  await user.click(await screen.findByRole('button', { name: 'Export' }))
-  await user.click(await screen.findByRole('tab', { name: 'Quick CSV' }))
-  await user.click(
-    within(screen.getByRole('dialog')).getByRole('button', { name: 'Export' })
-  )
-
+  await user.click(dialog.getByRole('button', { name: 'Export' }))
   await waitFor(() =>
-    expect(error).toHaveBeenCalledWith(
-      'Another log export is running. Try again after it finishes.'
+    expect(post).toHaveBeenCalledWith(
+      '/api/log/self/exports',
+      expect.objectContaining({
+        view: 'self',
+        model_name: 'gpt-4o',
+        start_timestamp: Math.floor(range.startTime / 1000),
+        end_timestamp: Math.floor(range.endTime / 1000),
+      })
     )
   )
-  expect(createObjectURL).not.toHaveBeenCalled()
-  expect(screen.getByRole('dialog')).toBeVisible()
+  await waitFor(() =>
+    expect(dialog.getByRole('tab', { name: 'Export history' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+  )
 })
 
-it('treats a stream that ends without the success line as a failed export', async () => {
-  mockExportResponse([
-    {
-      id: 1,
-      created_at: 1760000000,
-      type: 2,
-      content: '',
-      token_name: 'prod',
-      model_name: 'gpt-4o',
-      quota: 0,
-      other: '',
-    },
-  ])
+it('keeps history available when the selected log type cannot be exported', async () => {
+  const user = userEvent.setup()
+  renderExport({ role: ROLE.USER, search: { ...recentRange(), type: ['1'] } })
+  await user.click(await screen.findByRole('button', { name: 'Export' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(
+    await dialog.findByText(/This log type cannot be exported/)
+  ).toBeVisible()
+  expect(dialog.getByRole('button', { name: 'Export' })).toBeDisabled()
+  expect(dialog.getByRole('tab', { name: 'Export history' })).toBeEnabled()
+})
+
+it('keeps the form open when the server refuses another export', async () => {
+  const message = 'Another log export is running. Try again after it finishes.'
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: false, message, message_key: message },
+  })
   const error = vi.spyOn(toast, 'error')
   const user = userEvent.setup()
   renderExport({ role: ROLE.ADMIN, search: recentRange() })
-
   await user.click(await screen.findByRole('button', { name: 'Export' }))
-  await user.click(await screen.findByRole('tab', { name: 'Quick CSV' }))
-  await user.click(
-    within(screen.getByRole('dialog')).getByRole('button', { name: 'Export' })
-  )
-
-  await waitFor(() =>
-    expect(error).toHaveBeenCalledWith('Failed to export logs')
-  )
-  expect(createObjectURL).not.toHaveBeenCalled()
-})
-
-it('rejects a completed stream with an inconsistent row count', async () => {
-  mockExportResponse([{ success: true, data: { count: 1 } }])
-  const error = vi.spyOn(toast, 'error')
-  const user = userEvent.setup()
-  renderExport({ role: ROLE.USER, search: recentRange() })
-  await user.click(await screen.findByRole('button', { name: 'Export' }))
-  await user.click(await screen.findByRole('tab', { name: 'Quick CSV' }))
-  await user.click(
-    within(screen.getByRole('dialog')).getByRole('button', { name: 'Export' })
-  )
-  await waitFor(() =>
-    expect(error).toHaveBeenCalledWith('Failed to export logs')
-  )
-  expect(createObjectURL).not.toHaveBeenCalled()
+  const dialog = within(await screen.findByRole('dialog'))
+  await dialog.findByText('Export currency: CNY')
+  await user.click(dialog.getByRole('button', { name: 'Export' }))
+  await waitFor(() => expect(error).toHaveBeenCalledWith(message))
+  expect(dialog.getByRole('button', { name: 'Export' })).toBeEnabled()
 })

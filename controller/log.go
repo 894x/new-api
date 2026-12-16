@@ -102,8 +102,8 @@ func logPageLimit(c *gin.Context, page *common.PageInfo) int {
 	return page.GetPageSize()
 }
 
-// logFilterFromQuery reads the log search shared by the log list and the log
-// export. Username and channel are read only for administrators.
+// logFilterFromQuery reads the log list filters. Only administrators can
+// filter by username, channel, upstream request ID, or HTTP status.
 func logFilterFromQuery(c *gin.Context, admin bool) (model.LogFilter, bool) {
 	logType, _ := strconv.Atoi(c.Query("type"))
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
@@ -209,83 +209,6 @@ func GetUserLogs(c *gin.Context) {
 	pageInfo.SetItems(logs)
 	common.ApiSuccess(c, pageInfo)
 	return
-}
-
-// ExportAllLogs streams every user's logs matching the search.
-func ExportAllLogs(c *gin.Context) {
-	exportLogs(c, true)
-}
-
-// ExportUserLogs streams the caller's own logs matching the search.
-func ExportUserLogs(c *gin.Context) {
-	exportLogs(c, false)
-}
-
-// exportLogs writes one JSON log per line, newest first, and ends with an API
-// response object: success with the log count, or the failure. Each user runs
-// one export at a time, and every export stays within the longest log time
-// range.
-func exportLogs(c *gin.Context, all bool) {
-	filter, valid := logFilterFromQuery(c, all)
-	if !valid {
-		return
-	}
-	release := beginLogExport(c, &filter.StartTimestamp, filter.EndTimestamp)
-	if release == nil {
-		return
-	}
-	defer release()
-	userId := c.GetInt("id")
-	var err error
-	c.Header("Content-Type", "application/x-ndjson; charset=utf-8")
-	c.Header("Cache-Control", "no-store")
-	c.Header("X-Accel-Buffering", "no")
-	c.Status(http.StatusOK)
-
-	limit := min(quickExportMaxRows, model.GetLogExportMaxRows())
-	count, bytesWritten := 0, 0
-	tooLarge := common.NewMessage("Too many logs for quick export. Narrow your filters or use the background export.")
-	writeLog := func(log *model.Log) error {
-		if count >= limit {
-			return tooLarge
-		}
-		if !all && log.Type == model.LogTypeError {
-			sanitizeUserErrorLogs(c, []*model.Log{log})
-		}
-		line, err := common.Marshal(log)
-		if err != nil {
-			return err
-		}
-		bytesWritten += len(line) + 1
-		if bytesWritten > 32<<20 {
-			return tooLarge
-		}
-		if _, err := c.Writer.Write(append(line, '\n')); err != nil {
-			return err
-		}
-		count++
-		return nil
-	}
-	ctx := c.Request.Context()
-	if all {
-		err = model.StreamAllLogs(ctx, filter, c.GetInt("role"), writeLog)
-	} else {
-		err = model.StreamUserLogs(ctx, userId, filter, writeLog)
-	}
-	if ctx.Err() != nil {
-		return
-	}
-	// The status is already sent, so the result object becomes the last line.
-	if errors.Is(err, tooLarge) {
-		common.ApiError(c, tooLarge)
-		return
-	}
-	if err != nil {
-		common.SysError(common.LogText("failed to export logs: %s", err.Error()))
-		common.ApiErrorT(c, "Failed to export logs")
-		return
-	}
-	common.ApiSuccess(c, gin.H{"count": count})
 }
 
 // Deprecated: SearchAllLogs 已废弃，前端未使用该接口。

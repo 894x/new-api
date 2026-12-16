@@ -155,9 +155,9 @@ func TestAsyncLogExportDurableLifecycle(t *testing.T) {
 			task, err := model.GetSystemTaskByTaskID(queued.Data.TaskID)
 			require.NoError(t, err)
 			assert.Equal(t, model.SystemTaskStatusPending, task.Status)
-			busy := callLogHandler(t, ExportUserLogs, 41, common.RoleCommonUser, "start_timestamp=1&end_timestamp=200")
-			require.Len(t, busy, 1)
-			assert.Equal(t, "Another log export is running. Try again after it finishes.", busy[0]["message_key"])
+			busy := httptest.NewRecorder()
+			router.ServeHTTP(busy, httptest.NewRequest(http.MethodPost, "/self/exports", strings.NewReader(body)))
+			assert.Contains(t, busy.Body.String(), "Another log export is running. Try again after it finishes.")
 			assert.NotContains(t, task.Payload, "private")
 			assert.NotContains(t, task.Payload, "other")
 			_, err = service.QueueLogExport(41, service.LogExportRequest{View: service.LogExportViewSelf})
@@ -861,9 +861,7 @@ func TestDownstreamLogExportDatabasePagination(t *testing.T) {
 	assert.Equal(t, [][2]int64{{0, 1004}, {1000, 1004}, {1004, 1004}}, progressUpdates, "progress counts matching candidates, not expanded or duplicate histories")
 }
 
-// callLogHandler runs a log handler as the given user and returns the JSON
-// lines of the response.
-func callLogHandler(t *testing.T, handler gin.HandlerFunc, userId int, role int, query string) []map[string]any {
+func callLogHandler(t *testing.T, handler gin.HandlerFunc, userId int, role int, query string) map[string]any {
 	t.Helper()
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
@@ -871,21 +869,9 @@ func callLogHandler(t *testing.T, handler gin.HandlerFunc, userId int, role int,
 	ctx.Set("id", userId)
 	ctx.Set("role", role)
 	handler(ctx)
-	var lines []map[string]any
-	for line := range strings.SplitSeq(strings.TrimSpace(recorder.Body.String()), "\n") {
-		var value map[string]any
-		require.NoError(t, common.UnmarshalJsonStr(line, &value))
-		lines = append(lines, value)
-	}
-	return lines
-}
-
-func exportedRequestIds(lines []map[string]any) []any {
-	ids := make([]any, 0, len(lines))
-	for _, line := range lines[:len(lines)-1] {
-		ids = append(ids, line["request_id"])
-	}
-	return ids
+	var result map[string]any
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
+	return result
 }
 
 // seedExportLogs stores logs of two users: three in the last hour and one
@@ -963,32 +949,27 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			seedExportLogs(t, mainDB, model.LOG_DB, now)
 			query := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-2*24*3600, now+3600)
 
-			listed := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, query)[0]
+			listed := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, query)
 			require.Equal(t, true, listed["success"])
 			assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])
-			listed = callLogHandler(t, GetAllLogs, 3, common.RoleAdminUser, query+"&username=alice")[0]
+			own := listed["data"].(map[string]any)["items"].([]any)
+			require.Len(t, own, 2)
+			item := own[1].(map[string]any)
+			assert.Equal(t, "a-1", item["request_id"])
+			assert.Empty(t, item["channel_name"])
+			assert.Empty(t, item["upstream_request_id"])
+			assert.NotContains(t, item["other"], "admin_info")
+			assert.NotContains(t, item["other"], "PRIVATE_MODEL")
+
+			listed = callLogHandler(t, GetAllLogs, 3, common.RoleAdminUser, query+"&username=alice")
 			require.Equal(t, true, listed["success"])
 			assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])
 
-			own := callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, query)
-			require.Len(t, own, 3)
-			assert.Equal(t, []any{"a-2", "a-1"}, exportedRequestIds(own))
-			assert.Equal(t, map[string]any{"success": true, "message": "", "data": map[string]any{"count": float64(2)}}, own[2])
-			assert.Equal(t, float64(1), own[0]["id"], "user exports carry list positions, not row ids")
-			assert.Empty(t, own[1]["channel_name"])
-			assert.NotContains(t, own[1]["other"], "admin_info")
-			assert.Empty(t, own[1]["upstream_request_id"])
-			assert.Zero(t, own[1]["channel"])
-			assert.NotContains(t, own[1]["other"], "PRIVATE_MODEL")
-			filtered := callLogHandler(t, ExportAllLogs, 3, common.RoleAdminUser, query+"&type=2&status_code=201")
-			assert.Equal(t, []any{"a-1"}, exportedRequestIds(filtered))
-
-			all := callLogHandler(t, ExportAllLogs, 3, common.RoleAdminUser, query+"&model_name=gpt-%25")
-			require.Len(t, all, 4)
-			assert.Equal(t, []any{"a-2", "b-1", "a-1"}, exportedRequestIds(all))
-			assert.Equal(t, "primary", all[2]["channel_name"])
-			assert.Contains(t, all[2]["other"], "admin_info")
-			assert.Equal(t, true, all[3]["success"])
+			filtered := callLogHandler(t, GetAllLogs, 3, common.RoleAdminUser, query+"&type=2&status_code=201")
+			require.Equal(t, true, filtered["success"])
+			items := filtered["data"].(map[string]any)["items"].([]any)
+			require.Len(t, items, 1)
+			assert.Equal(t, "a-1", items[0].(map[string]any)["request_id"])
 		})
 	}
 }
@@ -1003,43 +984,40 @@ func TestLogExportRules(t *testing.T) {
 	logSetting := operation_setting.GetLogSetting()
 	previousSetting := *logSetting
 	t.Cleanup(func() { *logSetting = previousSetting })
-	recent := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-2*24*3600, now)
 	tooLong := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-366*24*3600, now)
 
 	t.Run("time range", func(t *testing.T) {
-		rejected := callLogHandler(t, ExportAllLogs, 3, common.RoleAdminUser, tooLong)
-		require.Len(t, rejected, 1)
-		assert.Equal(t, false, rejected[0]["success"])
-		assert.Equal(t, "The time range cannot exceed {{days}} days", rejected[0]["message_key"])
-		assert.Equal(t, map[string]any{"days": float64(365)}, rejected[0]["message_params"])
+		recorder := selfLogExportTestRequest(t, 1, gin.H{"start_timestamp": now - 366*24*3600, "end_timestamp": now})
+		var rejected map[string]any
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &rejected))
+		assert.Equal(t, false, rejected["success"])
+		assert.Equal(t, "The time range cannot exceed {{days}} days", rejected["message_key"])
+		assert.Equal(t, map[string]any{"days": float64(365)}, rejected["message_params"])
 
-		assert.Equal(t, false, callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, tooLong)[0]["success"])
-		assert.Equal(t, false, callLogHandler(t, GetLogsSelfStat, 1, common.RoleCommonUser, tooLong)[0]["success"])
-		assert.Equal(t, true, callLogHandler(t, GetUserLogs, 3, common.RoleAdminUser, tooLong)[0]["success"], "administrators search their own logs without a limit")
+		assert.Equal(t, false, callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, tooLong)["success"])
+		assert.Equal(t, false, callLogHandler(t, GetLogsSelfStat, 1, common.RoleCommonUser, tooLong)["success"])
+		assert.Equal(t, true, callLogHandler(t, GetUserLogs, 3, common.RoleAdminUser, tooLong)["success"], "administrators search their own logs without a limit")
 
 		// The dashboard follows the same range instead of its old one-month limit.
 		fortyDays := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-40*24*3600, now)
 		for _, handler := range []gin.HandlerFunc{GetUserQuotaDates, GetUserFlowQuotaDates} {
-			assert.Equal(t, "The time range cannot exceed {{days}} days", callLogHandler(t, handler, 1, common.RoleCommonUser, tooLong)[0]["message_key"])
-			assert.Equal(t, true, callLogHandler(t, handler, 1, common.RoleCommonUser, fortyDays)[0]["success"])
+			assert.Equal(t, "The time range cannot exceed {{days}} days", callLogHandler(t, handler, 1, common.RoleCommonUser, tooLong)["message_key"])
+			assert.Equal(t, true, callLogHandler(t, handler, 1, common.RoleCommonUser, fortyDays)["success"])
 		}
 
 		// Without a start, a user's search reaches back the whole range.
-		listed := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, "")[0]
+		listed := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, "")
 		assert.Equal(t, true, listed["success"])
 		assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])
 
 		logSetting.MaxRangeDays = 400
-		assert.Equal(t, true, callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, tooLong)[0]["success"])
+		assert.Equal(t, true, callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, tooLong)["success"])
 		logSetting.MaxRangeDays = previousSetting.MaxRangeDays
 	})
 
 	t.Run("user export switch", func(t *testing.T) {
 		logSetting.UserExportEnabled = false
 		t.Cleanup(func() { logSetting.UserExportEnabled = previousSetting.UserExportEnabled })
-		disabled := callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, recent)
-		require.Len(t, disabled, 1)
-		assert.Equal(t, "Log export is disabled", disabled[0]["message_key"])
 		for _, handler := range []gin.HandlerFunc{ExportSelfLogs, CreateSelfLogExportJob, DownloadSelfLogExportFile} {
 			w := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(w)
@@ -1049,31 +1027,24 @@ func TestLogExportRules(t *testing.T) {
 			handler(c)
 			assert.Contains(t, w.Body.String(), "Log export is disabled")
 		}
-		assert.Equal(t, true, callLogHandler(t, ExportUserLogs, 3, common.RoleAdminUser, recent)[0]["success"], "administrators export their own logs even when users cannot")
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/log/self/export", strings.NewReader("{}"))
+		c.Set("id", 1)
+		c.Set("role", common.RoleAdminUser)
+		ExportSelfLogs(c)
+		assert.Equal(t, "application/zip", w.Header().Get("Content-Type"), w.Body.String())
 	})
 
-	t.Run("quick export never reports a partial file as complete", func(t *testing.T) {
-		common.OptionMapRWMutex.Lock()
-		old := common.OptionMap
-		common.OptionMap = map[string]string{model.LogExportMaxRowsOptionKey: "1"}
-		common.OptionMapRWMutex.Unlock()
-		t.Cleanup(func() { common.OptionMapRWMutex.Lock(); common.OptionMap = old; common.OptionMapRWMutex.Unlock() })
-		lines := callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, recent)
-		require.Len(t, lines, 2)
-		assert.Equal(t, false, lines[1]["success"])
-		assert.Contains(t, lines[1]["message"], "background export")
-	})
 	t.Run("one export per user", func(t *testing.T) {
 		release, ok, err := service.AcquireLogExportLock(1)
 		require.NoError(t, err)
 		require.True(t, ok)
-		busy := callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, recent)
-		require.Len(t, busy, 1)
-		assert.Equal(t, "Another log export is running. Try again after it finishes.", busy[0]["message_key"])
-		other := callLogHandler(t, ExportUserLogs, 2, common.RoleCommonUser, recent)
-		assert.Equal(t, true, other[len(other)-1]["success"], "other users are not blocked")
-		release()
-		assert.Len(t, callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, recent), 3)
+		t.Cleanup(release)
+		busy := selfLogExportTestRequest(t, 1, gin.H{})
+		assert.Contains(t, busy.Body.String(), "Another log export is running. Try again after it finishes.")
+		other := selfLogExportTestRequest(t, 2, gin.H{})
+		assert.Equal(t, "application/zip", other.Header().Get("Content-Type"), other.Body.String())
 	})
 }
 

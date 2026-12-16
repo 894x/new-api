@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -37,18 +37,11 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toIntlLocale } from '@/i18n/languages'
-import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
-import dayjs from '@/lib/dayjs'
+import { getCurrencyLabel } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
-import { streamQuickLogExport } from '../api'
-import {
-  downloadCsv,
-  getLogCsvHeader,
-  getLogCsvRow,
-  toCsvLine,
-} from '../lib/export'
+import { supportsLogExportType } from '../lib/export'
 import {
   buildLogExportRequest,
   getDefaultLogExportFields,
@@ -74,9 +67,6 @@ export function LogExportDialog(props: LogExportDialogProps) {
   const [open, setOpen] = useState(false)
   const [panel, setPanel] = useState('new')
   const [range, setRange] = useState<{ start?: Date; end?: Date }>({})
-  const [exportedCount, setExportedCount] = useState<number | null>(null)
-  const abortRef = useRef<AbortController | null>(null)
-  useEffect(() => () => abortRef.current?.abort(), [])
   const handleOpenChange = (next: boolean) => {
     if (next) {
       setPanel('new')
@@ -88,10 +78,6 @@ export function LogExportDialog(props: LogExportDialogProps) {
           ? new Date(props.params.end_timestamp * 1000)
           : undefined,
       })
-    } else {
-      abortRef.current?.abort()
-      abortRef.current = null
-      setExportedCount(null)
     }
     setOpen(next)
   }
@@ -123,10 +109,7 @@ export function LogExportDialog(props: LogExportDialogProps) {
     'upstream'
   )
   const view: LogExportView = props.scope === 'self' ? 'self' : adminView
-  const typeAllowed =
-    !params.type ||
-    params.type === 2 ||
-    params.type === (view === 'self' ? 6 : 5)
+  const typeAllowed = supportsLogExportType(view, params.type)
   const [selectedByView, setSelectedByView] = useState<
     Record<LogExportView, string[]>
   >(() => ({
@@ -146,57 +129,10 @@ export function LogExportDialog(props: LogExportDialogProps) {
     },
     onError: (error) => handleServerError(error, t('Failed to export logs')),
   })
-  const exporting = exportMutation.isPending || exportedCount !== null
+  const exporting = exportMutation.isPending
   const unit = config.data?.currency
   let currency = getCurrencyLabel()
   if (unit) currency = unit.type === 'CUSTOM' ? unit.symbol : unit.type
-  const handleQuickExport = async () => {
-    if (!range.start || !range.end || rangeError || abortRef.current) return
-    const controller = new AbortController()
-    abortRef.current = controller
-    const admin = props.scope === 'all'
-    // Keep every row on the same currency settings, even during a status refresh.
-    const currencyConfig = getCurrencyDisplay().config
-    if (unit) {
-      currencyConfig.quotaDisplayType = unit.type
-      currencyConfig.usdExchangeRate = unit.rate
-      currencyConfig.customCurrencyExchangeRate = unit.rate
-      currencyConfig.customCurrencySymbol = unit.symbol
-    }
-    const lines = [toCsvLine(getLogCsvHeader(admin, t))]
-    setExportedCount(0)
-    try {
-      const count = await streamQuickLogExport(
-        { ...params, p: undefined, page_size: undefined },
-        admin,
-        {
-          signal: controller.signal,
-          onLog: (log) => {
-            lines.push(toCsvLine(getLogCsvRow(log, admin, t, currencyConfig)))
-            if ((lines.length - 1) % 500 === 0) {
-              setExportedCount(lines.length - 1)
-            }
-          },
-        }
-      )
-      if (controller.signal.aborted) return
-      downloadCsv(
-        `usage-logs-${dayjs(range.start).format('YYYYMMDD')}-${dayjs(range.end).format('YYYYMMDD')}.csv`,
-        lines
-      )
-      toast.success(t('Exported {{count}} logs', { count }))
-      setOpen(false)
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        handleServerError(error, t('Failed to export logs'))
-      }
-    } finally {
-      if (abortRef.current === controller) {
-        abortRef.current = null
-        setExportedCount(null)
-      }
-    }
-  }
 
   const availableFields = useMemo(() => getLogExportFields(view), [view])
   const selectedFields = selectedByView[view]
@@ -255,27 +191,10 @@ export function LogExportDialog(props: LogExportDialogProps) {
             type='button'
             variant='outline'
             onClick={() => handleOpenChange(false)}
-            disabled={exportMutation.isPending}
+            disabled={exporting}
           >
             {t('Cancel')}
           </Button>
-          {panel === 'quick' && (
-            <Button
-              type='button'
-              disabled={
-                exporting ||
-                config.isPending ||
-                !!rangeError ||
-                !range.start ||
-                !range.end
-              }
-              onClick={handleQuickExport}
-              aria-busy={exporting}
-            >
-              {exporting && <Loader2 className='animate-spin' />}
-              {t('Export')}
-            </Button>
-          )}
           {panel === 'new' && (
             <Button
               type='button'
@@ -304,10 +223,9 @@ export function LogExportDialog(props: LogExportDialogProps) {
       >
         <TabsList aria-label={t('Export panel')}>
           <TabsTrigger value='new'>{t('Background ZIP')}</TabsTrigger>
-          <TabsTrigger value='quick'>{t('Quick CSV')}</TabsTrigger>
           <TabsTrigger value='history'>{t('Export history')}</TabsTrigger>
         </TabsList>
-        {panel !== 'history' && (
+        <TabsContent value='new' className='space-y-4'>
           <div className='space-y-2'>
             <CompactDateTimeRangePicker
               start={range.start}
@@ -320,38 +238,11 @@ export function LogExportDialog(props: LogExportDialogProps) {
               </p>
             )}
           </div>
-        )}
-        <TabsContent
-          value='quick'
-          className='text-muted-foreground space-y-2 text-sm'
-        >
-          <p>
-            {t(
-              'Choose a time range of up to {{days}} days. The other filters on this page also apply.',
-              { days: maxDays }
-            )}
-          </p>
-          <p>
-            {t(
-              'Quick CSV supports up to {{count}} rows. Keep this window open until the download starts.',
-              {
-                count: formatNumber(
-                  config.data?.quick_max_rows ?? 10000,
-                  locale
-                ),
-              }
-            )}
-          </p>
-          {exportedCount !== null && (
-            <p aria-live='polite'>
-              {t('Exported {{count}} logs', { count: exportedCount })}
-            </p>
-          )}
-        </TabsContent>
-        <TabsContent value='new' className='space-y-4'>
           {!typeAllowed && (
             <p role='status' className='text-muted-foreground text-sm'>
-              {t('This log type is only available in Quick CSV.')}
+              {t(
+                'This log type cannot be exported. Change the log type filter and try again.'
+              )}
             </p>
           )}
           <div className='bg-muted/40 space-y-1 rounded-lg border p-3 text-sm'>

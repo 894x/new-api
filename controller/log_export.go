@@ -70,8 +70,6 @@ func ExportLogs(c *gin.Context) {
 	writeUsageLogArchive(c, request)
 }
 
-const quickExportMaxRows = 10000
-
 // The short lock covers synchronous exports and queue insertion. The unique
 // system-task key covers each queued job until it reaches a terminal state.
 func beginLogExport(c *gin.Context, start *int64, end int64) func() {
