@@ -117,8 +117,11 @@ func ReserveModelRequestTPM(c *gin.Context, userID, limit, estimatedTokens int) 
 	}
 
 	key := fmt.Sprintf("rateLimit:v2:user:%s:%d", modelRequestTPMRedisMark, userID)
+	group := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+	if _, _, _, configured := setting.GetGroupRateLimit(group); configured {
+		key += fmt.Sprintf(":group:%x", sha256.Sum256([]byte(group)))
+	}
 	if modelName := common.GetContextKeyString(c, constant.ContextKeyOriginalModel); modelName != "" {
-		group := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 		modelName = setting.ResolveGroupModelRateLimitIdentity(group, modelName)
 		key += fmt.Sprintf(":model:%x", sha256.Sum256([]byte(modelName)))
 	}

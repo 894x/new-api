@@ -152,8 +152,10 @@ export interface ChannelOtherSettings {
   doubao_video_api_mode?: 'v3' | 'video_generations' | 'custom'
   doubao_video_submit_path?: string
   doubao_video_fetch_path?: string
+  vertex_project_id?: string
   openrouter_enterprise?: boolean
   aws_key_type?: 'ak_sk' | 'api_key'
+  aws_api_type?: 'invoke_model' | 'mantle'
   allow_service_tier?: boolean
   disable_store?: boolean
   allow_safety_identifier?: boolean

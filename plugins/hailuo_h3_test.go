@@ -211,7 +211,7 @@ func TestH3PluginStrictNativeBoundsAndSharedValidation(t *testing.T) {
 			for key, value := range tc.patch {
 				request[key] = value
 			}
-			_, err := plugin.Engine.CallMember(context.Background(), "native", "createH3", map[string]any{"body": map[string]any{"kind": "json", "value": request}})
+			_, err := plugin.Engine.CallMember(context.Background(), "native", "createH3Task", map[string]any{"body": map[string]any{"kind": "json", "value": request}})
 			require.ErrorContains(t, err, tc.want)
 		})
 	}
@@ -273,7 +273,7 @@ func TestH3PluginMediaCountsAndRoles(t *testing.T) {
 				}
 			}
 			request := map[string]any{"model": "MiniMax-H3", "duration": 5, "resolution": "768P", "content": content}
-			_, nativeErr := plugin.Engine.CallMember(t.Context(), "native", "createH3", map[string]any{"body": map[string]any{"kind": "json", "value": request}})
+			_, nativeErr := plugin.Engine.CallMember(t.Context(), "native", "createH3Task", map[string]any{"body": map[string]any{"kind": "json", "value": request}})
 			_, sharedErr := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{"model": "customer-h3", "upstreamModel": "MiniMax-H3", "baseUrl": "https://provider.example", "requestBody": request})
 			if tc.want != "" {
 				require.ErrorContains(t, nativeErr, tc.want)

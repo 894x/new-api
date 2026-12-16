@@ -85,15 +85,16 @@ func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *t
 	if err == nil {
 		return
 	}
+	upstreamURLs := common.UpstreamAddresses(c)
 	clientGone := err.GetErrorCode() == types.ErrorCodeClientGone
 	if clientGone {
-		logger.LogInfo(c, fmt.Sprintf("client_gone (channel #%d): %s", channelError.ChannelId, common.LocalLogPreview(err.Error())))
+		logger.LogInfo(c, fmt.Sprintf("client_gone (channel #%d): %s", channelError.ChannelId, common.LocalLogPreview(err.MaskSensitiveError(upstreamURLs...))))
 	} else {
-		logger.LogError(c, fmt.Sprintf("channel error (channel #%d, status code: %d): %s", channelError.ChannelId, err.StatusCode, common.LocalLogPreview(err.MaskSensitiveErrorWithStatusCode())))
+		logger.LogError(c, fmt.Sprintf("channel error (channel #%d, status code: %d): %s", channelError.ChannelId, err.StatusCode, common.LocalLogPreview(err.MaskSensitiveErrorWithStatusCode(upstreamURLs...))))
 	}
 	// 会触发自动禁用的错误交给禁用告警通知；其余可记录错误实时推送企微机器人告警。
 	if !clientGone && ShouldDisableChannel(err) && channelError.AutoBan {
-		reason := err.MaskSensitiveErrorWithStatusCode()
+		reason := err.MaskSensitiveErrorWithStatusCode(upstreamURLs...)
 		gopool.Go(func() {
 			DisableChannel(channelError, reason)
 		})
@@ -103,7 +104,7 @@ func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *t
 			ChannelName: channelError.ChannelName,
 			StatusCode:  err.StatusCode,
 			ErrorCode:   string(err.GetErrorCode()),
-			Message:     err.MaskSensitiveErrorWithStatusCode(),
+			Message:     err.MaskSensitiveErrorWithStatusCode(upstreamURLs...),
 		}
 		if relayInfo != nil {
 			alert.ModelName = relayInfo.OriginModelName
@@ -190,7 +191,7 @@ func RecordRelayErrorLog(c *gin.Context, channelID int, err *types.NewAPIError, 
 		startTime = time.Now()
 	}
 	useTimeSeconds := int(time.Since(startTime).Seconds())
-	if writeErr := model.RecordErrorLog(c, userId, channelID, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other); writeErr != nil {
+	if writeErr := model.RecordErrorLog(c, userId, channelID, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(common.UpstreamAddresses(c)...), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other); writeErr != nil {
 		return
 	}
 	if recorded == nil {

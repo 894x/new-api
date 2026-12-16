@@ -1,3 +1,24 @@
+import { Reorder } from 'motion/react'
+import {
+  useState,
+  useMemo,
+  useEffect,
+  useCallback,
+  memo,
+  type ReactNode,
+} from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { AutoGroupOrderItem } from '@/components/auto-group-order-item'
+import { StaticDataTable } from '@/components/data-table/static/static-data-table'
+import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
+import { Dialog } from '@/components/dialog'
+import {
+  sideDrawerContentClassName,
+  sideDrawerFormClassName,
+  sideDrawerHeaderClassName,
+} from '@/components/drawer-layout'
+import { EmptyState } from '@/components/empty-state'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -25,27 +46,6 @@ import {
   Plus,
   Trash2,
 } from '@/components/icons'
-import { Reorder } from 'motion/react'
-import {
-  useState,
-  useMemo,
-  useEffect,
-  useCallback,
-  memo,
-  type ReactNode,
-} from 'react'
-import { useTranslation } from 'react-i18next'
-
-import { AutoGroupOrderItem } from '@/components/auto-group-order-item'
-import { StaticDataTable } from '@/components/data-table/static/static-data-table'
-import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
-import { Dialog } from '@/components/dialog'
-import {
-  sideDrawerContentClassName,
-  sideDrawerFormClassName,
-  sideDrawerHeaderClassName,
-} from '@/components/drawer-layout'
-import { EmptyState } from '@/components/empty-state'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -558,7 +558,6 @@ function GroupPricingTable({
       name = `group_${index}`
     }
     emitRows([
-      ...rows,
       {
         _id: createGroupPricingId(),
         name,
@@ -567,6 +566,7 @@ function GroupPricingTable({
         selectable: true,
         description: '',
       },
+      ...rows,
     ])
   }, [emitRows, rows])
 

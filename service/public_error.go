@@ -297,7 +297,7 @@ func OpenAIErrorForClient(c *gin.Context, err *types.NewAPIError) types.OpenAIEr
 		return types.OpenAIError{Code: string(types.ErrorCodeChannelModelCapacityExhausted), Type: "rate_limit_error", Message: "The requested model is temporarily at capacity. Retry after the indicated delay."}
 	}
 	if err != nil {
-		result := err.ToOpenAIError()
+		result := err.ToOpenAIError(common.UpstreamAddresses(c)...)
 		if replacement, matched := errorResponseReplacementForClient(c, err.StatusCode, result.Message); matched {
 			result.Message = common.MessageWithRequestId(replacement, c.GetString(common.RequestIdKey))
 			if ShouldHideErrorDetails(c) {
@@ -316,7 +316,7 @@ func OpenAIErrorForClient(c *gin.Context, err *types.NewAPIError) types.OpenAIEr
 			Code:    "request_failed",
 		}
 	}
-	result := unwrapEmbeddedUpstreamError(err.ToOpenAIError())
+	result := unwrapEmbeddedUpstreamError(err.ToOpenAIError(common.UpstreamAddresses(c)...))
 	if len(result.RawError) > 0 {
 		return result
 	}
@@ -329,7 +329,7 @@ func ClaudeErrorForClient(c *gin.Context, err *types.NewAPIError) types.ClaudeEr
 		return types.ClaudeError{Type: "rate_limit_error", Message: "The requested model is temporarily at capacity. Retry after the indicated delay."}
 	}
 	if err != nil {
-		result := err.ToClaudeError()
+		result := err.ToClaudeError(common.UpstreamAddresses(c)...)
 		if replacement, matched := errorResponseReplacementForClient(c, err.StatusCode, result.Message); matched {
 			result.Message = common.MessageWithRequestId(replacement, c.GetString(common.RequestIdKey))
 			if ShouldHideErrorDetails(c) {
@@ -344,7 +344,7 @@ func ClaudeErrorForClient(c *gin.Context, err *types.NewAPIError) types.ClaudeEr
 			Message: PublicErrorMessage(c.GetString(common.RequestIdKey)),
 		}
 	}
-	result := err.ToClaudeError()
+	result := err.ToClaudeError(common.UpstreamAddresses(c)...)
 	result.Message = common.MessageWithRequestId(result.Message, c.GetString(common.RequestIdKey))
 	return result
 }

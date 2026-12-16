@@ -44,10 +44,12 @@ function ChannelCardComponent({
   row,
   isSelected,
   monitoringChannelIds,
+  reorderEnabled = false,
 }: {
   row: Row<Channel>
   isSelected: boolean
   monitoringChannelIds?: number[]
+  reorderEnabled?: boolean
 }) {
   const { t } = useTranslation()
   const { sensitiveVisible } = useChannels()
@@ -64,6 +66,7 @@ function ChannelCardComponent({
 
   const groups = parseGroupsList(row.original.group ?? '')
 
+  const reorderCell = reorderEnabled ? renderCell('reorder') : null
   const selectCell = renderCell('select')
   const typeCell = renderCell('type')
   const externalAPIsCell = renderCell('external_apis')
@@ -95,6 +98,7 @@ function ChannelCardComponent({
         {/* Row 1: selection + type, with status badge + actions menu */}
         <div className='flex items-center justify-between gap-2'>
           <div className='flex min-w-0 flex-1 items-center gap-2'>
+            {reorderCell}
             {!isTagRow && selectCell && (
               <span className='shrink-0'>{selectCell}</span>
             )}
@@ -121,7 +125,10 @@ function ChannelCardComponent({
               )}
               {nameCell}
             </div>
-            <div className='flex min-w-0 flex-col gap-1'>
+            <div
+              data-column-id='priority'
+              className='flex min-w-0 flex-col gap-1'
+            >
               <span className={labelClass}>{t('Priority')}</span>
               {priorityCell}
             </div>

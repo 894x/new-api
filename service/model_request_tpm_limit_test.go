@@ -153,6 +153,30 @@ func TestModelTPMReservationsAreIndependentByUserAndModel(t *testing.T) {
 	}
 }
 
+func TestModelTPMConfiguredGroupsHaveIndependentReservations(t *testing.T) {
+	for _, redisEnabled := range []bool{false, true} {
+		t.Run(fmt.Sprint(redisEnabled), func(t *testing.T) {
+			useModelRequestTPMSettings(t, true, 100, `{"a":[0,100,100],"b":[0,100,100]}`)
+			if redisEnabled {
+				useModelRequestTPMRedis(t)
+			} else {
+				useModelRequestTPMMemory(t)
+			}
+			for _, step := range []struct {
+				group   string
+				allowed bool
+			}{{"a", true}, {"b", true}, {"a", false}, {"c", true}, {"d", false}} {
+				ctx := newModelRequestTPMTestContext()
+				common.SetContextKey(ctx, constant.ContextKeyUserGroup, step.group)
+				common.SetContextKey(ctx, constant.ContextKeyOriginalModel, "test-model")
+				allowed, _, err := ReserveModelRequestTPM(ctx, 77, ResolveModelRequestTPMLimit(ctx), 60)
+				require.NoError(t, err)
+				assert.Equal(t, step.allowed, allowed, step.group)
+			}
+		})
+	}
+}
+
 func TestModelModifiersShareTPMReservationAndSettlement(t *testing.T) {
 	for _, useRedis := range []bool{false, true} {
 		t.Run(fmt.Sprint(useRedis), func(t *testing.T) {

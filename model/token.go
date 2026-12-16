@@ -31,6 +31,8 @@ type Token struct {
 	CrossGroupRetry    bool           `json:"cross_group_retry"` // 跨分组重试，仅auto分组有效
 	AutoGroups         string         `json:"-" gorm:"type:text"`
 	DeletedAt          gorm.DeletedAt `gorm:"index"`
+	// 允许用此令牌查询所属用户的额度；新建令牌默认关闭，已有令牌升级后保持关闭
+	AllowUserQuotaQuery bool `json:"allow_user_quota_query"`
 }
 
 func (token *Token) GetAutoGroups() ([]string, error) {
@@ -320,19 +322,20 @@ func (token *Token) Update() (err error) {
 	prepareTokenQuotaCacheMutation(token.Key, "token update")
 	runQuotaCacheRaceHook(tokenQuotaCacheBeforeDBMutationHook())
 	if err := DB.Model(token).Updates(map[string]any{
-		"bound_channel_id":     token.BoundChannelId,
-		"name":                 token.Name,
-		"status":               token.Status,
-		"expired_time":         token.ExpiredTime,
-		"remain_quota":         token.RemainQuota,
-		"quota_version":        gorm.Expr("COALESCE(quota_version, 0) + 1"),
-		"unlimited_quota":      token.UnlimitedQuota,
-		"model_limits_enabled": token.ModelLimitsEnabled,
-		"model_limits":         token.ModelLimits,
-		"allow_ips":            token.AllowIps,
-		"group":                token.Group,
-		"cross_group_retry":    token.CrossGroupRetry,
-		"auto_groups":          token.AutoGroups,
+		"bound_channel_id":       token.BoundChannelId,
+		"name":                   token.Name,
+		"status":                 token.Status,
+		"expired_time":           token.ExpiredTime,
+		"remain_quota":           token.RemainQuota,
+		"quota_version":          gorm.Expr("COALESCE(quota_version, 0) + 1"),
+		"unlimited_quota":        token.UnlimitedQuota,
+		"model_limits_enabled":   token.ModelLimitsEnabled,
+		"model_limits":           token.ModelLimits,
+		"allow_ips":              token.AllowIps,
+		"group":                  token.Group,
+		"cross_group_retry":      token.CrossGroupRetry,
+		"auto_groups":            token.AutoGroups,
+		"allow_user_quota_query": token.AllowUserQuotaQuery,
 	}).Error; err != nil {
 		return err
 	}

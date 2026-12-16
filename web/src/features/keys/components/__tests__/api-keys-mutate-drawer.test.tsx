@@ -283,6 +283,7 @@ test('removing a binding only updates the key after explicit confirmation', asyn
     name: 'Trial',
     key: 'masked',
     bound_channel_id: 17,
+    allow_user_quota_query: false,
     bound_channel_name: 'Tokyo',
     bound_channel_status: 1,
     status: 1,
@@ -410,5 +411,26 @@ describe('API keys mutate drawer Auto group integration', () => {
     fireEvent.click(findButton('Save changes', true))
     await waitFor(() => expect(createdPayloads).toHaveLength(1))
     expect(createdPayloads[0]?.auto_groups).toEqual(['vip'])
+  })
+})
+
+describe('API keys mutate drawer user quota query switch', () => {
+  test('sends true only after explicitly enabling user quota queries for a new key', async () => {
+    const createdPayloads: Array<Record<string, unknown>> = []
+    installApiFixtures(createdPayloads)
+    await renderCreateDrawer()
+
+    fireEvent.click(findButton('Advanced Settings', true))
+    const quotaQuerySwitch = await screen.findByRole('switch', {
+      name: 'Allow querying user quota',
+    })
+    expect(quotaQuerySwitch).not.toBeChecked()
+    fireEvent.click(quotaQuerySwitch)
+    expect(quotaQuerySwitch).toBeChecked()
+
+    changeInput(getControlByLabel('Name'), 'with-user-quota')
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() => expect(createdPayloads).toHaveLength(1))
+    expect(createdPayloads[0]?.allow_user_quota_query).toBe(true)
   })
 })

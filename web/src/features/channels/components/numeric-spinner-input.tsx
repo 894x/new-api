@@ -1,3 +1,5 @@
+import { useState, useEffect, useRef } from 'react'
+
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,8 +19,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Minus, Plus } from '@/components/icons'
-import { useState, useEffect, useRef } from 'react'
-
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
 
@@ -168,6 +168,7 @@ export function NumericSpinnerInput({
 
         {editing ? (
           <input
+            data-slot='numeric-spinner-value'
             ref={inputRef}
             type='text'
             value={localValue}
@@ -179,6 +180,7 @@ export function NumericSpinnerInput({
           />
         ) : (
           <button
+            data-slot='numeric-spinner-value'
             type='button'
             onClick={handleStartEdit}
             disabled={disabled}

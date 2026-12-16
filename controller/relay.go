@@ -52,6 +52,8 @@ func relayHandler(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIErro
 		err = relay.ResponsesHelper(c, info)
 	case relayconstant.RelayModeAlphaSearch:
 		err = relay.AlphaSearchHelper(c, info)
+	case relayconstant.RelayModeToolsSearch, relayconstant.RelayModeToolsFetch:
+		err = relay.DeepSeekToolsHelper(c, info)
 	default:
 		err = relay.TextHelper(c, info)
 	}
@@ -149,7 +151,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if newAPIError.GetErrorCode() == types.ErrorCodeClientGone {
 				return
 			}
-			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
+			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.MaskSensitiveError(common.UpstreamAddresses(c)...))))
 			if types.IsResponseCommittedError(newAPIError) || c.Writer.Written() {
 				_ = helper.WriteChatEarlyChunkError(c, newAPIError)
 				return

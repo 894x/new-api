@@ -206,6 +206,7 @@ For commercial licensing, please contact support@quantumnous.com
 }
 
 .dark {
+  color-scheme: dark;
   /* Global Studio Design System tokens (Dark) */
   --studio-bg: #0c0d10;
   --studio-bg-glow:

@@ -191,10 +191,12 @@ describe('pricing controls', () => {
     const user = userEvent.setup()
     render(<PricingToolbar {...props} />)
     await user.click(screen.getByRole('combobox', { name: 'Sort' }))
-    await user.keyboard('low to')
+    await user.keyboard('Input Price: Low')
     expect(screen.getAllByRole('option')).toHaveLength(1)
-    await user.click(screen.getByRole('option', { name: 'Price: Low to High' }))
-    expect(props.onSortChange).toHaveBeenCalledWith('price-low')
+    await user.click(
+      screen.getByRole('option', { name: 'Input Price: Low to High' })
+    )
+    expect(props.onSortChange).toHaveBeenCalledWith('input-price-low')
   })
 
   it('opens mobile filters from the left, selects a group, and restores focus on close', async () => {
