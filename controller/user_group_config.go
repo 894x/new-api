@@ -33,7 +33,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -94,10 +93,8 @@ func AuthorizeUserGroupConfigTarget(c *gin.Context) {
 		return
 	}
 	if !canManageTargetRole(c.GetInt("role"), user.Role) {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
-			"success": false,
-			"message": common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege),
-		})
+		c.Abort()
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
 		return
 	}
 	c.Next()

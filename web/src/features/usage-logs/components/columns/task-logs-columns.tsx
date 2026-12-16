@@ -16,16 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Eye } from '@/components/icons'
 import type { ColumnDef } from '@tanstack/react-table'
 /* eslint-disable react-refresh/only-export-components */
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Eye } from '@/components/icons'
 import { StatusBadge } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatTimestampToDate } from '@/lib/format'
+import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import { taskActionMapper, taskStatusMapper } from '../../lib/mappers'
@@ -186,10 +187,7 @@ function TaskDetailsCell(props: {
           className='text-foreground inline-flex items-center gap-1 text-xs font-medium hover:underline'
           onClick={() => setDialogOpen(true)}
         >
-          <Eye
-            className='size-3'
-            aria-hidden='true'
-/>
+          <Eye className='size-3' aria-hidden='true' />
           {t('View details')}
         </button>
         <TaskBillingHistoryButton
@@ -199,7 +197,7 @@ function TaskDetailsCell(props: {
         />
         {props.log.fail_reason ? (
           <span className='max-w-full truncate text-xs text-red-600 dark:text-red-400'>
-            {props.log.fail_reason}
+            {translateServerText(t, props.log.fail_reason)}
           </span>
         ) : null}
       </div>

@@ -413,6 +413,7 @@ export const channelFormSchema = z
     http2_connection_shards: z.number().int().optional(),
     http1_large_body_enabled: z.boolean().optional(),
     http1_large_body_threshold_kib: z.number().optional(),
+    tls_insecure_skip_verify: z.boolean().optional(),
     pass_through_body_enabled: z.boolean().optional(),
     responses_websocket_enabled: z.boolean().optional(),
     cache_write_simulation_enabled: z.boolean().optional(),
@@ -701,6 +702,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   http2_connection_shards: 1,
   http1_large_body_enabled: false,
   http1_large_body_threshold_kib: 1024,
+  tls_insecure_skip_verify: false,
   pass_through_body_enabled: false,
   responses_websocket_enabled: false,
   cache_write_simulation_enabled: false,
@@ -759,6 +761,7 @@ export function transformChannelToFormDefaults(
     http2_connection_shards: 1,
     http1_large_body_enabled: false,
     http1_large_body_threshold_kib: 1024,
+    tls_insecure_skip_verify: false,
     pass_through_body_enabled: false,
     responses_websocket_enabled: false,
     stream_response_headers: '',
@@ -791,6 +794,7 @@ export function transformChannelToFormDefaults(
           parsed.http1_large_body_threshold_bytes > 0
             ? parsed.http1_large_body_threshold_bytes / 1024
             : 1024,
+        tls_insecure_skip_verify: parsed.tls_insecure_skip_verify === true,
         pass_through_body_enabled: parsed.pass_through_body_enabled || false,
         responses_websocket_enabled:
           parsed.responses_websocket_enabled === true,
@@ -1012,6 +1016,9 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     settingObj.http_protocol = HTTP_PROTOCOL_HTTP1
   } else if (shards > 1) {
     settingObj.http2_connection_shards = shards
+  }
+  if (formData.tls_insecure_skip_verify === true) {
+    settingObj.tls_insecure_skip_verify = true
   }
 
   if (protocol !== HTTP_PROTOCOL_HTTP1 && formData.http1_large_body_enabled) {

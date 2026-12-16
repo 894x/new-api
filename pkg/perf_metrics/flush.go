@@ -1,7 +1,6 @@
 package perfmetrics
 
 import (
-	"fmt"
 	"strconv"
 	"sync"
 	"time"
@@ -71,7 +70,7 @@ func flushCompletedBuckets() {
 		})
 		if err != nil {
 			bucket.addCounters(drained)
-			common.SysError(fmt.Sprintf("failed to flush perf metric bucket model=%s group=%s bucket=%d: %s", k.model, k.group, k.bucketTs, err.Error()))
+			common.SysError(common.LogText("failed to flush perf metric bucket model=%s group=%s bucket=%d: %s", k.model, k.group, k.bucketTs, err.Error()))
 			return true
 		}
 
@@ -183,7 +182,7 @@ func persistDetailFlushBatch(pending []pendingDetailFlush) {
 		for _, item := range pending {
 			restoreDetailCounters(item.key, item.counters)
 		}
-		common.SysError(fmt.Sprintf("failed to flush %d detailed perf metric buckets: %s", len(pending), err.Error()))
+		common.SysError(common.LogText("failed to flush %d detailed perf metric buckets: %s", len(pending), err.Error()))
 	}
 }
 

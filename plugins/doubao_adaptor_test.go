@@ -37,7 +37,7 @@ func TestDoubaoPluginHistoricalArtifactsAndLastFrame(t *testing.T) {
 			artifacts, err := adaptor.ListArtifacts(task)
 			require.NoError(t, err)
 			require.Len(t, artifacts, tc.count)
-			descriptor, err := adaptor.BuildContentRequest(task, tc.key, channel.TaskArtifactClientRequest{Method: http.MethodHead})
+			descriptor, err := adaptor.BuildContentRequest(t.Context(), task, tc.key, channel.TaskArtifactClientRequest{Method: http.MethodHead})
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantURL, descriptor.URL)
 			assert.Equal(t, http.MethodHead, descriptor.Method)

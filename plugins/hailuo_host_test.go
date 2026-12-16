@@ -9,8 +9,6 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/pkg/jsplugin"
-	builtinplugins "github.com/QuantumNous/new-api/plugins"
 	"github.com/QuantumNous/new-api/relay/channel"
 	taskplugin "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -147,48 +145,19 @@ func TestHailuoPluginPreservesProviderBusinessErrors(t *testing.T) {
 	}
 }
 
-func TestHailuoArtifactContentProxy(t *testing.T) {
-	source, err := builtinplugins.Source("hailuo")
-	require.NoError(t, err)
-	plugin, err := jsplugin.NewRegistry().RegisterFactory(source, jsplugin.Options{Key: "hailuo"})
-	require.NoError(t, err)
-	adaptor := taskplugin.New(plugin)
-	adaptor.Init(&relaycommon.RelayInfo{
-		ChannelMeta: &relaycommon.ChannelMeta{
-			ApiKey:         "test-ak",
-			ChannelBaseUrl: "https://api.minimax.example",
-		},
-	})
-	data, err := common.Marshal(map[string]any{"file_id": "file/with space"})
-	require.NoError(t, err)
-	task := &model.Task{TaskID: "task-public", Status: model.TaskStatusSuccess, Data: data}
-
-	artifacts, err := adaptor.ListArtifacts(task)
-	require.NoError(t, err)
-	assert.Equal(t, []channel.TaskArtifact{{Key: "video", Type: "video", MimeType: "video/mp4"}}, artifacts)
-
-	descriptor, err := adaptor.BuildContentRequest(task, "video", channel.TaskArtifactClientRequest{Method: http.MethodHead})
-	require.NoError(t, err)
-	require.NotNil(t, descriptor)
-	assert.Equal(t, "https://api.minimax.example/v1/files/download?file_id=file%2Fwith%20space", descriptor.URL)
-	assert.Equal(t, http.MethodHead, descriptor.Method)
-	assert.Equal(t, map[string]string{"Accept": "video/*", "Authorization": "Bearer test-ak"}, descriptor.Headers)
-	assert.False(t, descriptor.Credentialless)
-
-	// Existing provider data stays authoritative even when an older stored URL
-	// is available; use the private fallback only when neither data shape exists.
+func TestHailuoArtifactLegacyFallback(t *testing.T) {
+	adaptor := taskplugin.New(loadHailuoPlugin(t))
+	adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelBaseUrl: "https://api.minimax.example"}})
+	task := &model.Task{TaskID: "task-public", Status: model.TaskStatusSuccess}
 	task.PrivateData.ResultURL = "https://legacy.example/video.mp4"
-	descriptor, err = adaptor.BuildContentRequest(task, "video", channel.TaskArtifactClientRequest{Method: http.MethodGet})
-	require.NoError(t, err)
-	assert.Equal(t, "https://api.minimax.example/v1/files/download?file_id=file%2Fwith%20space", descriptor.URL)
 	task.Data = []byte(`{"task":{"content":{"url":"https://cdn.example/current.mp4"}}}`)
-	descriptor, err = adaptor.BuildContentRequest(task, "video", channel.TaskArtifactClientRequest{Method: http.MethodGet})
+	descriptor, err := adaptor.BuildContentRequest(t.Context(), task, "video", channel.TaskArtifactClientRequest{Method: http.MethodGet})
 	require.NoError(t, err)
 	assert.Equal(t, "https://cdn.example/current.mp4", descriptor.URL)
 	assert.True(t, descriptor.Credentialless)
 	assert.Empty(t, descriptor.Headers)
 	task.Data = nil
-	descriptor, err = adaptor.BuildContentRequest(task, "video", channel.TaskArtifactClientRequest{Method: http.MethodHead})
+	descriptor, err = adaptor.BuildContentRequest(t.Context(), task, "video", channel.TaskArtifactClientRequest{Method: http.MethodHead})
 	require.NoError(t, err)
 	assert.Equal(t, "https://legacy.example/video.mp4", descriptor.URL)
 	assert.Equal(t, http.MethodHead, descriptor.Method)

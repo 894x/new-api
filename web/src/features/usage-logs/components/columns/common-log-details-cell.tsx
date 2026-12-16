@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 import type { UsageLog } from '../../data/schema'
+import { getLogOther, renderLogContent } from '../../lib/format'
 import { DetailsDialog } from '../dialogs/details-dialog'
 
 export interface DetailSegment {
@@ -86,7 +87,7 @@ function LogDetailsButton(props: { log: UsageLog; meta: DetailsMeta }) {
   } else if (log.content) {
     detailPreview = (
       <span className='text-muted-foreground truncate group-hover:underline'>
-        {log.content}
+        {renderLogContent(getLogOther(log), t) ?? log.content}
       </span>
     )
   }

@@ -1769,7 +1769,8 @@ func TestPrepareTaskPluginEndpointAdmitsOnlyCompatibleSeedanceProviders(t *testi
 		expected []string
 		status   int
 	}{
-		{"automatic SLS only", -1, []string{"seedance-sls"}, http.StatusNoContent},
+		{"zero SLS only", 0, []string{"seedance-sls"}, http.StatusNoContent},
+		{"automatic both providers", -1, []string{"doubao", "seedance-sls"}, http.StatusNoContent},
 		{"standard both providers", 5, []string{"doubao", "seedance-sls"}, http.StatusNoContent},
 		{"invalid neither provider", -2, nil, http.StatusBadRequest},
 	} {

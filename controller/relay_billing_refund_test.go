@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/groupdiscount"
@@ -209,7 +210,7 @@ func TestSettlePersistedFixedTaskSubmissionFinalStateFailureKeepsPendingIntentWi
 	require.Error(t, retryErr)
 	assert.Equal(t, []int{120}, billing.settleCalls)
 	assert.False(t, service.RefundTaskQuota(c, persisted, "must not refund ambiguous fixed submit"))
-	service.RecalculateTaskQuota(c, persisted, 150, "must not recalculate ambiguous fixed submit")
+	service.RecalculateTaskQuota(c, persisted, 150, common.NewMessage("must not recalculate ambiguous fixed submit"))
 	assert.Equal(t, []int{120}, billing.settleCalls)
 }
 

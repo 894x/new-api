@@ -40,6 +40,9 @@ type ChannelSettings struct {
 	// HTTP2ConnectionShards spreads HTTP/2 traffic across N independent transports
 	// (1-8). Zero/unset means 1. Ignored when HTTPProtocol is "http1".
 	HTTP2ConnectionShards int `json:"http2_connection_shards,omitempty"`
+	// TLSInsecureSkipVerify accepts upstream certificates that fail
+	// verification, such as self-signed ones, for this channel only.
+	TLSInsecureSkipVerify bool `json:"tls_insecure_skip_verify,omitempty"`
 	// HTTP1LargeBodyEnabled routes known-size large bodies through an HTTP/1.1
 	// keep-alive pool. Unknown lengths retain the channel's normal policy.
 	HTTP1LargeBodyEnabled        bool  `json:"http1_large_body_enabled,omitempty"`

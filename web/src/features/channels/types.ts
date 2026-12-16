@@ -137,6 +137,7 @@ export interface ChannelSettings {
   http2_connection_shards?: number
   http1_large_body_enabled?: boolean
   http1_large_body_threshold_bytes?: number
+  tls_insecure_skip_verify?: boolean
 }
 
 export interface ChannelOtherSettings {

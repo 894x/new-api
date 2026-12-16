@@ -321,7 +321,7 @@ func TestPostWssConsumeQuotaKeepsOriginModelAcrossMappingForLedgerAndLog(t *test
 		InputTokenDetails: dto.InputTokenDetails{TextTokens: 10},
 	}
 
-	PostWssConsumeQuota(ctx, relayInfo, upstreamModel, usage, "")
+	PostWssConsumeQuota(ctx, relayInfo, upstreamModel, usage, nil)
 
 	settlement, err := model.GetGroupModelDiscountSettlement(requestID)
 	require.NoError(t, err)

@@ -70,7 +70,7 @@ func UpdateUserRequestCapture(c *gin.Context) {
 		c.AbortWithStatus(http.StatusInternalServerError)
 		return
 	}
-	model.RecordLog(c.GetInt("id"), model.LogTypeManage, "request capture policy: user_id="+strconv.Itoa(id)+", enabled="+strconv.FormatBool(policy.Enabled))
+	model.RecordLog(c.GetInt("id"), model.LogTypeManage, common.NewMessage("request capture policy: user_id={{id}}, enabled={{enabled}}", map[string]any{"id": id, "enabled": policy.Enabled}))
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": policy})
 }
 
@@ -105,7 +105,7 @@ func GetRequestCapture(c *gin.Context) {
 			data["status"] = "unavailable"
 		} else {
 			data["parts"] = parts
-			model.RecordLog(c.GetInt("id"), model.LogTypeManage, "view request capture: request_id="+record.RequestID)
+			model.RecordLog(c.GetInt("id"), model.LogTypeManage, common.NewMessage("view request capture: request_id={{id}}", map[string]any{"id": record.RequestID}))
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": data})

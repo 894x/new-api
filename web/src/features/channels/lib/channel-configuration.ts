@@ -109,6 +109,7 @@ const CONFIGURATION_BLOCKS = {
       'http1_large_body_enabled',
       'http1_large_body_threshold_kib',
       'http2_connection_shards',
+      'tls_insecure_skip_verify',
       'disable_task_polling_sleep',
     ],
   },
@@ -211,6 +212,7 @@ export function getChannelConfigurationState(
       values.http1_large_body_enabled ||
       (values.http_protocol && values.http_protocol !== 'auto') ||
       (values.http2_connection_shards ?? 1) > 1 ||
+      values.tls_insecure_skip_verify ||
       values.disable_task_polling_sleep
     ),
     upstreamModelDetection:

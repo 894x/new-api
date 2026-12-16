@@ -28,14 +28,14 @@ func TestAlibabaPluginHistoricalArtifactsAndProviderPriority(t *testing.T) {
 			artifacts, err := adaptor.ListArtifacts(task)
 			require.NoError(t, err)
 			assert.Equal(t, []channel.TaskArtifact{{Key: "video", Type: "video"}}, artifacts)
-			descriptor, err := adaptor.BuildContentRequest(task, "video", channel.TaskArtifactClientRequest{Method: http.MethodHead})
+			descriptor, err := adaptor.BuildContentRequest(t.Context(), task, "video", channel.TaskArtifactClientRequest{Method: http.MethodHead})
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantURL, descriptor.URL)
 			assert.Equal(t, http.MethodHead, descriptor.Method)
 			assert.True(t, descriptor.Credentialless)
 			assert.Empty(t, descriptor.Headers)
 			assert.Empty(t, descriptor.Body)
-			_, err = adaptor.BuildContentRequest(task, "unknown", channel.TaskArtifactClientRequest{Method: http.MethodGet})
+			_, err = adaptor.BuildContentRequest(t.Context(), task, "unknown", channel.TaskArtifactClientRequest{Method: http.MethodGet})
 			require.ErrorContains(t, err, "artifact_not_found")
 			for _, status := range []model.TaskStatus{model.TaskStatusInProgress, model.TaskStatusFailure} {
 				task.Status = status

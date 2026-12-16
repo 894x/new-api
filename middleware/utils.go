@@ -1,8 +1,6 @@
 package middleware
 
 import (
-	"fmt"
-
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
@@ -20,7 +18,7 @@ func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code
 	}
 	if common.GetContextKeyString(c, constant.ContextKeyTaskResponseFormat) == constant.TaskResponseFormatMiniMaxVideoV2 {
 		abortWithMiniMaxVideoV2Error(c, statusCode, codeStr, message)
-		logger.LogError(c.Request.Context(), fmt.Sprintf("user %d | %s", c.GetInt("id"), message))
+		logger.LogError(c.Request.Context(), common.LogText("user %d | %s", c.GetInt("id"), message))
 		return
 	}
 	publicMessage := common.MessageWithRequestId(message, c.GetString(common.RequestIdKey))
@@ -44,7 +42,7 @@ func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code
 		})
 	}
 	c.Abort()
-	logger.LogError(c.Request.Context(), fmt.Sprintf("user %d | %s", userId, message))
+	logger.LogError(c.Request.Context(), common.LogText("user %d | %s", userId, message))
 }
 
 func abortWithMidjourneyMessage(c *gin.Context, statusCode int, code int, description string) {

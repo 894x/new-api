@@ -16,14 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Shield, Wrench } from '@/components/icons'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
 import { Dialog } from '@/components/dialog'
+import { Shield, Wrench } from '@/components/icons'
 import { StatusBadge } from '@/components/status-badge'
 import { Label } from '@/components/ui/label'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
+import { translateServerText } from '@/lib/server-error-message'
 import { cn, tryPrettyJson } from '@/lib/utils'
 
 import { taskActionMapper, taskStatusMapper } from '../../lib/mappers'
@@ -171,18 +172,17 @@ export function TaskDetailsDialog(props: TaskDetailsDialogProps) {
             />
           ) : null}
           {props.log.fail_reason ? (
-            <DetailRow label={t('Fail Reason')} value={props.log.fail_reason} />
+            <DetailRow
+              label={t('Fail Reason')}
+              value={translateServerText(t, props.log.fail_reason)}
+            />
           ) : null}
         </DetailSection>
 
         {props.isAdmin ? (
           <DetailSection
             label={t('Admin Only')}
-            icon={
-              <Shield
-                className='size-3.5 text-blue-500'
-/>
-            }
+            icon={<Shield className='size-3.5 text-blue-500' />}
           >
             <DetailRow
               label={t('User')}
@@ -250,11 +250,7 @@ export function TaskDetailsDialog(props: TaskDetailsDialogProps) {
         {props.isRoot && props.log.root_info ? (
           <DetailSection
             label={t('Root Diagnostics')}
-            icon={
-              <Wrench
-                className='size-3.5 text-amber-500'
-/>
-            }
+            icon={<Wrench className='size-3.5 text-amber-500' />}
           >
             {runtime ? (
               <>

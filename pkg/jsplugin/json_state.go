@@ -21,12 +21,13 @@ const (
 	maxJSONToolDepth                = 32
 	maxJSONToolNodes                = 32768
 	maxJSONChanges                  = 256
+	CapabilityDurationAuto          = "duration-auto@1"
 )
 
 // HasCapability describes host APIs independently of a plugin's mutable globals.
 func HasCapability(name string) bool {
 	return name == CapabilityJSONClone || name == CapabilitySubmitSSEDelta ||
-		name == CapabilityRequestIdempotencyKey || name == CapabilityArtifactRefresh || name == CapabilityJSONOrder
+		name == CapabilityRequestIdempotencyKey || name == CapabilityArtifactRefresh || name == CapabilityJSONOrder || name == CapabilityDurationAuto
 }
 
 // JSONState owns a request-local JSON result. Appended strings stay in Go and

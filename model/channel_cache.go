@@ -125,13 +125,13 @@ func InitChannelCache() {
 	// invalidating the pricing cache, otherwise the reversed order deadlocks.
 	InvalidatePricingCache()
 	rebuildTaskAliasView()
-	common.SysLog("channels synced from database")
+	common.SysLog(common.LogText("channels synced from database"))
 }
 
 func SyncChannelCache(frequency int) {
 	for {
 		time.Sleep(time.Duration(frequency) * time.Second)
-		common.SysLog("syncing channels from database")
+		common.SysLog(common.LogText("syncing channels from database"))
 		InitChannelCache()
 	}
 }
@@ -167,13 +167,13 @@ func GetRandomSatisfiedChannelWithSelectionFilters(group string, model string, r
 		if channel, ok := channelsIDM[routings[0].ChannelId]; ok {
 			return channel, nil
 		}
-		return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", routings[0].ChannelId)
+		return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", routings[0].ChannelId)
 	}
 
 	uniquePriorities := make(map[int64]bool)
 	for _, routing := range routings {
 		if _, ok := channelsIDM[routing.ChannelId]; !ok {
-			return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", routing.ChannelId)
+			return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", routing.ChannelId)
 		}
 		uniquePriorities[routing.Priority] = true
 	}
@@ -388,7 +388,7 @@ func CacheGetChannel(id int) (*Channel, error) {
 
 	c, ok := channelsIDM[id]
 	if !ok {
-		return nil, fmt.Errorf("渠道# %d，已不存在", id)
+		return nil, fmt.Errorf("channel #%d no longer exists", id)
 	}
 	return c, nil
 }
@@ -406,7 +406,7 @@ func CacheGetChannelInfo(id int) (*ChannelInfo, error) {
 
 	c, ok := channelsIDM[id]
 	if !ok {
-		return nil, fmt.Errorf("渠道# %d，已不存在", id)
+		return nil, fmt.Errorf("channel #%d no longer exists", id)
 	}
 	return &c.ChannelInfo, nil
 }
