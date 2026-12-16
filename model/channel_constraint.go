@@ -115,6 +115,9 @@ func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilte
 		if ch.Type == constant.ChannelTypeTaskPlugin || ch.Type == constant.ChannelTypeNewAPI {
 			pluginChannel = slices.ContainsFunc(filter.TaskPluginKeys, ch.GetSetting().BindsTaskPlugin)
 		}
+		if !pluginChannel && filter.VideoRelayChannelTypes != nil && !slices.Contains(filter.VideoRelayChannelTypes, ch.Type) {
+			return false
+		}
 		if filter.TaskPluginRelayOnly {
 			return ch.Type != constant.ChannelTypeTaskPlugin && !pluginChannel
 		}

@@ -63,7 +63,7 @@ func taskPluginProtocolHandlers(protocol, operation string) ([]gin.HandlerFunc, 
 	case "openai_video.create", pluginruntime.ProtocolVideoGenerations + ".create":
 		return []gin.HandlerFunc{
 			middleware.RouteTag("relay"), middleware.TokenAuth(), middleware.SystemPerformanceCheck(),
-			middleware.RouteTaskPluginEndpoint(), middleware.TaskPluginEndpointOnly(middleware.ModelRequestRateLimit()), middleware.RejectAssetURIs(), middleware.PrepareTaskPluginEndpoint(), middleware.Distribute(),
+			middleware.RouteTaskPluginEndpoint(), middleware.SharedVideoModelRateLimit(), middleware.RejectAssetURIs(), middleware.PrepareTaskPluginEndpoint(), middleware.Distribute(),
 			func(c *gin.Context) { controller.RelayTaskPluginEndpoint(c, controller.RelayTask) },
 		}, nil
 	case "openai_responses.retrieve":

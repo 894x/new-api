@@ -51,6 +51,8 @@ type ChannelFilter struct {
 	// TaskPluginRelayOnly excludes endpoint candidates after an ordinary relay
 	// channel wins selection, so retries keep using the same protocol handler.
 	TaskPluginRelayOnly bool
+	// Nil for endpoints whose ordinary channels use the synchronous relay.
+	VideoRelayChannelTypes []int
 }
 
 type ChannelConstraints struct {

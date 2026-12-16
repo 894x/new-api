@@ -3,6 +3,7 @@ package service_test
 import (
 	"fmt"
 	"math"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -161,6 +162,38 @@ func TestCacheWriteSimulationReservesTTLPriceBeforeSubmission(t *testing.T) {
 	}
 }
 
+func TestSimulatedOneHourWithoutExplicitPriceKeepsInputRate(t *testing.T) {
+	previous := config.GlobalConfig.ExportAllConfigs()
+	t.Cleanup(func() { require.NoError(t, config.GlobalConfig.LoadFromDB(previous)) })
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode":         `{"simulation":"tiered_expr"}`,
+		"billing_setting.billing_expr":         `{"simulation":"p * 2 + cc * 2"}`,
+		"group_ratio_setting.group_ratio":      `{"default":1}`,
+		"quota_setting.pre_consume_multiplier": "1",
+	}))
+	for _, path := range []string{"/v1/messages", "/v1/chat/completions"} {
+		t.Run(path, func(t *testing.T) {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest("POST", path, nil)
+			policy := &dto.CacheWriteSimulationSettings{Enabled: true, Percentage: 50, TTL: "1h"}
+			info := &relaycommon.RelayInfo{OriginModelName: "simulation", UserGroup: "default", UsingGroup: "default",
+				BillingRequestInput: &billingexpr.RequestInput{}, ChannelMeta: &relaycommon.ChannelMeta{ChannelOtherSettings: dto.ChannelOtherSettings{CacheWriteSimulation: policy}}}
+			price, err := helper.ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
+			require.NoError(t, err)
+			require.NotNil(t, info.TieredBillingSnapshot)
+			assert.Equal(t, 1000, price.QuotaToPreConsume)
+			anthropic := path == "/v1/messages"
+			adjusted, n := common.ApplyCacheWriteSimulation(&dto.Usage{PromptTokens: 1000}, policy, anthropic)
+			require.Equal(t, 500, n)
+			params := service.BuildTieredTokenParams(adjusted, anthropic, billingexpr.UsedVars(info.TieredBillingSnapshot.ExprString))
+			ok, quota, _ := service.TryTieredSettle(info, params)
+			require.True(t, ok)
+			assert.Equal(t, 1000, quota)
+			assert.Equal(t, 1000.0, params.Len)
+		})
+	}
+}
+
 func TestCacheWriteSimulationConvertedModalitiesKeepResponseAndBillingAligned(t *testing.T) {
 	policy := &dto.CacheWriteSimulationSettings{Enabled: true, Percentage: 50}
 	usage := dto.Usage{PromptTokens: 1000, CompletionTokens: 20, TotalTokens: 1020,
@@ -248,9 +281,19 @@ func TestCacheWriteSimulationAccountingAcrossDatabases(t *testing.T) {
 			t.Logf("database: %s", version)
 			require.NoError(t, logDB.Raw(versionQuery).Scan(&version).Error)
 			t.Logf("log database: %s", version)
-			for _, semantic := range []string{"openai", "anthropic", "openrouter", "reported"} {
-				for _, ttl := range []string{"5m", "1h"} {
+			for _, semantic := range []string{"openai", "anthropic", "openrouter", "reported", "fallback"} {
+				ttls := []string{"5m", "1h"}
+				if semantic == "reported" {
+					ttls = append(ttls, "12h")
+				}
+				if semantic == "fallback" {
+					ttls = []string{"1h"}
+				}
+				for _, ttl := range ttls {
 					for _, expression := range []bool{false, true} {
+						if semantic == "fallback" && !expression {
+							continue
+						}
 						t.Run(fmt.Sprintf("%s/%s/expression=%t", semantic, ttl, expression), func(t *testing.T) {
 							const initial = 20000
 							user := model.User{Username: fmt.Sprintf("sim_%s_%s_%t", semantic, ttl, expression), Quota: initial, Status: common.UserStatusEnabled}
@@ -259,7 +302,11 @@ func TestCacheWriteSimulationAccountingAcrossDatabases(t *testing.T) {
 							token := model.Token{UserId: user.Id, Key: user.Username, Name: "simulation-test", RemainQuota: initial, Status: common.TokenStatusEnabled}
 							require.NoError(t, db.Create(&token).Error)
 							channel := model.Channel{Name: "simulation", Key: "unused", Status: common.ChannelStatusEnabled}
-							channel.SetOtherSettings(dto.ChannelOtherSettings{CacheWriteSimulation: &dto.CacheWriteSimulationSettings{Enabled: true, MinInputTokens: 999, Percentage: 50, TTL: ttl}})
+							simulationTTL := ttl
+							if ttl == "12h" {
+								simulationTTL = "1h"
+							}
+							channel.SetOtherSettings(dto.ChannelOtherSettings{CacheWriteSimulation: &dto.CacheWriteSimulationSettings{Enabled: true, MinInputTokens: 999, Percentage: 50, TTL: simulationTTL}})
 							require.NoError(t, channel.ValidateSettings())
 							require.NoError(t, db.Create(&channel).Error)
 							t.Cleanup(func() {
@@ -272,10 +319,13 @@ func TestCacheWriteSimulationAccountingAcrossDatabases(t *testing.T) {
 							require.NoError(t, db.First(&loaded, channel.Id).Error)
 							assert.Equal(t, channel.GetOtherSettings(), loaded.GetOtherSettings())
 							info := &relaycommon.RelayInfo{RequestId: user.Username, UserId: user.Id, TokenId: token.Id, TokenKey: token.Key, ChannelMeta: &relaycommon.ChannelMeta{ChannelId: channel.Id, ChannelOtherSettings: loaded.GetOtherSettings()}, OriginModelName: "simulation-test", UsingGroup: "default", UserGroup: "default", UserSetting: dto.UserSetting{BillingPreference: "wallet_only"}, ForcePreConsume: true, StartTime: time.Now(), RelayFormat: types.RelayFormatOpenAI,
-								PriceData: hosttypes.PriceData{ModelRatio: 1, CompletionRatio: 1, CacheRatio: 0.1, CacheCreationRatio: 1, CacheCreation5mRatio: 1, CacheCreation1hRatio: 2, GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}}}
+								PriceData: hosttypes.PriceData{ModelRatio: 1, CompletionRatio: 1, CacheRatio: 0.1, CacheCreationRatio: 1, CacheCreation5mRatio: 1, CacheCreation1hRatio: 2, CacheCreation12hRatio: 2, GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}}}
 							usage := &dto.Usage{PromptTokens: 1000, CompletionTokens: 20, TotalTokens: 1020, PromptTokensDetails: dto.InputTokenDetails{CachedTokens: 200}}
 							if semantic == "reported" {
-								if ttl == "5m" {
+								if ttl == "12h" {
+									usage.PromptTokensDetails.CacheWriteTokens = 400
+									usage.PromptTokensDetails.CacheWriteTokensDetails = &dto.CacheWriteTokenDetails{TTL12hTokens: 400}
+								} else if ttl == "5m" {
 									usage.PromptTokensDetails.CacheWriteTokens = 400
 									usage.CacheCreation = &dto.ClaudeCacheCreationUsage{Ephemeral5mInputTokens: 400}
 								} else {
@@ -285,7 +335,7 @@ func TestCacheWriteSimulationAccountingAcrossDatabases(t *testing.T) {
 							}
 							usage.BillingUsage = dto.NewOpenAIChatBillingUsage(usage)
 							path := "/v1/chat/completions"
-							if semantic == "anthropic" {
+							if semantic == "anthropic" || semantic == "fallback" {
 								path = "/v1/messages"
 								info.RelayFormat, info.FinalRequestRelayFormat = types.RelayFormatClaude, types.RelayFormatClaude
 								usage.BillingUsage = dto.NewClaudeMessagesBillingUsage(&dto.ClaudeUsage{InputTokens: 800, OutputTokens: 20, CacheReadInputTokens: 200})
@@ -296,17 +346,26 @@ func TestCacheWriteSimulationAccountingAcrossDatabases(t *testing.T) {
 								usage.BillingUsage = nil
 							}
 							if expression {
-								const expr = `tier("base", p * 2 + c * 2 + cr * 0.2 + cc * 2 + cc1h * 4)`
+								expr := `tier("base", p * 2 + c * 2 + cr * 0.2 + cc * 2 + cc1h * 4 + cc12h * 4)`
+								if semantic == "fallback" {
+									expr = `tier("base", p * 2 + c * 2 + cr * 0.2 + cc * 2)`
+								}
 								info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{BillingMode: "tiered_expr", ExprString: expr, ExprHash: billingexpr.ExprHashString(expr), GroupRatio: 1, QuotaPerUnit: common.QuotaPerUnit, EstimatedQuotaBeforeGroup: 1000, EstimatedQuotaAfterGroup: 1000}
 							}
 							ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 							ctx.Request = httptest.NewRequest("POST", path, nil)
+							if ttl == "12h" {
+								headers := http.Header{}
+								headers.Set("Msh-Usage-Cache-Write-Tokens-5m", "400")
+								headers.Set("Msh-Usage-Cache-Write-Tokens-1h", "0")
+								service.CaptureUpstreamResponseHeaders(ctx, headers)
+							}
 							common.SetContextKey(ctx, constant.ContextKeyChannelOtherSetting, loaded.GetOtherSettings())
 							service.ConfigureChannelTrafficMonitoring(&loaded, info, info.OriginModelName)
 							require.Nil(t, service.PreConsumeBilling(ctx, 1000, info))
 							service.PostTextConsumeQuota(ctx, info, usage, nil)
 							want := 840
-							if ttl == "1h" {
+							if (ttl == "1h" && semantic != "fallback") || ttl == "12h" {
 								want = 1240
 							}
 							require.NoError(t, info.Billing.Settle(want), "settlement replay must not charge twice")
@@ -331,7 +390,7 @@ func TestCacheWriteSimulationAccountingAcrossDatabases(t *testing.T) {
 								return
 							}
 							assert.Equal(t, int64(400), gjson.Get(log.Other, "admin_info.cache_write_simulation.tokens").Int())
-							if semantic == "anthropic" {
+							if semantic == "anthropic" || semantic == "fallback" {
 								assert.Equal(t, "0", measured.Raw)
 							} else {
 								assert.False(t, measured.Exists())

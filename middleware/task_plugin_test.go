@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/textproto"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -24,6 +25,8 @@ import (
 	builtinplugins "github.com/QuantumNous/new-api/plugins"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -2137,6 +2140,16 @@ func TestPrepareTaskPluginEndpointFiltersEachSharedCandidate(t *testing.T) {
 
 func TestRouteTaskPluginEndpointUsesSelectedChannel(t *testing.T) {
 	require.NoError(t, appI18n.Init())
+	previousUsable, previousRatios := setting.UserUsableGroups2JSONString(), ratio_setting.GroupRatio2JSONString()
+	previousLimit := setting.GetMaxTokenAutoGroups()
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(previousUsable))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousRatios))
+		require.NoError(t, setting.UpdateMaxTokenAutoGroups(strconv.Itoa(previousLimit)))
+	})
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"D","vip":"V"}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"vip":1,"route-test":1}`))
+	require.NoError(t, setting.UpdateMaxTokenAutoGroups("2"))
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
 			dsn := ""
@@ -2205,7 +2218,9 @@ func TestRouteTaskPluginEndpointUsesSelectedChannel(t *testing.T) {
 						disabled, unrelated      bool
 						decoderRejects, syncOnly bool
 						originPin, retry         bool
-						rejectSize               bool
+						rejectSize, limitBody    bool
+						autoGroup                string
+						requestModel             string
 						legacy, mapped, shared   bool
 						wantStatus               int
 					}{
@@ -2228,6 +2243,10 @@ func TestRouteTaskPluginEndpointUsesSelectedChannel(t *testing.T) {
 						{name: "ordinary model spelling is preserved", model: "CHANNEL-ROUTE-MODEL", decoderRejects: true},
 						{name: "mapped plugin alias remains usable", model: "friendly-image", mapped: true, pluginOnly: true, wantPlugin: true},
 						{name: "ordinary alias is not rewritten by plugin", model: "friendly-image", mapped: true, decoderRejects: true},
+						{name: "multipart edit excludes ordinary channel over its body limit", path: "/v1/images/edits", multipart: true, ordinaryPriority: 20, limitBody: true, wantPlugin: true},
+						{name: "auto retries with canonical plugin model", pluginOnly: true, wantPlugin: true, requestModel: "CHANNEL-ROUTE-MODEL", autoGroup: "default"},
+						{name: "auto follows origin task into another authorized group", pluginOnly: true, wantPlugin: true, originPin: true, autoGroup: "vip"},
+						{name: "auto preserves ordinary winner group", autoGroup: "default", ordinaryPriority: 20},
 						{name: "ordinary multipart edits are preserved", path: "/v1/images/edits", multipart: true, decoderRejects: true},
 						{name: "plugin multipart edits remain usable", path: "/v1/images/edits", multipart: true, pluginOnly: true, wantPlugin: true},
 						{name: "ordinary Responses bypass unsupported plugin mode", path: "/v1/responses", stream: true, syncOnly: true},
@@ -2267,6 +2286,11 @@ func TestRouteTaskPluginEndpointUsesSelectedChannel(t *testing.T) {
 								t.Cleanup(func() { require.NoError(t, jsplugin.DefaultRegistry.Unregister(key)) })
 							}
 							ordinary := &model.Channel{Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Name: "ordinary", Key: "ordinary-key", Group: "route-test", Models: modelName, Priority: common.GetPointer(tc.ordinaryPriority + 1)}
+							if tc.limitBody {
+								ordinary.SetOtherSettings(kitdto.ChannelOtherSettings{ParameterCapabilities: &kitdto.ParameterCapabilityConfig{
+									Defaults: map[string]kitdto.ParameterCapability{kitdto.ParameterCapabilityRequestBodySizeBytes: {Max: common.GetPointer(32.0), ParticipateInSelection: common.GetPointer(true)}},
+								}})
+							}
 							if tc.rejectSize {
 								ordinary.SetOtherSettings(kitdto.ChannelOtherSettings{ParameterCapabilities: &kitdto.ParameterCapabilityConfig{
 									Defaults: map[string]kitdto.ParameterCapability{
@@ -2320,6 +2344,12 @@ func TestRouteTaskPluginEndpointUsesSelectedChannel(t *testing.T) {
 								}
 								channels = append(channels, alternate)
 							}
+							if tc.autoGroup != "" {
+								plugin.Group, ordinary.Group = "default", "default"
+								if tc.originPin {
+									channels[len(channels)-1].Group = "vip"
+								}
+							}
 							for _, channel := range channels {
 								require.NoError(t, channel.Insert())
 							}
@@ -2327,7 +2357,7 @@ func TestRouteTaskPluginEndpointUsesSelectedChannel(t *testing.T) {
 								require.NoError(t, database.Create(&model.Task{TaskID: "task-route-origin", UserId: 7, ChannelId: channels[len(channels)-1].Id, Platform: constant.TaskPlatform(key), Status: model.TaskStatusSuccess}).Error)
 							}
 							model.InitChannelCache()
-							body := []byte(fmt.Sprintf(`{"model":%q,"prompt":"a cat","size":"1024x1024","stream":%t}`, modelName, tc.stream))
+							body := []byte(fmt.Sprintf(`{"model":%q,"prompt":"a cat","size":"1024x1024","stream":%t}`, common.GetStringIfEmpty(tc.requestModel, modelName), tc.stream))
 							contentType := "application/json"
 							if tc.multipart {
 								var form bytes.Buffer
@@ -2344,7 +2374,13 @@ func TestRouteTaskPluginEndpointUsesSelectedChannel(t *testing.T) {
 							reached := false
 							router := gin.New()
 							router.POST(path, func(c *gin.Context) {
-								common.SetContextKey(c, constant.ContextKeyUsingGroup, "route-test")
+								if tc.autoGroup != "" {
+									common.SetContextKey(c, constant.ContextKeyUsingGroup, "auto")
+									common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+									common.SetContextKey(c, constant.ContextKeyTokenAutoGroups, []string{"default", "vip"})
+								} else {
+									common.SetContextKey(c, constant.ContextKeyUsingGroup, "route-test")
+								}
 								c.Set("role", common.RoleAdminUser)
 								common.SetContextKey(c, constant.ContextKeyUserId, 7)
 								if tc.pinOrdinary || tc.pinPlugin {
@@ -2357,7 +2393,10 @@ func TestRouteTaskPluginEndpointUsesSelectedChannel(t *testing.T) {
 							}, RouteTaskPluginEndpoint(), PrepareTaskPluginEndpoint(), Distribute(), func(c *gin.Context) {
 								reached = true
 								_, pinned := c.Get(jsplugin.ContextKeyPinnedEndpoint)
-								assert.Equal(t, tc.wantPlugin, pinned)
+								require.Equal(t, tc.wantPlugin, pinned)
+								if tc.autoGroup != "" {
+									assert.Equal(t, tc.autoGroup, common.GetContextKeyString(c, constant.ContextKeyAutoGroup))
+								}
 								_, relayEndpoint := c.Get(jsplugin.ContextKeyRelayEndpoint)
 								assert.Equal(t, !tc.wantPlugin, relayEndpoint)
 								expected := ordinary

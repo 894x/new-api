@@ -243,6 +243,10 @@ type Usage struct {
 	InputTokensDetails     *InputTokenDetails  `json:"input_tokens_details"`
 	OutputTokensDetails    *OutputTokenDetails `json:"output_tokens_details,omitempty"`
 
+	// Synthetic writes have no implicit long-TTL premium. Never accept this
+	// provenance flag from the wire or include it in a response.
+	CacheWriteSimulated bool `json:"-"`
+
 	// Legacy TTL aliases remain readable across relays and stored snapshots.
 	ClaudeCacheCreation5mTokens int `json:"claude_cache_creation_5_m_tokens"`
 	ClaudeCacheCreation1hTokens int `json:"claude_cache_creation_1_h_tokens"`

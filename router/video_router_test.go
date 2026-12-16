@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -56,6 +57,70 @@ func setupVideoPluginRoutes(t *testing.T, videoModel string) {
 	service.InitHttpClient()
 	t.Setenv("ASSET_STORAGE_ENABLED", "false")
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(fmt.Sprintf("{%q:0.001}", videoModel)))
+}
+
+// The in-memory limiter outlives a test database, including on -count reruns.
+var sharedVideoLimitUser atomic.Int32
+
+func TestSharedVideoSubmissionChannelAndRateLimit(t *testing.T) {
+	const videoModel = "inmind/video/seedance-2-5-qcfl"
+	setupVideoPluginRoutes(t, videoModel)
+	enabled, minutes := setting.ModelRequestRateLimitEnabled, setting.ModelRequestRateLimitDurationMinutes
+	total, success, groups := setting.ModelRequestRateLimitCount, setting.ModelRequestRateLimitSuccessCount, setting.ModelRequestRateLimitGroup
+	t.Cleanup(func() {
+		setting.ModelRequestRateLimitEnabled, setting.ModelRequestRateLimitDurationMinutes = enabled, minutes
+		setting.ModelRequestRateLimitCount, setting.ModelRequestRateLimitSuccessCount, setting.ModelRequestRateLimitGroup = total, success, groups
+	})
+	setting.ModelRequestRateLimitEnabled, setting.ModelRequestRateLimitDurationMinutes = true, 1
+	setting.ModelRequestRateLimitCount, setting.ModelRequestRateLimitSuccessCount = 1, 0
+	setting.ModelRequestRateLimitGroup = map[string]setting.GroupRateLimit{}
+	for _, tc := range []struct {
+		name, path string
+		preferred  int
+		wantKey    string
+	}{
+		{"ordinary channel observes model limit", "/v1/videos", constant.ChannelTypeOpenAI, "ordinary"},
+		{"unbound gateway cannot displace plugin", "/v1/videos", constant.ChannelTypeNewAPI, "plugin"},
+		{"legacy generations excludes unbound gateway", "/v1/video/generations", constant.ChannelTypeNewAPI, "plugin"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var submissions atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				submissions.Add(1)
+				assert.Equal(t, "Bearer "+tc.wantKey, r.Header.Get("Authorization"))
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"id":"video-1","status":"queued"}`)
+			}))
+			t.Cleanup(upstream.Close)
+			id := 7100000 + int(sharedVideoLimitUser.Add(1))
+			user := model.User{Id: id, Username: fmt.Sprintf("video-%d", id), AffCode: fmt.Sprint(id), Group: "default", Status: common.UserStatusEnabled, Quota: 100000}
+			require.NoError(t, model.DB.Create(&user).Error)
+			token := model.Token{UserId: user.Id, Key: fmt.Sprintf("sharedvideo%d", id), Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true}
+			require.NoError(t, model.DB.Create(&token).Error)
+			for _, ch := range []*model.Channel{
+				{Type: tc.preferred, Name: "ordinary", Key: "ordinary", Priority: common.GetPointer(int64(20))},
+				{Type: constant.ChannelTypeTaskPlugin, Name: "plugin", Key: "plugin", Priority: common.GetPointer(int64(10)), Setting: common.GetPointer(`{"task_plugin_key":"huahuo"}`)},
+			} {
+				ch.Models, ch.Group, ch.Status, ch.BaseURL = videoModel, "default", common.ChannelStatusEnabled, &upstream.URL
+				require.NoError(t, ch.Insert())
+				t.Cleanup(func() { require.NoError(t, ch.Delete()) })
+			}
+			model.InitChannelCache()
+			engine := gin.New()
+			SetVideoRouter(engine)
+			SetTaskPluginProtocolRouter(engine)
+			for _, status := range []int{http.StatusOK, http.StatusTooManyRequests} {
+				body := fmt.Sprintf(`{"model":%q,"prompt":"sunset","seconds":"5","size":"1280x720","resolution":"720p"}`, videoModel)
+				req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(body))
+				req.Header.Set("Content-Type", gin.MIMEJSON)
+				req.Header.Set("Authorization", "Bearer "+token.Key)
+				rec := httptest.NewRecorder()
+				engine.ServeHTTP(rec, req)
+				require.Equal(t, status, rec.Code, rec.Body.String())
+				assert.Equal(t, int32(1), submissions.Load())
+			}
+		})
+	}
 }
 
 func TestHuahuoVideoRoutesAndIdempotency(t *testing.T) {

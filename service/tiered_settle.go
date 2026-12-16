@@ -87,7 +87,9 @@ func BuildTieredTokenParams(usage *dto.Usage, isClaudeUsageSemantic bool, usedVa
 			p += cr
 		}
 		if !usedVars["cc1h"] {
-			if usedVars["cc"] {
+			// Only measured Claude writes inherit the short-write multiplier.
+			// Simulation is opt-in per TTL, just as in the admission estimate.
+			if usedVars["cc"] && !usage.CacheWriteSimulated {
 				cc += cc1h * hosttypes.ClaudeCacheCreation1hMultiplier
 			} else {
 				p += cc1h

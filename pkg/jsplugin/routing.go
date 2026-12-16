@@ -479,6 +479,47 @@ func (g *RoutingGeneration) Get(key string) (*LoadedPlugin, bool) {
 	return plugin, ok
 }
 
+// Legacy task submissions resolve a numeric platform to a driver, independently
+// of which models a plugin claims on shared endpoints.
+var taskPluginKeys = map[constant.TaskPlatform]string{
+	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSeedanceSLS)): "seedance-sls",
+	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeTokenHub)):    "tencent-tokenhub",
+	constant.TaskPlatformSuno:                                            "sunoapi",
+	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeAli)):         "alibaba",
+	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeKling)):       "kling",
+	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeJimeng)):      "jimeng",
+	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVidu)):        "vidu",
+	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeDoubaoVideo)): "doubao",
+	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVolcEngine)):  "doubao",
+	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeGemini)):      "google",
+	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeMiniMax)):     "hailuo",
+	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSora)):        "sora",
+	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeOpenAI)):      "sora",
+	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVertexAi)):    "vertex-ai",
+}
+
+func LegacyTaskPluginKey(platform constant.TaskPlatform) (string, bool) {
+	key, ok := taskPluginKeys[platform]
+	return key, ok
+}
+
+// VideoRelayChannelTypes limits ordinary video candidates to enabled drivers
+// understood by the task submitter. A non-nil empty list permits only plugins
+// explicitly bound to the endpoint.
+func (g *RoutingGeneration) VideoRelayChannelTypes() []int {
+	types := make([]int, 0, len(taskPluginKeys))
+	for platform, key := range taskPluginKeys {
+		channelType, err := strconv.Atoi(string(platform))
+		if err != nil {
+			continue
+		}
+		if _, enabled := g.Get(key); enabled {
+			types = append(types, channelType)
+		}
+	}
+	return types
+}
+
 func (g *RoutingGeneration) GetByChannelType(channelType int) (*LoadedPlugin, bool) {
 	if g == nil || channelType == 0 || channelType == constant.ChannelTypeTaskPlugin {
 		return nil, false

@@ -370,6 +370,9 @@ func RouteTaskPluginEndpoint() gin.HandlerFunc {
 		}
 
 		filter := dto.ChannelFilter{Kind: dto.FilterTaskPluginEndpoint}
+		if endpoint.Protocol == "openai_video" || endpoint.Protocol == pluginruntime.ProtocolVideoGenerations {
+			filter.VideoRelayChannelTypes = generation.VideoRelayChannelTypes()
+		}
 		for _, candidate := range endpoint.Candidates {
 			filter.TaskPluginKeys = append(filter.TaskPluginKeys, candidate.Plugin.Meta.Key)
 			filter.TaskPluginChannelTypes = append(filter.TaskPluginChannelTypes, candidate.Plugin.Meta.ChannelTypes...)
@@ -379,8 +382,27 @@ func RouteTaskPluginEndpoint() gin.HandlerFunc {
 		constraints.AddFilter(filter)
 		constraints.AddFilter(dto.ChannelFilter{Kind: dto.FilterRequestPath, RequestPath: c.Request.URL.Path})
 		group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
-		channel, _, selectErr := service.SelectChannelForRequest(c, request.Model, &service.RetryParam{
-			Ctx:                    c,
+		if originalSize, ok := common.GetContextKeyType[int64](c, constant.ContextKeySelectionBodySize); ok {
+			request.RequestBodySize = &originalSize
+		} else if request.RequestBodySize == nil {
+			// Multipart decoding already buffered the body. Use its measured
+			// size, including file parts, before competing across handlers.
+			storage, err := common.GetBodyStorage(c)
+			if err != nil {
+				abortWithOpenAiMessage(c, invalidRequestStatus(err), i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
+				return
+			}
+			request.RequestBodySize = common.GetPointer(storage.Size())
+		}
+		selectionCtx := c
+		if group == "auto" {
+			// The initial pass chooses the handler only. Canonicalization,
+			// decoder filtering and origin pins can change the eligible groups.
+			// Distribute must start with the original cursor and group.
+			selectionCtx = c.Copy()
+		}
+		channel, _, selectErr := service.SelectChannelForRequest(selectionCtx, request.Model, &service.RetryParam{
+			Ctx:                    selectionCtx,
 			ModelName:              request.Model,
 			TokenGroup:             group,
 			RequestBody:            request.RequestBody,
@@ -389,9 +411,11 @@ func RouteTaskPluginEndpoint() gin.HandlerFunc {
 			RequestPath:            c.Request.URL.Path,
 			Retry:                  common.GetPointer(0),
 		})
-		c.Set(contextKeyTaskPluginEndpointSelection, taskPluginEndpointSelection{
-			Generation: generation, Channel: channel, Model: request.Model,
-		})
+		selection := taskPluginEndpointSelection{Generation: generation, Model: request.Model}
+		if group != "auto" && selectErr == nil {
+			selection.Channel = channel
+		}
+		c.Set(contextKeyTaskPluginEndpointSelection, selection)
 		if selectErr != nil {
 			// Keep the existing plugin diagnostics and canonical-model lookup
 			// when selection cannot resolve the client's original spelling.
@@ -580,6 +604,19 @@ func unsupportedProtocolFormMessage(candidates []pluginruntime.ProtocolBinding, 
 		return message
 	}
 	return message + " Set " + strings.Join(forms, " or ") + "."
+}
+
+// SharedVideoModelRateLimit counts both winners of a shared video route.
+// Unclaimed legacy video models keep their existing middleware chain.
+func SharedVideoModelRateLimit() gin.HandlerFunc {
+	limit := ModelRequestRateLimit()
+	return func(c *gin.Context) {
+		if _, shared := c.Get(contextKeyTaskPluginEndpointSelection); !shared {
+			c.Next()
+			return
+		}
+		limit(c)
+	}
 }
 
 // TaskPluginEndpointOnly applies middleware only after a shared endpoint has

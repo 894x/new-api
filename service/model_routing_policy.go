@@ -66,8 +66,15 @@ func (p *RetryParam) parameterCapabilityChecker() *relayparam.SelectionCapabilit
 // and task retries. Token-group membership is checked independently so policy
 // never grants access outside the token's own candidate groups.
 func ValidateSelectedChannelGroupPolicy(c *gin.Context, channelID int, modelName string) error {
+	_, err := resolveSelectedChannelGroup(c, channelID, modelName)
+	return err
+}
+
+// Resolve the actual authorized group for a pin so billing and retries use
+// the origin channel's group even when no prior auto selection was committed.
+func resolveSelectedChannelGroup(c *gin.Context, channelID int, modelName string) (string, error) {
 	if boundID := common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId); boundID != 0 && boundID != channelID {
-		return ErrGroupModelChannelDenied
+		return "", ErrGroupModelChannelDenied
 	}
 	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 	group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
@@ -76,12 +83,12 @@ func ValidateSelectedChannelGroupPolicy(c *gin.Context, channelID int, modelName
 	if group != "auto" {
 		permitted, poolErr := param.ModelRoutingPoolAllows(group, channelID)
 		if poolErr != nil {
-			return poolErr
+			return "", poolErr
 		}
 		if permitted && model.IsChannelEnabledForGroupModel(group, modelName, channelID) {
-			return nil
+			return group, nil
 		}
-		return ErrGroupModelChannelDenied
+		return "", ErrGroupModelChannelDenied
 	}
 	for _, candidate := range GetRequestAutoGroups(c, userGroup) {
 		if selectedGroup != "" && candidate != selectedGroup {
@@ -89,13 +96,13 @@ func ValidateSelectedChannelGroupPolicy(c *gin.Context, channelID int, modelName
 		}
 		permitted, err := param.ModelRoutingPoolAllows(candidate, channelID)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if permitted && model.IsChannelEnabledForGroupModel(candidate, modelName, channelID) {
-			return nil
+			return candidate, nil
 		}
 	}
-	return ErrGroupModelChannelDenied
+	return "", ErrGroupModelChannelDenied
 }
 
 // GetUserGroupsEnabledModels exposes models with an enabled channel in the

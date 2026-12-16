@@ -394,16 +394,20 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 				return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "The specified channel has no replica for every referenced asset"}
 			}
 		}
-		if err := ValidateSelectedChannelGroupPolicy(c, channel.Id, modelName); err != nil {
+		selectedGroup, err := resolveSelectedChannelGroup(c, channel.Id, modelName)
+		if err != nil {
 			return nil, "", &ChannelSelectError{StatusCode: http.StatusForbidden, Message: "channel_excluded_by_routing_policy"}
 		}
-		if recovering, err := retry.channelRecovering(retry.TokenGroup, channel.Id); err != nil || recovering {
+		if recovering, err := retry.channelRecovering(selectedGroup, channel.Id); err != nil || recovering {
 			return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "channel_recovering"}
 		}
-		if err := retry.ApplyChannelRetryPolicy(common.GetContextKeyString(c, constant.ContextKeyUsingGroup), channel.Id); err != nil {
+		if retry.TokenGroup == "auto" {
+			common.SetContextKey(c, constant.ContextKeyAutoGroup, selectedGroup)
+		}
+		if err := retry.ApplyChannelRetryPolicy(selectedGroup, channel.Id); err != nil {
 			return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "user_channel_routing_unavailable"}
 		}
-		return channel, "", nil
+		return channel, selectedGroup, nil
 	}
 
 	usingGroup := retry.TokenGroup

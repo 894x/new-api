@@ -80,6 +80,29 @@ func TestCacheTTLHeaderBillingAndProductionReplay(t *testing.T) {
 	}
 }
 
+func TestReportedOpenAIWriteTTLPrecedesCompatibilityHeaders(t *testing.T) {
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	h := http.Header{}
+	h.Set(cacheWrite5mHeader, "1000")
+	h.Set(cacheWrite1hHeader, "0")
+	CaptureUpstreamResponseHeaders(ctx, h)
+	var usage dto.Usage
+	require.NoError(t, common.UnmarshalJsonStr(`{"input_tokens":1000,"total_tokens":1000,"input_tokens_details":{"cache_write_tokens":1000,"cache_write_tokens_details":{"ttl_12h_tokens":1000,"ttl_30m_tokens":0}}}`, &usage))
+	usage.BillingUsage = dto.NewOpenAIResponsesBillingUsage(&usage)
+	billed := cacheCreationUsageFromHeaders(ctx, effectiveBillingUsage(&usage))
+	const expr = "p*2+cc*2+cc12h*4"
+	params := BuildTieredTokenParams(billed, false, billingexpr.UsedVars(expr))
+	info := makeRelayInfo(expr, 1, 1000, 0)
+	ok, quota, _ := TryTieredSettle(info, params)
+	require.True(t, ok)
+	assert.Equal(t, 1000.0, params.CC12h)
+	assert.Equal(t, 2000, quota)
+	info.PriceData = hosttypes.PriceData{ModelRatio: 1, CacheCreationRatio: 1, CacheCreation5mRatio: 1, CacheCreation12hRatio: 2, GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}}
+	summary := calculateTextQuotaSummary(ctx, info, billed)
+	assert.Equal(t, 1000, summary.CacheCreationTokens12h)
+	assert.Equal(t, 2000, summary.Quota)
+}
+
 func TestCacheTTLQuotaSummaryIndependentOfProtocol(t *testing.T) {
 	for _, semantic := range []string{"openai", "anthropic"} {
 		for _, counts := range []struct{ five, hour, unknown, read int }{
