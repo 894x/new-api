@@ -12,8 +12,10 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -359,6 +361,106 @@ func TestRelayTerminalErrorLogsDoNotDuplicateChannelErrors(t *testing.T) {
 			var count int64
 			require.NoError(t, logDB.Model(&model.Log{}).Where("request_id = ?", tc.name).Count(&count).Error)
 			assert.Equal(t, int64(tc.wantErrors), count)
+		})
+	}
+}
+
+func TestRetryPreservesLastFailureWithoutFallback(t *testing.T) {
+	mainDB, logDB := setupRelayErrorLogDatabases(t)
+	configureTokenAutoGroupsTest(t, "2", `["default","vip"]`)
+	oldRetry, oldCount, oldRatios := common.RetryTimes, constant.CountToken, ratio_setting.ModelRatio2JSONString()
+	t.Cleanup(func() {
+		common.RetryTimes, constant.CountToken = oldRetry, oldCount
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(oldRatios))
+	})
+	common.RetryTimes, constant.CountToken = 3, false
+	const modelName = "retry-no-fallback"
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"retry-no-fallback":0}`))
+	service.InitHttpClient()
+	var hits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if hits.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, err := w.Write([]byte(`{"error":{"message":"first channel unavailable","type":"server_error"}}`))
+			assert.NoError(t, err)
+			return
+		}
+		w.WriteHeader(http.StatusBadGateway)
+		_, err := w.Write([]byte(`{"error":{"message":"upstream busy","type":"server_error"}}`))
+		assert.NoError(t, err)
+	}))
+	t.Cleanup(upstream.Close)
+	for i := range 2 {
+		ch := &model.Channel{Id: 801 + i, Name: fmt.Sprintf("retry-%d", i), Type: constant.ChannelTypeOpenAI, Key: "test-key", Models: modelName, Group: "default", Status: common.ChannelStatusEnabled, BaseURL: &upstream.URL, Priority: common.GetPointer(int64(2 - i)), AutoBan: common.GetPointer(0)}
+		require.NoError(t, mainDB.Create(ch).Error)
+		require.NoError(t, ch.AddAbilities(nil))
+		require.NoError(t, mainDB.Create(&model.UserGroupChannelRoutingOverride{
+			RoutingGroup:               "default",
+			UserChannelRoutingOverride: model.UserChannelRoutingOverride{UserId: 7, Model: modelName, ChannelId: ch.Id, RetryTimes: common.GetPointer(1)},
+		}).Error)
+	}
+	require.NoError(t, mainDB.Create(&model.User{Id: 8, Username: "pool-user", Group: "default", AffCode: "pool8", Quota: 100000}).Error)
+	require.NoError(t, model.SaveModelRoutingPool(&model.ModelRoutingPool{
+		RoutingGroup: "default", Model: modelName, Mode: model.RoutingModePriority,
+		Channels: []model.ModelRoutingPoolChannel{{ChannelID: 801, Enabled: true, Priority: 2}, {ChannelID: 802, Enabled: true, Priority: 1}},
+	}, ""))
+	for _, tc := range []struct {
+		name   string
+		groups []string
+		task   bool
+	}{
+		{name: "pool exhausted with retries remaining"},
+		{name: "last group", groups: []string{"default"}},
+		{name: "empty next group", groups: []string{"default", "vip"}},
+		{name: "task with empty next group", groups: []string{"default", "vip"}, task: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"retry-no-fallback","messages":[{"role":"user","content":"hi"}]}`))
+			c.Request.Header.Set("Content-Type", "application/json")
+			t.Cleanup(func() { common.CleanupBodyStorage(c) })
+			c.Set(common.RequestIdKey, tc.name)
+			group, userID := "default", 8
+			if len(tc.groups) > 0 {
+				group, userID = "auto", 7
+				common.SetContextKey(c, constant.ContextKeyTokenAutoGroups, tc.groups)
+				common.SetContextKey(c, constant.ContextKeyTokenCrossGroupRetry, true)
+			}
+			c.Set("id", userID)
+			c.Set("role", common.RoleAdminUser)
+			common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+			common.SetContextKey(c, constant.ContextKeyUsingGroup, group)
+			common.SetContextKey(c, constant.ContextKeyTokenGroup, group)
+			first, _, selectErr := service.SelectChannelForRequest(c, modelName, &service.RetryParam{Ctx: c, TokenGroup: group, ModelName: modelName})
+			require.Nil(t, selectErr)
+			require.Nil(t, middleware.SetupContextForSelectedChannel(c, first, modelName))
+			if tc.task {
+				info := &relaycommon.RelayInfo{TokenGroup: "auto", UsingGroup: "default", OriginModelName: modelName, TaskRelayInfo: &relaycommon.TaskRelayInfo{}}
+				var last *dto.TaskError
+				_, taskErr := executeTaskSubmissionWith(c, info, func(c *gin.Context, info *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+					info.InitChannelMeta(c)
+					last = &dto.TaskError{StatusCode: http.StatusBadGateway, Code: "upstream_busy", Message: "upstream busy"}
+					return nil, last
+				})
+				require.Same(t, last, taskErr)
+			} else {
+				hits.Store(0)
+				Relay(c, types.RelayFormatOpenAI)
+				assert.Equal(t, http.StatusBadGateway, recorder.Code, recorder.Body.String())
+				assert.Contains(t, recorder.Body.String(), "upstream busy")
+				assert.Equal(t, int32(2), hits.Load())
+			}
+			assert.Equal(t, []string{"801", "802"}, c.GetStringSlice("use_channel"))
+			var count int64
+			require.NoError(t, logDB.Model(&model.Log{}).Where("request_id = ?", tc.name).Count(&count).Error)
+			assert.Equal(t, int64(2), count)
+			if len(tc.groups) == 1 {
+				events := service.RequestPolicy(c).Events()
+				require.NotEmpty(t, events)
+				assert.Equal(t, "attempt_budget_exhausted", events[len(events)-1].Decision.Reason)
+			}
 		})
 	}
 }
