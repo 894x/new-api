@@ -133,7 +133,6 @@ func TestResponsesTerminalStopsOpenTransport(t *testing.T) {
 
 func TestTextStreamDisconnectSettlesObservedUsage(t *testing.T) {
 	service.InitHttpClient()
-	service.InitTokenEncoders()
 	oldDB, oldLogDB := model.DB, model.LOG_DB
 	oldMainType, oldLogType := common.MainDatabaseType(), common.LogDatabaseType()
 	oldBatch, oldRedis, oldConsume, oldErrors := common.BatchUpdateEnabled, common.RedisEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled

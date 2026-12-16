@@ -18,36 +18,22 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tiktoken-go/tokenizer"
-	"github.com/tiktoken-go/tokenizer/codec"
 )
 
-type capacityCountingCodec struct {
-	tokenizer.Codec
-	calls map[string]int
-}
-
-func (c *capacityCountingCodec) Count(text string) (int, error) {
-	c.calls[text]++
-	return c.Codec.Count(text)
-}
-
 func TestFinalChannelCapacityReusesUnchangedTextCounts(t *testing.T) {
-	counter := &capacityCountingCodec{Codec: codec.NewCl100kBase(), calls: make(map[string]int)}
 	const modelName = "gpt-4o"
-	tokenEncoderMutex.Lock()
-	previous, existed := tokenEncoderMap[modelName]
-	tokenEncoderMap[modelName] = counter
-	tokenEncoderMutex.Unlock()
-	t.Cleanup(func() {
-		tokenEncoderMutex.Lock()
-		defer tokenEncoderMutex.Unlock()
-		if existed {
-			tokenEncoderMap[modelName] = previous
-		} else {
-			delete(tokenEncoderMap, modelName)
-		}
-	})
+	callsByText := make(map[string]int)
+	newRequest := func() *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Set(requestTextTokenCacheKey, &requestTextTokenCache{
+			counts: make(map[requestTextTokenKey]int),
+			count: func(text, model string) int {
+				callsByText[text]++
+				return CountTextToken(text, model)
+			},
+		})
+		return c
+	}
 
 	for _, tc := range []struct {
 		name, body string
@@ -62,8 +48,8 @@ func TestFinalChannelCapacityReusesUnchangedTextCounts(t *testing.T) {
 		{"protocol conversion", `{"messages":[{"role":"user","content":"hello world"}],"max_tokens":0}`, types.RelayFormatClaude},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			clear(counter.calls)
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			clear(callsByText)
+			c := newRequest()
 			common.SetContextKey(c, constant.ContextKeyOriginalModel, modelName)
 			info := &relaycommon.RelayInfo{
 				RelayFormat: types.RelayFormatOpenAI, RelayMode: relayconstant.RelayModeChatCompletions,
@@ -81,8 +67,8 @@ func TestFinalChannelCapacityReusesUnchangedTextCounts(t *testing.T) {
 			defer closer.Close()
 			reserved, err := EstimateFinalChannelModelCapacityTokens(c, info, body, 0)
 			require.NoError(t, err)
-			assert.Equal(t, 1, counter.calls[initialText], "final admission must not recount unchanged billing text")
-			for text, calls := range counter.calls {
+			assert.Equal(t, 1, callsByText[initialText], "final admission must not recount unchanged billing text")
+			for text, calls := range callsByText {
 				assert.Equal(t, 1, calls, "each distinct text is counted once: %q", text)
 			}
 			billingTokens := common.GetContextKeyInt(c, constant.ContextKeyPromptTokens)
@@ -90,16 +76,16 @@ func TestFinalChannelCapacityReusesUnchangedTextCounts(t *testing.T) {
 
 			// A retry of the same outbound body reuses counts without reusing
 			// the reservation itself (output and opaque fields are still checked).
-			callCount := len(counter.calls)
+			callCount := len(callsByText)
 			retried, err := EstimateFinalChannelModelCapacityTokens(c, info, body, 0)
 			require.NoError(t, err)
 			assert.Equal(t, reserved, retried)
-			assert.Len(t, counter.calls, callCount)
-			for _, calls := range counter.calls {
+			assert.Len(t, callsByText, callCount)
+			for _, calls := range callsByText {
 				assert.Equal(t, 1, calls)
 			}
 
-			fresh, _ := gin.CreateTestContext(httptest.NewRecorder())
+			fresh := newRequest()
 			common.SetContextKey(fresh, constant.ContextKeyOriginalModel, modelName)
 			expected, err := EstimateFinalChannelModelCapacityTokens(fresh, info, body, 0)
 			require.NoError(t, err)
@@ -107,7 +93,7 @@ func TestFinalChannelCapacityReusesUnchangedTextCounts(t *testing.T) {
 			switch tc.name {
 			case "unchanged":
 				assert.Equal(t, int64(tokens), reserved)
-				assert.Equal(t, 2, counter.calls[initialText], "counts must not be shared across requests")
+				assert.Equal(t, 2, callsByText[initialText], "counts must not be shared across requests")
 			case "output limit and choices":
 				assert.Equal(t, int64(tokens+20), reserved)
 			case "protocol conversion":
@@ -119,21 +105,8 @@ func TestFinalChannelCapacityReusesUnchangedTextCounts(t *testing.T) {
 	}
 	t.Run("model change", func(t *testing.T) {
 		const otherModel = "gpt-4"
-		tokenEncoderMutex.Lock()
-		previous, existed := tokenEncoderMap[otherModel]
-		tokenEncoderMap[otherModel] = counter
-		tokenEncoderMutex.Unlock()
-		t.Cleanup(func() {
-			tokenEncoderMutex.Lock()
-			defer tokenEncoderMutex.Unlock()
-			if existed {
-				tokenEncoderMap[otherModel] = previous
-			} else {
-				delete(tokenEncoderMap, otherModel)
-			}
-		})
-		clear(counter.calls)
-		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		clear(callsByText)
+		c := newRequest()
 		meta := &types.TokenCountMeta{CombineText: "same text"}
 		info := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatOpenAI}
 		for _, name := range []string{modelName, otherModel, modelName} {
@@ -141,7 +114,7 @@ func TestFinalChannelCapacityReusesUnchangedTextCounts(t *testing.T) {
 			_, err := CountRequestToken(c, meta, info)
 			require.NoError(t, err)
 		}
-		assert.Equal(t, 2, counter.calls[meta.CombineText], "each model must use its own text count")
+		assert.Equal(t, 2, callsByText[meta.CombineText], "each model must use its own text count")
 	})
 }
 

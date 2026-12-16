@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-contrib/static"
 	"github.com/gin-gonic/gin"
 )
 
@@ -159,19 +159,25 @@ func rateLimitFactory(maxRequestNum int, duration int64, mark string) func(c *gi
 	}
 }
 
-func GlobalWebRateLimit() func(c *gin.Context) {
-	if !common.GlobalWebRateLimitEnable {
-		return defNext
+// GlobalWebRateLimit limits dashboard pages and other fallback paths per IP.
+// Files that exist in the frontend build count against a separate static
+// limiter instead, so lazy-loaded chunks and icons do not use up the page
+// budget. The static limiter is disabled by default.
+func GlobalWebRateLimit(frontendFS static.ServeFileSystem) func(c *gin.Context) {
+	webLimit := defNext
+	if common.GlobalWebRateLimitEnable {
+		webLimit = rateLimitFactory(common.GlobalWebRateLimitNum, common.GlobalWebRateLimitDuration, "GW")
 	}
-	limit := rateLimitFactory(common.GlobalWebRateLimitNum, common.GlobalWebRateLimitDuration, "GW")
+	staticLimit := defNext
+	if common.GlobalStaticRateLimitEnable {
+		staticLimit = rateLimitFactory(common.GlobalStaticRateLimitNum, common.GlobalStaticRateLimitDuration, "GS")
+	}
 	return func(c *gin.Context) {
-		// A cold frontend load can fetch more assets than the page limit allows.
-		if (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) &&
-			strings.HasPrefix(c.Request.URL.Path, "/static/") {
-			c.Next()
+		if (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) && frontendFS.Exists("/", c.Request.URL.Path) {
+			staticLimit(c)
 			return
 		}
-		limit(c)
+		webLimit(c)
 	}
 }
 

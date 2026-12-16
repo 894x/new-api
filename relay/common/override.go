@@ -56,11 +56,14 @@ type paramOverrideAuditRecorder struct {
 
 type ConditionOperation struct {
 	Path           string `json:"path"`                 // JSON路径
-	Mode           string `json:"mode"`                 // full, prefix, suffix, contains, gt, gte, lt, lte, in, subset
+	Mode           string `json:"mode"`                 // full, prefix, suffix, contains, regex, gt, gte, lt, lte, in, subset
 	Value          any    `json:"value"`                // 匹配的值
 	ValuePath      string `json:"value_path,omitempty"` // Read comparison value from the current request root.
 	Invert         bool   `json:"invert"`               // 反选功能，true表示取反结果
 	PassMissingKey bool   `json:"pass_missing_key"`     // 未获取到json key时的行为
+
+	// Reuse the compiled pattern across prune candidates in the same request.
+	regex *regexp.Regexp
 }
 
 type ParamOperation struct {
@@ -643,8 +646,8 @@ func checkConditionsWithLookup(lookup func(string) gjson.Result, contextJSON str
 		return true, nil // 没有条件，直接通过
 	}
 	all := strings.ToUpper(logic) == "AND"
-	for _, condition := range conditions {
-		result, err := checkSingleCondition(lookup, contextJSON, condition)
+	for i := range conditions {
+		result, err := checkSingleCondition(lookup, contextJSON, &conditions[i])
 		if err != nil {
 			return false, err
 		}
@@ -658,13 +661,16 @@ func checkConditionsWithLookup(lookup func(string) gjson.Result, contextJSON str
 	return all, nil
 }
 
-func checkSingleCondition(lookup func(string) gjson.Result, contextJSON string, condition ConditionOperation) (bool, error) {
+func checkSingleCondition(lookup func(string) gjson.Result, contextJSON string, condition *ConditionOperation) (bool, error) {
 	if condition.ValuePath != "" {
 		value := lookup(condition.ValuePath)
 		if !value.Exists() {
 			return false, fmt.Errorf("condition value_path %s does not exist", condition.ValuePath)
 		}
-		condition.Value = value.Value()
+		resolved := *condition
+		resolved.Value = value.Value()
+		resolved.regex = nil
+		condition = &resolved
 	}
 	value := lookup(condition.Path)
 	if !value.Exists() && contextJSON != "" {
@@ -684,7 +690,7 @@ func checkSingleCondition(lookup func(string) gjson.Result, contextJSON string, 
 	}
 	targetValue := gjson.ParseBytes(targetBytes)
 
-	result, err := compareGjsonValues(value, targetValue, strings.ToLower(condition.Mode))
+	result, err := condition.compareGjsonValues(value, targetValue)
 	if err != nil {
 		return false, fmt.Errorf("comparison failed for path %s: %v", condition.Path, err)
 	}
@@ -741,7 +747,8 @@ func processNegativeIndex(data []byte, path string) string {
 }
 
 // compareGjsonValues 直接比较两个gjson.Result，支持所有比较模式
-func compareGjsonValues(jsonValue, targetValue gjson.Result, mode string) (bool, error) {
+func (condition *ConditionOperation) compareGjsonValues(jsonValue, targetValue gjson.Result) (bool, error) {
+	mode := strings.ToLower(condition.Mode)
 	switch mode {
 	case "in", "subset":
 		return compareSetValues(jsonValue, targetValue, mode)
@@ -753,6 +760,18 @@ func compareGjsonValues(jsonValue, targetValue gjson.Result, mode string) (bool,
 		return strings.HasSuffix(jsonValue.String(), targetValue.String()), nil
 	case "contains":
 		return strings.Contains(jsonValue.String(), targetValue.String()), nil
+	case "regex":
+		if targetValue.Type != gjson.String {
+			return false, fmt.Errorf("regex pattern must be a string")
+		}
+		if condition.regex == nil {
+			re, err := regexp.Compile(targetValue.String())
+			if err != nil {
+				return false, fmt.Errorf("invalid regex pattern: %w", err)
+			}
+			condition.regex = re
+		}
+		return condition.regex.MatchString(jsonValue.String()), nil
 	case "gt":
 		return compareNumeric(jsonValue, targetValue, "gt")
 	case "gte":

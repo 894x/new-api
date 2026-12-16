@@ -333,3 +333,38 @@ func requireOrderedSubstrings(t *testing.T, s string, parts ...string) {
 		offset += idx + len(part)
 	}
 }
+
+func TestConvertedStreamFailurePreservesDeliveredUsage(t *testing.T) {
+	prepareDynamicRoutingStreamTest(t)
+	t.Run("responses to chat keeps reported usage and failure", func(t *testing.T) {
+		body := "data: " + `{"type":"response.output_text.delta","delta":"hello"}` + "\n\n" +
+			"data: " + `{"type":"response.failed","response":{"status":"failed","error":{"type":"server_error","message":"failed"},"usage":{"input_tokens":7,"output_tokens":3,"total_tokens":10}}}` + "\n\n"
+		c, recorder, resp, info := newResponsesChatTestContext(t, body, true)
+		beginDynamicRoutingStreamAttempt(info, resp.StatusCode)
+		usage, apiErr := OaiResponsesToChatStreamHandler(c, info, resp)
+		require.Nil(t, apiErr)
+		require.NotNil(t, usage)
+		assert.Equal(t, 7, usage.PromptTokens)
+		assert.Equal(t, 3, usage.CompletionTokens)
+		assert.Contains(t, recorder.Body.String(), `"error"`)
+		assert.NotContains(t, recorder.Body.String(), "[DONE]")
+		sample, observed := info.FinishDynamicRoutingAttempt(apiErr)
+		require.True(t, observed)
+		assert.False(t, sample.Success)
+	})
+	t.Run("chat to responses estimates partial output without retry", func(t *testing.T) {
+		body := "data: " + `{"id":"chatcmpl_1","model":"gpt-test","choices":[{"index":0,"delta":{"content":"hello"}}]}` + "\n\n" +
+			"data: " + `{"error":{"type":"server_error","message":"failed"},"status_code":502}` + "\n\n"
+		c, recorder, resp, info := newResponsesChatTestContext(t, body, true)
+		info.RelayFormat = types.RelayFormatOpenAIResponses
+		info.SetEstimatePromptTokens(7)
+		usage, apiErr := OaiChatToResponsesStreamHandler(c, info, resp)
+		require.NotNil(t, apiErr)
+		assert.True(t, types.IsResponseCommittedError(apiErr))
+		require.NotNil(t, usage)
+		assert.Equal(t, 7, usage.PromptTokens)
+		assert.Positive(t, usage.CompletionTokens)
+		assert.Contains(t, recorder.Body.String(), "response.failed")
+		assert.NotContains(t, recorder.Body.String(), "response.completed")
+	})
+}
