@@ -131,6 +131,18 @@ function renderHeader(variant?: 'default' | 'studio') {
 }
 
 describe('PublicHeader studio navigation', () => {
+  it('triggers the logo animation on the image area only, excluding the site name', () => {
+    renderHeader()
+    const header = within(screen.getByRole('banner'))
+    const target = header.getByRole('img', { name: 'logo' }).parentElement
+    expect(target).not.toContainElement(header.getByText('New API'))
+    expect(target).toHaveClass(
+      'motion-safe:hover:scale-110',
+      'motion-safe:hover:-rotate-6'
+    )
+    expect(target?.className).not.toContain('group-hover')
+  })
+
   it('places ordered friend links between About and language and keeps overflow keyboard accessible', async () => {
     const user = userEvent.setup()
     const media = window.matchMedia

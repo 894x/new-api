@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
 import { useStatus } from '@/hooks/use-status'
 import { api } from '@/lib/api'
+import { DEFAULT_LOGO } from '@/lib/constants'
 import {
   getModuleAccessForGuard,
   type HeaderNavModule,
@@ -83,10 +84,50 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  document.head
+    .querySelectorAll('link[rel~="icon"]')
+    .forEach((link) => link.remove())
   queryClients.splice(0).forEach((client) => client.clear())
   apiClient.get = originalGet
   window.localStorage.clear()
   useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
+})
+
+describe('site favicon', () => {
+  test('uses the site logo on first load and replaces it when settings change', async () => {
+    const queryClient = createQueryClient()
+    const placeholder = document.createElement('link')
+    placeholder.rel = 'icon'
+    placeholder.href = 'data:,'
+    document.head.appendChild(placeholder)
+
+    for (const logo of ['https://example.com/site.svg', '/updated.png', '']) {
+      apiClient.get = async () => ({ data: { success: true, data: { logo } } })
+      await queryClient.invalidateQueries({ queryKey: STATUS_QUERY_KEY })
+      await queryClient.fetchQuery(statusQueryOptions)
+
+      const icons = document.head.querySelectorAll('link[rel~="icon"]')
+      expect(icons).toHaveLength(1)
+      expect(icons[0]).toHaveAttribute('href', logo || DEFAULT_LOGO)
+    }
+  })
+
+  test('keeps the last site logo if the status refresh fails', async () => {
+    const queryClient = createQueryClient()
+    apiClient.get = async () => ({
+      data: { success: true, data: { logo: '/site.png' } },
+    })
+    await ensureStatus(queryClient)
+    await queryClient.invalidateQueries({ queryKey: STATUS_QUERY_KEY })
+    apiClient.get = async () => {
+      throw new Error('Status unavailable')
+    }
+    await expect(queryClient.fetchQuery(statusQueryOptions)).rejects.toThrow()
+    expect(document.head.querySelector('link[rel~="icon"]')).toHaveAttribute(
+      'href',
+      '/site.png'
+    )
+  })
 })
 
 describe('shared status query deduplication', () => {

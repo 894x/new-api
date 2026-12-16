@@ -40,6 +40,7 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { defaultTopNavLinks } from '../config/top-nav.config'
+import { SITE_LOGO_CLASS } from '../constants'
 import type { TopNavLink } from '../types'
 import { FriendLinks } from './friend-links'
 import { DoodleNavIcon } from './hand-drawn-nav-icons'
@@ -242,18 +243,8 @@ export function PublicHeader(props: PublicHeaderProps) {
           >
             {/* Logo */}
             <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1'>
-              <Link
-                to={homeUrl}
-                className='group flex min-w-0 items-center gap-2.5'
-              >
-                <div
-                  className={cn(
-                    'flex size-7 shrink-0 items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)]',
-                    isStudio
-                      ? 'group-hover:scale-110 group-hover:-rotate-6 group-hover:drop-shadow-[0_0_8px_rgba(99,102,241,0.45)]'
-                      : 'group-hover:scale-105'
-                  )}
-                >
+              <Link to={homeUrl} className='flex min-w-0 items-center gap-2.5'>
+                <div className={cn(SITE_LOGO_CLASS, 'size-7')}>
                   {logoContent}
                 </div>
                 <span

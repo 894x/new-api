@@ -82,7 +82,8 @@ if (!rootElement) {
     // Cache-first
     const cached = readCachedStatus()
     if (cached?.system_name) apply(cached.system_name as string)
-    applyFaviconToDom((cached?.logo as string) || DEFAULT_LOGO)
+    const cachedLogo = cached?.logo as string | undefined
+    if (cachedLogo) applyFaviconToDom(cachedLogo)
 
     // Background refresh through the shared cache. This primes ['status']
     // before React mounts, so the root guard and every status consumer reuse
@@ -92,10 +93,10 @@ if (!rootElement) {
       .ensureQueryData(statusQueryOptions)
       .then((s) => {
         if (s?.system_name) apply(s.system_name as string)
-        applyFaviconToDom((s?.logo as string) || DEFAULT_LOGO)
+        if (!s && !cachedLogo) applyFaviconToDom(DEFAULT_LOGO)
       })
       .catch(() => {
-        /* empty */
+        if (!cachedLogo) applyFaviconToDom(DEFAULT_LOGO)
       })
   } catch {
     /* empty */

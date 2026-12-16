@@ -20,6 +20,9 @@ For commercial licensing, please contact support@quantumnous.com
  * Layout constants and configurations
  */
 
+export const SITE_LOGO_CLASS =
+  'flex shrink-0 items-center justify-center transition-[scale,rotate,filter] duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)] motion-safe:hover:scale-110 motion-safe:hover:-rotate-6 motion-safe:hover:drop-shadow-[0_0_8px_rgba(99,102,241,0.45)]'
+
 /**
  * Animation variants for mobile drawer
  */

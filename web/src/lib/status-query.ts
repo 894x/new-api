@@ -20,6 +20,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 
 import { getStatus } from '@/lib/api'
 import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
+import { applyFaviconToDom } from '@/lib/dom-utils'
 import {
   useSystemConfigStore,
   type CurrencyConfig,
@@ -128,15 +129,16 @@ function writeCachedStatus(status: StatusData | null): void {
 /**
  * The single `/api/status` request.
  *
- * Owns both side effects of a successful read — syncing the system-config store
- * and writing the localStorage snapshot — so consumers never repeat either one.
+ * Keep the favicon in sync on every refresh, even on pages without a logo.
  */
 async function fetchStatus(): Promise<StatusData | null> {
   const status = (await getStatus()) as StatusData | null
 
   if (status) {
     try {
-      useSystemConfigStore.getState().setConfig(mapStatusDataToConfig(status))
+      const config = mapStatusDataToConfig(status)
+      if (config.logo) applyFaviconToDom(config.logo)
+      useSystemConfigStore.getState().setConfig(config)
     } catch (err) {
       if (import.meta.env.DEV) {
         // eslint-disable-next-line no-console

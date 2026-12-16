@@ -22,9 +22,11 @@ import { useTranslation } from 'react-i18next'
 import { LanguageSwitcher } from '@/components/language-switcher'
 import { Footer } from '@/components/layout/components/footer'
 import { HeaderLogo } from '@/components/layout/components/header-logo'
+import { SITE_LOGO_CLASS } from '@/components/layout/constants'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useSystemConfig } from '@/hooks/use-system-config'
+import { cn } from '@/lib/utils'
 
 type AuthLayoutProps = {
   children: React.ReactNode
@@ -38,11 +40,8 @@ export function AuthLayout(props: AuthLayoutProps) {
     <div className='studio-home-shell relative flex min-h-svh flex-col overflow-x-clip'>
       <header className='relative z-10 w-full'>
         <div className='studio-header-nav flex h-16 items-center justify-between gap-3'>
-          <Link
-            to='/'
-            className='group flex min-w-0 items-center gap-2.5 transition-opacity hover:opacity-90'
-          >
-            <div className='flex size-7 shrink-0 items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)] group-hover:scale-110 group-hover:-rotate-6'>
+          <Link to='/' className='flex min-w-0 items-center gap-2.5'>
+            <div className={cn(SITE_LOGO_CLASS, 'size-7')}>
               {loading ? (
                 <Skeleton className='size-full rounded-lg' />
               ) : (

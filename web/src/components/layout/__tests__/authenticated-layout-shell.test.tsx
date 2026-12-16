@@ -245,6 +245,24 @@ describe('AuthenticatedLayout borderless tonal shell', () => {
     expect(version.parentElement).toHaveClass('hidden', 'sm:contents')
   })
 
+  it('limits the sidebar and mobile logo animations to the logo hit area', () => {
+    renderWithProviders(<AuthenticatedLayout>Body</AuthenticatedLayout>)
+
+    const brands = screen.getAllByRole('link', { name: 'Go to home' })
+    expect(brands).toHaveLength(2)
+    for (const brand of brands) {
+      const logo = within(brand).getByRole('img', { name: 'Logo' })
+      const target = logo.parentElement
+      expect(target).not.toContainElement(within(brand).getByText('New API'))
+      expect(target).toHaveClass(
+        'motion-safe:hover:scale-110',
+        'motion-safe:hover:-rotate-6'
+      )
+      expect(target?.className).toContain('hover:drop-shadow-')
+      expect(target?.className).not.toContain('group-hover')
+    }
+  })
+
   it('reserves space for the mobile logo beside the compact search button', () => {
     renderWithProviders(<AuthenticatedLayout>Body</AuthenticatedLayout>)
 

@@ -64,7 +64,9 @@ export default defineConfig(({ envMode }) => {
     },
     html: {
       template: './index.html',
-      favicon: './public/logo.svg',
+      // Rsbuild auto-detects public/favicon.ico even without html.favicon.
+      tags: (tags) =>
+        tags.filter((tag) => tag.tag !== 'link' || tag.attrs?.rel !== 'icon'),
     },
     server: {
       host: '0.0.0.0',

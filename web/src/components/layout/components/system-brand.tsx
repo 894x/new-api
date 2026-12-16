@@ -28,6 +28,8 @@ import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { cn } from '@/lib/utils'
 
+import { SITE_LOGO_CLASS } from '../constants'
+
 type SystemBrandProps = {
   defaultName?: string
   defaultVersion?: string
@@ -61,11 +63,11 @@ export function SystemBrand(props: SystemBrandProps) {
         to='/'
         aria-label={t('Go to home')}
         className={cn(
-          'group text-foreground inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-sm font-medium transition-colors outline-none select-none',
+          'text-foreground inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-sm font-medium transition-colors outline-none select-none',
           'hover:bg-accent focus-visible:ring-ring/40 focus-visible:ring-2'
         )}
       >
-        <div className='flex size-5 shrink-0 items-center justify-center transition-transform duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)] group-hover:scale-110 group-hover:-rotate-6'>
+        <div className={cn(SITE_LOGO_CLASS, 'size-5')}>
           <img
             src={logo}
             alt={t('Logo')}
@@ -83,10 +85,10 @@ export function SystemBrand(props: SystemBrandProps) {
         <SidebarMenuButton
           size='lg'
           tooltip={name}
-          className='group rounded-xl px-1.5 hover:bg-[var(--console-control)] active:bg-[var(--console-control-hover)] group-data-[collapsible=icon]:justify-center'
+          className='overflow-visible rounded-xl px-1.5 group-data-[collapsible=icon]:justify-center hover:bg-[var(--console-control)] active:bg-[var(--console-control-hover)]'
           render={<Link to='/' aria-label={t('Go to home')} />}
         >
-          <div className='flex aspect-square size-8 shrink-0 items-center justify-center overflow-hidden rounded-xl transition-transform duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)] group-hover:scale-105'>
+          <div className={cn(SITE_LOGO_CLASS, 'size-8')}>
             <img
               src={logo}
               alt={t('Logo')}
