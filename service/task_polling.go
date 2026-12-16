@@ -306,6 +306,7 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 		ChannelBaseUrl:       baseURL,
 		ChannelSetting:       ch.GetSetting(),
 		ChannelOtherSettings: ch.GetOtherSettings(),
+		HeadersOverride:      ch.GetHeaderOverride(),
 	}
 	info.ApiKey = ch.Key
 	adaptor.Init(info)
@@ -494,6 +495,7 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 		ChannelBaseUrl:       cacheGetChannel.GetBaseURL(),
 		ChannelSetting:       cacheGetChannel.GetSetting(),
 		ChannelOtherSettings: channelOtherSettings,
+		HeadersOverride:      cacheGetChannel.GetHeaderOverride(),
 	}
 	info.ApiKey = cacheGetChannel.Key
 	adaptor.Init(info)

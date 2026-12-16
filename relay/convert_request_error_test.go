@@ -37,11 +37,16 @@ func (s *imageReservation) Reserve(quota int) error {
 	s.held = max(s.held, quota)
 	return nil
 }
-func (s *imageReservation) GetPreConsumedQuota() int            { return s.held }
-func (s *imageReservation) ReserveForAdmission(quota int) error { return s.Reserve(quota) }
-func (*imageReservation) Settle(int) error                      { return nil }
-func (*imageReservation) Refund(*gin.Context)                   {}
-func (*imageReservation) NeedsRefund() bool                     { return false }
+func (s *imageReservation) GetPreConsumedQuota() int { return s.held }
+func (s *imageReservation) ReserveForAdmission(quota int) error {
+	if err := s.Reserve(quota); err != nil {
+		return types.NewErrorWithStatusCode(err, types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+	}
+	return nil
+}
+func (*imageReservation) Settle(int) error    { return nil }
+func (*imageReservation) Refund(*gin.Context) {}
+func (*imageReservation) NeedsRefund() bool   { return false }
 
 func TestImageRequestReservesFinalQuantityBeforeUpstream(t *testing.T) {
 	service.InitHttpClient()

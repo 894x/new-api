@@ -437,7 +437,7 @@ func (s *BillingSession) reserveLocked(targetQuota int, strictWallet bool) error
 		imageRequest = imageRequest || s.relayInfo.ImageRequestCount > 0
 	}
 	strictWallet = strictWallet || imageRequest
-	if s.settled || s.refunded || s.refundStarted || (s.trusted && !imageRequest) || targetQuota <= s.preConsumedQuota {
+	if s.settled || s.refunded || s.refundStarted || (s.trusted && !strictWallet) || targetQuota <= s.preConsumedQuota {
 		return nil
 	}
 
@@ -589,7 +589,7 @@ func (s *BillingSession) reserveLocked(targetQuota int, strictWallet bool) error
 	s.preConsumedQuota += delta
 	s.tokenConsumed += tokenQuota
 	s.extraReserved += delta
-	if imageRequest {
+	if strictWallet {
 		s.trusted = false
 	}
 	s.syncRelayInfo()

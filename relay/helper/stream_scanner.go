@@ -328,6 +328,17 @@ func StreamScannerHandlerWithVisibleText(c *gin.Context, resp *http.Response, in
 		return
 	}
 
+	// Finish the request keepalive before changing headers. The scanner owns
+	// subsequent ping and data writes through its shared write mutex.
+	if writer, ok := c.Writer.(*streamKeepAliveWriter); ok {
+		if writer.mutex.TryLock() {
+			writer.mutex.Unlock()
+		} else {
+			info.MarkDynamicRoutingAttemptBackpressure()
+		}
+		writer.stop()
+	}
+
 	// 无条件新建 StreamStatus
 	info.StreamStatus = relaycommon.NewStreamStatus()
 

@@ -17,6 +17,13 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// OnlyStreamKeepAlive reports whether only gateway heartbeat comments have
+// reached the client. They commit HTTP headers but do not commit a model result.
+func OnlyStreamKeepAlive(c *gin.Context) bool {
+	writer, ok := c.Writer.(interface{ OnlyKeepAlive() bool })
+	return ok && writer.OnlyKeepAlive()
+}
+
 // DecideRelayRetry is the single retry decision for relay attempts. The reason
 // is recorded in the request policy decision events of the log details.
 func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) PolicyDecision {
@@ -26,7 +33,7 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 	if err.GetErrorCode() == types.ErrorCodeClientGone || (c.Request != nil && c.Request.Context().Err() != nil) {
 		return PolicyDecision{Action: "stop", Reason: "client_gone", Source: "client"}
 	}
-	if (c.Writer.Written() || types.IsResponseCommittedError(err)) && !CanRetryChatEarlyChunk(c) {
+	if ((c.Writer.Written() && !OnlyStreamKeepAlive(c)) || types.IsResponseCommittedError(err)) && !CanRetryChatEarlyChunk(c) {
 		return PolicyDecision{Action: "stop", Reason: "response_committed", Source: "system"}
 	}
 	if _, forced := c.Get("specific_channel_id"); forced {

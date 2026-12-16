@@ -151,7 +151,7 @@ it('keeps the group limit table on its own row with locally constrained tracks',
 
 it('keeps SMTP transport options together below host and port on the responsive form', async () => {
   await showSettings('operations/email')
-  const encryption = screen.getByRole('radiogroup')
+  const encryption = screen.getByRole('radiogroup', { name: 'SMTP encryption' })
   expect(encryption).toHaveClass('flex-wrap')
   expect(encryption.closest('[data-slot=form-item]')).toHaveAttribute(
     'data-settings-form-span',

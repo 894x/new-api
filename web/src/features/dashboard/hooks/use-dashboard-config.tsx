@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -20,6 +22,8 @@ import {
   Hash,
   Coins,
   Layers,
+  Download,
+  Upload,
   Gauge,
   Zap,
   Flame,
@@ -27,8 +31,6 @@ import {
   Activity,
   type LucideIcon,
 } from '@/components/icons'
-import { useTranslation } from 'react-i18next'
-
 import type { IconBadgeTone } from '@/components/ui/icon-badge'
 import { safeDivide } from '@/features/dashboard/lib'
 
@@ -68,6 +70,22 @@ export function useModelStatCardsConfig(): StatCardConfig[] {
       icon: Layers,
       iconTone: 'chart-4',
       getValue: (stat) => stat?.tpm ?? 0,
+    },
+    {
+      key: 'cacheRead',
+      title: t('Cache Read'),
+      description: t('Statistical tokens'),
+      icon: Download,
+      iconTone: 'chart-3',
+      getValue: (stat) => stat?.cacheRead ?? 0,
+    },
+    {
+      key: 'cacheCreation',
+      title: t('Cache Write'),
+      description: t('Statistical tokens'),
+      icon: Upload,
+      iconTone: 'chart-5',
+      getValue: (stat) => stat?.cacheCreation ?? 0,
     },
     {
       key: 'avgRpm',

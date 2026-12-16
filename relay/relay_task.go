@@ -3,6 +3,7 @@ package relay
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -24,7 +25,6 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
-	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -285,7 +285,7 @@ func ApplyOriginTaskAffinity(c *gin.Context, info *relaycommon.RelayInfo) *dto.T
 
 // RelayTaskSubmit 完成 task 提交的全部流程（每次尝试调用一次）：
 // 刷新渠道元数据 → 确定 platform/adaptor → 验证请求 →
-// 估算计费(EstimateBilling) → 计算价格 → 预扣费（仅首次）→
+// 估算计费(EstimateBilling) → 计算价格 → 预扣费（重试时补足差额）→
 // 构建/发送/解析上游请求 → 提交后计费调整(AdjustBillingOnSubmit)。
 // 共享控制器编排负责未落库退款、最终额度预留、落库和结算。
 func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitResult, *dto.TaskError) {
@@ -377,7 +377,8 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		}
 	}
 
-	// 4. 价格计算：基础模型价格
+	// Reprice each attempt with its selected plugin, model and group. Keep
+	// the frozen expression only while its provider and mapping still match.
 	info.OriginModelName = modelName
 	var priceData types.PriceData
 	var err error
@@ -390,7 +391,8 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	exprStr, exists := billing_setting.ResolveTaskBillingExpr(pluginKey, modelName, info.UpstreamModelName)
 	useTiered := exists || billing_setting.GetBillingMode(modelName) == billing_setting.BillingModeTieredExpr
 	frozenBilling := info.TieredBillingSnapshot
-	reuseTaskExpression := frozenBilling != nil && frozenBilling.TaskUsageBilling && frozenBilling.ModelName == modelName && (frozenBilling.TaskPluginKey == "" || frozenBilling.TaskPluginKey == pluginKey)
+	reuseTaskExpression := frozenBilling != nil && frozenBilling.TaskUsageBilling && frozenBilling.ModelName == modelName && (frozenBilling.TaskPluginKey == "" || frozenBilling.TaskPluginKey == pluginKey) &&
+		(frozenBilling.TaskUpstreamModel == "" || frozenBilling.TaskUpstreamModel == info.UpstreamModelName)
 	if reuseTaskExpression || useTiered {
 		quotaPerUnit := common.QuotaPerUnit
 		var frozenRequest *billingexpr.RequestInput
@@ -464,6 +466,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{BillingMode: billing_setting.BillingModeTieredExpr, ModelName: modelName, ExprString: exprStr, ExprHash: billingexpr.ExprHashString(exprStr), GroupRatio: groupRatioInfo.GroupRatio, EstimatedQuotaBeforeGroup: cost * quotaPerUnit, EstimatedQuotaAfterGroup: quota, EstimatedTier: trace.MatchedTier, QuotaPerUnit: quotaPerUnit, ExprVersion: billingexpr.ExprVersion(exprStr), TaskUsageBilling: true, UsageFacts: facts}
 		info.TieredBillingSnapshot.RequestInput = frozenRequest
 		info.TieredBillingSnapshot.TaskPluginKey = pluginKey
+		info.TieredBillingSnapshot.TaskUpstreamModel = info.UpstreamModelName
 		info.TieredBillingSnapshot.RequestRules = trace.RequestRules
 	} else {
 		info.TieredBillingSnapshot = nil
@@ -658,27 +661,17 @@ func reserveTaskSubmitQuota(c *gin.Context, info *relaycommon.RelayInfo) *dto.Ta
 	if info == nil {
 		return service.TaskErrorWrapperLocal(errors.New("relay info is nil"), "pre_consume_quota_failed", http.StatusInternalServerError)
 	}
-	targetQuota := taskQuotaToPreConsume(info)
-	if info.Billing == nil {
-		if info.PriceData.FreeModel && info.GroupModelDiscountSnapshot == nil {
-			return nil
-		}
-		info.ForcePreConsume = true
-		if apiErr := service.PreConsumeBilling(c, targetQuota, info); apiErr != nil {
-			return service.TaskErrorFromAPIError(apiErr)
-		}
+	retry := info.Billing != nil
+	if !retry && info.PriceData.FreeModel && info.GroupModelDiscountSnapshot == nil {
 		return nil
 	}
-
-	reserveErr := info.Billing.ReserveForAdmission(targetQuota)
-	if reserveErr != nil {
-		var apiErr *relaytypes.NewAPIError
-		if errors.As(reserveErr, &apiErr) {
-			taskErr := service.TaskErrorFromAPIError(apiErr)
+	info.ForcePreConsume = true
+	if apiErr := service.PreConsumeBilling(c, taskQuotaToPreConsume(info), info); apiErr != nil {
+		taskErr := service.TaskErrorFromAPIError(apiErr)
+		if retry {
 			taskErr.LocalError = true
-			return taskErr
 		}
-		return service.TaskErrorWrapperLocal(reserveErr, "pre_consume_quota_failed", http.StatusInternalServerError)
+		return taskErr
 	}
 	info.FinalPreConsumedQuota = info.Billing.GetPreConsumedQuota()
 	return nil
@@ -917,6 +910,15 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 	if adaptor == nil {
 		return nil
 	}
+	adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
+		ChannelType:          channelModel.Type,
+		ChannelId:            channelModel.Id,
+		ChannelBaseUrl:       baseURL,
+		ApiKey:               channelModel.Key,
+		ChannelSetting:       channelModel.GetSetting(),
+		ChannelOtherSettings: channelModel.GetOtherSettings(),
+		HeadersOverride:      channelModel.GetHeaderOverride(),
+	}})
 
 	resp, err := adaptor.FetchTask(baseURL, channelModel.Key, task, proxy)
 	if err != nil || resp == nil {
@@ -934,25 +936,34 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 	}
 
 	snap := task.Snapshot()
+	status := model.TaskStatus(ti.Status)
+	finished := status == model.TaskStatusSuccess || status == model.TaskStatusFailure
+	if finished && snap.Status != model.TaskStatusSuccess && snap.Status != model.TaskStatusFailure {
+		// Finishing a task settles or refunds it. Let the poller record the
+		// final status, as it does for every other task, so that happens once.
+		upstreamID := task.GetUpstreamTaskID()
+		_ = service.UpdateVideoTasks(context.Background(), task.Platform,
+			map[int][]string{task.ChannelId: {upstreamID}}, map[string]*model.Task{upstreamID: task})
+	} else {
+		// 将上游最新状态更新到 task
+		if ti.Status != "" {
+			task.Status = status
+		}
+		if ti.Progress != "" {
+			task.Progress = ti.Progress
+		}
+		if strings.HasPrefix(ti.Url, "data:") {
+			// data: URI — kept in Data, not ResultURL
+		} else if ti.Url != "" {
+			task.PrivateData.ResultURL = ti.Url
+		} else if task.Status == model.TaskStatusSuccess {
+			// No URL from adaptor — construct proxy URL using public task ID
+			task.PrivateData.ResultURL = taskcommon.BuildProxyURL(task.TaskID)
+		}
 
-	// 将上游最新状态更新到 task
-	if ti.Status != "" {
-		task.Status = model.TaskStatus(ti.Status)
-	}
-	if ti.Progress != "" {
-		task.Progress = ti.Progress
-	}
-	if strings.HasPrefix(ti.Url, "data:") {
-		// data: URI — kept in Data, not ResultURL
-	} else if ti.Url != "" {
-		task.PrivateData.ResultURL = ti.Url
-	} else if task.Status == model.TaskStatusSuccess {
-		// No URL from adaptor — construct proxy URL using public task ID
-		task.PrivateData.ResultURL = taskcommon.BuildProxyURL(task.TaskID)
-	}
-
-	if !snap.Equal(task.Snapshot()) {
-		_, _ = task.UpdateWithStatus(snap.Status)
+		if !snap.Equal(task.Snapshot()) {
+			_, _ = task.UpdateWithStatus(snap.Status)
+		}
 	}
 
 	// OpenAI Video API 由调用者的 ConvertToOpenAIVideo 分支处理

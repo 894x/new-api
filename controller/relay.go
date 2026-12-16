@@ -25,6 +25,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -152,9 +153,16 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				return
 			}
 			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.MaskSensitiveError(common.UpstreamAddresses(c)...))))
+			if service.OnlyStreamKeepAlive(c) {
+				writeRelayStreamError(c, relayFormat, newAPIError)
+				return
+			}
 			if types.IsResponseCommittedError(newAPIError) || c.Writer.Written() {
 				_ = helper.WriteChatEarlyChunkError(c, newAPIError)
 				return
+			}
+			if relayFormat != types.RelayFormatOpenAIRealtime {
+				c.Header("Content-Type", "application/json; charset=utf-8")
 			}
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime:
@@ -207,6 +215,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			panic(recovered)
 		}
 	}()
+
+	generalSettings := operation_setting.GetGeneralSetting()
+	if relayFormat == types.RelayFormatClaude && relayInfo.IsStream && !relayInfo.DisablePing && generalSettings.PingIntervalEnabled {
+		stopKeepAlive := helper.StartStreamKeepAlive(c, time.Duration(generalSettings.PingIntervalSeconds)*time.Second)
+		defer stopKeepAlive()
+	}
 
 	publicModelName := relayInfo.OriginModelName
 	selectionRequestBody, _ := common.GetContextKeyType[[]byte](c, constant.ContextKeySelectionRequestBody)
@@ -386,7 +400,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			return
 		}
 		var denied *service.ChannelModelCapacityError
-		if errors.As(newAPIError, &denied) && !c.Writer.Written() {
+		if errors.As(newAPIError, &denied) && (!c.Writer.Written() || service.OnlyStreamKeepAlive(c)) {
 			if _, forced := c.Get("specific_channel_id"); forced {
 				newAPIError = channelCapacityAPIError(c, denied)
 				break
@@ -396,7 +410,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = nil
 			continue
 		}
-		if c.Writer.Written() && !service.CanRetryChatEarlyChunk(c) {
+		if c.Writer.Written() && !service.OnlyStreamKeepAlive(c) && !service.CanRetryChatEarlyChunk(c) {
 			newAPIError = types.MarkResponseCommitted(newAPIError)
 		}
 
@@ -466,6 +480,23 @@ func dynamicRoutingSampleFromAttempt(attempt relaycommon.DynamicRoutingAttemptSa
 			Success:           attempt.Success,
 			HardFailure:       attempt.HardFailure,
 		}
+}
+
+func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiError *types.NewAPIError) {
+	// 心跳提交响应头后，最终错误继续通过同一个流返回。
+	status, _ := common.GetContextKeyType[*relaycommon.StreamStatus](c, constant.ContextKeyResponseStreamStatus)
+	if status == nil {
+		status = relaycommon.NewStreamStatus()
+		common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, status)
+	}
+	status.MarkFailed(string(apiError.GetErrorCode()), string(apiError.GetErrorType()), apiError.StatusCode)
+	helper.ExtendWriteDeadline(c)
+	if format == types.RelayFormatClaude {
+		_ = helper.ClaudeData(c, dto.ClaudeResponse{Type: "error", Error: service.ClaudeErrorForClient(c, apiError)})
+		return
+	}
+	_ = helper.ObjectData(c, gin.H{"error": service.OpenAIErrorForClient(c, apiError)})
+	helper.Done(c)
 }
 
 // CountClaudeTokens implements Anthropic's token-counting utility endpoint.
