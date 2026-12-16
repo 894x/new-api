@@ -72,7 +72,10 @@ func (wecomAIBotLLMDriver) ChatCompletion(ctx context.Context, req *wecomaibot.C
 		return nil, apiErr
 	}
 
-	request := buildWecomAIBotRequest(setting.Model, req)
+	request, err := buildWecomAIBotRequest(setting.Model, req)
+	if err != nil {
+		return nil, err
+	}
 	info, err := relaycommon.GenRelayInfo(c, types.RelayFormatOpenAI, request, nil)
 	if err != nil {
 		return nil, err
@@ -150,7 +153,7 @@ func (wecomAIBotLLMDriver) ChatCompletion(ctx context.Context, req *wecomaibot.C
 	return out, nil
 }
 
-func buildWecomAIBotRequest(modelName string, req *wecomaibot.ChatRequest) *dto.GeneralOpenAIRequest {
+func buildWecomAIBotRequest(modelName string, req *wecomaibot.ChatRequest) (*dto.GeneralOpenAIRequest, error) {
 	request := &dto.GeneralOpenAIRequest{
 		Model:  modelName,
 		Stream: lo.ToPtr(false),
@@ -174,19 +177,23 @@ func buildWecomAIBotRequest(modelName string, req *wecomaibot.ChatRequest) *dto.
 		request.Messages = append(request.Messages, msg)
 	}
 	for _, tool := range req.Tools {
+		parameters, err := common.Marshal(tool.Parameters)
+		if err != nil {
+			return nil, fmt.Errorf("marshal tool %s parameters: %w", tool.Name, err)
+		}
 		request.Tools = append(request.Tools, dto.ToolCallRequest{
 			Type: "function",
 			Function: dto.FunctionRequest{
 				Name:        tool.Name,
 				Description: tool.Description,
-				Parameters:  tool.Parameters,
+				Parameters:  parameters,
 			},
 		})
 	}
 	if len(request.Tools) > 0 {
 		request.ToolChoice = "auto"
 	}
-	return request
+	return request, nil
 }
 
 // WireWecomAIBot 注入智能机器人依赖：对话模型驱动（adaptor 直驱，免计费）与

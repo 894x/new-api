@@ -171,13 +171,18 @@ it('shows personal key and daily log totals on the right and refreshes the key c
   ).toBeVisible()
   expect(get).toHaveBeenCalledTimes(4)
   for (const [url, config] of get.mock.calls) {
-    expect(config?.params.count_only).toBe(true)
+    const params = config?.params as {
+      count_only: boolean
+      start_timestamp: number
+      end_timestamp: number
+    }
+    expect(params.count_only).toBe(true)
     if (url !== '/api/token/') {
-      expect(config?.params.start_timestamp).toBe(
+      expect(params.start_timestamp).toBe(
         new Date().setHours(0, 0, 0, 0) / 1000
       )
-      expect(config?.params.end_timestamp).toBeGreaterThanOrEqual(
-        config?.params.start_timestamp
+      expect(params.end_timestamp).toBeGreaterThanOrEqual(
+        params.start_timestamp
       )
     }
   }
@@ -225,7 +230,10 @@ it('does not request top-level totals in icon-only mode', async () => {
 
 it('loads counts when expanded and distinguishes enabled channels from all channels', async () => {
   const get = vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
-    const params = config?.params
+    const params = config?.params as {
+      status?: string
+      include_channel_models?: boolean
+    }
     let total = 0
     if (url === '/api/channel') {
       total = params.status === 'enabled' ? 8 : 12

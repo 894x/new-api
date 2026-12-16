@@ -280,9 +280,12 @@ test('all-pool scope loads every page, includes unmonitored pools and disables o
         data: {
           success: true,
           data: {
-            items: options?.params?.page === 1 ? [data.base] : [outside],
+            items:
+              (options?.params as { page: number })?.page === 1
+                ? [data.base]
+                : [outside],
             total: 2,
-            page: options?.params?.page,
+            page: (options?.params as { page: number })?.page,
             page_size: 1,
           },
         },
@@ -294,7 +297,9 @@ test('all-pool scope loads every page, includes unmonitored pools and disables o
           success: true,
           data: {
             pool:
-              options?.params?.model === 'unmonitored' ? outside : data.base,
+              (options?.params as { model: string })?.model === 'unmonitored'
+                ? outside
+                : data.base,
             candidates: [],
           },
         },

@@ -1,6 +1,8 @@
 package common
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -99,6 +101,20 @@ func (s *StreamStatus) SetClientGone(err error) {
 	s.endOnce.Do(func() {})
 	s.EndReason = StreamEndReasonClientGone
 	s.EndError = err
+}
+
+// ConfirmDeliveredCompletion reconciles cancellation during the final flush.
+// Call only after the delivery callback and scanner have both finished.
+func (s *StreamStatus) ConfirmDeliveredCompletion() {
+	if s == nil || s.ResponseOutcome() != string(ResponseOutcomeCompleted) || s.HasErrors() {
+		return
+	}
+	s.endMu.Lock()
+	defer s.endMu.Unlock()
+	if s.EndReason == StreamEndReasonClientGone && errors.Is(s.EndError, context.Canceled) {
+		s.EndReason = StreamEndReasonDone
+		s.EndError = nil
+	}
 }
 
 func (s *StreamStatus) End() (StreamEndReason, error) {
@@ -200,10 +216,11 @@ func (s *StreamStatus) OutcomeSnapshot() StreamOutcome {
 	if s == nil {
 		return StreamOutcome{}
 	}
+	reason, _ := s.End()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return StreamOutcome{
-		EndReason:        s.EndReason,
+		EndReason:        reason,
 		HasErrors:        s.ErrorCount > 0,
 		ExpectsTerminal:  s.expectsTerminal,
 		Response:         s.response,

@@ -78,7 +78,7 @@ function mockApi(failCatalog = false) {
       }
     } else if (url.endsWith('/catalog')) {
       if (failCatalog) throw new Error('catalog unavailable')
-      const group = config?.params?.routing_group
+      const group = (config?.params as { routing_group: string })?.routing_group
       data = {
         groups: { standard: 'Standard', vip: 'VIP' },
         models: group === 'vip' ? ['vip-model'] : ['base-model'],

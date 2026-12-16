@@ -245,7 +245,7 @@ test('searchable dropdowns select matrix models and channel IDs while allowing c
         data: {
           ...fixture,
           channels:
-            options?.params?.channel === '8'
+            (options?.params as { channel: string })?.channel === '8'
               ? [fixture.channels[1]]
               : fixture.channels,
         },

@@ -177,7 +177,9 @@ function mockApi() {
     else if (url.endsWith('/catalog')) {
       data = { groups: { standard: 'Standard' }, models: ['kimi-a', 'kimi-b'] }
     } else if (url === '/api/channel/routing-pool') {
-      const pool = pools.get(options?.params?.model)
+      const pool = pools.get(
+        (options?.params as { model: string })?.model ?? ''
+      )
       data = {
         pool,
         candidates: pool?.candidates ?? [],

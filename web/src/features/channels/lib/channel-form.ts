@@ -998,9 +998,7 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     ollama_native_claude:
       formData.type === 4 && formData.ollama_native_claude ? true : undefined,
     proxy: formData.proxy?.trim() || '',
-    pass_through_body_enabled:
-      formData.type !== CHANNEL_TYPE_ADVANCED_CUSTOM &&
-      formData.pass_through_body_enabled === true,
+    pass_through_body_enabled: formData.pass_through_body_enabled === true,
     responses_websocket_enabled:
       supportsResponsesWebSocket(formData.type) &&
       formData.responses_websocket_enabled === true,

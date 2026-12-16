@@ -200,6 +200,7 @@ function estimateDynamicCost(
     cacheReadTokens: distribution.cacheReadTokens,
     cacheCreateTokens: distribution.cacheWriteTokens,
     cacheCreate1hTokens: 0,
+    cacheCreate12hTokens: 0,
     imageTokens: 0,
     imageCacheTokens: 0,
     imageOutputTokens: 0,

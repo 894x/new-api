@@ -178,10 +178,11 @@ test('changing to thirty days requests and displays the selected period', async 
   await screen.findByText('Known channel')
   await userEvent.click(screen.getByRole('button', { name: 'Last 30 days' }))
   await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
-  const config = vi.mocked(api.get).mock.calls[1]?.[1]
-  expect(
-    dayjs(config?.params.end_date).diff(dayjs(config?.params.start_date), 'day')
-  ).toBe(30)
+  const params = vi.mocked(api.get).mock.calls[1]?.[1]?.params as {
+    start_date: string
+    end_date: string
+  }
+  expect(dayjs(params.end_date).diff(dayjs(params.start_date), 'day')).toBe(30)
   expect(screen.getByText('Known channel')).toBeVisible()
 })
 
@@ -213,7 +214,9 @@ test('a different browser timezone fetches its own report for the same date sele
   )
   const view = renderAnalysis()
   await screen.findByText('Known channel')
-  expect(vi.mocked(api.get).mock.calls[0]?.[1]?.params.timezone).toBe('UTC')
+  expect(vi.mocked(api.get).mock.calls[0]?.[1]?.params).toMatchObject({
+    timezone: 'UTC',
+  })
   timezone = 'Asia/Kathmandu'
   view.rerender(
     <QueryClientProvider client={client}>
@@ -221,9 +224,9 @@ test('a different browser timezone fetches its own report for the same date sele
     </QueryClientProvider>
   )
   await waitFor(() =>
-    expect(vi.mocked(api.get).mock.calls.at(-1)?.[1]?.params.timezone).toBe(
-      'Asia/Kathmandu'
-    )
+    expect(vi.mocked(api.get).mock.calls.at(-1)?.[1]?.params).toMatchObject({
+      timezone: 'Asia/Kathmandu',
+    })
   )
 })
 
@@ -293,10 +296,11 @@ test('ninety-day range uses daily summaries without a thirty-one-day limit', asy
   await screen.findByText('Known channel')
   await userEvent.click(screen.getByRole('button', { name: 'Last 90 days' }))
   await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
-  const config = vi.mocked(api.get).mock.calls[1]?.[1]
-  expect(
-    dayjs(config?.params.end_date).diff(dayjs(config?.params.start_date), 'day')
-  ).toBe(90)
+  const params = vi.mocked(api.get).mock.calls[1]?.[1]?.params as {
+    start_date: string
+    end_date: string
+  }
+  expect(dayjs(params.end_date).diff(dayjs(params.start_date), 'day')).toBe(90)
   expect(screen.queryByRole('alert')).toBeNull()
   expect(document.querySelector('input[type=time]')).toBeNull()
 })

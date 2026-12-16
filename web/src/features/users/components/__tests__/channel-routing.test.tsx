@@ -167,7 +167,8 @@ describe('user channel routing', () => {
 
   it('saves one Key group without changing the same channel or an unsaved draft in another group', async () => {
     vi.mocked(api.get).mockImplementation(async (_url, options) => {
-      const group = options?.params?.routing_group as string
+      const group = (options?.params as { routing_group: string })
+        ?.routing_group
       return {
         data: {
           success: true,
@@ -272,7 +273,8 @@ describe('user channel routing', () => {
         success: true,
         data: {
           ...config,
-          routing_group: options?.params?.routing_group,
+          routing_group: (options?.params as { routing_group: string })
+            ?.routing_group,
           channels: config.channels.map((row) => ({
             ...row,
             configured: false,
@@ -524,10 +526,11 @@ describe('user channel routing', () => {
     vi.mocked(api.get).mockImplementation(async (_url, options) => ({
       data: {
         success: true,
-        data: options?.params?.model
+        data: (options?.params as { model: string })?.model
           ? {
               ...config,
-              routing_group: options.params.routing_group,
+              routing_group: (options?.params as { routing_group: string })
+                ?.routing_group,
               channels: config.channels.map((row) => ({
                 ...row,
                 configured: true,
@@ -620,10 +623,11 @@ describe('user channel routing', () => {
     vi.mocked(api.get).mockImplementation(async (_url, options) => ({
       data: {
         success: true,
-        data: options?.params?.model
+        data: (options?.params as { model: string })?.model
           ? {
               ...config,
-              routing_group: options.params.routing_group,
+              routing_group: (options?.params as { routing_group: string })
+                ?.routing_group,
               channels: [],
             }
           : {
@@ -701,7 +705,7 @@ describe('user channel routing', () => {
     const operator = userEvent.setup()
     let catalogFailed = false
     vi.mocked(api.get).mockImplementation(async (_url, options) => {
-      if (!options?.params?.model) {
+      if (!(options?.params as { model: string })?.model) {
         if (catalogFailed) throw new Error('catalog unavailable')
         return {
           data: {
@@ -720,7 +724,8 @@ describe('user channel routing', () => {
           success: true,
           data: {
             ...config,
-            routing_group: options.params.routing_group,
+            routing_group: (options?.params as { routing_group: string })
+              ?.routing_group,
             channels: config.channels.map((row) => ({
               ...row,
               configured: true,

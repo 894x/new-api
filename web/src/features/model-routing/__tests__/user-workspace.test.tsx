@@ -143,8 +143,8 @@ function mockPool(config = fixture()) {
       }
     }
     expect(url).toBe('/api/user/42/channel-routing-overrides')
-    expect(options?.params?.view).toBe('pool')
-    const data = options?.params?.model
+    expect((options?.params as { view: string })?.view).toBe('pool')
+    const data = (options?.params as { model: string })?.model
       ? state.config
       : {
           ...state.config,

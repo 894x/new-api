@@ -450,7 +450,8 @@ describe('User group quick configuration', () => {
               key_groups: { default: 'Default', vip: 'VIP' },
               configured_models: ['model-x'],
               configured_key_groups: { 'model-x': ['default'] },
-              routing_group: options?.params?.routing_group,
+              routing_group: (options?.params as { routing_group: string })
+                ?.routing_group,
               channels: routingConfig.channels.map((row) => ({
                 ...row,
                 configured: true,
