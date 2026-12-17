@@ -131,7 +131,6 @@ For commercial licensing, please contact support@quantumnous.com
   --studio-glass-filter: blur(20px) saturate(1.35);
   --studio-glass-bg: rgba(255, 255, 255, 0.62);
   --studio-glass-rail: rgba(231, 238, 249, 0.58);
-  --studio-glass-bar: rgba(249, 251, 255, 0.48);
   --studio-glass-focus-bg: rgba(255, 255, 255, 0.88);
   --studio-glass-sheen: inset 0 10px 24px -14px rgba(255, 255, 255, 0.85);
   --studio-popover-glass-bg: rgba(255, 255, 255, 0.88);
@@ -230,7 +229,6 @@ For commercial licensing, please contact support@quantumnous.com
   --studio-composer-shadow: 0 24px 64px -20px rgba(0, 0, 0, 0.65);
   --studio-glass-bg: rgba(36, 42, 56, 0.64);
   --studio-glass-rail: rgba(10, 14, 23, 0.56);
-  --studio-glass-bar: rgba(16, 20, 31, 0.5);
   --studio-glass-focus-bg: rgba(36, 42, 56, 0.88);
   --studio-glass-sheen: inset 0 10px 24px -14px rgba(220, 235, 255, 0.1);
   --studio-popover-glass-bg: rgba(26, 28, 36, 0.88);
@@ -297,13 +295,13 @@ For commercial licensing, please contact support@quantumnous.com
 }
 
 /* Keep text readable when the backdrop cannot be blurred. */
-@supports not
-((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+@supports not (
+  (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))
+) {
   :root,
   .dark {
     --studio-glass-bg: var(--card);
     --studio-glass-focus-bg: var(--card);
-    --studio-glass-bar: var(--background);
     --studio-glass-rail: var(--sidebar);
     --studio-popover-glass-bg: var(--popover);
   }
@@ -316,7 +314,6 @@ For commercial licensing, please contact support@quantumnous.com
     --studio-glass-filter: none;
     --studio-glass-bg: var(--card);
     --studio-glass-focus-bg: var(--card);
-    --studio-glass-bar: var(--background);
     --studio-glass-rail: var(--sidebar);
     --studio-popover-glass-bg: var(--popover);
   }

@@ -147,7 +147,7 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
           className={cn(
             container,
             inset,
-            'studio-glass-bar shrink-0 py-2.5 empty:hidden sm:py-2'
+            'shrink-0 py-2.5 empty:hidden sm:py-2'
           )}
         />
       </Main>

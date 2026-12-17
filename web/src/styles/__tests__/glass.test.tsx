@@ -22,7 +22,11 @@ import { render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { StaticDataTable } from '@/components/data-table/static/static-data-table'
+import { Header } from '@/components/layout/components/header'
+import { PageFooterPortal } from '@/components/layout/components/page-footer'
+import { SectionPageLayout } from '@/components/layout/components/section-page-layout'
 import { Card } from '@/components/ui/card'
+import { SidebarProvider } from '@/components/ui/sidebar'
 
 const styles = ['theme', 'studio-home', 'console-borderless']
   .map((name) => readFileSync(`src/styles/${name}.css`, 'utf8'))
@@ -40,6 +44,31 @@ describe('Frosted surfaces', () => {
     sheet.remove()
     document.documentElement.classList.remove('dark')
   })
+
+  it.each(['light', 'dark'])(
+    'shows the %s console canvas through the header and pagination footer without blur',
+    (mode) => {
+      document.documentElement.classList.toggle('dark', mode === 'dark')
+      render(
+        <SidebarProvider data-console-shell='borderless'>
+          <Header />
+          <SectionPageLayout>
+            <SectionPageLayout.Content>
+              <PageFooterPortal>Pagination</PageFooterPortal>
+            </SectionPageLayout.Content>
+          </SectionPageLayout>
+        </SidebarProvider>
+      )
+
+      const content = getComputedStyle(screen.getByRole('main'))
+      const bars = [screen.getByRole('banner'), screen.getByText('Pagination')]
+      for (const bar of bars) {
+        const style = getComputedStyle(bar)
+        expect(style.backgroundColor).toBe(content.backgroundColor)
+        expect(['', 'none']).toContain(style.backdropFilter)
+      }
+    }
+  )
 
   it.each(['light', 'dark'])(
     'keeps cards and tables borderless over the %s canvas',

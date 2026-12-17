@@ -37,13 +37,6 @@ body,
   color: var(--studio-foreground);
 }
 
-/* Blur the surface once, leaving rows, controls and nested cards lightweight. */
-.studio-glass-bar {
-  background-color: var(--studio-glass-bar);
-  -webkit-backdrop-filter: var(--studio-glass-filter);
-  backdrop-filter: var(--studio-glass-filter);
-}
-
 /* Let semantic row tints (disabled, error, refund) override the base fill. */
 @layer components {
   .studio-surface-card {

@@ -30,10 +30,7 @@ export function Header(props: HeaderProps) {
 
   return (
     <header
-      className={cn(
-        'studio-glass-bar sticky top-0 z-30 h-13 w-full shrink-0',
-        className
-      )}
+      className={cn('sticky top-0 z-30 h-13 w-full shrink-0', className)}
       {...rest}
     >
       <div className='flex h-full items-center gap-2 px-4 max-[22rem]:px-2 sm:px-6 lg:px-8'>
