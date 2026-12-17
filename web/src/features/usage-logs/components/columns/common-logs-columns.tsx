@@ -390,7 +390,7 @@ export function useCommonLogsColumns(
 
           return (
             <div className='flex min-w-0 flex-col gap-0.5'>
-              <span className='truncate font-mono text-xs tabular-nums'>
+              <span className='font-mono text-xs whitespace-nowrap tabular-nums'>
                 {formatTimestampToDate(timestamp)}
               </span>
               <StatusBadge
@@ -409,7 +409,9 @@ export function useCommonLogsColumns(
           return value.includes(String(row.original.type))
         },
         enableHiding: false,
-        size: 180,
+        // Sizes become percentage weights. Let the unwrapped timestamp set the width.
+        size: 1,
+        minSize: 1,
       },
     ]
 
@@ -418,6 +420,7 @@ export function useCommonLogsColumns(
         {
           id: 'channel',
           header: t('Channel'),
+          size: 210,
           accessorFn: (row) => row.channel,
           cell: function ChannelCell({ row }) {
             const {
@@ -454,9 +457,7 @@ export function useCommonLogsColumns(
               <TooltipProvider>
                 <Tooltip>
                   <TooltipTrigger
-                    render={
-                      <div className='flex max-w-[160px] flex-col gap-0.5' />
-                    }
+                    render={<div className='flex w-full flex-col gap-0.5' />}
                   >
                     <div className='relative inline-flex w-fit items-center gap-1'>
                       <StatusBadge
@@ -532,7 +533,7 @@ export function useCommonLogsColumns(
                       )}
                     </div>
                     {log.channel_name && (
-                      <span className='text-muted-foreground/70 truncate [font-family:var(--font-body)] !text-xs'>
+                      <span className='text-muted-foreground/70 w-0 min-w-full truncate [font-family:var(--font-body)] !text-xs'>
                         {channelName}
                       </span>
                     )}
@@ -578,6 +579,7 @@ export function useCommonLogsColumns(
         {
           id: 'user',
           header: t('User'),
+          size: 190,
           accessorFn: (row) => row.username,
           cell: function UserCell({ row }) {
             const {
@@ -592,7 +594,7 @@ export function useCommonLogsColumns(
             return (
               <button
                 type='button'
-                className='flex items-center gap-1.5 text-left'
+                className='flex w-full items-center gap-1.5 text-left'
                 onClick={(e) => {
                   e.stopPropagation()
                   setSelectedUserId(log.user_id)
@@ -620,7 +622,7 @@ export function useCommonLogsColumns(
                   <Tooltip>
                     <TooltipTrigger
                       render={
-                        <span className='text-muted-foreground max-w-[100px] truncate text-sm hover:underline' />
+                        <span className='text-muted-foreground w-0 grow truncate text-sm hover:underline' />
                       }
                     >
                       {sensitiveVisible ? log.username : '••••'}
