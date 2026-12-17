@@ -422,6 +422,26 @@ function renderViewer(scope: 'all' | 'self' = 'self') {
   )
 }
 
+it('uses the full panel width for the audit page heading, table and pagination', async () => {
+  useAuthStore.getState().auth.setUser({ id: 2, username: 'alice', role: 1 })
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { items: [], total: 0 } },
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AuditLogs />
+    </QueryClientProvider>
+  )
+
+  await screen.findByText('No records')
+  const heading = screen.getByRole('heading', { name: 'Audit Logs' })
+  const table = screen.getByRole('table')
+  const nextPage = screen.getByRole('button', { name: 'Go to next page' })
+  for (const element of [heading, table, nextPage]) {
+    expect(element.closest('.mx-auto')).toBeNull()
+  }
+})
+
 it('filters own access history by result, generation and time and resets pagination', async () => {
   const get = vi.spyOn(api, 'get').mockResolvedValue({
     data: { success: true, data: { items: [], total: 45 } },
