@@ -348,14 +348,20 @@ type ChannelSelectError struct {
 // filters. The group the channel was chosen from is returned for auto-group
 // callers. The caller still applies SetupContextForSelectedChannel.
 func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam) (*model.Channel, string, *ChannelSelectError) {
-	userRouting, routingErr := retry.UserChannelRoutingForGroup(retry.TokenGroup)
-	if routingErr != nil {
-		return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "user_channel_routing_unavailable"}
-	}
 	constraints := GetChannelConstraints(c)
 	pin, found, overridden := constraints.ResolvedPin()
-	if id := common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId); id > 0 && (!found || pin.ChannelId != id || len(overridden) > 0) {
-		return nil, "", &ChannelSelectError{StatusCode: http.StatusForbidden, Message: "channel_binding_conflict"}
+	boundID := common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId)
+	var userRouting map[int]model.UserChannelRoutingOverride
+	if boundID > 0 {
+		if !found || pin.ChannelId != boundID || len(overridden) > 0 {
+			return nil, "", &ChannelSelectError{StatusCode: http.StatusForbidden, Message: "channel_binding_conflict"}
+		}
+	} else {
+		var err error
+		userRouting, err = retry.UserChannelRoutingForGroup(retry.TokenGroup)
+		if err != nil {
+			return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "user_channel_routing_unavailable"}
+		}
 	}
 	if found {
 		override, member := userRouting[pin.ChannelId]
@@ -397,6 +403,9 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 		selectedGroup, err := resolveSelectedChannelGroup(c, channel.Id, modelName)
 		if err != nil {
 			return nil, "", &ChannelSelectError{StatusCode: http.StatusForbidden, Message: "channel_excluded_by_routing_policy"}
+		}
+		if boundID > 0 {
+			return channel, selectedGroup, nil
 		}
 		if recovering, err := retry.channelRecovering(selectedGroup, channel.Id); err != nil || recovering {
 			return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "channel_recovering"}

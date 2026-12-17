@@ -12,6 +12,10 @@ const channelRetryPolicyContextKey = "user_channel_retry_times"
 // Counts exclude the first attempt and do not restart on channel changes within a group.
 // Selection, status-code eligibility and channel constraints remain independent.
 func (p *RetryParam) ApplyChannelRetryPolicy(group string, channelID int) error {
+	if p.Ctx != nil && common.GetContextKeyInt(p.Ctx, constant.ContextKeyTokenBoundChannelId) > 0 {
+		// The binding already enforces a single attempt independently of pool settings.
+		return nil
+	}
 	if group == "auto" {
 		group = common.GetContextKeyString(p.Ctx, constant.ContextKeyAutoGroup)
 	}

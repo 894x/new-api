@@ -73,11 +73,15 @@ func ValidateSelectedChannelGroupPolicy(c *gin.Context, channelID int, modelName
 // Resolve the actual authorized group for a pin so billing and retries use
 // the origin channel's group even when no prior auto selection was committed.
 func resolveSelectedChannelGroup(c *gin.Context, channelID int, modelName string) (string, error) {
-	if boundID := common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId); boundID != 0 && boundID != channelID {
-		return "", ErrGroupModelChannelDenied
+	group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+	// A persisted binding replaces pool membership, never group/model authorization.
+	if boundID := common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId); boundID != 0 {
+		if boundID != channelID || group == "auto" || !model.IsChannelEnabledForGroupModel(group, modelName, channelID) {
+			return "", ErrGroupModelChannelDenied
+		}
+		return group, nil
 	}
 	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-	group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 	selectedGroup := common.GetContextKeyString(c, constant.ContextKeyAutoGroup)
 	param := &RetryParam{Ctx: c, ModelName: modelName}
 	if group != "auto" {

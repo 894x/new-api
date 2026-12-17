@@ -544,14 +544,29 @@ func runBoundChannelTokenLifecycle(t *testing.T) {
 	}
 	const chat = "/v1/chat/completions"
 	const allowed = `{"model":"allowed","stream":true}`
+	// Neither the shared pool nor the owner's personal pool controls a bound key.
+	require.NoError(t, model.SaveModelRoutingPool(&model.ModelRoutingPool{
+		RoutingGroup: "default", Model: "allowed", Mode: model.RoutingModePriority,
+		Channels: []model.ModelRoutingPoolChannel{{ChannelID: 22, Weight: 100, Enabled: true}},
+	}, ""))
+	assert.Equal(t, "11", call("POST", chat, "", `{"model":"allowed"}`).Body.String())
+	require.NoError(t, db.Create(&model.UserGroupChannelRoutingOverride{
+		RoutingGroup: "default",
+		UserChannelRoutingOverride: model.UserChannelRoutingOverride{
+			UserId: 1, Model: "allowed", ChannelId: 11, Disabled: true,
+		},
+	}).Error)
 	w := call("POST", chat, "", allowed)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	assert.Equal(t, "11", w.Body.String())
-	assert.Equal(t, "11", call("POST", chat, "", `{"model":"allowed"}`).Body.String())
 	listed := call("GET", "/v1/models", "", "")
 	require.Equal(t, 200, listed.Code)
 	assert.Contains(t, listed.Body.String(), `"id":"allowed"`)
 	assert.NotContains(t, listed.Body.String(), "restricted")
+	ability := db.Model(&model.Ability{}).Where("channel_id = ? AND model = ?", 11, "allowed")
+	require.NoError(t, ability.Update("enabled", false).Error)
+	assert.Equal(t, http.StatusForbidden, call("POST", chat, "", allowed).Code)
+	require.NoError(t, ability.Update("enabled", true).Error)
 	assert.Equal(t, 403, call("POST", chat, "-22", allowed).Code)
 	assert.Equal(t, 403, call("POST", chat, "", `{"model":"restricted"}`).Code)
 	assert.Equal(t, http.StatusForbidden, call("GET", "/dashboard/billing/usage", "", "").Code)

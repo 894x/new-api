@@ -348,7 +348,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		service.BindRoutingMonitorAttempt(c, relayInfo, channel.Id)
 
 		failureStage = "relay_attempt"
-		service.BeginChatEarlyChunkAttempt(retryParam, relayInfo, channel)
+		bound := common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId) > 0
+		if !bound {
+			service.BeginChatEarlyChunkAttempt(retryParam, relayInfo, channel)
+		}
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:
 			newAPIError = relay.WssHelper(c, relayInfo)
@@ -393,7 +396,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 		if newAPIError == nil {
 			service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)
-			if !relayInfo.PerformanceBusinessRejection {
+			if !bound && !relayInfo.PerformanceBusinessRejection {
 				service.RecordChatPrefixSuccess(retryParam, channel.Id)
 			}
 			relayInfo.LastError = nil
