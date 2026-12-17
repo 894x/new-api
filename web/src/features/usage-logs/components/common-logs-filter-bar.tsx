@@ -134,14 +134,15 @@ export function CommonLogsFilterBar<TData>(
   const { sensitiveVisible, setSensitiveVisible } = useUsageLogsContext()
   const fetchingLogs = useIsFetching({ queryKey: ['logs'] })
   const [loadStatusCodes, setLoadStatusCodes] = useState(false)
-  const [loadAdvanced, setLoadAdvanced] = useState(false)
-  const filterOptions = useLogFilterOptions(
-    props.table,
-    'common',
-    isAdmin,
-    loadAdvanced,
-    loadStatusCodes
-  )
+  const [loadTokens, setLoadTokens] = useState(false)
+  const [loadUsers, setLoadUsers] = useState(false)
+  const [loadChannels, setLoadChannels] = useState(false)
+  const filterOptions = useLogFilterOptions(props.table, 'common', isAdmin, {
+    tokens: loadTokens,
+    users: loadUsers,
+    channels: loadChannels || !!searchParams.channel,
+    statusCodes: loadStatusCodes,
+  })
   const { data: adminGroups } = useQuery({
     queryKey: ['groups'],
     queryFn: async () => requireServerSuccess(await getGroups()),
@@ -301,28 +302,20 @@ export function CommonLogsFilterBar<TData>(
     [handleApply]
   )
 
-  const hasExpandedFilters =
-    !!filters.token ||
-    !!filters.username ||
-    !!filters.channel ||
-    !!filters.requestId ||
-    !!(isAdmin && filters.upstreamRequestId)
-
-  const hasTypeFilter = logType !== LOG_TYPE_ALL_VALUE
-  const hasAdditionalFilters =
-    !!filters.model ||
-    !!filters.group ||
-    !!filters.statusCode ||
-    hasTypeFilter ||
-    hasExpandedFilters
-
   const expandedFilterCount = [
     filters.token,
-    isAdmin ? filters.username : undefined,
-    isAdmin ? filters.channel : undefined,
     filters.requestId,
     isAdmin ? filters.upstreamRequestId : undefined,
   ].filter(Boolean).length
+  const activeFilterCount =
+    [
+      filters.model,
+      filters.group,
+      filters.statusCode,
+      logType !== LOG_TYPE_ALL_VALUE,
+      isAdmin && filters.username,
+      isAdmin && filters.channel,
+    ].filter(Boolean).length + expandedFilterCount
   const sensitiveInputClass = sensitiveVisible
     ? undefined
     : '[-webkit-text-security:disc]'
@@ -524,6 +517,46 @@ export function CommonLogsFilterBar<TData>(
       </Select>
     </LogsFilterField>
   ) : null
+  const primaryFilters = (
+    <>
+      {modelFilter}
+      {groupFilter}
+      {typeFilter}
+      {statusCodeFilter}
+      {isAdmin && (
+        <LogsFilterField
+          className={sensitiveInputClass}
+          onFocus={() => setLoadUsers(true)}
+        >
+          <Combobox
+            options={filterOptions.usernameOptions}
+            allowCustomValue
+            aria-label={t('Username')}
+            placeholder={t('Username')}
+            className='h-8 min-w-0 text-sm leading-5'
+            popupClassName={sensitiveInputClass}
+            value={filters.username || ''}
+            onValueChange={(value) => handleChange('username', value ?? '')}
+            onKeyDown={handleKeyDown}
+          />
+        </LogsFilterField>
+      )}
+      {isAdmin && (
+        <LogsFilterField onFocus={() => setLoadChannels(true)}>
+          <Combobox
+            options={filterOptions.channelOptions}
+            allowCustomValue
+            aria-label={t('Channel ID')}
+            placeholder={t('Channel ID')}
+            className='h-8 min-w-0 text-sm leading-5'
+            value={filters.channel || ''}
+            onValueChange={(value) => handleChange('channel', value ?? '')}
+            onKeyDown={handleKeyDown}
+          />
+        </LogsFilterField>
+      )}
+    </>
+  )
   const advancedFilters = (
     <>
       <LogsFilterField className={sensitiveInputClass}>
@@ -539,35 +572,6 @@ export function CommonLogsFilterBar<TData>(
           onKeyDown={handleKeyDown}
         />
       </LogsFilterField>
-      {isAdmin && (
-        <LogsFilterField className={sensitiveInputClass}>
-          <Combobox
-            options={filterOptions.usernameOptions}
-            allowCustomValue
-            aria-label={t('Username')}
-            placeholder={t('Username')}
-            className='h-8 min-w-0 text-sm leading-5'
-            popupClassName={sensitiveInputClass}
-            value={filters.username || ''}
-            onValueChange={(value) => handleChange('username', value ?? '')}
-            onKeyDown={handleKeyDown}
-          />
-        </LogsFilterField>
-      )}
-      {isAdmin && (
-        <LogsFilterField>
-          <Combobox
-            options={filterOptions.channelOptions}
-            allowCustomValue
-            aria-label={t('Channel ID')}
-            placeholder={t('Channel ID')}
-            className='h-8 min-w-0 text-sm leading-5'
-            value={filters.channel || ''}
-            onValueChange={(value) => handleChange('channel', value ?? '')}
-            onKeyDown={handleKeyDown}
-          />
-        </LogsFilterField>
-      )}
       <LogsFilterField>
         <Combobox
           options={filterOptions.requestIdOptions}
@@ -611,42 +615,36 @@ export function CommonLogsFilterBar<TData>(
           <TaskBillingHistoryButton
             requestId={filters.requestId || undefined}
             isAdmin={isAdmin}
+            iconOnly={isMobile}
           />
-          <ExportLogsDialog />
+          <ExportLogsDialog iconOnly={isMobile} />
         </>
+      }
+      className='@container/log-filters'
+      primaryFiltersClassName={
+        isAdmin
+          ? 'grid-cols-2 @min-[48rem]/log-filters:grid-cols-[repeat(2,11rem)_1fr_1fr] @min-[80rem]/log-filters:grid-cols-[repeat(2,11rem)_1.5fr_1fr_8rem_7.5rem_1.2fr_minmax(14rem,2fr)]'
+          : undefined
       }
       primaryFilters={
         <>
           {dateRangeFilter}
-          {modelFilter}
-          {groupFilter}
-          {typeFilter}
-          {statusCodeFilter}
+          {primaryFilters}
         </>
       }
-      onAdvancedOpen={() => setLoadAdvanced(true)}
+      onAdvancedOpen={() => setLoadTokens(true)}
       advancedFilters={advancedFilters}
       mobilePinnedFilters={dateRangeFilter}
       mobileFilters={
         <>
-          {modelFilter}
-          {groupFilter}
-          {typeFilter}
-          {statusCodeFilter}
+          {primaryFilters}
           {advancedFilters}
         </>
       }
-      mobileFilterCount={
-        [
-          filters.model,
-          filters.group,
-          filters.statusCode,
-          hasTypeFilter,
-        ].filter(Boolean).length + expandedFilterCount
-      }
-      hasAdvancedActiveFilters={hasExpandedFilters}
+      mobileFilterCount={activeFilterCount}
+      hasAdvancedActiveFilters={expandedFilterCount > 0}
       advancedFilterCount={expandedFilterCount}
-      hasActiveFilters={hasAdditionalFilters}
+      hasActiveFilters={activeFilterCount > 0}
       onSearch={() => handleApply()}
       searchLoading={fetchingLogs > 0}
       onReset={handleReset}

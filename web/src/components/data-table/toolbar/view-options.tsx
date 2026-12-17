@@ -20,6 +20,7 @@ import type { Table } from '@tanstack/react-table'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Settings2 } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -30,10 +31,12 @@ import {
 
 type DataTableViewOptionsProps<TData> = {
   table: Table<TData>
+  iconOnly?: boolean
 }
 
 export function DataTableViewOptions<TData>({
   table,
+  iconOnly,
 }: DataTableViewOptionsProps<TData>) {
   const { t } = useTranslation()
 
@@ -67,12 +70,13 @@ export function DataTableViewOptions<TData>({
         render={
           <Button
             variant='outline'
+            size={iconOnly ? 'icon' : 'default'}
             className='shrink-0'
             aria-label={t('View')}
           />
         }
       >
-        {t('View')}
+        {iconOnly ? <Settings2 aria-hidden='true' /> : t('View')}
       </SelectTrigger>
       <SelectContent align='end' aria-label={t('Toggle columns')}>
         {hideableColumns.map((column) => (

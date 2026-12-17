@@ -885,61 +885,49 @@ func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*L
 }
 
 type Stat struct {
-	Quota int `json:"quota"`
-	Rpm   int `json:"rpm"`
-	Tpm   int `json:"tpm"`
+	Quota   int                `json:"quota"`
+	Rpm     int                `json:"rpm"`
+	Tpm     int                `json:"tpm"`
+	Metrics *LogRequestMetrics `json:"metrics,omitempty" gorm:"-"`
 }
 
-func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
-	tx := LOG_DB.Model(&Log{}).Select("COALESCE(sum(quota), 0) quota")
+func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (Stat, error) {
+	return QueryLogStats(context.Background(), LogFilter{
+		Type: logType, StartTimestamp: startTimestamp, EndTimestamp: endTimestamp,
+		ModelName: modelName, Username: username, TokenName: tokenName, Channel: channel, Group: group,
+	}, nil, false)
+}
 
-	// 为rpm和tpm创建单独的查询
-	rpmTpmQuery := LOG_DB.Model(&Log{}).Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
-
-	if tx, err = applyExplicitLogTextFilter(tx, "username", username); err != nil {
+func QueryLogStats(ctx context.Context, filter LogFilter, userID *int, metrics bool) (stat Stat, err error) {
+	base := LOG_DB.WithContext(ctx).Model(&Log{})
+	if userID != nil {
+		base = base.Where("logs.user_id = ?", *userID)
+	}
+	base = base.Session(&gorm.Session{})
+	filtered, err := filter.apply(base)
+	if err != nil {
 		return stat, err
 	}
-	if rpmTpmQuery, err = applyExplicitLogTextFilter(rpmTpmQuery, "username", username); err != nil {
-		return stat, err
-	}
-	if tokenName != "" {
-		tx = tx.Where("token_name = ?", tokenName)
-		rpmTpmQuery = rpmTpmQuery.Where("token_name = ?", tokenName)
-	}
-	if startTimestamp != 0 {
-		tx = tx.Where("created_at >= ?", startTimestamp)
-	}
-	if endTimestamp != 0 {
-		tx = tx.Where("created_at <= ?", endTimestamp)
-	}
-	if tx, err = applyExplicitLogTextFilter(tx, "model_name", modelName); err != nil {
-		return stat, err
-	}
-	if rpmTpmQuery, err = applyExplicitLogTextFilter(rpmTpmQuery, "model_name", modelName); err != nil {
-		return stat, err
-	}
-	if channel != 0 {
-		tx = tx.Where("channel_id = ?", channel)
-		rpmTpmQuery = rpmTpmQuery.Where("channel_id = ?", channel)
-	}
-	if group != "" {
-		tx = tx.Where(logGroupCol+" = ?", group)
-		rpmTpmQuery = rpmTpmQuery.Where(logGroupCol+" = ?", group)
-	}
+	filtered = filtered.Session(&gorm.Session{})
+	tx := filtered.Where("logs.type = ?", LogTypeConsume).Select("COALESCE(sum(quota), 0) quota")
 
-	tx = tx.Where("type = ?", LogTypeConsume)
-	rpmTpmQuery = rpmTpmQuery.Where("type = ?", LogTypeConsume)
-
-	// 只统计最近60秒的rpm和tpm
-	// A bounded range avoids scanning a user's entire history for live rates.
+	// Rates always refer to the live minute, even for a historical selection.
 	now := time.Now().Unix()
-	rpmTpmQuery = rpmTpmQuery.Where("created_at BETWEEN ? AND ?", now-60, now)
+	live := filter
+	live.StartTimestamp, live.EndTimestamp = now-60, now
+	rpmTpmQuery, err := live.apply(base)
+	if err != nil {
+		return stat, err
+	}
+	rpmTpmQuery = rpmTpmQuery.Where("logs.type = ?", LogTypeConsume).
+		Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
 
+	startTimestamp, endTimestamp := filter.StartTimestamp, filter.EndTimestamp
 	// Only the unfiltered common view can reuse whole-day totals. Keep
 	// the live minute and any partial days exact, including both endpoints.
 	var aggregated bool
 	if common.UsingLogDatabase(common.DatabaseTypeSQLite) &&
-		username == "" && tokenName == "" && modelName == "" && channel == 0 && group == "" &&
+		userID == nil && filter == (LogFilter{StartTimestamp: startTimestamp, EndTimestamp: endTimestamp}) &&
 		startTimestamp > 0 && endTimestamp > startTimestamp && endTimestamp-startTimestamp >= 2*logDaySeconds &&
 		endTimestamp-startTimestamp <= 366*logDaySeconds && endTimestamp <= time.Now().Unix()+logDaySeconds {
 		quota, cacheErr := sumLogQuotaDays(LOG_DB, startTimestamp, endTimestamp)
@@ -965,6 +953,19 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	}
 	stat.Rpm = rateStat.Rpm
 	stat.Tpm = rateStat.Tpm
+	if metrics {
+		scanCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		stat.Metrics, err = queryLogRequestMetrics(filtered.WithContext(scanCtx))
+		if err != nil {
+			if ctx.Err() != nil {
+				return Stat{}, ctx.Err()
+			}
+			// Preserve the fast totals if extended metrics cannot be read in time.
+			common.SysError("failed to query usage log metrics: " + err.Error())
+			stat.Metrics = nil
+		}
+	}
 
 	return stat, nil
 }

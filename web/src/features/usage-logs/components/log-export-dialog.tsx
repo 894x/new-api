@@ -54,6 +54,7 @@ import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
 import { LogExportHistory } from './log-export-history'
 
 interface LogExportDialogProps {
+  iconOnly?: boolean
   scope: 'all' | 'self'
   params: GetLogsParams
   maxDays?: number
@@ -180,9 +181,14 @@ export function LogExportDialog(props: LogExportDialogProps) {
       }
       description={t('Export currency: {{currency}}', { currency })}
       trigger={
-        <Button variant='outline' size='sm' data-icon='inline-start'>
-          <Download />
-          {t('Export')}
+        <Button
+          variant='outline'
+          size={props.iconOnly ? 'icon' : 'sm'}
+          aria-label={t('Export')}
+          data-icon={props.iconOnly ? undefined : 'inline-start'}
+        >
+          <Download aria-hidden='true' />
+          {!props.iconOnly && t('Export')}
         </Button>
       }
       footer={

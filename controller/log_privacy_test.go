@@ -81,7 +81,8 @@ func TestSanitizeUserErrorLogsKeepsAdministratorDetails(t *testing.T) {
 	assert.Equal(t, "upstream-request", logs[0].UpstreamRequestId)
 }
 
-func TestGetAllLogsStatusCodeFilter(t *testing.T) {
+func openUsageLogDatabase(t *testing.T) (*gorm.DB, common.DatabaseType) {
+	t.Helper()
 	logDB, logDialect := openTaskDialectDatabase(t, &model.Log{})
 	if dsn := os.Getenv("TEST_TASK_LOG_CLICKHOUSE_DSN"); dsn != "" {
 		var err error
@@ -97,6 +98,11 @@ func TestGetAllLogsStatusCodeFilter(t *testing.T) {
 		require.NoError(t, logDB.Raw("SELECT version()").Scan(&version).Error)
 		t.Logf("log database: clickhouse %s", version)
 	}
+	return logDB, logDialect
+}
+
+func TestGetAllLogsStatusCodeFilter(t *testing.T) {
+	logDB, logDialect := openUsageLogDatabase(t)
 	// Keep the primary database on SQLite to verify log-database dialect selection.
 	mainDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
@@ -499,4 +505,102 @@ func TestLogStatusClickHouseUpgrade(t *testing.T) {
 	codes, err = model.GetLogStatusCodes(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, []int{200, 429, 503}, codes)
+}
+
+func TestFilteredRequestMetrics(t *testing.T) {
+	db, dialect := openUsageLogDatabase(t)
+	oldDB, oldDialect := model.LOG_DB, common.LogDatabaseType()
+	model.LOG_DB = db.Table(db.NamingStrategy.TableName("Log") + " AS logs").Session(&gorm.Session{})
+	common.SetLogDatabaseType(dialect)
+	t.Cleanup(func() { model.LOG_DB = oldDB; common.SetLogDatabaseType(oldDialect) })
+
+	rows := []model.Log{
+		{Type: model.LogTypeConsume, RequestId: "a", StatusCode: 200, PromptTokens: 100, CompletionTokens: 21, Quota: 40, IsStream: true, UseTime: 2, Other: `{"frt":1000,"cache_tokens":50,"admin_info":{"request_timing":{"first_response_at_ms":1000,"request_completed_at_ms":1500}}}`},
+		{Type: model.LogTypeConsume, RequestId: "b", StatusCode: 200, PromptTokens: 20, CompletionTokens: 31, Quota: 60, IsStream: true, UseTime: 2, Other: `{"frt":500,"usage_semantic":"anthropic","cache_tokens":10,"cache_creation_tokens":8,"cache_creation_tokens_5m":3,"cache_creation_tokens_12h":5}`},
+		{Type: model.LogTypeConsume, RequestId: "c", PromptTokens: 10, Other: `{"frt":200,"cache_tokens":0,"input_tokens_total":62,"cache_write_tokens":2}`},
+		{Type: model.LogTypeError, RequestId: "a", StatusCode: 429, Quota: 200, Other: "bad JSON"},
+		{Type: model.LogTypeError, StatusCode: 503},
+		{Type: model.LogTypeTopup, Quota: 500},
+		{Type: model.LogTypeConsume, UserId: 2, Quota: 99, ChannelId: 9, Other: `{"frt":-1}`},
+		{Type: model.LogTypeConsume, CreatedAt: 103, Quota: 1000},
+		{Type: model.LogTypeConsume, UserId: 2, ChannelId: 9, StatusCode: 200, IsStream: true, Other: `{"frt":100,"stream_status":{"status":"error"}}`},
+		{Type: model.LogTypeConsume, UserId: 2, ChannelId: 9, StatusCode: 502, Other: `{"cache_tokens":200}`},
+	}
+	for i := range rows {
+		if rows[i].CreatedAt == 0 {
+			rows[i].CreatedAt = 100 + int64(i%3)
+		}
+		if rows[i].UserId == 0 {
+			rows[i].UserId = 1
+		}
+		if rows[i].ChannelId == 0 {
+			rows[i].ChannelId = 7
+		}
+		rows[i].Username = "alice"
+		rows[i].Group = "team"
+		rows[i].TokenName = "key"
+		rows[i].ModelName = "model-a"
+		rows[i].UpstreamRequestId = fmt.Sprintf("up-%d", i)
+	}
+	require.NoError(t, db.Create(&rows).Error)
+	query := func(self bool, params string) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, "/stat?metrics=true&start_timestamp=100&end_timestamp=102&page_size=1"+params, nil)
+		c.Set("id", 1)
+		c.Set("username", "alice")
+		if self {
+			c.Set("role", common.RoleCommonUser)
+			GetLogsSelfStat(c)
+		} else {
+			c.Set("role", common.RoleAdminUser)
+			GetLogsStat(c)
+		}
+		require.Equal(t, http.StatusOK, rec.Code)
+		var response struct {
+			Success bool
+			Data    map[string]any
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
+		require.True(t, response.Success, rec.Body.String())
+		return response.Data
+	}
+	admin := query(false, "&username=ali%25&channel=7&group=team&token_name=key&model_name=model-a")
+	assert.EqualValues(t, 100, admin["quota"])
+	require.Contains(t, admin, "metrics")
+	assert.Equal(t, admin, query(true, "&channel=9&username=bob&status_code=503&upstream_request_id=up-4"))
+	metrics := admin["metrics"].(map[string]any)
+	for key, want := range map[string]int{
+		"request_count": 5, "failure_count": 2, "http_429": 1, "http_5xx": 1,
+		"cache_read_tokens": 60, "cache_write_tokens": 10, "input_tokens": 200,
+		"avg_ttft_ms": 750, "p50_ms": 500, "p90_ms": 1000, "p95_ms": 1000, "p99_ms": 1000,
+		"avg_output_tps": 30, "ttft_samples": 2, "speed_samples": 2,
+	} {
+		assert.EqualValues(t, want, metrics[key], key)
+	}
+	for _, tc := range []struct {
+		params                 string
+		count, failures, quota int
+	}{
+		{"&type=5", 2, 2, 0},
+		{"&type=1", 0, 0, 0},
+		{"&status_code=429", 1, 1, 0},
+		{"&request_id=a", 2, 1, 40},
+		{"&upstream_request_id=up-1", 1, 0, 60},
+		{"&group=other", 0, 0, 0},
+		{"&channel=9", 3, 2, 99},
+	} {
+		data := query(false, tc.params)
+		assert.EqualValues(t, tc.quota, data["quota"], tc.params)
+		require.Contains(t, data, "metrics")
+		m := data["metrics"].(map[string]any)
+		assert.EqualValues(t, tc.count, m["request_count"], tc.params)
+		assert.EqualValues(t, tc.failures, m["failure_count"], tc.params)
+		if tc.params == "&channel=9" {
+			assert.Nil(t, m["avg_ttft_ms"])
+			assert.Nil(t, m["avg_output_tps"])
+			assert.Zero(t, m["input_tokens"])
+		}
+	}
 }

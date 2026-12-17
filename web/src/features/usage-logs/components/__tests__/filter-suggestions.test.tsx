@@ -36,6 +36,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { formatLogQuota } from '@/lib/format'
 import { Route as UsageLogsRoute } from '@/routes/_authenticated/usage-logs/$section'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -59,6 +60,7 @@ const commonLogs: Record<string, unknown>[] = [
   },
 ]
 let statusCodes: number[] | null = []
+let logStats: Record<string, unknown>
 const pointerCaptureDescriptor = Object.getOwnPropertyDescriptor(
   HTMLElement.prototype,
   'setPointerCapture'
@@ -131,9 +133,13 @@ async function renderFilter(
 }
 
 beforeEach(() => {
+  logStats = { quota: 0, rpm: 0, tpm: 0 }
   statusCodes = [200, 429, 503]
   useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 10 })
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url.startsWith('/api/log/stat?')) {
+      return { data: { success: true, data: logStats } }
+    }
     if (url.startsWith('/api/log?')) {
       return { data: { success: true, data: { items: [], total: 300 } } }
     }
@@ -231,8 +237,143 @@ it('loads one page at a time and refreshes only the selected filters', async () 
   expect(stats()).toHaveLength(4)
 })
 
-it('recommends values for every common text filter and submits a selected channel ID', async () => {
+it('shows filtered request totals and weighted cache usage even when the page is empty', async () => {
+  logStats = {
+    quota: 500000,
+    rpm: 12,
+    tpm: 1200,
+    metrics: {
+      request_count: 4,
+      failure_count: 1,
+      http_429: 1,
+      http_5xx: 0,
+      input_tokens: 200,
+      cache_read_tokens: 120,
+      cache_write_tokens: 30,
+      avg_ttft_ms: 1250,
+      ttft_samples: 2,
+      avg_output_tps: 25,
+      speed_samples: 1,
+      p50_ms: 500,
+      p90_ms: 2000,
+      p95_ms: 2000,
+      p99_ms: 2000,
+    },
+  }
+  await renderFilter('common', [], '/usage-logs/common?model=sample')
+  const user = userEvent.setup()
+  const cache = await screen.findByRole('button', {
+    name: /Cache hit rate.*60%/,
+  })
+  expect(api.get).toHaveBeenCalledWith(
+    expect.stringMatching(/log\/stat\?.*model_name=sample.*metrics=true/)
+  )
+  expect(screen.getByText('75%')).toBeVisible()
+  expect(screen.getByText('25 t/s')).toBeVisible()
+  expect(screen.getByText(formatLogQuota(125000))).toBeVisible()
+  await user.hover(cache)
+  const details = await screen.findByRole('dialog', { name: 'Cache hit rate' })
+  expect(within(details).getByText('120')).toBeVisible()
+  expect(within(details).getByText('30')).toBeVisible()
+  expect(within(details).getByText('50')).toBeVisible()
+  await user.keyboard('{Escape}')
+  const latency = screen.getByRole('button', { name: /Avg. TTFT.*1.25/ })
+  latency.focus()
+  await user.keyboard('{Enter}')
+  const timing = await screen.findByRole('dialog', { name: 'Avg. TTFT' })
+  expect(within(timing).getByText('P99')).toBeVisible()
+  expect(within(timing).getByText('500 ms')).toBeVisible()
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('button', { name: 'Hide' }))
+  expect(screen.getAllByText('••••')).toHaveLength(2)
+  expect(screen.queryByText(formatLogQuota(125000))).not.toBeInTheDocument()
+})
+
+it('separates empty measurements from a recorded zero cache hit rate', async () => {
+  logStats = {
+    quota: 0,
+    rpm: 0,
+    tpm: 0,
+    metrics: {
+      request_count: 1,
+      failure_count: 0,
+      input_tokens: 100,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      avg_ttft_ms: null,
+      avg_output_tps: null,
+    },
+  }
+  await renderFilter('common', [])
+  expect(await screen.findByText('0%')).toBeVisible()
+  expect(screen.getAllByText('—')).toHaveLength(2)
+  expect(screen.getByText('100%')).toBeVisible()
+})
+
+it('keeps the date, type and status columns compact as the admin filter bar grows', async () => {
+  await renderFilter()
+  const date = screen.getByRole('button', { name: /^\d{4}-\d{2}/ })
+  const grid = date.closest('.grid')
+  expect(grid).toHaveClass('grid-cols-2')
+  expect(grid).toHaveClass(
+    /grid-cols-\[repeat\(2,11rem\)_1fr_1fr\]/,
+    /grid-cols-\[.*_8rem_7\.5rem_.*_minmax\(14rem,/
+  )
+  for (const name of ['Type', 'Status Code', 'Username', 'Channel ID']) {
+    expect(grid).toContainElement(screen.getByRole('combobox', { name }))
+  }
+})
+
+it('lets admins select a user and channel without expanding the secondary filters', async () => {
   const router = await renderFilter()
+  const user = userEvent.setup()
+  const expand = screen.getByRole('button', { name: 'Expand' })
+  expect(expand).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('combobox', { name: 'Token Name' })).toBeNull()
+  expect(api.get).not.toHaveBeenCalledWith('/api/channel', expect.anything())
+  expect(api.get).not.toHaveBeenCalledWith('/api/user/', expect.anything())
+
+  await user.click(screen.getByRole('combobox', { name: 'Username' }))
+  await user.click(
+    await screen.findByRole('option', { name: 'available-user' })
+  )
+  const channelInput = screen.getByRole('combobox', { name: 'Channel ID' })
+  await user.click(channelInput)
+  expect(
+    await screen.findByRole('option', { name: 'Archived channel (#99)' })
+  ).toBeVisible()
+  await user.click(
+    await screen.findByRole('option', { name: 'Primary channel (#7)' })
+  )
+  expect(channelInput).toHaveValue('Primary channel (#7)')
+  expect(expand).toHaveAccessibleName('Expand')
+  expect(screen.getByRole('button', { name: 'Reset' })).toBeEnabled()
+  expect(api.get).not.toHaveBeenCalledWith('/api/token/?p=1&size=100')
+  await user.click(screen.getByRole('button', { name: 'Search' }))
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({
+      username: 'available-user',
+      channel: '7',
+    })
+  )
+})
+
+it('counts only hidden filters on the desktop expand button', async () => {
+  await renderFilter(
+    'common',
+    [],
+    '/usage-logs/common?username=test&channel=%227%22&token=key'
+  )
+  expect(screen.getByRole('button', { name: /^Expand\s*1$/ })).toBeVisible()
+  await waitFor(() =>
+    expect(screen.getByRole('combobox', { name: 'Channel ID' })).toHaveValue(
+      'Primary channel (#7)'
+    )
+  )
+})
+
+it('recommends models immediately and token and request IDs after expansion', async () => {
+  await renderFilter()
   const user = userEvent.setup()
 
   await user.click(screen.getByRole('combobox', { name: 'Model Name' }))
@@ -243,12 +384,9 @@ it('recommends values for every common text filter and submits a selected channe
   await user.keyboard('{Escape}')
 
   expect(api.get).not.toHaveBeenCalledWith('/api/token/?p=1&size=100')
-  expect(api.get).not.toHaveBeenCalledWith('/api/channel', expect.anything())
-  expect(api.get).not.toHaveBeenCalledWith('/api/user/', expect.anything())
   await user.click(screen.getByRole('button', { name: 'Expand' }))
   for (const [field, option] of [
     ['Token Name', 'available-token'],
-    ['Username', 'available-user'],
     ['Request ID', 'request-1'],
     ['Upstream Request ID', 'upstream-1'],
   ]) {
@@ -256,18 +394,6 @@ it('recommends values for every common text filter and submits a selected channe
     expect(await screen.findByRole('option', { name: option })).toBeVisible()
     await user.keyboard('{Escape}')
   }
-
-  const channelInput = screen.getByRole('combobox', { name: 'Channel ID' })
-  await user.click(channelInput)
-  expect(
-    await screen.findByRole('option', { name: 'Archived channel (#99)' })
-  ).toBeVisible()
-  await user.click(screen.getByRole('option', { name: 'Primary channel (#7)' }))
-  expect(channelInput).toHaveValue('Primary channel (#7)')
-  await user.click(screen.getByRole('button', { name: 'Search' }))
-  await waitFor(() =>
-    expect(router.state.location.search).toMatchObject({ channel: '7' })
-  )
 })
 
 it('recommends recent task IDs while keeping custom task IDs editable', async () => {
@@ -377,6 +503,8 @@ it('hides the status control and omits its API parameter in the personal log vie
   expect(
     screen.queryByRole('combobox', { name: 'Status Code' })
   ).not.toBeInTheDocument()
+  expect(screen.queryByRole('combobox', { name: 'Username' })).toBeNull()
+  expect(screen.queryByRole('combobox', { name: 'Channel ID' })).toBeNull()
   expect(api.get).not.toHaveBeenCalledWith('/api/log/status_codes')
   await fetchLogsByCategory({
     logCategory: 'common',
@@ -406,6 +534,10 @@ it('selects a status in the mobile drawer and applies it when Search is pressed'
   }))
   const router = await renderFilter()
   const user = userEvent.setup()
+  const drawer = screen.getByRole('dialog')
+  for (const name of ['Username', 'Channel ID']) {
+    expect(within(drawer).getByRole('combobox', { name })).toBeVisible()
+  }
   await user.click(screen.getByRole('combobox', { name: 'Status Code' }))
   await user.click(await screen.findByRole('option', { name: 'HTTP 503' }))
   expect(router.state.location.search).not.toHaveProperty('statusCode')

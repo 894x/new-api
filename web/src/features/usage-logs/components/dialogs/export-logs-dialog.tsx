@@ -26,7 +26,7 @@ import { useLogsViewScope } from '../usage-logs-provider'
 
 const route = getRouteApi('/_authenticated/usage-logs/$section')
 
-export function ExportLogsDialog() {
+export function ExportLogsDialog(props: { iconOnly?: boolean }) {
   const searchParams = route.useSearch()
   const { canManageScope, isAdminView } = useLogsViewScope()
   const { status } = useStatus()
@@ -35,6 +35,7 @@ export function ExportLogsDialog() {
   return (
     <LogExportDialog
       key={scope}
+      iconOnly={props.iconOnly}
       scope={scope}
       maxDays={status?.log_max_range_days}
       params={buildApiParams({

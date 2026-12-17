@@ -366,6 +366,23 @@ export interface LogStatistics {
   quota: number
   rpm: number
   tpm: number
+  metrics?: {
+    request_count: number
+    failure_count: number
+    http_429: number
+    http_5xx: number
+    input_tokens: number
+    cache_read_tokens: number
+    cache_write_tokens: number
+    ttft_samples: number
+    speed_samples: number
+    avg_ttft_ms: number | null
+    avg_output_tps: number | null
+    p50_ms: number | null
+    p90_ms: number | null
+    p95_ms: number | null
+    p99_ms: number | null
+  }
 }
 
 // ============================================================================
@@ -555,6 +572,8 @@ export interface GetLogsResponse {
 }
 
 export interface GetLogStatsParams {
+  metrics?: boolean
+  status_code?: number
   type?: number
   username?: string
   token_name?: string

@@ -24,7 +24,7 @@ import {
   DataTableMobileFilterPanel,
   DataTableViewOptions,
 } from '@/components/data-table'
-import { ChevronDown, Loader2 } from '@/components/icons'
+import { ChevronDown, Filter, Loader2, Search } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -43,6 +43,7 @@ import { cn } from '@/lib/utils'
 interface LogsFilterToolbarProps<TData> {
   table: Table<TData>
   primaryFilters: ReactNode
+  primaryFiltersClassName?: string
   advancedFilters?: ReactNode
   compactMobile?: boolean
   mobilePinnedFilters?: ReactNode
@@ -65,11 +66,13 @@ interface LogsFilterFieldProps {
   children: ReactNode
   wide?: boolean
   className?: string
+  onFocus?: () => void
 }
 
 export function LogsFilterField(props: LogsFilterFieldProps) {
   return (
     <div
+      onFocus={props.onFocus}
       className={cn(
         'min-w-0 [&_[data-slot=select-trigger]]:w-full [&_[data-slot=select-trigger]]:text-sm [&_[data-slot=select-value]]:leading-5',
         props.wide && 'sm:col-span-2',
@@ -156,26 +159,39 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
           compact={props.compactMobile}
           className={props.className}
           actions={
-            <>
+            <div
+              className={
+                props.compactMobile
+                  ? 'flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1.5 [&>button]:h-9 [&>button]:max-w-12 [&>button]:min-w-0 [&>button]:flex-1'
+                  : 'contents'
+              }
+            >
               {props.actionStart}
               <DrawerTrigger asChild>
                 <Button
                   type='button'
                   variant='ghost'
+                  size={props.compactMobile ? 'icon' : 'default'}
                   aria-label={t('Filter')}
                   className={cn(
                     'text-muted-foreground hover:text-foreground gap-1 px-2',
-                    props.compactMobile && 'min-h-9 gap-1.5',
+                    props.compactMobile && 'relative p-0',
                     activeMobileFilterCount > 0 &&
                       'text-primary hover:text-primary'
                   )}
                 >
-                  {t('Filter')}
+                  {props.compactMobile ? (
+                    <Filter aria-hidden='true' />
+                  ) : (
+                    t('Filter')
+                  )}
                   {activeMobileFilterCount > 0 && (
                     <Badge
                       className={cn(
-                        !props.compactMobile &&
-                          'ml-0.5 size-5 justify-center p-0 text-[10px]'
+                        'justify-center p-0 text-[10px]',
+                        props.compactMobile
+                          ? 'absolute -top-0.5 -right-0.5 size-4'
+                          : 'ml-0.5 size-5'
                       )}
                     >
                       {activeMobileFilterCount}
@@ -185,16 +201,24 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
               </DrawerTrigger>
               <Button
                 type='button'
+                size={props.compactMobile ? 'icon' : 'default'}
+                aria-label={t('Search')}
                 onClick={props.onSearch}
                 disabled={props.searchLoading}
                 aria-busy={props.searchLoading}
               >
                 {props.searchLoading && <Loader2 className='animate-spin' />}
-                {t('Search')}
+                {props.compactMobile && !props.searchLoading && (
+                  <Search aria-hidden='true' />
+                )}
+                {!props.compactMobile && t('Search')}
               </Button>
               {props.actionEnd}
-              <DataTableViewOptions table={props.table} />
-            </>
+              <DataTableViewOptions
+                table={props.table}
+                iconOnly={props.compactMobile}
+              />
+            </div>
           }
         >
           {props.compactMobile ? (
@@ -255,7 +279,13 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
   return (
     <div className={cn('studio-surface-card p-2.5 sm:p-3', props.className)}>
       <div className='flex flex-wrap items-start gap-2'>
-        <div className='grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]'>
+        <div
+          className={cn(
+            'grid min-w-0 flex-1 gap-2',
+            props.primaryFiltersClassName ??
+              'grid-cols-1 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]'
+          )}
+        >
           {props.primaryFilters}
         </div>
         {advancedToggle && (

@@ -24,6 +24,7 @@ import { CopyButton } from '@/components/copy-button'
 import { Dialog } from '@/components/dialog'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
+import { Receipt } from '@/components/icons'
 import { LoadingState } from '@/components/loading-state'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
@@ -170,6 +171,7 @@ function TaskBillingHistoryContent(props: { history: TaskBillingHistory }) {
 }
 
 export function TaskBillingHistoryButton(props: {
+  iconOnly?: boolean
   taskId?: string
   requestId?: string
   userId?: number
@@ -206,8 +208,13 @@ export function TaskBillingHistoryButton(props: {
 
   return (
     <>
-      <Button variant='outline' size='sm' onClick={() => changeOpen(true)}>
-        {t('Related billing')}
+      <Button
+        variant='outline'
+        size={props.iconOnly ? 'icon' : 'sm'}
+        aria-label={t('Related billing')}
+        onClick={() => changeOpen(true)}
+      >
+        {props.iconOnly ? <Receipt aria-hidden='true' /> : t('Related billing')}
       </Button>
       <Dialog
         open={open}

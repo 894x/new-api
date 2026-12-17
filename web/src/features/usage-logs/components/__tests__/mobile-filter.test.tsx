@@ -170,6 +170,21 @@ it('applies mobile drawer filters only when Search is pressed', async () => {
   )
 })
 
+it('keeps mobile metrics in a single scrollable row and opens details on tap', async () => {
+  await renderMobileFilter()
+  const stats = await screen.findByRole('group', { name: 'Usage statistics' })
+  expect(stats).toHaveClass('flex-nowrap', 'overflow-x-auto', 'max-w-full')
+  expect(within(stats).queryByRole('button', { name: 'Search' })).toBeNull()
+  const cache = within(stats).getByRole('button', { name: /Cache hit rate/ })
+  await userEvent.click(cache)
+  expect(
+    await screen.findByRole('dialog', { name: 'Cache hit rate' })
+  ).toBeVisible()
+  expect(cache).toHaveAttribute('aria-expanded', 'true')
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(cache).toHaveAttribute('aria-expanded', 'false'))
+})
+
 it('keeps all quick actions visible without opening a menu', async () => {
   await renderMobileFilter()
   const user = userEvent.setup()
@@ -284,6 +299,13 @@ it('collapses only date and statistics while keeping the right-hand quick action
   expect(screen.queryByRole('button', { name: date })).not.toBeInTheDocument()
   expect(screen.queryByText('Usage')).not.toBeInTheDocument()
   const actions = screen.getByRole('group', { name: 'Actions' })
+  const strip = within(actions)
+    .getByRole('button', { name: 'Search' })
+    .closest('.flex-nowrap')
+  expect(strip).toHaveClass('min-w-0')
+  expect(strip).toContainElement(
+    within(actions).getByRole('button', { name: 'Hide' })
+  )
   for (const name of [
     'Hide',
     'Related billing',
