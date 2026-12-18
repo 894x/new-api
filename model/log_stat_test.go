@@ -1,6 +1,8 @@
 package model
 
 import (
+	"context"
+	"crypto/rand"
 	"os"
 	"testing"
 	"time"
@@ -13,6 +15,52 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
+
+func TestMySQLChannelAnalyticsCancellationStopsBlockedStatement(t *testing.T) {
+	dsn := os.Getenv("TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("TEST_MYSQL_DSN is not configured")
+	}
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{PrepareStmt: true})
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	defer pool.Close()
+	// One observer and one query slot. A private named lock avoids blocking
+	// any application table or depending on a particular number of log rows.
+	pool.SetMaxOpenConns(2)
+	observer, err := pool.Conn(t.Context())
+	require.NoError(t, err)
+	defer observer.Close()
+	lock := rand.Text()
+	var acquired int
+	require.NoError(t, observer.QueryRowContext(t.Context(), "SELECT GET_LOCK(?, 0)", lock).Scan(&acquired))
+	require.Equal(t, 1, acquired)
+	defer observer.ExecContext(context.Background(), "SELECT RELEASE_LOCK(?)", lock)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		var result []UserChannelStat
+		query := db.WithContext(ctx).Table("(SELECT 1) AS fixture")
+		done <- scanChannelAnalytics(query, "GET_LOCK('"+lock+"', 20) AS count", &result, true)
+	}()
+	active := func() int {
+		var n int
+		err := observer.QueryRowContext(t.Context(),
+			"SELECT count(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND INFO LIKE ?",
+			"%GET_LOCK('"+lock+"'%").Scan(&n)
+		if err != nil {
+			return -1
+		}
+		return n
+	}
+	require.Eventually(t, func() bool { return active() == 1 }, 3*time.Second, 20*time.Millisecond)
+	cancel()
+	require.ErrorIs(t, <-done, context.Canceled)
+	require.Eventually(t, func() bool { return active() == 0 }, 3*time.Second, 20*time.Millisecond)
+}
 
 func TestSumUsedQuotaPreservesTotalsAndRateFilters(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -113,7 +161,8 @@ func TestGetUserChannelStatsAggregatesAndLiveRates(t *testing.T) {
 			}
 			require.NoError(t, LOG_DB.Create(&rows).Error)
 
-			stats, err := GetUserChannelStats("alice", now-600, now)
+			ctx := t.Context()
+			stats, err := GetUserChannelStats(ctx, "alice", now-600, now)
 			require.NoError(t, err)
 			// 渠道 2 请求更多（3 > 2）仍按渠道 ID 升序输出；RPM/TPM 只统计最近 60 秒
 			require.Len(t, stats, 2)
@@ -132,14 +181,14 @@ func TestGetUserChannelStatsAggregatesAndLiveRates(t *testing.T) {
 			assert.Equal(t, int64(60), stats[1].Tpm)
 
 			// 时间下界排除旧请求后渠道 1 的窗口聚合随之缩小，实时速率不变
-			stats, err = GetUserChannelStats("alice", now-100, now)
+			stats, err = GetUserChannelStats(ctx, "alice", now-100, now)
 			require.NoError(t, err)
 			require.Len(t, stats, 2)
 			assert.Equal(t, int64(1), stats[0].Count)
 			assert.Equal(t, int64(1), stats[0].Rpm)
 
 			// 用户名与其他统计接口同口径：默认精确匹配，显式 % 才走模糊匹配
-			stats, err = GetUserChannelStats("alice", now-600, now-90)
+			stats, err = GetUserChannelStats(ctx, "alice", now-600, now-90)
 			require.NoError(t, err)
 			require.Len(t, stats, 2)
 			assert.Equal(t, int64(1), stats[0].Count)
@@ -149,18 +198,42 @@ func TestGetUserChannelStatsAggregatesAndLiveRates(t *testing.T) {
 			assert.Equal(t, int64(2), stats[1].Rpm)
 			assert.Equal(t, int64(60), stats[1].Tpm)
 
-			stats, err = GetUserChannelStats("ali", now-600, now)
+			stats, err = GetUserChannelStats(ctx, "ali", now-600, now)
 			require.NoError(t, err)
 			assert.Empty(t, stats)
 
-			stats, err = GetUserChannelStats("al%", now-600, now)
+			stats, err = GetUserChannelStats(ctx, "al%", now-600, now)
 			require.NoError(t, err)
 			require.Len(t, stats, 2)
 
-			stats, err = GetUserChannelStats("nobody", now-600, now)
+			stats, err = GetUserChannelStats(ctx, "nobody", now-600, now)
 			require.NoError(t, err)
 			assert.Empty(t, stats)
 
+			year, month, day := time.Now().Date()
+			today := time.Date(year, month, day, 0, 0, 0, 0, time.Local)
+			tomorrow := today.AddDate(0, 0, 1)
+			require.NoError(t, LOG_DB.Create(&[]Log{
+				{Username: "daily", Type: LogTypeConsume, CreatedAt: today.Unix() - 1},
+				{Username: "daily", Type: LogTypeConsume, CreatedAt: today.Unix()},
+				{Username: "daily", Type: LogTypeConsume, CreatedAt: tomorrow.Unix() - 1},
+				{Username: "daily", Type: LogTypeConsume, CreatedAt: tomorrow.Unix()},
+			}).Error)
+			stats, err = GetUserChannelStats(ctx, "daily", 0, 0)
+			require.NoError(t, err)
+			require.Len(t, stats, 1)
+			assert.Equal(t, int64(2), stats[0].Count)
+			assert.Equal(t, today.Unix(), stats[0].FirstAt)
+			assert.Equal(t, tomorrow.Unix()-1, stats[0].LastAt)
+
+			cancelled, cancel := context.WithCancel(ctx)
+			cancel()
+			_, err = GetUserChannelStats(cancelled, "alice", now-600, now)
+			require.ErrorIs(t, err, context.Canceled)
+			expired, finish := context.WithDeadline(ctx, time.Unix(0, 0))
+			defer finish()
+			_, err = GetUserChannelStats(expired, "alice", now-600, now)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
 		})
 	}
 }

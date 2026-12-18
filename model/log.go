@@ -2,8 +2,11 @@ package model
 
 import (
 	"context"
+	"crypto/rand"
+	"database/sql"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1006,29 +1009,91 @@ type UserChannelStat struct {
 	LastAt           int64  `json:"last_at"`
 }
 
-func GetUserChannelStats(username string, startTimestamp int64, endTimestamp int64) ([]UserChannelStat, error) {
-	applyFilters := func(tx *gorm.DB) (*gorm.DB, error) {
-		tx = tx.Where("type = ?", LogTypeConsume)
-		var err error
-		if tx, err = applyExplicitLogTextFilter(tx, "username", username); err != nil {
-			return nil, err
-		}
-		if startTimestamp != 0 {
-			tx = tx.Where("created_at >= ?", startTimestamp)
-		}
-		if endTimestamp != 0 {
-			tx = tx.Where("created_at <= ?", endTimestamp)
-		}
-		return tx, nil
+// MySQL can keep running a SELECT after the driver closes its socket. Identify
+// only this statement on cancellation, never a connection ID from a prior query.
+func scanChannelAnalytics(query *gorm.DB, columns string, dest any, mysql bool) error {
+	ctx := query.Statement.Context
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !mysql {
+		return query.Select(columns).Scan(dest).Error
+	}
+	pool, err := query.DB()
+	if err != nil {
+		return err
+	}
+	// Use an uncached statement so the unique marker doesn't grow GORM's
+	// prepared statement cache. Release the pool slot before cleanup, even
+	// when the deployment only allows one open connection.
+	marker := "/*" + rand.Text() + "*/ "
+	scan := func(tx *gorm.DB) error {
+		return tx.Select(marker + columns).Scan(dest).Error
+	}
+	if _, inTx := query.Statement.ConnPool.(gorm.TxCommitter); inTx {
+		err = scan(query)
+	} else {
+		err = query.Connection(scan)
+	}
+	if ctx.Err() == nil {
+		return err
 	}
 
-	tx, err := applyFilters(LOG_DB.Table("logs"))
+	// The disconnected driver's connection is discarded, but its statement
+	// may still be waiting for a lock. Match its random tag on the same server.
+	cleanup, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	conn, err := pool.Conn(cleanup)
+	if err == nil {
+		defer conn.Close()
+		var id uint64
+		err = conn.QueryRowContext(cleanup,
+			"SELECT ID FROM information_schema.PROCESSLIST WHERE DB = DATABASE() AND INFO LIKE ? LIMIT 1",
+			"SELECT "+marker+"%").Scan(&id)
+		if err == nil {
+			_, err = conn.ExecContext(cleanup, "KILL QUERY "+strconv.FormatUint(id, 10))
+		}
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		common.SysError("failed to cancel MySQL channel analytics: " + err.Error())
+	}
+	return ctx.Err()
+}
+
+func GetUserChannelStats(ctx context.Context, username string, startTimestamp, endTimestamp int64) ([]UserChannelStat, error) {
+	// The console sends browser-local bounds. Keep older links and API calls
+	// bounded to one calendar day when either timestamp is omitted.
+	if startTimestamp == 0 || endTimestamp == 0 {
+		date := time.Now()
+		if bound := max(startTimestamp, endTimestamp); bound > 0 {
+			date = time.Unix(bound, 0)
+		}
+		midnight := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, date.Location())
+		if startTimestamp == 0 {
+			startTimestamp = midnight.Unix()
+		}
+		if endTimestamp == 0 {
+			endTimestamp = midnight.AddDate(0, 0, 1).Unix() - 1
+		}
+	}
+
+	logs := LOG_DB.WithContext(ctx).Table("logs").Where("type = ?", LogTypeConsume)
+	base, err := applyExplicitLogTextFilter(logs, "username", username)
 	if err != nil {
 		return nil, err
 	}
+	// The live rate must not inherit the historical time filter.
+	base = base.Session(&gorm.Session{})
+	mysql := common.UsingLogDatabase(common.DatabaseTypeMySQL)
 	var stats []UserChannelStat
-	if err := tx.Select("channel_id, count(*) as count, COALESCE(sum(prompt_tokens), 0) as prompt_tokens, COALESCE(sum(completion_tokens), 0) as completion_tokens, COALESCE(sum(quota), 0) as quota, min(created_at) as first_at, max(created_at) as last_at").
-		Group("channel_id").Scan(&stats).Error; err != nil {
+	totals := base.Where("created_at >= ? AND created_at <= ?", startTimestamp, endTimestamp).Group("channel_id")
+	const totalColumns = "channel_id, count(*) as count, COALESCE(sum(prompt_tokens), 0) as prompt_tokens, " +
+		"COALESCE(sum(completion_tokens), 0) as completion_tokens, COALESCE(sum(quota), 0) as quota, " +
+		"min(created_at) as first_at, max(created_at) as last_at"
+	if err := scanChannelAnalytics(totals, totalColumns, &stats, mysql); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		common.SysError("failed to query user channel stats: " + err.Error())
 		return nil, errors.New("查询用户渠道统计失败")
 	}
@@ -1036,14 +1101,13 @@ func GetUserChannelStats(username string, startTimestamp int64, endTimestamp int
 		return stats, nil
 	}
 
-	rpmTx, err := applyExplicitLogTextFilter(LOG_DB.Table("logs").Where("type = ?", LogTypeConsume), "username", username)
-	if err != nil {
-		return nil, err
-	}
 	var rateRows []UserChannelStat
-	if err := rpmTx.Where("created_at >= ?", time.Now().Add(-60*time.Second).Unix()).
-		Select("channel_id, count(*) as rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) as tpm").
-		Group("channel_id").Scan(&rateRows).Error; err != nil {
+	rates := base.Where("created_at >= ?", time.Now().Add(-60*time.Second).Unix()).Group("channel_id")
+	const rateColumns = "channel_id, count(*) as rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) as tpm"
+	if err := scanChannelAnalytics(rates, rateColumns, &rateRows, mysql); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		common.SysError("failed to query user channel rpm/tpm: " + err.Error())
 		return nil, errors.New("查询用户渠道统计失败")
 	}
@@ -1062,12 +1126,12 @@ func GetUserChannelStats(username string, startTimestamp int64, endTimestamp int
 	sort.Slice(stats, func(i, j int) bool {
 		return stats[i].ChannelId < stats[j].ChannelId
 	})
-	fillUserChannelStatNames(stats)
-	return stats, nil
+	fillUserChannelStatNames(ctx, stats)
+	return stats, ctx.Err()
 }
 
-func fillUserChannelStatNames(stats []UserChannelStat) {
-	if DB == nil {
+func fillUserChannelStatNames(ctx context.Context, stats []UserChannelStat) {
+	if DB == nil || ctx.Err() != nil {
 		return
 	}
 	ids := make([]int, 0, len(stats))
@@ -1092,8 +1156,10 @@ func fillUserChannelStatNames(stats []UserChannelStat) {
 				}{Id: id, Name: cacheChannel.Name})
 			}
 		}
-	} else if err := DB.Table("channels").Select("id, name").Where("id IN ?", ids).Find(&channels).Error; err != nil {
-		common.SysError("failed to fill channel names for user channel stats: " + err.Error())
+	} else if err := scanChannelAnalytics(DB.WithContext(ctx).Table("channels").Where("id IN ?", ids), "id, name", &channels, common.UsingMainDatabase(common.DatabaseTypeMySQL)); err != nil {
+		if ctx.Err() == nil {
+			common.SysError("failed to fill channel names for user channel stats: " + err.Error())
+		}
 		return
 	}
 	names := make(map[int]string, len(channels))

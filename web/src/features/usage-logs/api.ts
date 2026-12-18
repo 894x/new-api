@@ -101,12 +101,18 @@ export const getUserLogStats = (
 ) => fetchLogStats('/api/log', params, false)
 
 export async function getUserChannelStats(
-  params: GetUserChannelStatsParams
+  params: GetUserChannelStatsParams,
+  signal: AbortSignal
 ): Promise<GetUserChannelStatsResponse> {
   const queryParams = buildQueryParams(
     params as unknown as Record<string, unknown>
   )
-  const res = await api.get(`/api/log/user_channel_stats?${queryParams}`)
+  const res = await api.get(`/api/log/user_channel_stats?${queryParams}`, {
+    signal,
+    // React Query owns deduplication. A new search must not reuse an aborted GET.
+    disableDuplicate: true,
+    timeout: 15_000,
+  })
   return res.data
 }
 

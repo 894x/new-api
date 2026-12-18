@@ -277,9 +277,22 @@ func GetUserChannelStats(c *gin.Context) {
 		common.ApiError(c, errors.New("username is required"))
 		return
 	}
-	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
-	stats, err := model.GetUserChannelStats(username, startTimestamp, endTimestamp)
+	start, startErr := strconv.ParseInt(c.DefaultQuery("start_timestamp", "0"), 10, 64)
+	end, endErr := strconv.ParseInt(c.DefaultQuery("end_timestamp", "0"), 10, 64)
+	if startErr != nil || endErr != nil || start < 0 || end < 0 || (end != 0 && start > end) {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	defer cancel()
+	stats, err := model.GetUserChannelStats(ctx, username, start, end)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		common.ApiErrorT(c, "Request timed out")
+		return
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return

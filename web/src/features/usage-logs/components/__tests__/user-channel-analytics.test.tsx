@@ -11,8 +11,8 @@ const navigation = vi.hoisted(() => ({
   navigate: vi.fn(),
   search: {
     username: 'alice',
-    startTime: 1793059200000,
-    endTime: 1793145600000,
+    startTime: undefined as number | undefined,
+    endTime: undefined as number | undefined,
   },
 }))
 
@@ -23,6 +23,12 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
 }))
 
 beforeEach(() => {
+  navigation.search = {
+    username: 'alice',
+    startTime: undefined,
+    endTime: undefined,
+  }
+  navigation.navigate.mockClear()
   useAuthStore.setState({
     auth: {
       ...useAuthStore.getState().auth,
@@ -53,18 +59,99 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
   useAuthStore.setState(useAuthStore.getInitialState(), true)
 })
 
-test('opens channel details with the committed user and historical time window', async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+function renderAnalytics() {
+  const client = new QueryClient()
+  return render(<UserChannelAnalytics />, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
   })
-  render(
-    <QueryClientProvider client={client}>
-      <UserChannelAnalytics />
-    </QueryClientProvider>
+}
+
+test('a username-only link shows and queries the entire local day', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 11, 18, 7, 41))
+  renderAnalytics()
+  expect(
+    screen.getByRole('button', {
+      name: '2026-12-18 00:00:00 ~ 2026-12-18 23:59:59',
+    })
+  ).toBeVisible()
+  fireEvent.click(await screen.findByRole('button', { name: 'View details' }))
+  const startTime = new Date(2026, 11, 18).getTime()
+  const endTime = new Date(2026, 11, 19).getTime() - 1
+  const request = vi
+    .mocked(api.get)
+    .mock.calls.find(([url]) => url.includes('user_channel_stats'))
+  const params = new URLSearchParams(request?.[0].split('?')[1])
+  expect(params.get('start_timestamp')).toBe(String(startTime / 1000))
+  expect(params.get('end_timestamp')).toBe(String(Math.floor(endTime / 1000)))
+  expect(navigation.navigate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      search: { username: 'alice', channel: '7', startTime, endTime },
+    })
   )
+})
+
+test.each(['unmount', 'pagehide', 'user change'])(
+  'leaving via %s aborts the pending analytics request',
+  async (event) => {
+    const signals: AbortSignal[] = []
+    vi.mocked(api.get).mockImplementation((url, config) => {
+      if (!url.includes('user_channel_stats')) {
+        return Promise.resolve({ data: { data: { items: [] } } })
+      }
+      signals.push(config?.signal as AbortSignal)
+      return new Promise(() => {})
+    })
+    const view = renderAnalytics()
+    await waitFor(() => expect(signals[0]?.aborted).toBe(false))
+    if (event === 'pagehide') {
+      fireEvent(window, new Event('pagehide'))
+    } else if (event === 'user change') {
+      navigation.search.username = 'bob'
+      view.rerender(<UserChannelAnalytics />)
+      await waitFor(() => expect(signals[1]?.aborted).toBe(false))
+    } else {
+      view.unmount()
+    }
+    expect(signals[0].aborted).toBe(true)
+  }
+)
+
+test('cancelling a running search allows a new search with the same filters', async () => {
+  vi.mocked(api.get)
+    .mockResolvedValueOnce({ data: { data: { items: [] } } })
+    .mockImplementationOnce(() => new Promise(() => {}))
+  renderAnalytics()
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+  expect(await screen.findByText('Cancelled')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+  expect(await screen.findByText('Test channel')).toBeVisible()
+})
+
+test('a timeout shows a retry action without automatically restarting the query', async () => {
+  vi.mocked(api.get)
+    .mockResolvedValueOnce({ data: { data: { items: [] } } })
+    .mockResolvedValueOnce({
+      data: { success: false, message: 'Request timed out' },
+    })
+  renderAnalytics()
+  expect(await screen.findByText('Request timed out')).toBeVisible()
+  expect(screen.queryByText('No data')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('Test channel')).toBeVisible()
+})
+
+test('opens channel details with the committed user and historical time window', async () => {
+  navigation.search.startTime = 1793059200000
+  navigation.search.endTime = 1793145600000
+  renderAnalytics()
   fireEvent.click(await screen.findByRole('button', { name: 'View details' }))
   await waitFor(() =>
     expect(navigation.navigate).toHaveBeenCalledWith({

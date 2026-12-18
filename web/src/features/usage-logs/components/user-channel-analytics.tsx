@@ -16,13 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { Loader2 } from '@/components/icons'
-import { useCallback, useMemo, useState } from 'react'
+import { isAxiosError } from 'axios'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
+import { Loader2 } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { ComboboxInput } from '@/components/ui/combobox-input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -35,6 +37,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { searchUsers } from '@/features/users/api'
+import dayjs from '@/lib/dayjs'
 import {
   formatLogQuota,
   formatNumber,
@@ -42,7 +45,10 @@ import {
   formatTokens,
 } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
-import { requireServerSuccess } from '@/lib/server-error-message'
+import {
+  getServerErrorMessage,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getUserChannelStats } from '../api'
@@ -50,6 +56,14 @@ import { StatBadge } from './common-logs-stats'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
 
 const route = getRouteApi('/_authenticated/usage-logs/$section')
+
+function analyticsRange(startTime?: number, endTime?: number) {
+  const day = dayjs(startTime || endTime || undefined)
+  return {
+    startTime: startTime || day.startOf('day').valueOf(),
+    endTime: endTime || day.endOf('day').valueOf(),
+  }
+}
 
 /**
  * 管理员视角的用户渠道分析：按用户名 + 时间范围查看各渠道的用量汇总。
@@ -60,6 +74,7 @@ const route = getRouteApi('/_authenticated/usage-logs/$section')
 export function UserChannelAnalytics() {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const role = useAuthStore((state) => state.auth.user?.role ?? ROLE.GUEST)
   const searchParams = route.useSearch()
 
@@ -73,42 +88,17 @@ export function UserChannelAnalytics() {
         .map((value) => String(value ?? ''))
         .join('\u001f'),
       username: searchParams.username ?? '',
-      startTime: searchParams.startTime,
-      endTime: searchParams.endTime,
+      ...analyticsRange(searchParams.startTime, searchParams.endTime),
     }),
     [searchParams.username, searchParams.startTime, searchParams.endTime]
   )
   const [draft, setDraft] = useState(() => searchState)
   const active = draft.sourceKey === searchState.sourceKey ? draft : searchState
 
-  const handleSearch = useCallback(() => {
-    const committed = {
-      username: active.username.trim() || undefined,
-      startTime: active.startTime,
-      endTime: active.endTime,
-    }
-    void navigate({
-      to: '/usage-logs/$section',
-      params: { section: 'user-analytics' },
-      search: committed,
-      replace: true,
-    })
-    // 提交后把草稿键对齐到已提交键，浏览器前进/后退时才能正确回落到 URL 值
-    setDraft((current) => ({
-      ...current,
-      sourceKey: [committed.username, committed.startTime, committed.endTime]
-        .map((value) => String(value ?? ''))
-        .join('\u001f'),
-    }))
-  }, [active, navigate])
-
   const username = active.username
-  const range = {
-    start: active.startTime ? new Date(active.startTime) : undefined,
-    end: active.endTime ? new Date(active.endTime) : undefined,
-  }
   // 查询以 URL 为准，输入中的草稿不触发请求
-  const selectedUser = (searchParams.username ?? '').trim()
+  const selectedUser = searchState.username.trim()
+  const { startTime, endTime } = searchState
 
   const usersQuery = useQuery({
     queryKey: ['user-channel-analytics', 'user-options'],
@@ -126,29 +116,61 @@ export function UserChannelAnalytics() {
     [usersQuery.data]
   )
 
+  const statsKey = useMemo(
+    () => ['user-channel-analytics', 'stats', selectedUser, startTime, endTime],
+    [selectedUser, startTime, endTime]
+  )
   const statsQuery = useQuery({
-    queryKey: [
-      'user-channel-analytics',
-      'stats',
-      selectedUser,
-      searchParams.startTime,
-      searchParams.endTime,
-    ],
-    queryFn: async () =>
+    queryKey: statsKey,
+    queryFn: async ({ signal }) =>
       requireServerSuccess(
-        await getUserChannelStats({
-          username: selectedUser,
-          start_timestamp: searchParams.startTime
-            ? Math.floor(searchParams.startTime / 1000)
-            : undefined,
-          end_timestamp: searchParams.endTime
-            ? Math.floor(searchParams.endTime / 1000)
-            : undefined,
-        })
+        await getUserChannelStats(
+          {
+            username: selectedUser,
+            start_timestamp: Math.floor(startTime / 1000),
+            end_timestamp: Math.floor(endTime / 1000),
+          },
+          signal
+        )
       ),
     enabled: role >= ROLE.ADMIN && selectedUser !== '',
-    placeholderData: (previous) => previous,
+    retry: false,
+    meta: { errorToast: false, redirectOnServerError: false },
   })
+
+  const cancelSearch = useCallback(() => {
+    void queryClient.cancelQueries({ queryKey: statsKey, exact: true })
+  }, [queryClient, statsKey])
+
+  // React Query cancels on unmount/key changes. A cached document can leave
+  // the screen without unmounting when the browser navigates away.
+  useEffect(() => {
+    if (!statsQuery.isFetching) return
+    window.addEventListener('pagehide', cancelSearch)
+    return () => window.removeEventListener('pagehide', cancelSearch)
+  }, [cancelSearch, statsQuery.isFetching])
+
+  const sameSearch =
+    username.trim() === selectedUser &&
+    active.startTime === startTime &&
+    active.endTime === endTime
+  const handleSearch = () => {
+    if (sameSearch) {
+      if (selectedUser && !statsQuery.isFetching) void statsQuery.refetch()
+      return
+    }
+    void navigate({
+      to: '/usage-logs/$section',
+      params: { section: 'user-analytics' },
+      search: {
+        username: username.trim() || undefined,
+        startTime: active.startTime,
+        endTime: active.endTime,
+      },
+      replace: true,
+    })
+    setDraft(searchState)
+  }
 
   if (role < ROLE.ADMIN) {
     return (
@@ -187,15 +209,20 @@ export function UserChannelAnalytics() {
       search: {
         username: selectedUser,
         channel: String(channelId),
-        startTime: searchParams.startTime,
-        endTime: searchParams.endTime,
+        startTime,
+        endTime,
       },
     })
   }
 
+  const error = statsQuery.error
+  const timedOut =
+    isAxiosError(error) &&
+    (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT')
+  const cancelled = statsQuery.isPending && statsQuery.fetchStatus === 'idle'
   return (
     <div className='flex h-full min-h-0 flex-col gap-4 overflow-y-auto'>
-      <div className='flex flex-nowrap items-center gap-2'>
+      <div className='flex flex-wrap items-center gap-2'>
         <ComboboxInput
           className='w-56 shrink-0'
           options={userOptions}
@@ -217,15 +244,14 @@ export function UserChannelAnalytics() {
           aria-label={t('Search user')}
         />
         <CompactDateTimeRangePicker
-          className='w-96 shrink-0'
-          start={range.start}
-          end={range.end}
+          className='w-96 max-w-full'
+          start={new Date(active.startTime)}
+          end={new Date(active.endTime)}
           onChange={(next) =>
             setDraft({
               sourceKey: searchState.sourceKey,
               username: active.username,
-              startTime: next.start?.getTime(),
-              endTime: next.end?.getTime(),
+              ...analyticsRange(next.start?.getTime(), next.end?.getTime()),
             })
           }
         />
@@ -233,20 +259,37 @@ export function UserChannelAnalytics() {
           type='button'
           className='shrink-0'
           onClick={handleSearch}
-          disabled={statsQuery.isFetching}
-          aria-busy={statsQuery.isFetching}
+          disabled={statsQuery.isFetching && sameSearch}
+          aria-busy={statsQuery.isFetching && sameSearch}
         >
-          {statsQuery.isFetching && <Loader2 className='animate-spin' />}
+          {statsQuery.isFetching && sameSearch && (
+            <Loader2 className='animate-spin' />
+          )}
           {t('Search')}
         </Button>
+        {statsQuery.isFetching && (
+          <Button type='button' variant='outline' onClick={cancelSearch}>
+            {t('Cancel')}
+          </Button>
+        )}
       </div>
 
-      {selectedUser === '' ? (
+      {selectedUser === '' && (
         <EmptyState
           className='min-h-0 flex-1'
           title={t('Select a user to view per-channel usage')}
         />
-      ) : (
+      )}
+      {selectedUser && cancelled && <EmptyState title={t('Cancelled')} />}
+      {selectedUser && statsQuery.isError && (
+        <ErrorState
+          title={
+            timedOut ? t('Request timed out') : getServerErrorMessage(error)
+          }
+          onRetry={() => void statsQuery.refetch()}
+        />
+      )}
+      {selectedUser && !cancelled && !statsQuery.isError && (
         <>
           <div className='flex flex-wrap items-center gap-2'>
             <StatBadge
