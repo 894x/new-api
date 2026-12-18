@@ -51,6 +51,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import {
   getUserRoutingPool,
+  retryTimesOverrideSchema,
   routingPoolKeys,
   userRoutingPoolKeys,
   type UserRoutingPoolConfig,
@@ -70,13 +71,7 @@ const schema = z.object({
         priority: z.number().int().min(0).max(2147483647).nullable(),
         weight: z.number().int().min(0).max(2147483637).nullable(),
         enabled: z.boolean(),
-        retry_times_override: z
-          .number()
-          .int()
-          .min(0)
-          .max(99)
-          .nullable()
-          .optional(),
+        retry_times_override: retryTimesOverrideSchema,
       })
     )
     .max(1000),
@@ -234,7 +229,7 @@ function UserPoolEditor(props: {
         config.source === 'service_type' ||
         config.source === 'channel_defaults'
       ) {
-        return { ...entry, retry_times_override: row?.retry_times_override }
+        return entry
       }
       return {
         ...entry,
@@ -346,8 +341,9 @@ function UserPoolEditor(props: {
     ? values.channels
     : (config.pool_channels ?? []).map((entry) => ({
         ...entry,
-        retry_times_override: configuredChannels.get(entry.channel_id)
-          ?.retry_times_override,
+        retry_times_override:
+          entry.retry_times_override ??
+          configuredChannels.get(entry.channel_id)?.retry_times_override,
       }))
   const unused = candidates.filter(
     (candidate) =>

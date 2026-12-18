@@ -448,10 +448,13 @@ test('unknown pool configuration blocks scoped disabling instead of treating mis
   ).toBeDisabled()
 })
 
-test('an inherited user pool gets a scoped override preserving effective priorities and weights', async () => {
+test('an inherited user pool gets a scoped override preserving priorities, weights and retries', async () => {
   const data = fixture()
   data.user.configured = false
   data.user.source = 'default_pool'
+  data.user.pool_channels = data.user.pool_channels?.map((row) =>
+    row.channel_id === 49 ? { ...row, retry_times_override: 5 } : row
+  )
   mount([data.pools[1]])
   await userEvent.click(
     screen.getByRole('button', { name: 'Disable in all related pools' })
@@ -477,7 +480,7 @@ test('an inherited user pool gets a scoped override preserving effective priorit
           channel_id: 49,
           priority_override: 90,
           weight_override: 10,
-          retry_times_override: null,
+          retry_times_override: 5,
           enabled: true,
         },
       ],

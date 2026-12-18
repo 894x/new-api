@@ -78,6 +78,56 @@ function fixture(): RoutingPoolView {
   }
 }
 
+test.each([
+  { scope: 'default', serviceTypeId: undefined, value: '0', expected: 0 },
+  { scope: 'service', serviceTypeId: 7, value: '', expected: null },
+  { scope: 'service', serviceTypeId: 7, value: '99', expected: 99 },
+])(
+  '$scope pool saves retry input "$value" only for the edited channel',
+  async ({ serviceTypeId, value, expected }) => {
+    const pool = fixture()
+    if (serviceTypeId) pool.service_type_id = serviceTypeId
+    pool.channels[0].retry_times_override = 4
+    pool.channels[1].retry_times_override = 0
+    const put = vi.spyOn(api, 'put').mockImplementation(async (_url, body) => ({
+      data: { success: true, data: { ...(body as object), revision: 'saved' } },
+    }))
+    mountCard(pool)
+    const retries = getSettingsField('spinbutton', {
+      name: 'Retries for Alpha',
+    })
+    expect(retries).toHaveValue(4)
+    fireEvent.change(retries, { target: { value } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/channel/routing-pool',
+        expect.objectContaining({
+          ...(serviceTypeId ? { service_type_id: serviceTypeId } : {}),
+          channels: [
+            { ...pool.channels[0], retry_times_override: expected },
+            pool.channels[1],
+          ],
+        })
+      )
+    )
+  }
+)
+
+test('an invalid pool retry count prevents saving and identifies the retry field', async () => {
+  const put = vi.spyOn(api, 'put')
+  mountCard()
+  const retries = getSettingsField('spinbutton', { name: 'Retries for Alpha' })
+  expect(retries).toHaveValue(null)
+  fireEvent.change(retries, { target: { value: '100' } })
+  expect(retries).toHaveAttribute('aria-invalid', 'true')
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(
+    await screen.findByText('Retry count must be an integer from 0 to 99.')
+  ).toBeVisible()
+  expect(put).not.toHaveBeenCalled()
+})
+
 test('channel enable switches stay visible with settings closed and save only the selected toggle', async () => {
   const pool = fixture()
   const put = vi.spyOn(api, 'put').mockImplementation(async (_url, body) => ({
@@ -547,6 +597,9 @@ test('read-only pools cannot change early chunk or channel modes', async () => {
   ).toBeDisabled()
   expect(
     getSettingsField('combobox', { name: 'Early chunk for Alpha' })
+  ).toBeDisabled()
+  expect(
+    getSettingsField('spinbutton', { name: 'Retries for Alpha' })
   ).toBeDisabled()
 })
 

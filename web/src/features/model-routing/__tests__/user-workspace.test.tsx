@@ -707,12 +707,19 @@ test('user pools use available horizontal space with responsive grid columns tha
   expect(list).toContainElement(card)
 })
 
-test('creates a user snapshot with explicit zero priority and weight while preserving excluded default channels', async () => {
-  mockPool()
+test('creating a user snapshot preserves pool retries and excluded channels when priority and weight change', async () => {
+  const config = fixture()
+  config.pool_channels = config.pool_channels?.map((row) =>
+    row.channel_id === 1 ? { ...row, retry_times_override: 0 } : row
+  )
+  mockPool(config)
   const patch = vi
     .spyOn(api, 'patch')
     .mockResolvedValue({ data: { success: true } })
   const { card, dirty } = await mountWorkspace()
+  expect(
+    getSettingsField('spinbutton', { name: 'Retries for Primary' })
+  ).toHaveValue(0)
   expect(
     screen.queryByText(
       'Save or reset edited cards before changing filters or views.'
@@ -750,6 +757,7 @@ test('creates a user snapshot with explicit zero priority and weight while prese
             channel_id: 1,
             priority_override: 0,
             weight_override: 0,
+            retry_times_override: 0,
             enabled: true,
           },
           {

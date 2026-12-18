@@ -199,7 +199,8 @@ func PatchUserChannelRoutingForGroup(userID int, modelName, routingGroup, revisi
 	seen := make(map[int]struct{}, len(patches))
 	for _, patch := range patches {
 		_, duplicate := seen[patch.ChannelId]
-		if patch.ChannelId <= 0 || duplicate || patch.Enabled == nil || (patch.Priority != nil && (*patch.Priority < 0 || *patch.Priority > 2147483647)) || (patch.Weight != nil && *patch.Weight > MaxChannelWeight) || (patch.RetryTimes != nil && (*patch.RetryTimes < 0 || *patch.RetryTimes > 99)) {
+		if patch.ChannelId <= 0 || duplicate || patch.Enabled == nil || (patch.Priority != nil && (*patch.Priority < 0 || *patch.Priority > 2147483647)) ||
+			(patch.Weight != nil && *patch.Weight > MaxChannelWeight) || !validChannelRetryLimit(patch.RetryTimes) {
 			return ErrInvalidUserChannelRouting
 		}
 		seen[patch.ChannelId] = struct{}{}

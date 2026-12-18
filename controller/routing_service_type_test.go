@@ -112,6 +112,51 @@ func TestRoutingServiceTypeDatabaseMatrix(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, fallbackPool)
 				assert.Zero(t, fallbackPool.ServiceTypeID, "missing service entries inherit default pools")
+				t.Run("channel retry limits", func(t *testing.T) {
+					global := common.RetryTimes
+					t.Cleanup(func() { common.RetryTimes = global })
+					common.RetryTimes = 2
+					for _, tc := range []struct {
+						typeID, limit int
+						revision      string
+					}{{0, 99, fallback.Revision}, {shared.ServiceTypeID, 0, ""}} {
+						const body = `{"service_type_id":%d,"routing_group":"default","model":"unconfigured","mode":"priority","revision":"%s",
+							"channels":[{"channel_id":9811,"priority":10,"enabled":true,"retry_times_override":%s},{"channel_id":9812,"enabled":true}]}`
+						for _, input := range []struct {
+							value  string
+							status int
+						}{
+							{"-1", http.StatusBadRequest},
+							{"100", http.StatusBadRequest},
+							{"1.5", http.StatusBadRequest},
+							{fmt.Sprint(tc.limit), http.StatusOK},
+						} {
+							payload := fmt.Sprintf(body, tc.typeID, tc.revision, input.value)
+							response := userRoutingRequestAtURL(t, 8012, http.MethodPut, "/api/channel/routing-pool", payload, SaveModelRoutingPool)
+							require.Equal(t, input.status, response.Code, response.Body.String())
+						}
+						param := routingServiceTypeParam(8012, "unconfigured")
+						channel, _, routeErr := service.SelectChannelForRequest(param.Ctx, param.ModelName, param)
+						require.Nil(t, routeErr)
+						require.NotNil(t, channel)
+						require.Equal(t, 9811, channel.Id)
+						assert.Equal(t, tc.limit, param.MaxRetries())
+						count, set := service.ChannelRetryOverride(param.Ctx)
+						assert.True(t, set)
+						assert.Equal(t, tc.limit, count)
+						require.NoError(t, param.ApplyChannelRetryPolicy("default", 9812))
+						assert.Equal(t, common.RetryTimes, param.MaxRetries())
+						_, set = service.ChannelRetryOverride(param.Ctx)
+						assert.False(t, set)
+					}
+					// An explicit user pool replaces the service pool even when its retry field is blank.
+					revision, err := model.UserChannelRoutingRevision([]model.UserChannelRoutingOverride{})
+					require.NoError(t, err)
+					require.NoError(t, model.PatchUserChannelRoutingForGroup(8011, "unconfigured", "default", revision, []model.UserChannelRoutingPatch{{ChannelId: 9811, Enabled: common.GetPointer(true)}}))
+					user := routingServiceTypeParam(8011, "unconfigured")
+					require.NoError(t, user.ApplyChannelRetryPolicy("default", 9811))
+					assert.Equal(t, common.RetryTimes, user.MaxRetries())
+				})
 				strategy := model.UserRoutingStrategy{UserId: 8012, Model: "service-model", RoutingGroup: "default", Mode: model.RoutingModeSmart}
 				require.NoError(t, model.SaveUserRoutingStrategy(&strategy, ""))
 				paramWithStrategy := routingServiceTypeParam(8012, "service-model")

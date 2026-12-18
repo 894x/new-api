@@ -91,10 +91,6 @@ func (p *RetryParam) ModelRoutingPoolAllows(group string, channelID int) (bool, 
 	if err != nil || pool == nil {
 		return pool == nil && err == nil, err
 	}
-	for _, entry := range pool.Channels {
-		if entry.ChannelID == channelID {
-			return entry.Enabled, nil
-		}
-	}
-	return false, nil
+	entry, member := pool.ChannelByID(channelID)
+	return member && entry.Enabled, nil
 }

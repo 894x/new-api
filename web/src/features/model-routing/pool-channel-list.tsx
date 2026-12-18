@@ -41,7 +41,11 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import type { PoolCandidate, PoolChannel } from './api'
+import {
+  retryTimesOverrideSchema,
+  type PoolCandidate,
+  type PoolChannel,
+} from './api'
 import type { EarlyChunkPool } from './early-chunk'
 import { EarlyChunkModeSelect } from './early-chunk-settings'
 import { detachPoolChannel } from './priority-groups'
@@ -52,7 +56,6 @@ export interface PoolChannelDraft extends Omit<
 > {
   priority: number | null
   weight: number | null
-  retry_times_override?: number | null
 }
 
 function PriorityDropZone(props: {
@@ -249,6 +252,10 @@ export function PoolChannelList(props: {
                         const observation = monitoring.isError
                           ? undefined
                           : observations.get(entry.channel_id)
+                        const invalidRetries =
+                          !retryTimesOverrideSchema.safeParse(
+                            entry.retry_times_override
+                          ).success
                         let tone: 'danger' | 'warning' | undefined
                         if (!entry.enabled) {
                           tone = 'warning'
@@ -342,12 +349,7 @@ export function PoolChannelList(props: {
                                 (!Number.isInteger(entry.priority) ||
                                   entry.priority < 0 ||
                                   entry.priority > 2147483647)) ||
-                              (entry.retry_times_override != null &&
-                                (!Number.isInteger(
-                                  entry.retry_times_override
-                                ) ||
-                                  entry.retry_times_override < 0 ||
-                                  entry.retry_times_override > 99))
+                              invalidRetries
                                 ? props.validationAttempt
                                 : undefined
                             }
@@ -447,47 +449,45 @@ export function PoolChannelList(props: {
                                     />
                                   </div>
                                 )}
-                                {props.allowInheritance && (
-                                  <label className='text-muted-foreground mb-1 flex min-w-0 flex-wrap items-center justify-between gap-2 text-xs'>
-                                    <span>{t('Maximum retries')}</span>
-                                    <Input
-                                      type='number'
-                                      inputMode='numeric'
-                                      min={0}
-                                      max={99}
-                                      step={1}
-                                      className='h-7 w-16 [appearance:textfield] px-1 text-center text-xs tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none'
-                                      value={
-                                        entry.retry_times_override != null &&
-                                        Number.isFinite(
-                                          entry.retry_times_override
-                                        )
-                                          ? entry.retry_times_override
-                                          : ''
-                                      }
-                                      placeholder={t('Inherit global')}
-                                      aria-label={t('Retries for {{channel}}', {
-                                        channel: name,
-                                      })}
-                                      aria-invalid={
-                                        entry.retry_times_override != null &&
-                                        (!Number.isInteger(
-                                          entry.retry_times_override
-                                        ) ||
-                                          entry.retry_times_override < 0 ||
-                                          entry.retry_times_override > 99)
-                                      }
-                                      disabled={props.disabled}
-                                      onChange={(event) =>
-                                        update(entry.channel_id, {
-                                          retry_times_override:
-                                            event.target.value === ''
-                                              ? null
-                                              : event.target.valueAsNumber,
-                                        })
-                                      }
-                                    />
-                                  </label>
+                                <label className='text-muted-foreground mb-1 flex min-w-0 flex-wrap items-center justify-between gap-2 text-xs'>
+                                  <span>{t('Maximum retries')}</span>
+                                  <Input
+                                    type='number'
+                                    inputMode='numeric'
+                                    min={0}
+                                    max={99}
+                                    step={1}
+                                    className='h-7 w-16 [appearance:textfield] px-1 text-center text-xs tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none'
+                                    value={
+                                      entry.retry_times_override != null &&
+                                      Number.isFinite(
+                                        entry.retry_times_override
+                                      )
+                                        ? entry.retry_times_override
+                                        : ''
+                                    }
+                                    placeholder={t('Inherit global')}
+                                    aria-label={t('Retries for {{channel}}', {
+                                      channel: name,
+                                    })}
+                                    aria-invalid={invalidRetries}
+                                    disabled={props.disabled}
+                                    onChange={(event) =>
+                                      update(entry.channel_id, {
+                                        retry_times_override:
+                                          event.target.value === ''
+                                            ? null
+                                            : event.target.valueAsNumber,
+                                      })
+                                    }
+                                  />
+                                </label>
+                                {!props.allowInheritance && (
+                                  <p className='text-muted-foreground text-xs'>
+                                    {t(
+                                      'Leave retries empty to inherit the global limit; 0 disables retries. Failed requests switch channels as usual.'
+                                    )}
+                                  </p>
                                 )}
                               </div>
                             }

@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { z } from 'zod'
+
 import type { DynamicRoutingSettings } from '@/features/system-settings/types'
 import type { UserChannelRoutingConfig } from '@/features/users/types'
 import { api } from '@/lib/api'
@@ -97,11 +99,19 @@ export async function getUserRoutingPool(
   return requireServerSuccess(response.data).data
 }
 
+export const retryTimesOverrideSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(99)
+  .nullish()
+
 export interface PoolChannel {
   channel_id: number
   priority: number
   weight: number
   enabled: boolean
+  retry_times_override?: number | null
 }
 
 export interface PoolCandidate {

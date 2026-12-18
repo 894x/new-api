@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Route, Settings } from '@/components/icons'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useEffectEvent, useId, useState } from 'react'
@@ -27,6 +26,7 @@ import { z } from 'zod'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
+import { Route, Settings } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -67,6 +67,7 @@ import {
   DEFAULT_DISCOUNT_LIMITS,
   ROUTING_MODE_LABELS,
   getRoutingPool,
+  retryTimesOverrideSchema,
   routingPoolKeys,
   saveRoutingPool,
   type RoutingPoolView,
@@ -98,6 +99,7 @@ const poolFormSchema = z.object({
         priority: z.number().int().min(0).max(2147483647),
         weight: z.number().int().min(0).max(2147483637),
         enabled: z.boolean(),
+        retry_times_override: retryTimesOverrideSchema,
       })
     )
     .max(500),
@@ -144,6 +146,9 @@ export function PoolCard(props: {
     },
   })
   const values = form.watch()
+  const hasRetryError = form.formState.errors.channels?.some?.(
+    (row) => row?.retry_times_override
+  )
   let prefixValue = 'inherit'
   let prefixLabel = t('Inherit global')
   if (values.tuning.chat_prefix_enabled !== undefined) {
@@ -372,9 +377,7 @@ export function PoolCard(props: {
                     />
                   }
                 >
-                  <Settings
-                    aria-hidden='true'
-/>
+                  <Settings aria-hidden='true' />
                 </PopoverTrigger>
                 <PopoverContent
                   keepMounted
@@ -457,10 +460,7 @@ export function PoolCard(props: {
               </span>
             </Badge>
             <span className='text-muted-foreground ml-auto inline-flex shrink-0 items-center gap-1.5 text-xs'>
-              <Route
-                className='size-3.5 shrink-0'
-                aria-hidden='true'
-/>
+              <Route className='size-3.5 shrink-0' aria-hidden='true' />
               {t(ROUTING_MODE_LABELS[values.mode])}
             </span>
           </div>
@@ -524,9 +524,11 @@ export function PoolCard(props: {
             )}
             {form.formState.errors.channels && (
               <p role='alert' className='text-destructive text-sm'>
-                {t(
-                  'Priority and weight must be whole numbers within the allowed range.'
-                )}
+                {hasRetryError
+                  ? t('Retry count must be an integer from 0 to 99.')
+                  : t(
+                      'Priority and weight must be whole numbers within the allowed range.'
+                    )}
               </p>
             )}
             {adding && (

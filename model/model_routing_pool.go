@@ -57,10 +57,27 @@ func (pool *ModelRoutingPool) UsesDynamicRouting() bool {
 }
 
 type ModelRoutingPoolChannel struct {
-	ChannelID int   `json:"channel_id"`
-	Priority  int64 `json:"priority"`
-	Weight    uint  `json:"weight"`
-	Enabled   bool  `json:"enabled"`
+	ChannelID  int   `json:"channel_id"`
+	Priority   int64 `json:"priority"`
+	Weight     uint  `json:"weight"`
+	Enabled    bool  `json:"enabled"`
+	RetryTimes *int  `json:"retry_times_override,omitempty"`
+}
+
+func validChannelRetryLimit(limit *int) bool {
+	return limit == nil || (*limit >= 0 && *limit <= 99)
+}
+
+func (pool *ModelRoutingPool) ChannelByID(channelID int) (ModelRoutingPoolChannel, bool) {
+	if pool == nil {
+		return ModelRoutingPoolChannel{}, false
+	}
+	for _, entry := range pool.Channels {
+		if entry.ChannelID == channelID {
+			return entry, true
+		}
+	}
+	return ModelRoutingPoolChannel{}, false
 }
 
 type ModelRoutingPoolCandidate struct {
@@ -275,7 +292,8 @@ func normalizeModelRoutingPool(pool *ModelRoutingPool) error {
 	}
 	seen := make(map[int]bool, len(pool.Channels))
 	for _, entry := range pool.Channels {
-		if entry.ChannelID <= 0 || seen[entry.ChannelID] || entry.Priority < 0 || entry.Priority > 2147483647 || ValidateChannelWeight(&entry.Weight) != nil || !validIDs[entry.ChannelID] {
+		if entry.ChannelID <= 0 || seen[entry.ChannelID] || entry.Priority < 0 || entry.Priority > 2147483647 ||
+			ValidateChannelWeight(&entry.Weight) != nil || !validChannelRetryLimit(entry.RetryTimes) || !validIDs[entry.ChannelID] {
 			return ErrInvalidRoutingPool
 		}
 		seen[entry.ChannelID] = true

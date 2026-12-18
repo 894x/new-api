@@ -140,6 +140,8 @@ export async function disableChannelInPools(
           overrides: channels.map((entry) => {
             const row = rows.get(entry.channel_id)
             if (!row) throw new Error('Failed to load all routing pools')
+            const retryTimes =
+              entry.retry_times_override ?? row.retry_times_override
             return {
               channel_id: entry.channel_id,
               priority_override: inherited
@@ -149,8 +151,8 @@ export async function disableChannelInPools(
                 ? entry.weight
                 : (row.weight_override ?? null),
               enabled: entry.channel_id === channelId ? false : entry.enabled,
-              ...(row.retry_times_override !== undefined
-                ? { retry_times_override: row.retry_times_override }
+              ...(retryTimes !== undefined
+                ? { retry_times_override: retryTimes }
                 : {}),
             }
           }),

@@ -23,7 +23,18 @@ func (p *RetryParam) ApplyChannelRetryPolicy(group string, channelID int) error 
 	if err != nil {
 		return err
 	}
-	p.retryTimesOverride = routing[channelID].RetryTimes
+	// A user pool replaces shared membership. A blank limit in the active
+	// pool always inherits the global budget, even after switching channels.
+	limit := routing[channelID].RetryTimes
+	if len(routing) == 0 {
+		pool, err := p.ModelRoutingPool(group)
+		if err != nil {
+			return err
+		}
+		entry, _ := pool.ChannelByID(channelID)
+		limit = entry.RetryTimes
+	}
+	p.retryTimesOverride = limit
 	if p.Ctx != nil {
 		p.Ctx.Set(channelRetryPolicyContextKey, p.retryTimesOverride)
 	}
