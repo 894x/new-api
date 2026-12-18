@@ -151,7 +151,29 @@ func getSatisfiedChannelForRoute(param *RetryParam, group string, retry int) (*m
 			param = &filtered
 		}
 	}
-	if pool != nil && len(userRouting) == 0 && len(param.AttemptedChannelIds) > 0 {
+	// Static user pools normally advance by priority. After an explicit
+	// retry budget has been used, pick the best untried member instead:
+	// equal priorities and the last tier must not refill that budget.
+	userFallback := false
+	for id := range param.AttemptedChannelIds {
+		if limit := userRouting[id].RetryTimes; limit != nil && *limit > 0 {
+			userFallback = true
+			break
+		}
+	}
+	if userFallback {
+		remaining := make(map[int]struct{}, len(userRouting))
+		for id := range userRouting {
+			_, allowed := param.AllowedChannelIds[id]
+			if !param.HasAttempted(id) && (param.AllowedChannelIds == nil || allowed) {
+				remaining[id] = struct{}{}
+			}
+		}
+		filtered := *param
+		filtered.AllowedChannelIds = remaining
+		param = &filtered
+		retry = 0
+	} else if pool != nil && len(userRouting) == 0 && len(param.AttemptedChannelIds) > 0 {
 		// Attempted channels are excluded by the request-local pool filter;
 		// skipping another priority tier would skip a valid fallback as well.
 		retry = 0
@@ -160,7 +182,7 @@ func getSatisfiedChannelForRoute(param *RetryParam, group string, retry int) (*m
 	if err == nil && channel != nil {
 		recordPriorityRoutingSelection(param, group, channel)
 	}
-	allAttempted := false
+	allAttempted := userFallback && channel == nil
 	if pool != nil && channel == nil {
 		for _, entry := range pool.Channels {
 			allAttempted = allAttempted || param.HasAttempted(entry.ChannelID)

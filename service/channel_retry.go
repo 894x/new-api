@@ -8,9 +8,14 @@ import (
 
 const channelRetryPolicyContextKey = "user_channel_retry_times"
 
-// ApplyChannelRetryPolicy selects the retry budget of the channel being tried.
-// Counts exclude the first attempt and do not restart on channel changes within a group.
-// Selection, status-code eligibility and channel constraints remain independent.
+type channelRetry struct {
+	group string
+	id    int
+	limit *int
+	used  int
+}
+
+// Reapplying the policy during channel setup must not refill the same budget.
 func (p *RetryParam) ApplyChannelRetryPolicy(group string, channelID int) error {
 	if p.Ctx != nil && common.GetContextKeyInt(p.Ctx, constant.ContextKeyTokenBoundChannelId) > 0 {
 		// The binding already enforces a single attempt independently of pool settings.
@@ -34,18 +39,36 @@ func (p *RetryParam) ApplyChannelRetryPolicy(group string, channelID int) error 
 		entry, _ := pool.ChannelByID(channelID)
 		limit = entry.RetryTimes
 	}
-	p.retryTimesOverride = limit
+	if p.channelRetry.group != group || p.channelRetry.id != channelID {
+		p.channelRetry = channelRetry{group: group, id: channelID}
+	}
+	p.channelRetry.limit = limit
 	if p.Ctx != nil {
-		p.Ctx.Set(channelRetryPolicyContextKey, p.retryTimesOverride)
+		p.Ctx.Set(channelRetryPolicyContextKey, limit)
 	}
 	return nil
 }
 
 func (p *RetryParam) MaxRetries() int {
-	if p.retryTimesOverride != nil {
-		return *p.retryTimesOverride
+	if p.channelRetry.limit != nil {
+		return *p.channelRetry.limit
 	}
 	return common.RetryTimes
+}
+
+// RemainingRetries keeps the current channel's retries independent of the
+// group's fallback budget. Zero explicitly disables retries, including failover.
+func (p *RetryParam) RemainingRetries() int {
+	if limit := p.channelRetry.limit; limit != nil {
+		remaining := *limit - p.channelRetry.used
+		if remaining > 0 || *limit == 0 {
+			return remaining
+		}
+		if _, pinned, _ := GetChannelConstraints(p.Ctx).ResolvedPin(); pinned {
+			return 0
+		}
+	}
+	return common.RetryTimes - p.GetRetry()
 }
 
 // ChannelRetryOverride distinguishes inheritance from explicitly disabling

@@ -291,8 +291,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
 
-	for ; retryParam.GetRetry() <= retryParam.MaxRetries(); retryParam.IncreaseRetry() {
-		retryIndex := retryParam.GetRetry()
+	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+		retryIndex := retryParam.AttemptIndex
 		channel, channelErr := getChannel(c, relayInfo, retryParam)
 		if channel == nil && channelErr == nil {
 			// An empty fallback search is not another upstream attempt.
@@ -420,7 +420,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
 
-		decision := service.DecideRelayRetry(c, newAPIError, retryParam.MaxRetries()-retryParam.GetRetry())
+		decision := service.DecideRelayRetry(c, newAPIError, retryParam.RemainingRetries())
 		service.RecordPolicyFailure(c, channel.Id, newAPIError, decision)
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, relayInfo)
 
@@ -843,10 +843,10 @@ func executeTaskSubmissionWith(
 		Retry:           common.GetPointer(0),
 	}
 
-	for ; retryParam.GetRetry() <= retryParam.MaxRetries(); retryParam.IncreaseRetry() {
+	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
 		stage = "select_channel"
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
-			diagnostics.cancelled("before_attempt", retryParam.GetRetry()+1)
+			diagnostics.cancelled("before_attempt", retryParam.AttemptIndex+1)
 			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
 			break
 		}
@@ -863,7 +863,7 @@ func executeTaskSubmissionWith(
 				break
 			}
 			policy.BeginAttempt(channel, relayInfo.UsingGroup)
-			if retryParam.GetRetry() > 0 {
+			if retryParam.AttemptIndex > 0 {
 				if setupErr := middleware.SetupContextForSelectedChannel(c, channel, relayInfo.OriginModelName); setupErr != nil {
 					taskErr = service.TaskErrorWrapperLocal(setupErr.Err, "setup_locked_channel_failed", http.StatusInternalServerError)
 					break
@@ -882,8 +882,9 @@ func executeTaskSubmissionWith(
 				break
 			}
 		}
+		relayInfo.RetryIndex = retryParam.AttemptIndex
 		service.ResetUpstreamResponseMetadata(c)
-		diagnostics.attempt(retryParam.GetRetry()+1, channel, relayInfo.LockedChannel != nil)
+		diagnostics.attempt(retryParam.AttemptIndex+1, channel, relayInfo.LockedChannel != nil)
 
 		service.AppendUsedChannel(c, channel.Id)
 		retryParam.MarkAttempted(channel.Id)
@@ -902,18 +903,23 @@ func executeTaskSubmissionWith(
 		stage = "submit"
 		result, taskErr = submit(c, relayInfo)
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
-			diagnostics.cancelled("after_submit", retryParam.GetRetry()+1)
+			diagnostics.cancelled("after_submit", retryParam.AttemptIndex+1)
 			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
 			break
 		}
 		if taskErr == nil {
-			diagnostics.attemptSucceeded(retryParam.GetRetry()+1, result)
+			diagnostics.attemptSucceeded(retryParam.AttemptIndex+1, result)
 			break
 		}
 
 		taskAPIError := taskSubmissionAPIError(taskErr)
 		relayInfo.LastError = taskAPIError
-		decision := decideTaskRetry(c, taskErr, retryParam.MaxRetries()-retryParam.GetRetry())
+		remaining := retryParam.RemainingRetries()
+		if relayInfo.LockedChannel != nil {
+			// An origin task can never spend the fallback budget on another channel.
+			remaining = retryParam.MaxRetries() - retryParam.AttemptIndex
+		}
+		decision := decideTaskRetry(c, taskErr, remaining)
 		service.RecordPolicyFailure(c, channel.Id, taskAPIError, decision)
 		if !taskErr.LocalError {
 			processChannelError(c,
@@ -924,7 +930,7 @@ func executeTaskSubmissionWith(
 		}
 
 		willRetry := decision.Action == "retry"
-		diagnostics.attemptFailed(retryParam.GetRetry()+1, channel, taskErr, willRetry)
+		diagnostics.attemptFailed(retryParam.AttemptIndex+1, channel, taskErr, willRetry)
 		if !willRetry {
 			break
 		}
@@ -946,7 +952,7 @@ func executeTaskSubmissionWith(
 		return nil, taskErr
 	}
 	if requestErr := c.Request.Context().Err(); requestErr != nil {
-		diagnostics.cancelled("before_reserve", retryParam.GetRetry()+1)
+		diagnostics.cancelled("before_reserve", retryParam.AttemptIndex+1)
 		return nil, service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
 	}
 
@@ -969,7 +975,7 @@ func executeTaskSubmissionWith(
 		diagnostics.reserve("reserve_complete", reserveQuota)
 	}
 	if requestErr := c.Request.Context().Err(); requestErr != nil {
-		diagnostics.cancelled("before_insert", retryParam.GetRetry()+1)
+		diagnostics.cancelled("before_insert", retryParam.AttemptIndex+1)
 		return nil, service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
 	}
 

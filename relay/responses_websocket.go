@@ -306,7 +306,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			return types.NewError(err, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
 		}
 	} else {
-		for ; retry.GetRetry() <= retry.MaxRetries(); retry.IncreaseRetry() {
+		for ; retry.GetRetry() <= common.RetryTimes; retry.IncreaseRetry() {
 			var channel *appmodel.Channel
 			channel, apiErr = selectResponsesWSChannel(c, retry, apiErr)
 			if apiErr != nil {
@@ -331,7 +331,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 					return apiErr
 				}
 			}
-			info.RetryIndex = retry.GetRetry()
+			info.RetryIndex = retry.AttemptIndex
 			info.OriginModelName = modelName
 			policy.BeginAttempt(channel, info.UsingGroup)
 			var payload []byte
@@ -346,7 +346,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 				apiErr = service.NormalizeViolationFeeError(types.NewError(dialErr, types.ErrorCodeDoRequestFailed))
 				service.ResetStatusCode(apiErr, c.GetString("status_code_mapping"))
 				info.LastError = apiErr
-				decision := service.DecideRelayRetry(c, apiErr, retry.MaxRetries()-retry.GetRetry())
+				decision := service.DecideRelayRetry(c, apiErr, retry.RemainingRetries())
 				service.RecordPolicyFailure(c, channel.Id, apiErr, decision)
 				service.ProcessChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, info.ApiKey, channel.GetAutoBan()), apiErr, info)
 				if decision.Action == "retry" {

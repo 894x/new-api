@@ -61,7 +61,7 @@ type RetryParam struct {
 	serviceTypeBindings    []model.UserRoutingServiceType
 	routingPools           map[string]*model.ModelRoutingPool
 	routingStrategies      map[string]*model.UserRoutingStrategy
-	retryTimesOverride     *int
+	channelRetry           channelRetry
 	Ctx                    *gin.Context
 	TokenGroup             string
 	ModelName              string
@@ -75,7 +75,8 @@ type RetryParam struct {
 	// selection to the current set of eligible channels.
 	AllowedChannelIds   map[int]struct{}
 	AttemptedChannelIds map[int]struct{}
-	Retry               *int
+	Retry               *int // fallback cursor within the routing group
+	AttemptIndex        int  // includes retries on the same channel
 	resetNextTry        bool
 }
 
@@ -103,6 +104,18 @@ func (p *RetryParam) SetRetry(retry int) {
 }
 
 func (p *RetryParam) IncreaseRetry() {
+	if p.channelRetry.id != 0 {
+		p.AttemptIndex++
+	}
+	if p.channelRetry.limit != nil && p.channelRetry.used < *p.channelRetry.limit {
+		p.channelRetry.used++
+		return
+	}
+	p.advanceRoute()
+}
+
+func (p *RetryParam) advanceRoute() {
+	p.channelRetry = channelRetry{}
 	if p.resetNextTry {
 		p.resetNextTry = false
 		return
@@ -157,6 +170,29 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 	var err error
 	selectGroup := param.TokenGroup
 	userGroup := common.GetContextKeyString(param.Ctx, constant.ContextKeyUserGroup)
+
+	if current := param.channelRetry; current.used > 0 {
+		// Rerun eligibility and admission for the same channel. Only this
+		// selection may ignore the previous attempt, never a later fallback.
+		if _, allowed := param.AllowedChannelIds[current.id]; param.AllowedChannelIds == nil || allowed {
+			same := *param
+			same.AllowedChannelIds = map[int]struct{}{current.id: {}}
+			same.AttemptedChannelIds = nil
+			channel, _, err = getSatisfiedChannelForRoute(&same, current.group, 0)
+			if err != nil {
+				return nil, current.group, err
+			}
+			if channel != nil {
+				param.RecordCapacitySelection(current.group, param.GetRetry())
+				return channel, current.group, nil
+			}
+		}
+		// Disabled, isolated or otherwise unavailable since the last attempt.
+		param.advanceRoute()
+		if param.GetRetry() > common.RetryTimes {
+			return nil, current.group, nil
+		}
+	}
 
 	if param.TokenGroup == "auto" {
 		var lastSelectionErr error
@@ -222,12 +258,12 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 
 			// Prepare state for next retry
 			// 为下一次重试准备状态
-			if crossGroupRetry && i+1 < len(autoGroups) && priorityRetry >= param.MaxRetries() {
+			if crossGroupRetry && i+1 < len(autoGroups) && priorityRetry >= common.RetryTimes {
 				// Current group has exhausted all retries, prepare to switch to next group
 				// This request still uses current group, but next retry will use next group
 				// 当前分组已用完所有重试次数，准备切换到下一个分组
 				// 本次请求仍使用当前分组，但下次重试将使用下一个分组
-				logger.LogDebug(param.Ctx, "Current group %s retries exhausted (priorityRetry=%d >= RetryTimes=%d), preparing switch to next group for next retry", autoGroup, priorityRetry, param.MaxRetries())
+				logger.LogDebug(param.Ctx, "Current group %s retries exhausted (priorityRetry=%d >= RetryTimes=%d), preparing switch to next group for next retry", autoGroup, priorityRetry, common.RetryTimes)
 				common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex, i+1)
 				// Reset retry counter so outer loop can continue for next group
 				// 重置重试计数器，以便外层循环可以为下一个分组继续
@@ -432,7 +468,7 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 			}
 		}
 	}
-	if retry.GetRetry() == 0 && !hasUserRouting {
+	if retry.AttemptIndex == 0 && retry.GetRetry() == 0 && !hasUserRouting {
 		preferDynamic := false
 		groups := []string{usingGroup}
 		if usingGroup == "auto" {

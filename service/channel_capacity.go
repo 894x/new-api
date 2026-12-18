@@ -104,6 +104,8 @@ func (p *RetryParam) RetryAfterCapacityDenial() {
 	if state == nil {
 		return
 	}
+	// Capacity denials are local skips, not another upstream failure.
+	p.channelRetry = channelRetry{}
 	p.SetRetry(state.selectedRetry)
 	p.ResetRetryNextTry()
 	if p.TokenGroup == "auto" {

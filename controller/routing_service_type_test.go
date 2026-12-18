@@ -119,9 +119,10 @@ func TestRoutingServiceTypeDatabaseMatrix(t *testing.T) {
 					for _, tc := range []struct {
 						typeID, limit int
 						revision      string
-					}{{0, 99, fallback.Revision}, {shared.ServiceTypeID, 0, ""}} {
+					}{{0, 99, fallback.Revision}, {shared.ServiceTypeID, 2, ""}} {
 						const body = `{"service_type_id":%d,"routing_group":"default","model":"unconfigured","mode":"priority","revision":"%s",
-							"channels":[{"channel_id":9811,"priority":10,"enabled":true,"retry_times_override":%s},{"channel_id":9812,"enabled":true}]}`
+							"channels":[{"channel_id":9811,"priority":10,"enabled":true,"retry_times_override":%s},
+							{"channel_id":9812,"priority":5,"enabled":true},{"channel_id":9813,"enabled":true,"retry_times_override":0}]}`
 						for _, input := range []struct {
 							value  string
 							status int
@@ -144,10 +145,29 @@ func TestRoutingServiceTypeDatabaseMatrix(t *testing.T) {
 						count, set := service.ChannelRetryOverride(param.Ctx)
 						assert.True(t, set)
 						assert.Equal(t, tc.limit, count)
-						require.NoError(t, param.ApplyChannelRetryPolicy("default", 9812))
-						assert.Equal(t, common.RetryTimes, param.MaxRetries())
-						_, set = service.ChannelRetryOverride(param.Ctx)
-						assert.False(t, set)
+						wantRetries := []int{9811}
+						if tc.typeID != 0 {
+							wantRetries = []int{9811, 9811, 9812, 9813}
+						}
+						for _, want := range wantRetries {
+							require.Positive(t, param.RemainingRetries())
+							param.MarkAttempted(channel.Id)
+							param.IncreaseRetry()
+							channel, _, routeErr = service.SelectChannelForRequest(param.Ctx, param.ModelName, param)
+							require.Nil(t, routeErr)
+							require.NotNil(t, channel)
+							require.Equal(t, want, channel.Id)
+							if want == 9812 {
+								_, set = service.ChannelRetryOverride(param.Ctx)
+								assert.False(t, set)
+								assert.Equal(t, 1, param.RemainingRetries())
+							}
+						}
+						if tc.typeID != 0 {
+							count, set = service.ChannelRetryOverride(param.Ctx)
+							assert.True(t, set)
+							assert.Zero(t, count)
+						}
 					}
 					// An explicit user pool replaces the service pool even when its retry field is blank.
 					revision, err := model.UserChannelRoutingRevision([]model.UserChannelRoutingOverride{})

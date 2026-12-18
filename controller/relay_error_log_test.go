@@ -423,8 +423,13 @@ func TestRetryPreservesLastFailureWithoutFallback(t *testing.T) {
 			t.Cleanup(func() { common.CleanupBodyStorage(c) })
 			c.Set(common.RequestIdKey, tc.name)
 			group, userID := "default", 8
+			wantChannels := []string{"801", "802"}
+			common.RetryTimes = 3
 			if len(tc.groups) > 0 {
 				group, userID = "auto", 7
+				// One fallback between channels, plus one retry on each.
+				common.RetryTimes = 1
+				wantChannels = []string{"801", "801", "802", "802"}
 				common.SetContextKey(c, constant.ContextKeyTokenAutoGroups, tc.groups)
 				common.SetContextKey(c, constant.ContextKeyTokenCrossGroupRetry, true)
 			}
@@ -450,12 +455,12 @@ func TestRetryPreservesLastFailureWithoutFallback(t *testing.T) {
 				Relay(c, types.RelayFormatOpenAI)
 				assert.Equal(t, http.StatusBadGateway, recorder.Code, recorder.Body.String())
 				assert.Contains(t, recorder.Body.String(), "upstream busy")
-				assert.Equal(t, int32(2), hits.Load())
+				assert.EqualValues(t, len(wantChannels), hits.Load())
 			}
-			assert.Equal(t, []string{"801", "802"}, c.GetStringSlice("use_channel"))
+			assert.Equal(t, wantChannels, c.GetStringSlice("use_channel"))
 			var count int64
 			require.NoError(t, logDB.Model(&model.Log{}).Where("request_id = ?", tc.name).Count(&count).Error)
-			assert.Equal(t, int64(2), count)
+			assert.EqualValues(t, len(wantChannels), count)
 			if len(tc.groups) == 1 {
 				events := service.RequestPolicy(c).Events()
 				require.NotEmpty(t, events)

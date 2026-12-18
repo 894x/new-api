@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1137,6 +1137,82 @@ func TestUserRoutingPoolEditorDatabaseMatrix(t *testing.T) {
 	}
 }
 
+func TestRelayRetriesCurrentChannelBeforeFailover(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.UserSubscription{}, &model.UserChannelRoutingOverride{}, &model.UserGroupChannelRoutingOverride{}, &model.UserRoutingStrategy{}))
+	consumeLog := common.LogConsumeEnabled
+	common.LogConsumeEnabled = false
+	t.Cleanup(func() { common.LogConsumeEnabled = consumeLog })
+	cache, retries, logErrors, count := common.MemoryCacheEnabled, common.RetryTimes, constant.ErrorLogEnabled, constant.CountToken
+	ratios := ratio_setting.ModelRatio2JSONString()
+	t.Cleanup(func() {
+		common.MemoryCacheEnabled, common.RetryTimes, constant.ErrorLogEnabled, constant.CountToken = cache, retries, logErrors, count
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(ratios))
+	})
+	common.MemoryCacheEnabled, common.RetryTimes, constant.ErrorLogEnabled, constant.CountToken = true, 2, false, false
+	const name = "retry-http"
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"retry-http":0}`))
+	require.NoError(t, db.Create(&model.User{Id: 29, Username: "retry-http", AffCode: "retry-http", Group: "default", Quota: 1000000}).Error)
+	var mu sync.Mutex
+	var hits []int
+	var failures int
+	var first *model.Channel
+	for i, id := range []int{198, 211} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			hits = append(hits, id)
+			w.Header().Set("Content-Type", "application/json")
+			if id == 198 && len(hits) <= failures {
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":{"message":"rate limited","code":"rate_limit_exceeded","type":"rate_limit_error"}}`))
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: " + `{"id":"ok","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"ok"}}]}` + "\n\ndata: [DONE]\n\n"))
+		}))
+		t.Cleanup(server.Close)
+		channel := &model.Channel{Id: id, Type: constant.ChannelTypeOpenAI, Key: "local-test-key", Status: common.ChannelStatusEnabled, Name: fmt.Sprint(id), Models: name, Group: "default", BaseURL: &server.URL}
+		require.NoError(t, channel.Insert())
+		if i == 0 {
+			first = channel
+		}
+		override := model.UserChannelRoutingOverride{UserId: 29, Model: name, ChannelId: id, Priority: common.GetPointer(int64(3 - i))}
+		if id == 198 {
+			override.RetryTimes = common.GetPointer(3)
+		}
+		require.NoError(t, db.Create(&model.UserGroupChannelRoutingOverride{RoutingGroup: "default", UserChannelRoutingOverride: override}).Error)
+	}
+	model.InitChannelCache()
+	for _, tc := range []struct {
+		failures int
+		want     []int
+	}{
+		{2, []int{198, 198, 198}},
+		{4, []int{198, 198, 198, 198, 211}},
+	} {
+		mu.Lock()
+		hits, failures = nil, tc.failures
+		mu.Unlock()
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"retry-http","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+		c.Request.Header.Set("Content-Type", "application/json")
+		common.SetContextKey(c, constant.ContextKeyUserId, 29)
+		common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+		common.SetContextKey(c, constant.ContextKeyTokenGroup, "default")
+		common.SetContextKey(c, constant.ContextKeyTokenId, 9901)
+		require.Nil(t, middleware.SetupContextForSelectedChannel(c, first, name))
+		Relay(c, types.RelayFormatOpenAI)
+		assert.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		assert.Contains(t, recorder.Body.String(), "[DONE]")
+		mu.Lock()
+		assert.Equal(t, tc.want, hits)
+		mu.Unlock()
+	}
+}
+
 func TestUserChannelRetryOverridesSwitchChannelsDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
@@ -1171,10 +1247,11 @@ func TestUserChannelRetryOverridesSwitchChannelsDatabaseMatrix(t *testing.T) {
 			}{
 				{name: "inherit", global: 1, limits: []*int{nil, nil, nil, nil}, want: []int{9901, 9902}},
 				{name: "disable", global: 3, limits: []*int{common.GetPointer(0), nil, nil, nil}, want: []int{9901}},
-				{name: "increase beyond global zero", global: 0, limits: []*int{common.GetPointer(3), common.GetPointer(3), common.GetPointer(3), common.GetPointer(3)}, want: []int{9901, 9902, 9903, 9904}},
-				{name: "reduce global budget", global: 3, limits: []*int{common.GetPointer(1), common.GetPointer(1), nil, nil}, want: []int{9901, 9902}},
-				{name: "next channel disables", global: 0, limits: []*int{common.GetPointer(3), common.GetPointer(0), nil, nil}, want: []int{9901, 9902}},
-				{name: "next channel inherits", global: 0, limits: []*int{common.GetPointer(3), nil, nil, nil}, want: []int{9901, 9902}},
+				{name: "same channel even without failover", global: 0, limits: []*int{common.GetPointer(3), nil, nil, nil}, want: []int{9901, 9901, 9901, 9901}},
+				{name: "independent overrides", global: 2, limits: []*int{common.GetPointer(1), common.GetPointer(2), nil, nil}, want: []int{9901, 9901, 9902, 9902, 9902, 9903}},
+				{name: "next channel disables", global: 2, limits: []*int{common.GetPointer(3), common.GetPointer(0), nil, nil}, want: []int{9901, 9901, 9901, 9901, 9902}},
+				{name: "next channel inherits", global: 2, limits: []*int{common.GetPointer(3), nil, nil, nil}, want: []int{9901, 9901, 9901, 9901, 9902, 9903}},
+				{name: "exhausted last channel stays exhausted", global: 5, limits: []*int{nil, nil, nil, common.GetPointer(1)}, want: []int{9901, 9902, 9903, 9904, 9904}},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					common.RetryTimes = tc.global
@@ -1205,13 +1282,8 @@ func TestUserChannelRetryOverridesSwitchChannelsDatabaseMatrix(t *testing.T) {
 					_, taskErr := executeTaskSubmissionWith(c, info, func(c *gin.Context, info *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
 						info.InitChannelMeta(c)
 						attempts = append(attempts, c.GetInt("channel_id"))
-						// HTTP and task decisions consume the same selected-channel override.
-						apiErr := types.NewOpenAIError(errors.New("upstream busy"), types.ErrorCodeBadResponseStatusCode, http.StatusServiceUnavailable)
-						remaining := tc.global - (len(attempts) - 1)
-						if limit, overridden := service.ChannelRetryOverride(c); overridden {
-							remaining = limit - (len(attempts) - 1)
-						}
-						assert.Equal(t, len(attempts) < len(tc.want), service.ShouldRetryRelayError(c, apiErr, remaining))
+						require.LessOrEqual(t, len(attempts), len(tc.want))
+						assert.Equal(t, len(attempts)-1, info.RetryIndex)
 						return nil, &dto.TaskError{StatusCode: http.StatusServiceUnavailable, LocalError: true}
 					})
 					require.NotNil(t, taskErr)
