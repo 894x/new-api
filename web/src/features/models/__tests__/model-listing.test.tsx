@@ -34,12 +34,13 @@ import {
   screen,
   within,
   cleanup,
+  fireEvent,
   waitFor,
   act,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeEach, expect, it, vi } from 'vitest'
 
 import type {
   ModelPricingConfig,
@@ -205,6 +206,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   cleanup()
+  vi.unstubAllGlobals()
   clients.splice(0).forEach((client) => client.clear())
   useAuthStore.getState().auth.reset()
   useSystemConfigStore
@@ -797,7 +799,82 @@ it('filters actual visibility independently of policy and restores filters throu
   expect(router.state.location.search).toMatchObject({ status: ['enabled'] })
 })
 
-it('keeps all columns while collapsing tags and connection counts', async () => {
+it('shades only the pinned edges that overlap other columns', async () => {
+  await renderList([channel])
+  const table = screen.getByRole('table')
+  const model = screen.getByRole('columnheader', { name: 'Model' })
+  const actions = screen.getByRole('columnheader', { name: 'Actions' })
+  const viewport = table.parentElement
+  assert(viewport)
+  expect(table.closest('.table-opaque')).not.toBeNull()
+  expect(table).not.toHaveAttribute('data-overlap-left')
+  expect(table).not.toHaveAttribute('data-overlap-right')
+
+  vi.spyOn(model, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 200, 30)
+  )
+  vi.spyOn(actions, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(500, 0, 150, 30)
+  )
+  const pricing = vi.spyOn(
+    screen.getByRole('columnheader', { name: 'Pricing' }),
+    'getBoundingClientRect'
+  )
+  const policy = vi.spyOn(
+    screen.getByRole('columnheader', { name: 'Sync policy' }),
+    'getBoundingClientRect'
+  )
+  pricing.mockReturnValue(new DOMRect(200, 0, 180, 30))
+  policy.mockReturnValue(new DOMRect(480, 0, 120, 30))
+  fireEvent.scroll(viewport)
+  expect(table).not.toHaveAttribute('data-overlap-left')
+  expect(table).toHaveAttribute('data-overlap-right')
+
+  pricing.mockReturnValue(new DOMRect(150, 0, 180, 30))
+  fireEvent.scroll(viewport)
+  expect(table).toHaveAttribute('data-overlap-left')
+  expect(table).toHaveAttribute('data-overlap-right')
+
+  policy.mockReturnValue(new DOMRect(380, 0, 120, 30))
+  fireEvent.scroll(viewport)
+  expect(table).toHaveAttribute('data-overlap-left')
+  expect(table).not.toHaveAttribute('data-overlap-right')
+})
+
+it('shows all fitting tags and recalculates the overflow when the column shrinks', async () => {
+  let width = 180
+  const measure = HTMLElement.prototype.getBoundingClientRect
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+    function (this: HTMLElement) {
+      if (!this.closest('td[data-column-id="tags"]')) return measure.call(this)
+      if (this.matches('button')) return new DOMRect(0, 0, 28, 24)
+      return new DOMRect(
+        0,
+        0,
+        this.firstElementChild?.matches('[data-slot="status-badge"]')
+          ? 52
+          : width,
+        24
+      )
+    }
+  )
+  const observers = new Set<() => void>()
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      callback: () => void
+      constructor(callback: () => void) {
+        this.callback = callback
+      }
+      observe() {
+        observers.add(this.callback)
+      }
+      unobserve() {}
+      disconnect() {
+        observers.delete(this.callback)
+      }
+    }
+  )
   await renderList([
     {
       ...channel,
@@ -812,10 +889,30 @@ it('keeps all columns while collapsing tags and connection counts', async () => 
   ).toBeVisible()
   expect(screen.getByRole('columnheader', { name: 'Tags' })).toBeVisible()
   expect(screen.getByText('Tools')).toBeVisible()
-  expect(screen.queryByText('Files')).not.toBeInTheDocument()
-  await userEvent.click(screen.getByRole('button', { name: 'Show all tags' }))
-  expect(await screen.findByText('Files')).toBeVisible()
+  expect(screen.getByText('Files')).toBeVisible()
   expect(screen.getByText('Vision')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Show all tags' })).toBeNull()
+  width = 145
+  act(() => observers.forEach((update) => update()))
+  const more = screen.getByRole('button', { name: 'Show all tags' })
+  expect(more).toHaveTextContent('+1')
+  width = 100
+  act(() => observers.forEach((update) => update()))
+  expect(more).toHaveTextContent('+2')
+  width = 42
+  act(() => observers.forEach((update) => update()))
+  expect(more).toHaveTextContent('+3')
+  more.focus()
+  await userEvent.keyboard('{Enter}')
+  const list = within(await screen.findByRole('dialog'))
+  expect(more).toHaveAttribute('aria-expanded', 'true')
+  expect(list.getByText('Tools')).toBeVisible()
+  expect(list.getByText('Files')).toBeVisible()
+  expect(list.getByText('Vision')).toBeVisible()
+  await userEvent.keyboard('{Escape}')
+  width = 180
+  act(() => observers.forEach((update) => update()))
+  expect(screen.queryByRole('button', { name: 'Show all tags' })).toBeNull()
 })
 
 it('keeps an active visibility filter when its server result is empty', async () => {

@@ -21,13 +21,19 @@ import {
   type Header,
   type Table as TanstackTable,
 } from '@tanstack/react-table'
-import type { KeyboardEvent, MouseEvent } from 'react'
+import {
+  useLayoutEffect,
+  useRef,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 
 import { DataTableColumnHeader } from './column-header'
+import { observePinnedColumns } from './column-pinning'
 import { isContentSizedColumn } from './content-sized-columns'
 import type { DataTableColumnClassName } from './types'
 
@@ -47,10 +53,16 @@ export function DataTableHeader<TData>({
   getColumnClassName,
 }: DataTableHeaderProps<TData>) {
   const { t } = useTranslation()
+  const headerRef = useRef<HTMLTableSectionElement>(null)
+  const headerGroups = table.getHeaderGroups()
+  useLayoutEffect(
+    () => observePinnedColumns(headerRef.current),
+    [headerGroups, getColumnClassName]
+  )
 
   return (
-    <TableHeader className={className}>
-      {table.getHeaderGroups().map((headerGroup) => (
+    <TableHeader ref={headerRef} className={className}>
+      {headerGroups.map((headerGroup) => (
         <TableRow key={headerGroup.id} className={rowClassName}>
           {headerGroup.headers.map((header) => (
             <TableHead

@@ -268,8 +268,7 @@ export function useModelsColumns(
         meta: { mobileHidden: true },
         cell: ({ row }) => (
           <BadgeListCell
-            expandable
-            max={1}
+            max='auto'
             items={parseModelTags(row.original.tags ?? '').map((tag) => (
               <StatusBadge key={tag} label={tag} variant='neutral' size='sm' />
             ))}

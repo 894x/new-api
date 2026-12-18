@@ -250,6 +250,7 @@ export function ModelsTable() {
       skeletonKeyPrefix='model-skeleton'
       enableCompactMode
       compactModeStorageKey='models'
+      tableClassName='table-opaque'
       applyHeaderSize
       pinnedColumns={[
         { columnId: 'model_name', side: 'left' },

@@ -105,7 +105,8 @@ For commercial licensing, please contact support@quantumnous.com
     position: relative;
   }
 
-  /* Pinned cells need an opaque fill even while their row changes state. */
+  /* An opaque table and its pinned cells share the same fill in every state. */
+  .table-opaque,
   .table-sticky-cell {
     background-color: var(--table-surface-bg);
     --table-row-hover: color-mix(
@@ -124,6 +125,16 @@ For commercial licensing, please contact support@quantumnous.com
       var(--table-tint)
     );
     --table-disabled-hover: var(--table-row-hover);
+  }
+
+  [data-overlap-left] .table-pin-left {
+    box-shadow: 8px 0 12px -10px
+      light-dark(rgb(15 23 42 / 18%), rgb(0 0 0 / 45%));
+  }
+
+  [data-overlap-right] .table-pin-right {
+    box-shadow: -8px 0 12px -10px
+      light-dark(rgb(15 23 42 / 18%), rgb(0 0 0 / 45%));
   }
 }
 
