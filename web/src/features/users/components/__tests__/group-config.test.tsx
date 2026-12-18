@@ -206,6 +206,7 @@ describe('User group quick configuration', () => {
     expect(
       screen.getByRole('button', { name: 'Add ratio override' })
     ).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Model ratio' }))
     expect(
       screen.getByRole('button', { name: 'Add model ratio' })
     ).toBeDisabled()
@@ -239,6 +240,9 @@ describe('User group quick configuration', () => {
   it('closes an open ratio editor and blocks saving when write permission is revoked', async () => {
     setGroupPermissions(true, true)
     renderGroupConfig()
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Model ratio' })
+    )
     await userEvent.click(
       await screen.findByRole('button', { name: 'Add model ratio' })
     )
@@ -372,11 +376,24 @@ describe('User group quick configuration', () => {
       data: { success: true, data: configured },
     })
     renderGroupConfig()
-    await screen.findByText('Model special ratio rules')
+    const regular = within(
+      await screen.findByRole('group', { name: 'Rules for default' })
+    )
+    const vip = within(screen.getByRole('group', { name: 'Rules for vip' }))
+    for (const section of [regular, vip]) {
+      expect(
+        section.getByRole('button', { name: /Model ratio/ })
+      ).toHaveAttribute('aria-expanded', 'true')
+      expect(section.getByText('public-a')).toBeVisible()
+    }
+    expect(vip.getByRole('spinbutton', { name: 'Ratio' })).toHaveValue(null)
     await operator.click(
-      screen.getAllByRole('button', { name: 'Edit model ratio' })[0]
+      regular.getByRole('button', { name: 'Edit model ratio' })
     )
     const dialog = screen.getByRole('dialog', { name: 'Edit model ratio' })
+    expect(
+      within(dialog).queryByRole('combobox', { name: 'Billing group' })
+    ).not.toBeInTheDocument()
     await waitFor(() =>
       expect(api.get).toHaveBeenCalledWith('/api/channel/models_enabled')
     )
@@ -392,10 +409,91 @@ describe('User group quick configuration', () => {
         expect.objectContaining({
           group: 'default',
           revision: 'revision-1',
+          discounts: { default: 0.8 },
           model_discounts: {
             default: { 'public-a': 0 },
             vip: { 'public-a': 0.8 },
           },
+        })
+      )
+    )
+  })
+
+  it('removes a group with its models and keeps the next group’s model overrides when its ratio is cleared', async () => {
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          ...sharedConfig,
+          discounts: { default: 0.8, 'vip.1': 0.6 },
+          model_discounts: {
+            default: { 'public-a': 0.2 },
+            'vip.1': { 'public-b.2': 0 },
+          },
+        },
+      },
+    })
+    vi.mocked(api.put).mockResolvedValue({ data: { success: true } })
+    renderGroupConfig()
+    const regular = within(
+      await screen.findByRole('group', { name: 'Rules for default' })
+    )
+    await userEvent.click(regular.getByRole('button', { name: /Model ratio/ }))
+    await userEvent.click(
+      regular.getByRole('button', { name: 'Remove default' })
+    )
+    expect(screen.getByText('public-b.2')).toBeVisible()
+    await userEvent.clear(screen.getByRole('spinbutton', { name: 'Ratio' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith(
+        '/api/user/42/group-config',
+        expect.objectContaining({
+          discounts: {},
+          model_discounts: { 'vip.1': { 'public-b.2': 0 } },
+        })
+      )
+    )
+  })
+
+  it('enables model overrides after selecting a billing group and saves a model-only rule', async () => {
+    const operator = userEvent.setup()
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: { success: true, data: { ...sharedConfig, discounts: {} } },
+    })
+    vi.mocked(api.put).mockResolvedValue({ data: { success: true } })
+    renderGroupConfig()
+    await operator.click(
+      await screen.findByRole('button', { name: 'Add ratio override' })
+    )
+    const toggle = screen.getByRole('button', { name: 'Model ratio' })
+    expect(toggle).toHaveAttribute('aria-disabled', 'true')
+    await operator.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await operator.click(
+      screen.getByRole('combobox', { name: 'Billing group' })
+    )
+    await operator.click(await screen.findByRole('option', { name: 'default' }))
+    await operator.click(toggle)
+    await operator.click(
+      screen.getByRole('button', { name: 'Add model ratio' })
+    )
+    const dialog = within(
+      screen.getByRole('dialog', { name: 'Add model ratio' })
+    )
+    await operator.type(
+      dialog.getByRole('combobox', { name: 'Public model ID' }),
+      'public-v1.2{Enter}'
+    )
+    await operator.click(dialog.getByRole('button', { name: 'Apply' }))
+    expect(toggle).toHaveTextContent(/Model ratio\s*\(1\)/)
+    await operator.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith(
+        '/api/user/42/group-config',
+        expect.objectContaining({
+          discounts: {},
+          model_discounts: { default: { 'public-v1.2': 1 } },
         })
       )
     )
@@ -415,14 +513,37 @@ describe('User group quick configuration', () => {
         },
       },
     })
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: { ...sharedConfig, discounts: { default: 0.8, vip: 0 } },
+      },
+    })
+    vi.mocked(api.put).mockResolvedValue({ data: { success: true } })
     renderGroupConfig()
-    await operator.click(
-      await screen.findByRole('button', { name: 'Add model ratio' })
+    const vip = within(
+      await screen.findByRole('group', { name: 'Rules for vip' })
     )
+    const toggle = vip.getByRole('button', { name: 'Model ratio' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(
+      screen.queryByRole('button', { name: 'Add model ratio' })
+    ).not.toBeInTheDocument()
+    toggle.focus()
+    await operator.keyboard('{Enter}')
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await operator.click(vip.getByRole('button', { name: 'Add model ratio' }))
     const dialog = screen.getByRole('dialog', { name: 'Add model ratio' })
+    expect(
+      within(dialog).queryByRole('combobox', { name: 'Billing group' })
+    ).not.toBeInTheDocument()
     const model = within(dialog).getByRole('combobox', {
       name: 'Public model ID',
     })
+    expect(within(dialog).getByRole('button', { name: 'Apply' })).toBeDisabled()
+    expect(
+      within(dialog).getByRole('spinbutton', { name: 'Ratio' })
+    ).not.toBeInvalid()
     await operator.type(model, 'public-custom')
     await operator.keyboard('{Enter}')
     await operator.click(within(dialog).getByRole('button', { name: 'Apply' }))
@@ -432,6 +553,18 @@ describe('User group quick configuration', () => {
     ).not.toBeInTheDocument()
     expect(api.get).not.toHaveBeenCalledWith('/api/channel/models_enabled')
     expect(api.put).not.toHaveBeenCalled()
+    await operator.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await operator.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith(
+        '/api/user/42/group-config',
+        expect.objectContaining({
+          discounts: { default: 0.8, vip: 0 },
+          model_discounts: { vip: { 'public-custom': 1 } },
+        })
+      )
+    )
   })
   beforeEach(() => {
     vi.clearAllMocks()

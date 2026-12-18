@@ -18,9 +18,14 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Plus, Trash2 } from '@/components/icons'
 import { useEffect, useMemo, useState } from 'react'
-import { useFieldArray, useForm } from 'react-hook-form'
+import {
+  useController,
+  useFieldArray,
+  useForm,
+  useFormContext,
+  useWatch,
+} from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { z } from 'zod'
@@ -34,8 +39,14 @@ import {
   sideDrawerFormClassName,
   sideDrawerHeaderClassName,
 } from '@/components/drawer-layout'
+import { ChevronDown, Loader2, Plus, Trash2 } from '@/components/icons'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import { Combobox } from '@/components/ui/combobox'
 import {
   Form,
@@ -63,10 +74,12 @@ import { GroupModelSpecialRatioEditor } from '@/features/system-settings/models/
 import { billingGroupModelRatiosSchema } from '@/features/system-settings/models/lib/group-model-special-ratios'
 import { RateLimitModelRulesEditor } from '@/features/system-settings/request-limits/rate-limit-model-rules-editor'
 import { MAX_REQUEST_RATE_LIMIT } from '@/features/system-settings/request-limits/rate-limit-validation'
+import { toIntlLocale } from '@/i18n/languages'
 import {
   ADMIN_PERMISSION_ACTIONS,
   canAccessUserGroupConfig,
 } from '@/lib/admin-permissions'
+import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
@@ -86,10 +99,10 @@ const createSchema = (t: (key: string) => string) =>
       discounts: z.array(
         z.object({
           targetGroup: z.string().min(1, t('Value is required')),
-          ratio: z.number().min(0, t('Must be ≥ 0')),
+          ratio: z.number().min(0, t('Must be ≥ 0')).nullable(),
+          modelRatios: billingGroupModelRatiosSchema.valueType,
         })
       ),
-      modelDiscounts: billingGroupModelRatiosSchema,
       rateLimitEnabled: z.boolean(),
       maxRequests: z.number().int().min(0).max(MAX_REQUEST_RATE_LIMIT),
       maxSuccess: z.number().int().min(1).max(MAX_REQUEST_RATE_LIMIT),
@@ -131,7 +144,6 @@ type FormValues = z.infer<ReturnType<typeof createSchema>>
 
 const emptyValues: FormValues = {
   discounts: [],
-  modelDiscounts: {},
   rateLimitEnabled: false,
   maxRequests: 0,
   maxSuccess: 1,
@@ -140,12 +152,16 @@ const emptyValues: FormValues = {
 }
 
 function toFormValues(config: UserGroupConfig): FormValues {
+  const groups = new Set([
+    ...Object.keys(config.discounts),
+    ...Object.keys(config.model_discounts ?? {}),
+  ])
   return {
-    discounts: Object.entries(config.discounts).map(([targetGroup, ratio]) => ({
+    discounts: [...groups].map((targetGroup) => ({
       targetGroup,
-      ratio,
+      ratio: config.discounts[targetGroup] ?? null,
+      modelRatios: config.model_discounts?.[targetGroup] ?? {},
     })),
-    modelDiscounts: config.model_discounts ?? {},
     rateLimitEnabled: config.rate_limit_enabled,
     maxRequests: config.rate_limit.limits[0],
     maxSuccess: config.rate_limit.limits[1],
@@ -158,6 +174,130 @@ function toFormValues(config: UserGroupConfig): FormValues {
       })
     ),
   }
+}
+
+function BillingGroupDiscount(props: {
+  index: number
+  groupOptions: { value: string; label: string }[]
+  disabled: boolean
+  onRemove: () => void
+}) {
+  const { t, i18n } = useTranslation()
+  const { control } = useFormContext<FormValues>()
+  const index = props.index
+  const group = useWatch({ control, name: `discounts.${index}.targetGroup` })
+  const { field: models } = useController({
+    control,
+    name: `discounts.${index}.modelRatios`,
+  })
+  const count = Object.keys(models.value).length
+  const [open, setOpen] = useState(count > 0)
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+
+  return (
+    <Collapsible
+      role='group'
+      aria-label={
+        group ? t('Rules for {{group}}', { group }) : t('Billing group')
+      }
+      open={open}
+      onOpenChange={setOpen}
+      className='min-w-0 rounded-xl bg-[var(--console-surface-subtle)] p-3.5 pb-2'
+    >
+      <div className='grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3 sm:grid-cols-[minmax(0,1fr)_10rem_auto]'>
+        <FormField
+          control={control}
+          name={`discounts.${index}.targetGroup`}
+          render={({ field }) => (
+            <FormItem className='col-span-2 min-w-0 sm:col-span-1'>
+              <FormLabel>{t('Billing group')}</FormLabel>
+              <FormControl>
+                <Combobox
+                  disabled={props.disabled}
+                  options={props.groupOptions}
+                  value={field.value || null}
+                  onValueChange={(value) => field.onChange(value ?? '')}
+                  placeholder={t('Select a group')}
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={control}
+          name={`discounts.${index}.ratio`}
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>{t('Ratio')}</FormLabel>
+              <FormControl>
+                <Input
+                  disabled={props.disabled}
+                  type='number'
+                  min={0}
+                  step='any'
+                  placeholder={t('Inherit')}
+                  {...field}
+                  value={field.value ?? ''}
+                  onChange={(event) =>
+                    field.onChange(
+                      event.target.value === ''
+                        ? null
+                        : event.target.valueAsNumber
+                    )
+                  }
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <Button
+          type='button'
+          variant='ghost'
+          size='icon'
+          aria-label={group ? t('Remove {{group}}', { group }) : t('Remove')}
+          disabled={props.disabled}
+          onClick={props.onRemove}
+        >
+          <Trash2 />
+        </Button>
+      </div>
+      <CollapsibleTrigger
+        disabled={!group}
+        render={
+          <Button
+            type='button'
+            variant='ghost'
+            size='sm'
+            className='text-muted-foreground mt-2 w-full aria-disabled:opacity-50 aria-expanded:bg-transparent'
+          />
+        }
+      >
+        {t('Model ratio')}
+        {count > 0 && (
+          <span className='tabular-nums'>({formatNumber(count, locale)})</span>
+        )}
+        <ChevronDown
+          aria-hidden='true'
+          className='transition-transform group-aria-expanded/button:rotate-180'
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        {group && (
+          <div className='mt-2 border-t pt-3 pb-1.5'>
+            <GroupModelSpecialRatioEditor
+              key={props.disabled ? 'read-only' : 'editable'}
+              fixedGroup={group}
+              value={{ [group]: models.value }}
+              onChange={(value) => models.onChange(value[group] ?? {})}
+              disabled={props.disabled}
+            />
+          </div>
+        )}
+      </CollapsibleContent>
+    </Collapsible>
+  )
 }
 
 type Props = {
@@ -213,14 +353,14 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
 
   const groupOptions = useMemo(() => {
     const names = new Set(Object.keys(config?.available_group_ratios ?? {}))
-    for (const item of form.getValues('discounts')) names.add(item.targetGroup)
+    for (const group of Object.keys(config?.discounts ?? {})) names.add(group)
     for (const group of Object.keys(config?.model_discounts ?? {})) {
       names.add(group)
     }
     return [...names]
       .sort((left, right) => left.localeCompare(right))
       .map((name) => ({ value: name, label: name }))
-  }, [config, form])
+  }, [config])
 
   const save = useMutation({
     mutationFn: async (values: FormValues) => {
@@ -239,9 +379,15 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
         group: config.group,
         revision: config.revision,
         discounts: Object.fromEntries(
-          values.discounts.map((item) => [item.targetGroup, item.ratio])
+          values.discounts.flatMap(({ targetGroup, ratio }) =>
+            ratio === null ? [] : [[targetGroup, ratio] as const]
+          )
         ),
-        model_discounts: values.modelDiscounts,
+        model_discounts: Object.fromEntries(
+          values.discounts
+            .filter((item) => Object.keys(item.modelRatios).length > 0)
+            .map((item) => [item.targetGroup, item.modelRatios])
+        ),
         rate_limit_enabled: values.rateLimitEnabled,
         rate_limit: {
           limits: [values.maxRequests, values.maxSuccess, values.maxTPM],
@@ -421,98 +567,28 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
                         )}
                       />
                       {discounts.fields.map((item, index) => (
-                        <div
+                        <BillingGroupDiscount
                           key={item.id}
-                          className='grid gap-3 rounded-xl bg-[var(--console-surface-subtle)] p-3.5 sm:grid-cols-[1fr_10rem_auto] sm:items-end'
-                        >
-                          <FormField
-                            control={form.control}
-                            name={`discounts.${index}.targetGroup`}
-                            render={({ field }) => (
-                              <FormItem>
-                                <FormLabel>{t('Billing group')}</FormLabel>
-                                <FormControl>
-                                  <Combobox
-                                    disabled={editingDisabled}
-                                    options={groupOptions}
-                                    value={field.value || null}
-                                    onValueChange={(value) =>
-                                      field.onChange(value ?? '')
-                                    }
-                                    placeholder={t('Select a group')}
-                                  />
-                                </FormControl>
-                                <FormMessage />
-                              </FormItem>
-                            )}
-                          />
-                          <FormField
-                            control={form.control}
-                            name={`discounts.${index}.ratio`}
-                            render={({ field }) => (
-                              <FormItem>
-                                <FormLabel>{t('Ratio')}</FormLabel>
-                                <FormControl>
-                                  <Input
-                                    disabled={editingDisabled}
-                                    type='number'
-                                    min={0}
-                                    step={0.0001}
-                                    {...field}
-                                    onChange={(event) =>
-                                      field.onChange(Number(event.target.value))
-                                    }
-                                  />
-                                </FormControl>
-                                <FormMessage />
-                              </FormItem>
-                            )}
-                          />
-                          <Button
-                            type='button'
-                            variant='ghost'
-                            size='icon'
-                            aria-label={t('Remove')}
-                            disabled={editingDisabled}
-                            onClick={() => discounts.remove(index)}
-                          >
-                            <Trash2 />
-                          </Button>
-                        </div>
+                          index={index}
+                          groupOptions={groupOptions}
+                          disabled={editingDisabled}
+                          onRemove={() => discounts.remove(index)}
+                        />
                       ))}
                       <Button
                         type='button'
                         variant='outline'
                         disabled={editingDisabled}
                         onClick={() =>
-                          discounts.append({ targetGroup: '', ratio: 1 })
+                          discounts.append({
+                            targetGroup: '',
+                            ratio: null,
+                            modelRatios: {},
+                          })
                         }
                       >
                         <Plus /> {t('Add ratio override')}
                       </Button>
-                    </SideDrawerSection>
-                    <SideDrawerSection>
-                      <SideDrawerSectionHeader
-                        title={t('Model special ratio rules')}
-                      />
-                      <FormField
-                        control={form.control}
-                        name='modelDiscounts'
-                        render={({ field }) => (
-                          <FormItem>
-                            <GroupModelSpecialRatioEditor
-                              key={canWrite ? 'editable' : 'read-only'}
-                              value={field.value}
-                              groupOptions={groupOptions.map(
-                                (group) => group.value
-                              )}
-                              onChange={field.onChange}
-                              disabled={editingDisabled}
-                            />
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
                     </SideDrawerSection>
                   </TabsContent>
 
