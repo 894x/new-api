@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -20,8 +21,13 @@ import (
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 func TestChannelResponseOverride(t *testing.T) {
@@ -378,6 +384,118 @@ func TestTokenModelLimitAllowsExemptAtNameByFullName(t *testing.T) {
 
 	baseOnly := map[string]bool{"opaque": true}
 	assert.False(t, TokenModelLimitAllows(baseOnly, "opaque@sha256:deadbeef"))
+}
+
+func TestDistributeModelNotFoundByProtocol(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			var driver gorm.Dialector
+			if dialect == "sqlite" {
+				driver = sqlite.Open(":memory:")
+			} else {
+				dsn := os.Getenv("TEST_" + strings.ToUpper(dialect) + "_DSN")
+				if dsn == "" {
+					t.Skip("database test DSN not configured")
+				}
+				if dialect == "mysql" {
+					driver = mysql.Open(dsn)
+				} else {
+					driver = postgres.Open(dsn)
+				}
+			}
+			db, err := gorm.Open(driver, &gorm.Config{NamingStrategy: schema.NamingStrategy{TablePrefix: "dist_" + common.GetUUID()[:12] + "_"}})
+			require.NoError(t, err)
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			sqlDB.SetMaxOpenConns(1)
+			previousDB, previousType := model.DB, common.MainDatabaseType()
+			model.DB = db
+			common.SetMainDatabaseType(common.DatabaseType(dialect))
+			tables := []any{&model.Channel{}, &model.Ability{}, &model.ModelRoutingPool{}, &model.ChannelModelOverride{}}
+			t.Cleanup(func() {
+				model.DB = previousDB
+				common.SetMainDatabaseType(previousType)
+				if previousDB != nil && common.MemoryCacheEnabled {
+					model.InitChannelCache()
+				}
+				assert.NoError(t, db.Migrator().DropTable(tables...))
+				assert.NoError(t, sqlDB.Close())
+			})
+			require.NoError(t, db.AutoMigrate(tables...))
+			testModelDistributionErrors(t)
+		})
+	}
+}
+
+func testModelDistributionErrors(t *testing.T) {
+	t.Helper()
+	previousCache, previousHide := common.MemoryCacheEnabled, operation_setting.ShouldHideErrorDetails()
+	t.Cleanup(func() {
+		common.MemoryCacheEnabled = previousCache
+		operation_setting.UpdateHideErrorDetails(previousHide)
+	})
+	for _, channel := range []model.Channel{
+		{Id: 1, Type: constant.ChannelTypeOpenAI, Group: "default", Models: "available", Status: common.ChannelStatusEnabled, Key: "test-key"},
+		{Id: 2, Type: constant.ChannelTypeOpenAI, Group: "default", Models: "qwen3-max,available", Status: common.ChannelStatusAutoDisabled},
+	} {
+		require.NoError(t, model.DB.Create(&channel).Error)
+		require.NoError(t, channel.AddAbilities(nil))
+	}
+
+	router := gin.New()
+	router.Use(RequestId(), func(c *gin.Context) {
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, c.Query("group"))
+		common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+		common.SetContextKey(c, constant.ContextKeyTokenAutoGroups, []string{"default"})
+	}, Distribute())
+	router.POST("/v1/*endpoint", func(c *gin.Context) {
+		assert.Equal(t, 1, c.GetInt("channel_id"))
+		c.Status(http.StatusNoContent)
+	})
+	for _, cached := range []bool{false, true} {
+		common.MemoryCacheEnabled = cached
+		if cached {
+			model.InitChannelCache()
+		}
+		for _, tc := range []struct {
+			path, group, name string
+			status            int
+			want              string
+			hide              bool
+		}{
+			{"chat/completions", "default", "missing", 404, `{"error":{"type":"resource_not_found_error","message":%q}}`, false},
+			{"responses", "default", "missing", 400, `{"error":{"type":"invalid_request_error","code":"model_not_found","message":%q}}`, false},
+			{"messages", "default", "missing", 404, `{"type":"error","error":{"type":"resource_not_found_error","message":%q}}`, false},
+			{"responses", "auto", "missing", 400, `{"error":{"type":"invalid_request_error","code":"model_not_found","message":%q}}`, true},
+			{"chat/completions", "default", "qwen3-max", 503, "", false},
+			{"responses", "auto", "qwen3-max", 503, "", false},
+			{"messages", "default", "qwen3-max@thinking:on", 503, "", false},
+			{"chat/completions", "default", "available", 204, "", false},
+			{"chat/completions", "other", "available", 404, `{"error":{"type":"resource_not_found_error","message":%q}}`, false},
+			{"embeddings", "default", "missing", 503, "", false},
+		} {
+			t.Run(fmt.Sprintf("cached=%t/%s/%s/%s", cached, tc.path, tc.group, tc.name), func(t *testing.T) {
+				operation_setting.UpdateHideErrorDetails(tc.hide)
+				request := httptest.NewRequest(http.MethodPost, "/v1/"+tc.path+"?group="+tc.group, strings.NewReader(fmt.Sprintf(`{"model":%q}`, tc.name)))
+				request.Header.Set("Content-Type", "application/json")
+				request.Header.Set("Accept-Language", "en")
+				recorder := httptest.NewRecorder()
+				router.ServeHTTP(recorder, request)
+				require.Equal(t, tc.status, recorder.Code, recorder.Body.String())
+				if tc.want == "" {
+					return
+				}
+				id := recorder.Header().Get(common.RequestIdKey)
+				require.NotEmpty(t, id)
+				message := common.MessageWithRequestId("Model "+tc.name+" was not found", id)
+				if tc.hide {
+					message = service.PublicErrorMessage(id)
+				}
+				assert.JSONEq(t, fmt.Sprintf(tc.want, message), recorder.Body.String())
+			})
+		}
+	}
 }
 
 func TestDistributeHidesTaskPluginDetailsButLogsDiagnostics(t *testing.T) {

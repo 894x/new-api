@@ -7,6 +7,37 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 )
 
+// IsModelMissingForGroups checks configured abilities before availability,
+// capacity and request filters. An uninitialized cache cannot prove absence.
+func IsModelMissingForGroups(groups []string, modelName string) (bool, error) {
+	if len(groups) == 0 || modelName == "" {
+		return false, nil
+	}
+	names := []string{modelName}
+	if normalized := ratio_setting.RoutingMatchModelName(modelName); normalized != "" && normalized != modelName {
+		names = append(names, normalized)
+	}
+	if !common.MemoryCacheEnabled {
+		var ability Ability
+		result := DB.Select("channel_id").Where(map[string]any{"group": groups, "model": names}).Limit(1).Find(&ability)
+		return result.Error == nil && result.RowsAffected == 0, result.Error
+	}
+
+	channelSyncLock.RLock()
+	defer channelSyncLock.RUnlock()
+	if group2model2channels == nil {
+		return false, nil
+	}
+	for _, group := range groups {
+		for _, name := range names {
+			if _, exists := group2model2channels[group][name]; exists {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
+}
+
 func IsChannelEnabledForGroupModel(group string, modelName string, channelID int) bool {
 	if group == "" || modelName == "" || channelID <= 0 || !IsGroupModelAllowed(group, modelName) {
 		return false

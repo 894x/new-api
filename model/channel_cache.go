@@ -24,8 +24,9 @@ type cachedChannelRouting struct {
 	Weight    uint
 }
 
-var group2model2channels map[string]map[string][]cachedChannelRouting // enabled channel routing
-var channelsIDM map[int]*Channel                                      // all channels include disabled
+// A model key with no enabled routes still represents a configured model.
+var group2model2channels map[string]map[string][]cachedChannelRouting
+var channelsIDM map[int]*Channel // all channels include disabled
 // channel2advancedCustomConfig caches parsed Advanced Custom (type 58) configs so
 // path-aware selection avoids re-parsing JSON per request. Refreshed on full sync.
 var channel2advancedCustomConfig map[int]*dto.AdvancedCustomConfig
@@ -58,18 +59,11 @@ func InitChannelCache() {
 		}
 	}
 	var abilities []*Ability
-	if err := DB.Where("enabled = ?", true).Find(&abilities).Error; err != nil {
+	if err := DB.Find(&abilities).Error; err != nil {
 		common.SysLog(fmt.Sprintf("failed to sync channel abilities from database: %v", err))
 		return
 	}
-	groups := make(map[string]bool)
-	for _, ability := range abilities {
-		groups[ability.Group] = true
-	}
 	newGroup2model2channels := make(map[string]map[string][]cachedChannelRouting)
-	for group := range groups {
-		newGroup2model2channels[group] = make(map[string][]cachedChannelRouting)
-	}
 	for _, ability := range abilities {
 		if _, ok := newChannelId2channel[ability.ChannelId]; !ok {
 			continue
@@ -77,8 +71,15 @@ func InitChannelCache() {
 		if _, ok := newGroup2model2channels[ability.Group]; !ok {
 			newGroup2model2channels[ability.Group] = make(map[string][]cachedChannelRouting)
 		}
-		newGroup2model2channels[ability.Group][ability.Model] = append(
-			newGroup2model2channels[ability.Group][ability.Model],
+		models := newGroup2model2channels[ability.Group]
+		if !ability.Enabled {
+			if _, exists := models[ability.Model]; !exists {
+				models[ability.Model] = nil
+			}
+			continue
+		}
+		models[ability.Model] = append(
+			models[ability.Model],
 			cachedChannelRouting{
 				ChannelId: ability.ChannelId,
 				Model:     ability.Model,

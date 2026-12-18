@@ -116,6 +116,9 @@ func Distribute() func(c *gin.Context) {
 				}
 				message := selectErr.Message
 				if selectErr.NoAvailableChannel {
+					if selectErr.Channel == nil && abortIfModelMissing(c, usingGroup, modelRequest.Model) {
+						return
+					}
 					message = noAvailableChannelMessage(c, usingGroup, modelRequest.Model)
 				} else if selectErr.MessageID != "" {
 					message = i18n.T(c, selectErr.MessageID, selectErr.Params)
@@ -138,6 +141,56 @@ func Distribute() func(c *gin.Context) {
 			service.RecordChannelAffinity(c, channel.Id)
 		}
 	}
+}
+
+// Only a normal selection miss can become a protocol-specific client error.
+// A task plugin may claim a model even when it has no channel abilities.
+func abortIfModelMissing(c *gin.Context, group, modelName string) bool {
+	if c.Request.Method != http.MethodPost {
+		return false
+	}
+	path := c.Request.URL.Path
+	switch path {
+	case "/v1/chat/completions", "/v1/responses", "/v1/messages":
+	default:
+		return false
+	}
+	if _, pinned := c.Get(jsplugin.ContextKeyPinnedPlugin); pinned {
+		return false
+	}
+	groups := []string{group}
+	if group == "auto" {
+		groups = service.GetRequestAutoGroups(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
+	}
+	missing, err := model.IsModelMissingForGroups(groups, modelName)
+	if err != nil {
+		logger.LogError(c, common.LogText("failed to check model availability: %v", err))
+		return false
+	}
+	if !missing {
+		return false
+	}
+
+	requestID := c.GetString(common.RequestIdKey)
+	message := i18n.T(c, i18n.MsgDistributorModelNotFound, map[string]any{"Model": modelName})
+	publicMessage := common.MessageWithRequestId(message, requestID)
+	if service.ShouldHideErrorDetails(c) {
+		publicMessage = service.PublicErrorMessage(requestID)
+	}
+	status := http.StatusNotFound
+	detail := gin.H{"message": publicMessage, "type": "resource_not_found_error"}
+	body := gin.H{"error": detail}
+	switch path {
+	case "/v1/responses":
+		status = http.StatusBadRequest
+		detail["type"] = "invalid_request_error"
+		detail["code"] = types.ErrorCodeModelNotFound
+	case "/v1/messages":
+		body["type"] = "error"
+	}
+	c.AbortWithStatusJSON(status, body)
+	logger.LogError(c, common.LogText("user %d | %s", c.GetInt("id"), message))
+	return true
 }
 
 // noAvailableChannelMessage explains a 503 for a task-plugin-claimed model.
