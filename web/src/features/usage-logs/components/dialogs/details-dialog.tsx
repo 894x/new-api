@@ -74,6 +74,7 @@ import { cn } from '@/lib/utils'
 
 import { AuditDetailFields } from '../../audit/components/audit-detail-fields'
 import type { UsageLog } from '../../data/schema'
+import { getChannelChain } from '../../lib/channel-chain'
 import {
   getLogOther,
   getParamOverrideActionLabel,
@@ -98,6 +99,7 @@ import {
 } from '../../lib/utils'
 import { USAGE_BILLING_PATH, type LogOtherData } from '../../types'
 import { AssetLibraryTimeline } from '../asset-library-timeline'
+import { ChannelChain } from '../channel-chain'
 import { ResponseModelDetails } from '../model-badge'
 import { PluginAuthorLink } from '../plugin-author-link'
 import { RequestCapture } from '../request-capture'
@@ -700,9 +702,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
     props.log.type !== 6 &&
     (other?.request_path || conversionChain.length > 0)
 
-  const useChannel = other?.admin_info?.use_channel
-  const channelChain =
-    useChannel && useChannel.length > 0 ? useChannel.join(' → ') : undefined
+  const channelChain = props.isAdmin ? getChannelChain(adminInfo) : null
   const reasoningEffortVariant = getReasoningEffortVariant(
     other?.reasoning_effort
   )
@@ -810,8 +810,17 @@ export function DetailsDialog(props: DetailsDialogProps) {
             />
           )}
 
-          {channelChain && props.isAdmin && (
-            <DetailRow label={t('Retry Chain')} value={channelChain} mono />
+          {channelChain && (
+            <>
+              <DetailRow
+                label={t('Actual retries')}
+                value={channelChain.retries ?? t('Not recorded')}
+              />
+              <DetailRow
+                label={t('Retry Chain')}
+                value={<ChannelChain chain={channelChain} />}
+              />
+            </>
           )}
 
           {props.log.token_name && (

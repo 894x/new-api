@@ -30,6 +30,8 @@ func TestAdmissionIsAtomicAndDeniedRequestsDoNotConsumeCapacity(t *testing.T) {
 			decision, err := limiter.Acquire(ctx, key, Limits{RPM: 2, TPM: 10}, 11, now)
 			require.NoError(t, err)
 			assert.False(t, decision.Allowed)
+			assert.False(t, decision.RPMLimited)
+			assert.True(t, decision.TPMLimited)
 			var admitted atomic.Int32
 			var wg sync.WaitGroup
 			for range 4 {
@@ -47,6 +49,12 @@ func TestAdmissionIsAtomicAndDeniedRequestsDoNotConsumeCapacity(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, decision.Allowed)
 			assert.Equal(t, time.Minute, decision.RetryAfter)
+			assert.True(t, decision.RPMLimited)
+			assert.True(t, decision.TPMLimited)
+			decision, err = limiter.Acquire(ctx, key, Limits{RPM: 2, TPM: 10}, 0, now)
+			require.NoError(t, err)
+			assert.True(t, decision.RPMLimited)
+			assert.False(t, decision.TPMLimited)
 			decision, err = limiter.Acquire(ctx, Key{ChannelID: 2, Model: key.Model}, Limits{RPM: 2, TPM: 10}, 5, now)
 			require.NoError(t, err)
 			assert.True(t, decision.Allowed)

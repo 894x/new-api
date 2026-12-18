@@ -24,6 +24,7 @@ import { GroupBadge } from '@/components/group-badge'
 import { GitBranch, Sparkles, KeyRound } from '@/components/icons'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { Button } from '@/components/ui/button'
 import {
   Popover,
   PopoverContent,
@@ -55,6 +56,7 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { LOG_TYPE_ALL_VALUE } from '../../constants'
 import type { UsageLog } from '../../data/schema'
+import { getChannelChain } from '../../lib/channel-chain'
 import {
   formatModelName,
   decodeBillingExprB64,
@@ -74,6 +76,7 @@ import {
   isPerCallBilling,
 } from '../../lib/utils'
 import type { LogOtherData } from '../../types'
+import { ChannelChain } from '../channel-chain'
 import { LogCostDisplay } from '../log-cost-display'
 import { ModelBadge } from '../model-badge'
 import { TimingMetricsCell, StreamTpsCell } from '../timing-metrics-cell'
@@ -434,14 +437,8 @@ export function useCommonLogsColumns(
 
             const other = getLogOther(log)
             const affinity = other?.admin_info?.channel_affinity
-            const rawUseChannel = other?.admin_info?.use_channel ?? []
-            const useChannel = Array.isArray(rawUseChannel)
-              ? rawUseChannel.map(String).filter(Boolean)
-              : []
-            const hasRetryChain = useChannel.length > 1
-            const channelChain = hasRetryChain
-              ? useChannel.join(' → ')
-              : undefined
+            const chain = getChannelChain(other?.admin_info)
+            const retrySummary = `${t('Actual retries')} · ${chain?.retries ?? t('Not recorded')}`
             const channelDisplay = log.channel_name
               ? `${log.channel_name} #${log.channel}`
               : `#${log.channel}`
@@ -479,14 +476,16 @@ export function useCommonLogsColumns(
                           aria-label={`${t('Key')} ${multiKeyIndex}`}
                         />
                       )}
-                      {hasRetryChain && (
+                      {chain?.showIndicator && (
                         <Popover>
                           <PopoverTrigger
                             render={
-                              <button
+                              <Button
                                 type='button'
-                                className='text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex size-5 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none'
-                                aria-label={t('Retry Chain')}
+                                variant='ghost'
+                                size='xs'
+                                className='h-5 gap-0.5 px-1 tabular-nums'
+                                aria-label={`${t('Retry Chain')} · ${retrySummary}`}
                                 onClick={(e) => e.stopPropagation()}
                               />
                             }
@@ -495,17 +494,16 @@ export function useCommonLogsColumns(
                               className='size-3.5 text-amber-500'
                               aria-hidden='true'
                             />
+                            {chain.retries}
                           </PopoverTrigger>
                           <PopoverContent
                             side='top'
                             align='start'
-                            className='w-64 text-xs'
+                            className='max-h-72 w-72 max-w-[90vw] overflow-y-auto text-xs'
                           >
                             <div className='flex flex-col gap-1'>
-                              <p className='font-medium'>{t('Retry Chain')}</p>
-                              <p className='text-muted-foreground font-mono break-all'>
-                                {channelChain}
-                              </p>
+                              <p className='font-medium'>{retrySummary}</p>
+                              <ChannelChain chain={chain} />
                             </div>
                           </PopoverContent>
                         </Popover>
@@ -543,10 +541,11 @@ export function useCommonLogsColumns(
                       <p>
                         {sensitiveVisible ? channelDisplay : channelIdDisplay}
                       </p>
-                      {channelChain && (
-                        <p className='text-muted-foreground text-xs'>
-                          {t('Chain')}: {channelChain}
-                        </p>
+                      {chain?.showIndicator && (
+                        <div className='max-h-56 overflow-hidden text-xs'>
+                          <p>{retrySummary}</p>
+                          <ChannelChain chain={chain} />
+                        </div>
                       )}
                       {showMultiKeyIndex && (
                         <p className='text-muted-foreground text-xs'>

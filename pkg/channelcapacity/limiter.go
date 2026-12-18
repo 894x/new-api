@@ -24,6 +24,8 @@ type Limits struct{ RPM, TPM int64 }
 type Decision struct {
 	Allowed    bool
 	RetryAfter time.Duration
+	RPMLimited bool
+	TPMLimited bool
 }
 type usage struct{ window, rpm, tpm int64 }
 
@@ -53,10 +55,15 @@ func (l *Limiter) Acquire(ctx context.Context, key Key, limits Limits, tokens in
 		if err != nil {
 			return Decision{}, err
 		}
-		if len(values) != 2 {
+		if len(values) != 4 {
 			return Decision{}, errors.New("invalid Redis capacity response")
 		}
-		return Decision{Allowed: values[0] == 1, RetryAfter: time.Duration(values[1]) * time.Millisecond}, nil
+		return Decision{
+			Allowed:    values[0] == 1,
+			RetryAfter: time.Duration(values[1]) * time.Millisecond,
+			RPMLimited: values[2] == 1,
+			TPMLimited: values[3] == 1,
+		}, nil
 	}
 	if l.usage == nil {
 		return Decision{}, errors.New("channel capacity backend is unavailable")
@@ -77,8 +84,10 @@ func (l *Limiter) Acquire(ctx context.Context, key Key, limits Limits, tokens in
 		value = usage{window: window}
 	}
 	retry := time.Unix((window+1)*60, 0).Sub(now)
-	if limits.RPM > 0 && value.rpm >= limits.RPM || limits.TPM > 0 && (tokens > limits.TPM || value.tpm > limits.TPM-tokens) {
-		return Decision{RetryAfter: retry}, nil
+	rpmLimited := limits.RPM > 0 && value.rpm >= limits.RPM
+	tpmLimited := limits.TPM > 0 && (tokens > limits.TPM || value.tpm > limits.TPM-tokens)
+	if rpmLimited || tpmLimited {
+		return Decision{RetryAfter: retry, RPMLimited: rpmLimited, TPMLimited: tpmLimited}, nil
 	}
 	if limits.RPM > 0 {
 		value.rpm++
@@ -104,10 +113,12 @@ local rpm = tonumber(redis.call('HGET', KEYS[1], 'rpm') or '0')
 local tpm = tonumber(redis.call('HGET', KEYS[1], 'tpm') or '0')
 local rpm_limit, tpm_limit, tokens = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
 redis.call('PEXPIRE', KEYS[1], retry + 60000)
-if (rpm_limit > 0 and rpm >= rpm_limit) or (tpm_limit > 0 and (tokens > tpm_limit or tpm > tpm_limit - tokens)) then
-  return {0, retry}
+local rpm_limited = rpm_limit > 0 and rpm >= rpm_limit
+local tpm_limited = tpm_limit > 0 and (tokens > tpm_limit or tpm > tpm_limit - tokens)
+if rpm_limited or tpm_limited then
+  return {0, retry, rpm_limited and 1 or 0, tpm_limited and 1 or 0}
 end
 if rpm_limit > 0 then redis.call('HINCRBY', KEYS[1], 'rpm', 1) end
 if tpm_limit > 0 and tokens > 0 then redis.call('HINCRBY', KEYS[1], 'tpm', tokens) end
-return {1, retry}
+return {1, retry, 0, 0}
 `)

@@ -144,6 +144,7 @@ type RelayInfo struct {
 	RequestTiming     *common.RequestTiming
 	// UpstreamRequestStarted tracks dispatch even when dynamic routing is disabled.
 	UpstreamRequestStarted bool
+	upstreamAttempts       int
 	isFirstResponse        bool
 	attemptMu              sync.Mutex
 	currentAttempt         dynamicRoutingAttempt
@@ -1232,6 +1233,14 @@ func (info *RelayInfo) DiscardDynamicRoutingAttempt() {
 	info.attemptMu.Unlock()
 }
 
+// UpstreamAttempts counts dispatched channel attempts across the request.
+// Local capacity denials never reach this boundary.
+func (info *RelayInfo) UpstreamAttempts() int {
+	info.attemptMu.Lock()
+	defer info.attemptMu.Unlock()
+	return info.upstreamAttempts
+}
+
 // MarkAttemptUpstreamStarted marks the boundary immediately before the
 // physical upstream call. Performance timing requires this boundary; proven
 // channel config errors and explicitly marked channel-owned preflight failures
@@ -1241,7 +1250,10 @@ func (info *RelayInfo) MarkAttemptUpstreamStarted() {
 		return
 	}
 	info.attemptMu.Lock()
-	info.UpstreamRequestStarted = true
+	if !info.UpstreamRequestStarted {
+		info.UpstreamRequestStarted = true
+		info.upstreamAttempts++
+	}
 	if !info.currentAttempt.enabled || info.currentAttempt.reachedUpstream {
 		info.attemptMu.Unlock()
 		return

@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/base64"
+	"slices"
 	"strings"
 	"time"
 
@@ -118,8 +119,17 @@ func AppendRelayLogAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 	if attempt := ChatEarlyChunk(ctx); attempt != nil {
 		other.SetAdmin("early_chunk", attempt.Snapshot(relayInfo))
 	}
-	if events := RequestPolicy(ctx).Events(); len(events) > 0 {
+	events := RequestPolicy(ctx).Events()
+	if len(events) > 0 {
 		other.SetAdmin("request_policy", events)
+	}
+	if relayInfo != nil {
+		attempts := relayInfo.UpstreamAttempts()
+		// A fully capacity-blocked request has zero dispatches. Leave the
+		// count absent for paths without dispatch or capacity telemetry.
+		if attempts > 0 || slices.ContainsFunc(events, func(e PolicyEvent) bool { return e.Decision.Action == "skip" }) {
+			other.SetAdmin("upstream_retry_count", max(0, attempts-1))
+		}
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -239,6 +240,40 @@ func TestDecideRelayRetryReasons(t *testing.T) {
 			assert.Equal(t, tc.want, decision)
 			assert.Equal(t, tc.want.Action == "retry", ShouldRetryRelayError(c, tc.err, tc.retries))
 		})
+	}
+}
+
+func TestLoggedRetriesCountDispatchesAcrossCapacitySkips(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	info := &relaycommon.RelayInfo{}
+	for _, step := range []struct {
+		id      int
+		skip    string
+		retries int
+	}{
+		{210, "capacity_rpm_tpm", 0},
+		{198, "", 0},
+		{211, "capacity_rpm", 0},
+		{205, "capacity_tpm", 0},
+		{59, "", 1},
+		{59, "", 2},
+	} {
+		c.Set("channel_id", step.id)
+		RequestPolicy(c).BeginAttempt(&model.Channel{Id: step.id}, "default")
+		AppendUsedChannel(c, step.id)
+		info.InitChannelMeta(c)
+		if step.skip != "" {
+			RequestPolicy(c).AddEvent(PolicyEvent{ChannelID: step.id, Decision: PolicyDecision{Action: "skip", Reason: step.skip, Source: "local"}})
+		} else {
+			info.MarkAttemptUpstreamStarted()
+			// More than one notification within the same dispatch is not a retry.
+			info.MarkAttemptUpstreamStarted()
+		}
+		other := model.NewLogOther()
+		AppendRelayLogAdminInfo(c, info, other)
+		admin := other.Snapshot()["admin_info"].(map[string]any)
+		assert.Equal(t, step.retries, admin["upstream_retry_count"])
 	}
 }
 

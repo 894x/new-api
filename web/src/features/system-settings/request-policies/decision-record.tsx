@@ -8,6 +8,11 @@ export function PolicyDecisionRecord(props: {
   channelNames?: Record<number, string>
 }) {
   const { t } = useTranslation()
+  const attemptLabel = props.events?.some(
+    (event) => event.decision.action === 'skip'
+  )
+    ? t('Channel selection')
+    : t('Attempt')
   return (
     <ol aria-label={t('Request decision flow')} className='space-y-0 text-sm'>
       {(props.events ?? []).map((event, index) => (
@@ -23,7 +28,8 @@ export function PolicyDecisionRecord(props: {
           </span>
           <p
             className={
-              event.decision.action === 'stop'
+              event.decision.action === 'stop' ||
+              event.decision.action === 'skip'
                 ? 'font-medium text-amber-700 dark:text-amber-400'
                 : 'font-medium'
             }
@@ -37,7 +43,7 @@ export function PolicyDecisionRecord(props: {
               : ''}
           </p>
           <p className='text-muted-foreground text-xs break-words'>
-            {event.attempt > 0 ? `${t('Attempt')} ${event.attempt} · ` : ''}
+            {event.attempt > 0 ? `${attemptLabel} ${event.attempt} · ` : ''}
             {event.elapsed_ms} ms
             {event.group ? ` · ${event.group}` : ''}
             {event.rule ? ` · ${event.rule}` : ''}

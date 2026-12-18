@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/dynamic_routing_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/alicebob/miniredis/v2"
@@ -111,6 +112,16 @@ func testRelayChannelCapacitySpillover(t *testing.T, dynamic bool) {
 		common.SetContextKey(c, constant.ContextKeyTokenId, 9901+i)
 		require.Nil(t, middleware.SetupContextForSelectedChannel(c, channels[0], publicModel))
 		Relay(c, types.RelayFormatOpenAI)
+		skipped := make([]int, 0, 2)
+		for _, event := range service.RequestPolicy(c).Events() {
+			if event.Decision.Action == "skip" {
+				assert.Equal(t, "capacity_rpm", event.Decision.Reason)
+				assert.Equal(t, "local", event.Decision.Source)
+				assert.Equal(t, 8800+event.Attempt, event.ChannelID)
+				skipped = append(skipped, event.ChannelID)
+			}
+		}
+		assert.Equal(t, []int{8801, 8802}[:i], skipped)
 		assert.Zero(t, common.GetContextKeyInt(c, constant.ContextKeyPromptTokens), "capacity-only estimation must not write billing prompt metadata")
 		if i < 2 {
 			assert.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())

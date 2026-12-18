@@ -5,6 +5,12 @@ import type { TFunction } from 'i18next'
 // sources reported by the channel operations summary.
 export function policyLabel(t: TFunction, value: string): string {
   switch (value) {
+    case 'capacity_rpm':
+      return t('Skipped (RPM limit)')
+    case 'capacity_tpm':
+      return t('Skipped (TPM limit)')
+    case 'capacity_rpm_tpm':
+      return t('Skipped (RPM and TPM limits)')
     case 'upstream_failure':
       return t('Upstream request failed')
     case 'request_failed':

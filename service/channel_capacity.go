@@ -253,6 +253,19 @@ func AdmitFinalChannelModelCapacity(c *gin.Context, info *relaycommon.RelayInfo,
 	if decision.Allowed {
 		return nil
 	}
+	var reason string
+	switch {
+	case decision.RPMLimited && decision.TPMLimited:
+		reason = "capacity_rpm_tpm"
+	case decision.RPMLimited:
+		reason = "capacity_rpm"
+	case decision.TPMLimited:
+		reason = "capacity_tpm"
+	}
+	RequestPolicy(c).AddEvent(PolicyEvent{
+		ChannelID: channel.Id,
+		Decision:  PolicyDecision{Action: "skip", Reason: reason, Source: "local"},
+	})
 	state := param.Capacity
 	state.eligible[channel.Id] = struct{}{}
 	state.blocked[channel.Id] = struct{}{}
