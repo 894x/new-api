@@ -68,7 +68,7 @@ export function GroupModelTable(props: {
         <TableRow>
           <TableHead
             scope='col'
-            className='bg-muted sticky top-0 left-0 z-30 border-r border-b'
+            className='sticky top-0 left-0 z-30 border-r border-b'
           >
             {t('Group')}
           </TableHead>
@@ -76,7 +76,7 @@ export function GroupModelTable(props: {
             <TableHead
               key={model}
               scope='col'
-              className='bg-muted sticky top-0 z-20 border-r border-b'
+              className='sticky top-0 z-20 border-r border-b'
             >
               <span className='block truncate' title={model}>
                 {model}
@@ -100,7 +100,7 @@ export function GroupModelTable(props: {
             <TableRow key={group}>
               <TableHead
                 scope='row'
-                className='bg-background sticky left-0 z-10 border-r border-b py-3'
+                className='table-sticky-cell sticky left-0 z-10 border-r border-b py-3 [--table-surface-bg:var(--background)]'
               >
                 <span className='block truncate' title={group}>
                   {group}

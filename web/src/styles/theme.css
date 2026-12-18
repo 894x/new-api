@@ -192,6 +192,7 @@ For commercial licensing, please contact support@quantumnous.com
   --skeleton-base: #eaecef;
   --skeleton-highlight: #f4f5f7;
   --table-surface-bg: var(--card);
+  --table-tint: #0f172a;
   --table-row: var(--card);
   --table-header: rgba(15, 23, 42, 0.04);
   --table-header-hover: rgba(15, 23, 42, 0.06);
@@ -284,6 +285,7 @@ For commercial licensing, please contact support@quantumnous.com
   --skeleton-base: #1b1e26;
   --skeleton-highlight: #262a35;
   --table-surface-bg: var(--card);
+  --table-tint: #fff;
   --table-row: var(--card);
   --table-header: rgba(255, 255, 255, 0.04);
   --table-header-hover: rgba(255, 255, 255, 0.065);

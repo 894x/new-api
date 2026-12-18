@@ -100,46 +100,41 @@ For commercial licensing, please contact support@quantumnous.com
     color: var(--muted-foreground);
   }
 
-  /* Borderless floating table headers and sticky pinned cells (llm-test-web style).
-     Placed in @layer components so utility `sticky` overrides `position: relative`. */
+  /* Allow pinned columns to override relative positioning with sticky. */
   .table-header-surface > tr > * {
     position: relative;
   }
+
+  /* Pinned cells need an opaque fill even while their row changes state. */
+  .table-sticky-cell {
+    background-color: var(--table-surface-bg);
+    --table-row-hover: color-mix(
+      in srgb,
+      var(--table-surface-bg) 94%,
+      var(--table-tint)
+    );
+    --table-row-selected: color-mix(
+      in srgb,
+      var(--table-surface-bg) 85%,
+      var(--primary)
+    );
+    --table-disabled: color-mix(
+      in srgb,
+      var(--table-surface-bg) 96%,
+      var(--table-tint)
+    );
+    --table-disabled-hover: var(--table-row-hover);
+  }
 }
 
-.table-header-surface > tr > *,
-.table-sticky-cell {
-  isolation: isolate;
-}
-
-.table-header-surface > tr > *::before,
-.table-header-surface > tr > *::after,
-.table-sticky-cell::before,
-.table-sticky-cell::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-}
-
-.table-header-surface > tr > *::before,
-.table-sticky-cell::before {
-  background: var(--table-surface-bg, var(--card));
-}
-
-.table-header-surface > tr:first-child > *::before {
-  top: -4px;
-}
-
-.table-header-surface > tr:last-child > *::before {
-  bottom: -4px;
-}
-
-.table-header-surface > tr > *::after,
-.table-sticky-cell::after {
-  border-radius: inherit;
-  background: inherit;
+/* Keep scrolling text behind a single opaque, rounded header fill. */
+.table-header-surface.sticky,
+.table-header-surface:has(> tr > .sticky) {
+  --table-header: color-mix(
+    in srgb,
+    var(--table-surface-bg) 96%,
+    var(--table-tint)
+  );
 }
 
 @layer base {

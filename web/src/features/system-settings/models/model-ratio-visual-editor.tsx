@@ -770,17 +770,10 @@ const ModelRatioVisualEditorComponent = forwardRef<
                 <DataTableRow
                   key={row.id}
                   row={row}
-                  className={
-                    editData?.name === row.original.name
-                      ? 'bg-muted/45 hover:bg-muted/50 data-[state=selected]:bg-muted group'
-                      : 'group'
-                  }
-                  getColumnClassName={(columnId) =>
-                    columnId === 'actions' &&
-                    editData?.name === row.original.name
-                      ? getCellClassName(columnId, 'bg-muted')
-                      : getCellClassName(columnId)
-                  }
+                  className={cn(
+                    editData?.name === row.original.name && '[&>td]:bg-muted'
+                  )}
+                  getColumnClassName={(columnId) => getCellClassName(columnId)}
                   onClick={(event) => {
                     const target = event.target as HTMLElement
                     if (target.closest('button, [role="checkbox"]')) return

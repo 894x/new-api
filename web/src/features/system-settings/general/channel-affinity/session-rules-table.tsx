@@ -16,6 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useTranslation } from 'react-i18next'
+
+import {
+  DataTableRowActionMenu,
+  StaticDataTable,
+  TruncatedCell,
+} from '@/components/data-table'
+import { EmptyState } from '@/components/empty-state'
 import {
   ArrowLeftRight,
   Edit,
@@ -25,14 +33,6 @@ import {
   LockKeyhole,
   Trash2,
 } from '@/components/icons'
-import { useTranslation } from 'react-i18next'
-
-import {
-  DataTableRowActionMenu,
-  StaticDataTable,
-  TruncatedCell,
-} from '@/components/data-table'
-import { EmptyState } from '@/components/empty-state'
 import { StatusBadge, StatusBadgeList } from '@/components/status-badge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -94,7 +94,6 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
       }}
       tableProps={{ withContainer: false }}
       tableClassName='min-w-[960px] table-fixed [&_th]:px-4 [&_th]:text-muted-foreground [&_td]:px-4 [&_td]:py-4 [&_code]:font-mono!'
-      headerRowClassName='bg-muted/35 hover:bg-muted/35'
       data={props.rules}
       getRowKey={(rule) => rule.id ?? rule.name}
       columns={[

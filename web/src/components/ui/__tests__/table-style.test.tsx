@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { readFileSync } from 'node:fs'
+
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
@@ -93,11 +95,53 @@ describe('llm-test-web borderless rounded table style', () => {
     }
   })
 
+  it('keeps square backgrounds out of rounded headers and pinned cells', () => {
+    const columnClass = getResolvedColumnClassName(undefined, [
+      { columnId: 'time', side: 'left' },
+      { columnId: 'status', side: 'right' },
+    ])
+    const { getByRole } = render(
+      <Table>
+        <TableHeader className='sticky top-0'>
+          <TableRow>
+            <TableHead className={columnClass('time', 'header')}>
+              Time
+            </TableHead>
+            <TableHead className={columnClass('status', 'header')}>
+              Status
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableRow data-state='selected'>
+            <TableCell className={columnClass('time', 'cell')}>12:00</TableCell>
+            <TableCell className={columnClass('status', 'cell')}>OK</TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>
+    )
+    const table = getByRole('table')
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync(readFileSync('src/styles/index.css', 'utf8'))
+
+    for (const rule of sheet.cssRules) {
+      if (!(rule instanceof CSSStyleRule) || !rule.style.background) continue
+      for (const selector of rule.selectorText.split(',')) {
+        if (!/::(before|after)$/.test(selector)) continue
+        expect(table.querySelector(selector.split('::')[0])).toBeNull()
+      }
+    }
+  })
+
   it('gives StaticDataTable inset padding for floating header and row pills', () => {
     const { container } = render(
       <StaticDataTable
         columns={[
-          { id: 'name', header: 'Name', cell: (row: { name: string }) => row.name },
+          {
+            id: 'name',
+            header: 'Name',
+            cell: (row: { name: string }) => row.name,
+          },
         ]}
         data={[{ name: 'alpha' }]}
       />

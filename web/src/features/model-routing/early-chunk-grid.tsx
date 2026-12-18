@@ -263,9 +263,9 @@ export function EarlyChunkGridView(props: { grid: EarlyChunkGrid }) {
             withContainer={false}
             className='w-max min-w-full text-xs [&_td]:p-1 [&_th]:text-xs'
           >
-            <TableHeader className='bg-card sticky top-0 z-20'>
+            <TableHeader className='sticky top-0 z-20'>
               <TableRow>
-                <TableHead className='bg-card sticky left-0 z-30 min-w-28'>
+                <TableHead className='sticky left-0 z-30 min-w-28'>
                   {t('Input tokens')}
                 </TableHead>
                 {visible.cacheBands.map((band) => (
@@ -284,7 +284,7 @@ export function EarlyChunkGridView(props: { grid: EarlyChunkGrid }) {
                 <TableRow key={band.index}>
                   <TableHead
                     scope='row'
-                    className='bg-card sticky left-0 z-10 whitespace-nowrap'
+                    className='table-sticky-cell sticky left-0 z-10 whitespace-nowrap [--table-surface-bg:var(--card)]'
                   >
                     {tokenLabel(band)}
                   </TableHead>
