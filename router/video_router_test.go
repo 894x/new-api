@@ -3,6 +3,8 @@ package router
 import (
 	"bytes"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -322,6 +324,199 @@ func TestHuahuoVideoRoutesAndIdempotency(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 		assert.Empty(t, submissions)
 	})
+}
+
+func TestScenoraVideoRoutes(t *testing.T) {
+	const videoModel = "seedance-2.5-max"
+	setupVideoPluginRoutes(t, videoModel)
+	t.Setenv("SEEDANCE_VIDEO_DIR", t.TempDir())
+	saved := map[string]string{}
+	require.NoError(t, config.GlobalConfig.SaveToDB(func(k, v string) error { saved[k] = v; return nil }))
+	t.Cleanup(func() { require.NoError(t, config.GlobalConfig.LoadFromDB(saved)) })
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.plugin_billing_expr": `{"scenora::seedance-2.5-max":"tier(\"base\", u(\"credits\") * 0.001)"}`,
+	}))
+
+	var quotes, submitted, polls atomic.Int32
+	keys := make(chan string, 4)
+	uploads := make(chan string, 4)
+	var retried atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer scenora-key", r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", gin.MIMEJSON)
+		switch r.Method + " " + r.URL.Path {
+		case "POST /v1/videos/quote", "POST /v1/videos/generations":
+			var body map[string]any
+			if !assert.NoError(t, common.DecodeJson(r.Body, &body)) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if r.URL.Path == "/v1/videos/quote" {
+				quotes.Add(1)
+				assert.Empty(t, r.Header.Get("Idempotency-Key"))
+				assert.NotContains(t, body, "expected_price_units")
+				assert.NotContains(t, body, "expected_pricing_revision")
+				switch body["prompt"] {
+				case "invalid":
+					_, _ = io.WriteString(w, `{"price_units":-1,"pricing_revision":"bad"}`)
+					return
+				case "insufficient":
+					_, _ = io.WriteString(w, `{"price_units":1250,"pricing_revision":"rev","sufficient":false}`)
+					return
+				case "redirect":
+					http.Redirect(w, r, "/v1/videos/generations", http.StatusTemporaryRedirect)
+					return
+				}
+				_, _ = io.WriteString(w, `{"price_units":1250,"pricing_revision":"rev","unit_scale":100,"sufficient":true}`)
+			} else {
+				assert.Equal(t, float64(1250), body["expected_price_units"])
+				assert.Equal(t, "rev", body["expected_pricing_revision"])
+				delete(body, "expected_price_units")
+				delete(body, "expected_pricing_revision")
+				keys <- r.Header.Get("Idempotency-Key")
+				if submitted.Load() == 1 && !retried.Swap(true) {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = io.WriteString(w, `{"error":{"message":"retry this order"}}`)
+				} else {
+					w.WriteHeader(http.StatusAccepted)
+					_, _ = fmt.Fprintf(w, `{"id":"private-%d","status":"queued","billing":"reserved"}`, submitted.Add(1))
+				}
+			}
+			if refs, ok := body["reference_images"].([]any); ok && len(refs) == 2 {
+				assert.Regexp(t, `^https://gateway\.example/v1/seedance-media/[a-zA-Z0-9]+\.png$`, refs[1])
+				uploads <- fmt.Sprint(refs[1])
+				body["reference_images"] = refs[:1]
+			}
+			assert.Equal(t, map[string]any{
+				"model": "seedance-2.5-max-1080p", "prompt": "sunset", "duration": float64(8), "ratio": "9:16", "resolution": "1080p",
+				"reference_images": []any{"https://example.com/a.png"}, "reference_videos": []any{"https://example.com/b.mp4"},
+				"reference_audios": []any{"https://example.com/c.mp3"}, "image_mode": "omni_reference",
+			}, body)
+		case "GET /v1/videos/private-1":
+			if polls.Add(1) == 1 {
+				_, _ = io.WriteString(w, `{"id":"private-1","status":"needs_review","billing":"reserved"}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"id":"private-1","status":"completed","duration":8,"ratio":"9:16","resolution":"1080p","download_url":"/v1/videos/private-1/content","price_units":1250}`)
+		case "GET /v1/videos/private-1/content":
+			assert.Equal(t, "1", r.URL.Query().Get("download"))
+			w.Header().Set("Content-Type", "video/mp4")
+			_, _ = io.WriteString(w, "Scenora video")
+		case "GET /v1/videos/private-2":
+			_, _ = io.WriteString(w, `{"id":"private-2","status":"failed","error":"Reference expired","billing":"refunded"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	user := model.User{Username: "scenora-user", Group: "default", Status: common.UserStatusEnabled, Quota: 100000}
+	require.NoError(t, model.DB.Create(&user).Error)
+	require.NoError(t, model.DB.Create(&model.Token{
+		UserId: user.Id, Key: "scenoratestkey", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true,
+	}).Error)
+	channel := model.Channel{
+		Type: constant.ChannelTypeTaskPlugin, Name: "scenora", Key: "scenora-key", Models: videoModel, Group: "default",
+		Status: common.ChannelStatusEnabled, BaseURL: common.GetPointer(upstream.URL + "/v1"),
+		Setting:      common.GetPointer(`{"task_plugin_key":"scenora","disable_task_polling_sleep":true}`),
+		ModelMapping: common.GetPointer(`{"seedance-2.5-max":"seedance-2.5-max-1080p"}`),
+	}
+	for _, priority := range []int64{10, 1} {
+		ch := channel
+		ch.Priority, ch.AutoBan = &priority, common.GetPointer(0)
+		ch.Name = fmt.Sprintf("scenora-%d", priority)
+		require.NoError(t, ch.Insert())
+	}
+	model.InitChannelCache()
+	engine := gin.New()
+	SetVideoRouter(engine)
+	SetTaskPluginProtocolRouter(engine)
+	SetTaskRouter(engine)
+	request := func(method, path, contentType string, body io.Reader, status int) string {
+		t.Helper()
+		req := httptest.NewRequest(method, path, body)
+		req.Header.Set("Authorization", "Bearer scenoratestkey")
+		req.Header.Set("Content-Type", contentType)
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		assert.NotContains(t, rec.Body.String(), "private-")
+		assert.NotContains(t, rec.Body.String(), "price_units")
+		return rec.Body.String()
+	}
+	for _, fields := range []string{`"seconds":0`, `"metadata":{"duration":31}`, `"n":2`, `"resolution":"4k"`, `"images":["data:image/png;base64,AAAA"]`} {
+		data := `{"model":"seedance-2.5-max","prompt":"invalid",` + fields + "}"
+		request(http.MethodPost, "/v1/videos", gin.MIMEJSON, strings.NewReader(data), http.StatusBadRequest)
+	}
+	assert.Zero(t, quotes.Load())
+	for _, tc := range []struct {
+		prompt string
+		status int
+	}{{"invalid", http.StatusBadGateway}, {"insufficient", http.StatusPaymentRequired}, {"redirect", http.StatusBadGateway}} {
+		body := fmt.Sprintf(`{"model":"seedance-2.5-max","prompt":%q}`, tc.prompt)
+		request(http.MethodPost, "/v1/videos", gin.MIMEJSON, strings.NewReader(body), tc.status)
+	}
+	require.Zero(t, submitted.Load())
+	poll := func(id string) model.Task {
+		t.Helper()
+		var task model.Task
+		require.NoError(t, model.DB.Where("task_id = ?", id).First(&task).Error)
+		upstreamID := task.GetUpstreamTaskID()
+		require.NoError(t, service.UpdateVideoTasks(t.Context(), task.Platform,
+			map[int][]string{task.ChannelId: {upstreamID}}, map[string]*model.Task{upstreamID: &task}))
+		require.NoError(t, model.DB.First(&task, task.ID).Error)
+		return task
+	}
+	before := quotes.Load()
+	input := `{"model":"seedance-2.5-max","prompt":"sunset","seconds":"8","size":"1080x1920",
+		"input_reference":{"image_url":"https://example.com/a.png"},"video_refs":["https://example.com/b.mp4"],
+		"metadata":{"reference_audios":["https://example.com/c.mp3"],"image_mode":"omni_reference","expected_price_units":1,"expected_pricing_revision":"spoof"}}`
+	receipt := request(http.MethodPost, "/v1/videos", gin.MIMEJSON, strings.NewReader(input), http.StatusOK)
+	require.Len(t, keys, 1)
+	id := <-keys
+	require.NotEmpty(t, id)
+	require.Contains(t, receipt, `"id":"`+id+`"`)
+	pending := poll(id)
+	assert.EqualValues(t, model.TaskStatusInProgress, pending.Status)
+	task := poll(id)
+	require.EqualValues(t, model.TaskStatusSuccess, task.Status)
+	assert.Equal(t, common.QuotaRound(12.5*0.001*common.QuotaPerUnit), task.Quota)
+	openAI := request(http.MethodGet, "/v1/videos/"+id, "", nil, http.StatusOK)
+	assert.Contains(t, openAI, `"status":"completed"`)
+	assert.Contains(t, openAI, `"seconds":"8"`)
+	assert.Contains(t, openAI, "/artifacts/video/content")
+	legacy := request(http.MethodGet, "/v1/video/generations/"+id, "", nil, http.StatusOK)
+	assert.Contains(t, legacy, "/v1/videos/"+id+"/content")
+	assert.Equal(t, "Scenora video", request(http.MethodGet, "/v1/videos/"+id+"/content", "", nil, http.StatusOK))
+
+	var form bytes.Buffer
+	writer := multipart.NewWriter(&form)
+	for name, value := range map[string]string{
+		"model": videoModel, "prompt": "sunset", "duration": "8", "aspect_ratio": "9:16", "image_mode": "omni_reference",
+		"images[]": "https://example.com/a.png", "videos": "https://example.com/b.mp4", "audios": "https://example.com/c.mp3",
+	} {
+		require.NoError(t, writer.WriteField(name, value))
+	}
+	part, err := writer.CreateFormFile("input_reference", "frame.png")
+	require.NoError(t, err)
+	require.NoError(t, png.Encode(part, image.NewRGBA(image.Rect(0, 0, 512, 512))))
+	require.NoError(t, writer.Close())
+	receipt = request(http.MethodPost, "/v1/video/generations", writer.FormDataContentType(), &form, http.StatusOK)
+	require.Len(t, uploads, 3)
+	quotedURL := <-uploads
+	assert.Equal(t, quotedURL, <-uploads)
+	assert.Equal(t, quotedURL, <-uploads)
+	require.Len(t, keys, 2)
+	second := <-keys
+	assert.Equal(t, second, <-keys)
+	require.NotEqual(t, id, second)
+	assert.Contains(t, receipt, `"task_id":"`+second+`"`)
+	failed := poll(second)
+	require.EqualValues(t, model.TaskStatusFailure, failed.Status)
+	assert.Equal(t, "Reference expired", failed.FailReason)
+	assert.Equal(t, before+2, quotes.Load())
+	var account model.User
+	require.NoError(t, model.DB.First(&account, user.Id).Error)
+	assert.Equal(t, user.Quota-task.Quota, account.Quota)
 }
 
 func TestManjuVideoRoutes(t *testing.T) {

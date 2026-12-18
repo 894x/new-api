@@ -309,6 +309,11 @@ func (a *TaskAdaptor) ValidateMappedRequest(c *gin.Context, info *relaycommon.Re
 	if err != nil {
 		return service.TaskErrorWrapperLocal(err, "plugin_request_invalid", http.StatusBadRequest)
 	}
+	if slices.Contains(a.plugin.Meta.RequiredCapabilities, pluginruntime.CapabilityScenoraQuote) {
+		if taskErr := a.prepareScenoraQuote(c, info, descriptor); taskErr != nil {
+			return taskErr
+		}
+	}
 	// Freeze administrator rewrites and billing multipliers before reservation.
 	// Media transformations are applied to that payload by the background runner.
 	if a.plugin.Meta.Key == "seedance-sls" {

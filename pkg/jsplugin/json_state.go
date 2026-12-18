@@ -16,6 +16,7 @@ const (
 	CapabilitySubmitSSEDelta        = "submit-sse-delta@1"
 	CapabilityRequestIdempotencyKey = "request-idempotency-key@1"
 	CapabilityArtifactRefresh       = "artifact-refresh@1"
+	CapabilityScenoraQuote          = "scenora-quote@1"
 	CapabilityJSONOrder             = "json-order@1"
 	MaxJSONToolBytes                = 1 << 20
 	maxJSONToolDepth                = 32
@@ -27,7 +28,8 @@ const (
 // HasCapability describes host APIs independently of a plugin's mutable globals.
 func HasCapability(name string) bool {
 	return name == CapabilityJSONClone || name == CapabilitySubmitSSEDelta ||
-		name == CapabilityRequestIdempotencyKey || name == CapabilityArtifactRefresh || name == CapabilityJSONOrder || name == CapabilityDurationAuto
+		name == CapabilityRequestIdempotencyKey || name == CapabilityArtifactRefresh || name == CapabilityJSONOrder ||
+		name == CapabilityDurationAuto || name == CapabilityScenoraQuote
 }
 
 // JSONState owns a request-local JSON result. Appended strings stay in Go and

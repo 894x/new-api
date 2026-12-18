@@ -1216,6 +1216,9 @@ func normalizeV1Meta(meta *Meta) error {
 		if name == CapabilitySubmitSSEDelta && !slices.Contains(meta.SubmitResponseTypes, "sse") {
 			return fmt.Errorf("%s requires submitResponseTypes to include sse", name)
 		}
+		if name == CapabilityScenoraQuote && meta.Key != "scenora" {
+			return fmt.Errorf("%s is reserved for the scenora plugin", name)
+		}
 		seenCapabilities[name] = true
 	}
 	seenUpstreams := make(map[string]bool, len(meta.Upstreams))
