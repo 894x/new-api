@@ -63,6 +63,7 @@ func TestCustomerGroupConfigurationAuthorization(t *testing.T) {
 	base := fmt.Sprintf("/api/user/%d", f.unprivileged.Id)
 	endpoints := []struct{ method, path string }{
 		{http.MethodGet, "/group-config"},
+		{http.MethodGet, "/rate-limit-usage?model=gpt-5"},
 		{http.MethodGet, "/channel-routing-overrides"},
 		{http.MethodGet, "/routing-service-types"},
 		{http.MethodPut, "/routing-service-types"},
@@ -105,6 +106,10 @@ func TestCustomerGroupConfigurationAuthorization(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, "%v", response)
 	require.Equal(t, true, response["success"], "%v", response)
 	config := response["data"].(map[string]any)
+	status, response = f.request(t, http.MethodGet, base+"/rate-limit-usage?model=gpt-5", f.managerA.Id, nil)
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, true, response["success"])
+	assert.Contains(t, response["data"], "tokens")
 	assert.EqualValues(t, 2, config["group_user_count"], "the explicitly granted resource includes shared group configuration")
 	status, response = f.request(t, http.MethodGet, base+"/channel-routing-overrides?model=gpt-5&routing_group=default", f.managerA.Id, nil)
 	require.Equal(t, http.StatusOK, status, "%v", response)

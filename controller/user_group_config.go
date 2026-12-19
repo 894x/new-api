@@ -30,10 +30,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -97,7 +99,30 @@ func AuthorizeUserGroupConfigTarget(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
 		return
 	}
+	c.Set("group_config_target_group", user.Group)
 	c.Next()
+}
+
+func GetUserRateLimitUsage(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	name := strings.TrimSpace(c.Query("model"))
+	if err != nil || id <= 0 || name == "" || len(name) > 255 {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	group := c.GetString("group_config_target_group")
+	total, success, tpm, _ := setting.ResolveGroupModelRateLimit(group, name)
+	if !setting.ModelRequestRateLimitEnabled {
+		total, success, tpm = 0, 0, 0
+	}
+	subject := service.ModelRateLimitSubject(id, group, name)
+	rpmKey, tpmKey := "requests:"+subject, "user-tpm:"+subject
+	snapshots, err := service.ModelRequestLimiter().Snapshots(c.Request.Context(), []string{rpmKey, tpmKey}, time.Now())
+	if err != nil {
+		common.ApiErrorT(c, "Failed to query statistics")
+		return
+	}
+	common.ApiSuccess(c, gin.H{"limits": [3]int{total, success, tpm}, "requests": snapshots[rpmKey], "tokens": snapshots[tpmKey]})
 }
 
 // CreateDedicatedUserGroup gives one user a stable identity group while

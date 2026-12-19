@@ -200,6 +200,7 @@ func SetApiRouter(router *gin.Engine) {
 			groupConfigRoute := userRoute.Group("/:id")
 			groupConfigRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.UserGroupConfigRead), controller.AuthorizeUserGroupConfigTarget)
 			{
+				groupConfigRoute.GET("/rate-limit-usage", middleware.DisableCache(), controller.GetUserRateLimitUsage)
 				groupConfigRoute.GET("/group-config", middleware.DisableCache(), controller.GetUserGroupConfig)
 				groupConfigRoute.GET("/channel-routing-overrides", middleware.DisableCache(), controller.GetUserChannelRouting)
 				groupConfigRoute.GET("/routing-service-types", middleware.DisableCache(), controller.GetUserRoutingServiceTypes)

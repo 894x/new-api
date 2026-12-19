@@ -85,6 +85,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/user/:id/group-config":                        accessTokenScopeRule(service.AccessTokenScopeOf(authz.UserGroupConfigRead)),
 	"PUT /api/user/:id/group-config":                        accessTokenScopeRule(service.AccessTokenScopeOf(authz.UserGroupConfigWrite)),
 	"POST /api/user/:id/group-config/dedicated":             accessTokenScopeRule(service.AccessTokenScopeOf(authz.UserGroupConfigWrite)),
+	"GET /api/user/:id/rate-limit-usage":                    accessTokenScopeRule(service.AccessTokenScopeOf(authz.UserGroupConfigRead)),
 	"GET /api/user/:id/request-capture":                     accessTokenSessionRule,
 	"PUT /api/user/:id/request-capture":                     accessTokenSessionRule,
 	"GET /api/user/:id/routing-monitor":                     accessTokenScopeRule(service.AccessTokenScopeOf(authz.ChannelRead)),

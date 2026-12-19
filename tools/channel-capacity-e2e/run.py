@@ -176,6 +176,7 @@ def main():
 
         users = []
         dashboards = []
+        user_ids = []
         for username in ['e2ealice', 'e2ebob']:
             admin.api('POST', '/api/user/', {'username': username, 'password': password, 'role': 1})
             session = anonymous.api('POST', '/api/user/login', {'username': username, 'password': password})
@@ -183,6 +184,7 @@ def main():
                       'action': 'add_quota', 'mode': 'override', 'value': 1000000})
             dashboard = Client(anonymous.base, session['access_token'])
             dashboards.append(dashboard)
+            user_ids.append(session['user']['id'])
             users.append(token_for(dashboard, 'default'))
         alice_second = token_for(dashboards[0], 'second')
         bob_vip = token_for(dashboards[1], 'vip', 'vip')
@@ -206,13 +208,23 @@ def main():
                       {'overrides': [{'model': names[0], 'rpm_override': None, 'tpm_override': None}]})
             return channel_id
 
+        def settled_usage(path, channel=False):
+            # A streamed or flushed response may reach the client before the
+            # gateway finishes post-response accounting.
+            deadline = time.monotonic() + 5
+            while True:
+                data = admin.api('GET', path)
+                usage = data[0]['capacity'] if channel else data
+                pending = usage['reserved'] if channel else usage['requests']['reserved'] + usage['tokens']['reserved']
+                if not pending:
+                    return usage
+                assert time.monotonic() < deadline, usage
+                time.sleep(0.05)
+
         def mark(name, evidence):
             results.append({'name': name, 'status': 'passed', 'evidence': evidence})
             print('PASS ' + name, flush=True)
 
-        # Run the short capacity sequences away from a fixed-window boundary.
-        if time.time() % 60 > 45:
-            time.sleep(60 - time.time() % 60 + 0.1)
         channel('shared-high', 'rpm-shared', rpm=2, openai_organization='org-high')
         channel('shared-low', 'rpm-shared', upstream=1, rpm=1, priority=10)
         success(users[0].chat('rpm-shared'), 'upstream-high')
@@ -249,10 +261,28 @@ def main():
         success(users[0].chat('default-output', max_tokens=0))
         mark('default output reservation and explicit zero', 'omitted output budget 429; explicit zero 200')
 
-        channel('choices', 'multi-choice', tpm=100)
+        # A local rejection must not consume user TPM. With only enough
+        # headroom for one input, the next attempt still gets through.
+        admin.api('PUT', '/api/option/', {'key': 'ModelRequestRateLimitTPM', 'value': '15'})
+        admin.api('PUT', '/api/option/', {'key': 'ModelRequestRateLimitEnabled', 'value': 'true'})
+        capacity_denied(users[0].chat('default-output', max_tokens=1000))
+        user_usage_path = f'/api/user/{user_ids[0]}/rate-limit-usage?model=default-output'
+        usage = settled_usage(user_usage_path)
+        assert usage['tokens']['tpm'] == 0 and usage['requests']['tpm'] == 0, usage
+        success(users[0].chat('default-output', max_tokens=1))
+        usage = settled_usage(user_usage_path)
+        assert usage['tokens']['tpm'] == 2 and usage['tokens']['reserved'] == 0, usage
+        assert usage['requests']['tpm'] == 1 and usage['requests']['reserved'] == 0, usage
+        admin.api('PUT', '/api/option/', {'key': 'ModelRequestRateLimitEnabled', 'value': 'false'})
+        mark('local capacity denial releases user TPM', 'large output 429; small output 200')
+
+        choices_id = channel('choices', 'multi-choice', tpm=100)
         capacity_denied(users[0].chat('multi-choice', max_tokens=60, n=2))
         success(users[0].chat('multi-choice', max_tokens=60, n=1))
-        mark('multiple completion reservation', 'two choices 429; one choice 200')
+        success(users[0].chat('multi-choice', max_tokens=60, n=1))
+        usage = settled_usage(f'/api/channel/{choices_id}/model-routing-overrides', channel=True)
+        assert usage['tpm'] == 4 and usage['reserved'] == 0 and 0 < usage['tpm_next'] <= 60, usage
+        mark('multiple completion reservation', 'two choices 429; two single requests 200, settled 4 tokens')
 
         before = sum(len(s.calls) for s in upstreams)
         channel('policy', 'final-policy', tpm=100, param_override='{"max_tokens":1000}')
@@ -324,7 +354,7 @@ def main():
         # Real E2E clock boundary, using the server response rather than an arbitrary test delay.
         time.sleep(delay + 0.1)
         success(users[0].chat('reset-window'))
-        mark('Retry-After recovers at the real minute boundary', '429 followed by 200 after the advertised interval')
+        mark('Retry-After recovers after a rolling minute', '429 followed by 200 after the advertised interval')
         report['status'] = 'passed'
     except Exception as error:
         report['status'] = 'failed'

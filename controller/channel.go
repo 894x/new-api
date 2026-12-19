@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/channelcapacity"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/ollama"
@@ -479,6 +480,34 @@ type channelModelOverridePatchRequest struct {
 	Overrides []model.ChannelModelOverridePatch `json:"overrides"`
 }
 
+func respondWithRoutingCapacity(c *gin.Context, routings []model.ChannelModelRouting) {
+	type row struct {
+		model.ChannelModelRouting
+		Capacity *channelcapacity.Snapshot `json:"capacity,omitempty"`
+	}
+	rows := make([]row, len(routings))
+	subjects := make([]string, 0, len(rows))
+	for i, r := range routings {
+		rows[i].ChannelModelRouting = r
+		if r.EffectiveRPM > 0 || r.EffectiveTPM > 0 {
+			subjects = append(subjects, channelcapacity.Key{ChannelID: r.ChannelId, Model: r.Model}.Subject())
+		}
+	}
+	if len(subjects) > 0 {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		defer cancel()
+		snapshots, err := service.ChannelCapacityLimiter().Snapshots(ctx, subjects, time.Now())
+		if err == nil {
+			for i, r := range routings {
+				if snapshot, ok := snapshots[channelcapacity.Key{ChannelID: r.ChannelId, Model: r.Model}.Subject()]; ok {
+					rows[i].Capacity = &snapshot
+				}
+			}
+		}
+	}
+	common.ApiSuccess(c, rows)
+}
+
 func GetChannelModelRoutingOverrides(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {
@@ -490,7 +519,7 @@ func GetChannelModelRoutingOverrides(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, routings)
+	respondWithRoutingCapacity(c, routings)
 }
 
 func GetModelChannelRoutingOverrides(c *gin.Context) {
@@ -504,7 +533,7 @@ func GetModelChannelRoutingOverrides(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, routings)
+	respondWithRoutingCapacity(c, routings)
 }
 
 func GetModelChannelCapabilities(c *gin.Context) {
@@ -553,7 +582,7 @@ func PatchChannelModelRoutingOverrides(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, routings)
+	respondWithRoutingCapacity(c, routings)
 }
 
 func PatchModelChannelRoutingOverrides(c *gin.Context) {
@@ -588,7 +617,7 @@ func PatchModelChannelRoutingOverrides(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, routings)
+	respondWithRoutingCapacity(c, routings)
 }
 
 // GetChannelKey 获取渠道密钥（需要通过安全验证中间件）
