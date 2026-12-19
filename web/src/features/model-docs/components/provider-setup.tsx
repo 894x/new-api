@@ -64,7 +64,24 @@ export function ProviderSetup(props: { agent: Agent; client: string }) {
     )
   }
   if (!('path' in agent)) return null
+  const traeNote = t(
+    'Select OpenAI Chat Completions and turn on Full URL. Save the model and select it in the chat.'
+  )
   const notes = {
+    trae: traeNote,
+    'trae-work': traeNote,
+    'qoder-cn': t(
+      'Choose Chat Completions API, validate the model ID, then select the saved model in the chat.'
+    ),
+    zcode: t(
+      'Name the provider New API, choose Chat Completions and add the model. Select it in ZCode Agent.'
+    ),
+    workbuddy: t(
+      'In advanced settings, enable Custom protocol to use the full URL as entered. Save and select the custom model.'
+    ),
+    qwenpaw: t(
+      'Set the provider ID to newapi and select OpenAI Chat Completions. Save, add the model under this provider, test its connection and select it as the default chat model.'
+    ),
     hermes: t(
       'Run hermes model outside a chat. Finish the wizard, then start a new session with hermes.'
     ),
@@ -88,7 +105,7 @@ export function ProviderSetup(props: { agent: Agent; client: string }) {
     <>
       <h2>{t('Add Provider')}</h2>
       <div className='rounded-lg bg-[var(--studio-code-tray)] px-4 py-3 font-mono text-[13px]'>
-        {agent.path}
+        {agent.path(t)}
       </div>
       <h2>{t('Configure the model')}</h2>
       <p>

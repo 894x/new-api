@@ -43,7 +43,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
-import { agents } from '../agents'
+import { agents, getAgentGroupLabels } from '../agents'
 import type { ModelDocumentGroup } from '../types'
 import { AgentIcon } from './agent-icon'
 
@@ -124,11 +124,7 @@ export function ModelDocSidebar(props: SidebarProps) {
     rerank: t('Rerank'),
   }
   const query = props.search.trim().toLowerCase()
-  const sections = [
-    { id: 'agents', label: t('Agent setup') },
-    { id: 'managers', label: t('Configuration managers') },
-    { id: 'editors', label: t('Editor assistants') },
-  ]
+  const sections = getAgentGroupLabels(t)
   const { vendors, kinds } = useMemo(() => {
     const variants = props.groups.flatMap((group) => group.variants)
     return {
@@ -197,27 +193,24 @@ export function ModelDocSidebar(props: SidebarProps) {
       </div>
       <ScrollArea className='min-h-0 flex-1'>
         <div className='space-y-2 px-3 pt-1 pb-6'>
-          {sections.map((section) => {
+          {Object.entries(sections).map(([group, label]) => {
             const tools = agents.filter(
               (agent) =>
-                agent.group === section.id &&
+                agent.group === group &&
                 [
                   agent.name,
                   agent.id,
                   agent.protocol,
                   agent.endpoint,
-                  section.label,
+                  label,
                   'key' in agent ? agent.key : '',
                   'file' in agent ? agent.file : '',
-                  'path' in agent ? agent.path : '',
+                  'path' in agent ? agent.path(t) : '',
                 ].some((value) => value.toLowerCase().includes(query))
             )
             if (!tools.length) return null
             return (
-              <Collapsible
-                key={section.id + (query ? '-search' : '')}
-                defaultOpen
-              >
+              <Collapsible key={group + (query ? '-search' : '')} defaultOpen>
                 <CollapsibleTrigger
                   render={
                     <Button
@@ -227,7 +220,7 @@ export function ModelDocSidebar(props: SidebarProps) {
                     />
                   }
                 >
-                  {section.label}
+                  {label}
                   <ChevronRight
                     aria-hidden
                     className='size-4 transition-transform group-aria-expanded:rotate-90 group-aria-expanded:text-blue-700 dark:group-aria-expanded:text-sky-200'

@@ -97,6 +97,7 @@ export function AgentGuide(props: { agent: Agent; ref: Ref<HTMLElement> }) {
         ? status.server_address
         : undefined
     ) + target.suffix
+  const fullUrl = target.suffix === target.endpoint
   const config = getAgentConfig(agent, base, shell === 'powershell')
   const isSwitch = agent.id === 'cc-switch'
   return (
@@ -133,15 +134,13 @@ export function AgentGuide(props: { agent: Agent; ref: Ref<HTMLElement> }) {
       </p>
       <div className='mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-[var(--studio-code-tray)] px-3 py-2 text-[13px]'>
         <span className='text-muted-foreground'>
-          {agent.id === 'vscode' ? t('Endpoint') : t('Base URL')}
+          {fullUrl ? t('Endpoint') : t('Base URL')}
         </span>
         <div className='flex min-w-0 items-center gap-1'>
           <code className='break-all'>{base}</code>
           <CopyButton
             value={base}
-            tooltip={
-              agent.id === 'vscode' ? t('Copy full URL') : t('Copy base URL')
-            }
+            tooltip={fullUrl ? t('Copy full URL') : t('Copy base URL')}
             className='size-6'
             iconClassName='size-3.5'
           />
@@ -209,6 +208,20 @@ export function AgentGuide(props: { agent: Agent; ref: Ref<HTMLElement> }) {
               )}
             </p>
           )}
+          {(agent.id === 'kimi-code' || agent.id === 'codebuddy') && (
+            <p>
+              {t(
+                'Replace YOUR_KEY in this private user file. Keep it out of your project and version control.'
+              )}
+            </p>
+          )}
+          {agent.id === 'kimi-code' && (
+            <p>
+              {t(
+                'Use the new Kimi Code CLI. Set max_context_size to your model’s context window in tokens.'
+              )}
+            </p>
+          )}
           {agent.suffix === '' && (
             <p>
               {t(
@@ -232,6 +245,12 @@ export function AgentGuide(props: { agent: Agent; ref: Ref<HTMLElement> }) {
         <ProviderSetup agent={agent} client={client} />
       )}
       <h2>{t('Verify the connection')}</h2>
+      {(agent.id === 'qwen-code' || agent.id === 'codebuddy-code') && (
+        <p>{t('After starting the CLI, run /model and select New API.')}</p>
+      )}
+      {agent.id === 'codebuddy' && (
+        <p>{t('Reload the IDE and select New API in the model picker.')}</p>
+      )}
       {agent.id === 'gemini' && (
         <p>{t('When asked how to sign in, select Gemini API Key.')}</p>
       )}

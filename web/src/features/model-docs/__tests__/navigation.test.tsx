@@ -208,3 +208,119 @@ test('on mobile the reader opens first and choosing a guide closes the menu', as
     await screen.findByRole('button', { name: 'Configure the model' })
   ).toBeVisible()
 })
+
+test('searching by section lists its clients in navigation order', async () => {
+  const user = renderDocs({ empty: true })
+  const nav = within(
+    await screen.findByRole('navigation', { name: 'Developer docs' })
+  )
+  const search = nav.getByRole('textbox', { name: 'Search docs' })
+  const sections = {
+    'Coding CLIs': [
+      'Codex CLI',
+      'Claude Code',
+      'Gemini CLI',
+      'OpenCode',
+      'Aider',
+      'Qwen Code',
+      'Kimi Code CLI',
+      'CodeBuddy Code',
+    ],
+    'IDEs and editors': [
+      'Cursor',
+      'TRAE',
+      'CodeBuddy',
+      'Qoder CN',
+      'ZCode',
+      'Cline',
+      'Kilo Code',
+      'VS Code · GitHub Copilot',
+      'Continue',
+    ],
+    'General-purpose agents': [
+      'OpenClaw',
+      'Hermes Agent',
+      'WorkBuddy',
+      'TraeWork',
+      'QwenPaw',
+    ],
+    'Configuration managers': ['CC Switch', 'Claude Code Router'],
+  }
+  for (const [label, names] of Object.entries(sections)) {
+    await user.clear(search)
+    await user.click(search)
+    await user.paste(label)
+    expect(nav.getByRole('button', { name: label })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    )
+    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual(
+      names
+    )
+  }
+})
+
+test.each([
+  ['trae', 'TRAE', 'Full URL', true],
+  ['trae-work', 'TraeWork', 'Full URL', true],
+  ['workbuddy', 'WorkBuddy', 'Custom protocol', true],
+  ['qoder-cn', 'Qoder CN', 'OpenAI Compatible', false],
+  ['zcode', 'ZCode', 'Custom provider', false],
+  ['qwenpaw', 'QwenPaw', 'default chat model', false],
+] as const)(
+  '%s copies the gateway address required by the documented provider settings',
+  async (guide, name, hint, full) => {
+    const user = renderDocs({ guide })
+    const article = await screen.findByRole('article', { name })
+    expect(article).toHaveTextContent(hint)
+    const copy = within(article).getByRole('button', {
+      name: full ? 'Copy full URL' : 'Copy base URL',
+    })
+    await user.click(copy)
+    const base = 'https://example.com/proxy/v1'
+    expect(await navigator.clipboard.readText()).toBe(
+      full ? `${base}/chat/completions` : base
+    )
+  }
+)
+
+test('switching between CodeBuddy IDE and CLI keeps the endpoint but changes how the key is supplied', async () => {
+  const user = renderDocs({ guide: 'codebuddy' })
+  const ide = await screen.findByRole('article', { name: 'CodeBuddy' })
+  const model = {
+    id: 'MODEL_ID',
+    url: 'https://example.com/proxy/v1/chat/completions',
+    supportsToolCall: true,
+  }
+  expect(
+    JSON.parse(within(ide).getByText(/"models":/).textContent).models[0]
+  ).toMatchObject({ ...model, apiKey: 'YOUR_KEY' })
+  await user.click(screen.getByRole('link', { name: 'CodeBuddy Code' }))
+  const cli = await screen.findByRole('article', { name: 'CodeBuddy Code' })
+  expect(cli).toHaveTextContent('export NEW_API_KEY')
+  expect(
+    JSON.parse(within(cli).getByText(/"models":/).textContent).models[0]
+  ).toMatchObject({ ...model, apiKey: '${NEW_API_KEY}' })
+})
+
+test('Qwen and Kimi show their own provider formats and model selection commands', async () => {
+  const user = renderDocs({ guide: 'qwen-code' })
+  const qwen = await screen.findByRole('article', { name: 'Qwen Code' })
+  const config = JSON.parse(
+    within(qwen).getByText(/"modelProviders":/).textContent
+  )
+  expect(config.modelProviders.openai[0]).toMatchObject({
+    id: 'MODEL_ID',
+    baseUrl: 'https://example.com/proxy/v1',
+    envKey: 'NEW_API_KEY',
+  })
+  expect(qwen).toHaveTextContent('/model')
+  await user.click(screen.getByRole('link', { name: 'Kimi Code CLI' }))
+  const kimi = await screen.findByRole('article', { name: 'Kimi Code CLI' })
+  expect(kimi).toHaveTextContent('~/.kimi-code/config.toml')
+  expect(kimi).toHaveTextContent(
+    '[providers.newapi] type = "openai" base_url = "https://example.com/proxy/v1"'
+  )
+  expect(kimi).toHaveTextContent('[models.newapi] provider = "newapi"')
+  expect(kimi).toHaveTextContent('kimi -m newapi')
+})

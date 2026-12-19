@@ -35,7 +35,7 @@ import { useTheme } from '@/context/theme-provider'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { installOverlayScrollbars } from '@/lib/overlay-scrollbars'
 
-import type { Agent } from '../agents'
+import { getAgentGroupLabels, type Agent } from '../agents'
 import type { ModelDocument } from '../types'
 import { AgentGuide } from './agent-guide'
 import { DocumentCopyActions } from './document-copy-actions'
@@ -99,11 +99,7 @@ export function ModelDocViewer(props: ViewerProps) {
     }
   }, [root])
 
-  const labels = {
-    agents: t('Agent setup'),
-    managers: t('Configuration managers'),
-    editors: t('Editor assistants'),
-  }
+  const labels = getAgentGroupLabels(t)
   const outline = root && (
     <DocumentOutline root={root} compact={!wide} updated={doc?.updated_at} />
   )
