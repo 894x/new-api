@@ -25,6 +25,10 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
+import {
+  DEFAULT_CURRENCY_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
 
 import { ModelRoutingOverridesEditor } from '../model-routing-overrides-editor'
 
@@ -110,6 +114,9 @@ afterEach(() => {
   vi.restoreAllMocks()
   apiClient.get = originalGet
   useAuthStore.getState().auth.setUser(null)
+  useSystemConfigStore
+    .getState()
+    .setConfig({ currency: DEFAULT_CURRENCY_CONFIG })
   queryClient?.clear()
   queryClient = null
 })
@@ -140,7 +147,15 @@ describe('model routing overrides editor', () => {
     expect(screen.queryByText('Reserved 200')).toBeNull()
   })
 
-  test('changing to a per-second price clears the old discount and saves the USD price', async () => {
+  test('changing to a per-second price in the custom site currency clears the old discount and saves the USD price', async () => {
+    useSystemConfigStore.getState().setConfig({
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        quotaDisplayType: 'CUSTOM',
+        customCurrencySymbol: '€',
+        customCurrencyExchangeRate: 2,
+      },
+    })
     installRoutingFixture()
     useAuthStore
       .getState()
@@ -157,11 +172,11 @@ describe('model routing overrides editor', () => {
       { target: { value: '0.5' } }
     )
     fireEvent.change(mode, { target: { value: 'per_second' } })
-    const amount = screen.getByLabelText('Unit price (USD) · Enabled channel')
+    const amount = screen.getByLabelText('Unit price (€) · Enabled channel')
     expect(amount).toHaveValue(null)
     const save = screen.getByRole('button', { name: 'Save routing overrides' })
     expect(save).toBeDisabled()
-    fireEvent.change(amount, { target: { value: '0.125' } })
+    fireEvent.change(amount, { target: { value: '0.25' } })
     fireEvent.click(save)
     await waitFor(() =>
       expect(patch).toHaveBeenCalledWith(

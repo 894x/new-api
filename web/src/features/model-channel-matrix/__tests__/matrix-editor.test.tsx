@@ -27,20 +27,30 @@ import i18n from 'i18next'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import {
+  DEFAULT_CURRENCY_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
 
 import { MatrixCellEditor } from '../components/matrix-cell-editor'
+import type { MatrixCell } from '../types'
 import { createMatrixFixture, createMatrixQueryFixture } from './fixtures'
 
 let queryFixture: ReturnType<typeof createMatrixQueryFixture>
-afterEach(() => queryFixture?.client.clear())
+afterEach(() => {
+  queryFixture?.client.clear()
+  useSystemConfigStore
+    .getState()
+    .setConfig({ currency: DEFAULT_CURRENCY_CONFIG })
+})
 
-function renderEditor(canWrite = true) {
+function renderEditor(canWrite = true, overrides?: Partial<MatrixCell>) {
   queryFixture = createMatrixQueryFixture()
   const close = vi.fn()
   const fixture = createMatrixFixture()
   render(
     <MatrixCellEditor
-      cell={fixture.cells[0]}
+      cell={{ ...fixture.cells[0], ...overrides }}
       canWrite={canWrite}
       trigger={null}
       onClose={close}
@@ -193,8 +203,15 @@ test('read-only access exposes effective configuration without editable controls
 })
 
 test.each(['per_second', 'per_image', 'per_request'])(
-  'switching to %s requires a USD amount and clears the discount',
+  'switching to %s requires a CNY amount and saves the USD equivalent',
   async (unit) => {
+    useSystemConfigStore.getState().setConfig({
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        quotaDisplayType: 'CNY',
+        usdExchangeRate: 7,
+      },
+    })
     const patch = vi
       .spyOn(api, 'patch')
       .mockResolvedValue({ data: { success: true, data: [] } })
@@ -205,12 +222,15 @@ test.each(['per_second', 'per_image', 'per_request'])(
     fireEvent.change(screen.getByRole('combobox', { name: 'Pricing mode' }), {
       target: { value: unit },
     })
-    const amount = screen.getByLabelText('Unit price (USD)')
+    const amount = screen.getByLabelText('Unit price (CNY)')
     expect(amount).toHaveValue('')
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(amount).toHaveAttribute('aria-invalid', 'true'))
     expect(patch).not.toHaveBeenCalled()
-    fireEvent.change(amount, { target: { value: '1.25' } })
+    fireEvent.change(amount, { target: { value: '0.7' } })
+    await waitFor(() =>
+      expect(amount).toHaveAccessibleDescription(/Effective: [¥￥]0\.7/)
+    )
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(patch).toHaveBeenCalledWith(
@@ -219,7 +239,7 @@ test.each(['per_second', 'per_image', 'per_request'])(
           overrides: [
             expect.objectContaining({
               cost_unit_override: unit,
-              cost_price_override: 1.25,
+              cost_price_override: 0.1,
               cost_discount_override: null,
             }),
           ],
@@ -229,6 +249,45 @@ test.each(['per_second', 'per_image', 'per_request'])(
     )
   }
 )
+
+test('opens a saved USD price in site currency and preserves it when saving other fields', async () => {
+  useSystemConfigStore.getState().setConfig({
+    currency: {
+      ...DEFAULT_CURRENCY_CONFIG,
+      quotaDisplayType: 'CNY',
+      usdExchangeRate: 7,
+    },
+  })
+  const patch = vi
+    .spyOn(api, 'patch')
+    .mockResolvedValue({ data: { success: true, data: [] } })
+  renderEditor(true, {
+    cost_unit_override: 'per_request',
+    cost_price_override: 0.12345678901234566,
+  })
+
+  const amount = screen.getByLabelText('Unit price (CNY)')
+  expect(amount).toHaveValue('0.8641975230864196')
+  expect(amount).toHaveAccessibleDescription(
+    /Effective: [¥￥]0\.8641975230864196/
+  )
+  fireEvent.change(screen.getByLabelText('Weight'), { target: { value: '25' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(patch).toHaveBeenCalledWith(
+      '/api/channel/7/model-routing-overrides',
+      {
+        overrides: [
+          expect.objectContaining({
+            cost_price_override: 0.12345678901234566,
+            weight_override: 25,
+          }),
+        ],
+      },
+      expect.anything()
+    )
+  )
+})
 
 test('prices video by resolution and audio in the shared editor, then submits only the procurement rule', async () => {
   const get = vi.spyOn(api, 'get').mockResolvedValue({

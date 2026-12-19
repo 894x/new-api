@@ -19,25 +19,48 @@ For commercial licensing, please contact support@quantumnous.com
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
-import { assert, describe, expect, test, vi } from 'vitest'
+import { afterEach, assert, describe, expect, test, vi } from 'vitest'
+
+import {
+  DEFAULT_CURRENCY_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
 
 import { MatrixTable } from '../components/matrix-table'
 import { createMatrixFixture } from './fixtures'
 
 describe('model-channel matrix table', () => {
-  test('shows a configured unit price instead of an inherited discount', () => {
-    const fixture = createMatrixFixture()
-    fixture.cells[0].cost_unit_override = 'per_image'
-    fixture.cells[0].cost_price_override = 0.003125
-    fixture.cells[0].default_cost_discount = 0.3
-    render(<MatrixTable data={fixture} busy={false} onSelect={vi.fn()} />)
-    const cell = screen.getByRole('button', {
-      name: 'Configure model-a on Alpha (#7)',
-    })
-    expect(cell).toHaveAccessibleDescription(
-      /Per image.*USD 0.003125.*Override/
-    )
+  afterEach(() => {
+    useSystemConfigStore
+      .getState()
+      .setConfig({ currency: DEFAULT_CURRENCY_CONFIG })
   })
+
+  test.each([
+    ['CNY', /Per image.*[¥￥]0\.021875.*Override/],
+    ['TOKENS', /Per image.*\$0\.12345678901234566.*Override/],
+  ] as const)(
+    'shows the configured unit price with %s display',
+    (quotaDisplayType, description) => {
+      useSystemConfigStore.getState().setConfig({
+        currency: {
+          ...DEFAULT_CURRENCY_CONFIG,
+          quotaDisplayType,
+          usdExchangeRate: 7,
+        },
+      })
+      const fixture = createMatrixFixture()
+      fixture.cells[0].cost_unit_override = 'per_image'
+      fixture.cells[0].cost_price_override =
+        quotaDisplayType === 'CNY' ? 0.003125 : 0.12345678901234566
+      fixture.cells[0].default_cost_discount = 0.3
+      render(<MatrixTable data={fixture} busy={false} onSelect={vi.fn()} />)
+      const cell = screen.getByRole('button', {
+        name: 'Configure model-a on Alpha (#7)',
+      })
+      expect(cell).toHaveAccessibleDescription(description)
+    }
+  )
 
   test('shows explicit free cost and preserves fractional precision', () => {
     const fixture = createMatrixFixture()

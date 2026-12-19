@@ -37,10 +37,14 @@ import { Switch } from '@/components/ui/switch'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ChannelMonitoringStrip } from '@/features/channel-monitoring/monitoring-strip'
 import { useChannelMonitoring } from '@/features/channel-monitoring/use-channel-monitoring'
-import { costUnitLabel } from '@/features/channels/lib/model-routing-overrides'
+import {
+  costUnitLabel,
+  formatUpstreamCostPrice,
+} from '@/features/channels/lib/model-routing-overrides'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import {
   retryTimesOverrideSchema,
@@ -93,6 +97,7 @@ export function PoolChannelList(props: {
   onChange: (channels: PoolChannelDraft[]) => void
 }) {
   const { t, i18n } = useTranslation()
+  const currency = useSystemConfigStore((state) => state.config.currency)
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [removingChannelId, setRemovingChannelId] = useState<number | null>(
     null
@@ -333,7 +338,12 @@ export function PoolChannelList(props: {
                                         candidate.cost_unit_override,
                                         t
                                       )}{' '}
-                                      · USD {candidate.cost_price_override}
+                                      ·{' '}
+                                      {formatUpstreamCostPrice(
+                                        candidate.cost_price_override,
+                                        locale,
+                                        currency
+                                      )}
                                     </Badge>
                                   )}
                                 {discount != null &&

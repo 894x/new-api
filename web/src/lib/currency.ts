@@ -94,6 +94,8 @@ export interface CurrencyFormatOptions {
   abbreviate?: boolean
   /** Minimal absolute value to display when rounding would produce zero */
   minimumNonZero?: number
+  /** Use significant digits instead of fraction digits for monetary values. */
+  maximumSignificantDigits?: number
   /**
    * Use locale-aware compact notation for large values (e.g. "$28万" in zh,
    * "$280K" in en). The currency symbol is preserved.
@@ -107,9 +109,10 @@ export interface CurrencyFormatOptions {
 
 type ResolvedCurrencyFormatOptions = Omit<
   Required<CurrencyFormatOptions>,
-  'locale'
+  'locale' | 'maximumSignificantDigits'
 > & {
   locale: Intl.LocalesArgument | undefined
+  maximumSignificantDigits?: number
 }
 
 type DisplayMeta =
@@ -159,9 +162,10 @@ export function parseCurrencyDisplayType(
   return isCurrencyDisplayType(value) ? value : fallback
 }
 
-function getConfig(): CurrencyConfig {
-  const { config } = useSystemConfigStore.getState()
-  const currency = config?.currency ?? DEFAULT_CURRENCY_CONFIG
+function getConfig(
+  currency = useSystemConfigStore.getState().config?.currency ??
+    DEFAULT_CURRENCY_CONFIG
+): CurrencyConfig {
   return {
     ...DEFAULT_CURRENCY_CONFIG,
     ...currency,
@@ -215,8 +219,10 @@ function getDisplayMeta(config: CurrencyConfig): DisplayMeta {
   }
 }
 
-function getBillingDisplayMeta(config: CurrencyConfig): DisplayMeta {
-  const meta = getDisplayMeta(config)
+export function getBillingCurrencyDisplay(
+  currency?: CurrencyConfig
+): Exclude<DisplayMeta, { kind: 'tokens' }> {
+  const meta = getDisplayMeta(getConfig(currency))
   if (meta.kind === 'tokens') {
     return {
       kind: 'currency',
@@ -238,6 +244,7 @@ function mergeOptions(
     abbreviate: options.abbreviate ?? DEFAULT_FORMAT_OPTIONS.abbreviate,
     minimumNonZero:
       options.minimumNonZero ?? DEFAULT_FORMAT_OPTIONS.minimumNonZero,
+    maximumSignificantDigits: options.maximumSignificantDigits,
     compact: options.compact ?? DEFAULT_FORMAT_OPTIONS.compact,
     showSymbol: options.showSymbol ?? DEFAULT_FORMAT_OPTIONS.showSymbol,
     locale: options.locale ?? DEFAULT_FORMAT_OPTIONS.locale,
@@ -322,14 +329,20 @@ function formatCurrencyValue(
     options.digitsLarge,
     options.digitsSmall
   )
-  const adjustedValue = adjustForMinimum(value, digits, options.minimumNonZero)
+  const significantDigits = options.maximumSignificantDigits
+  const adjustedValue = significantDigits
+    ? value
+    : adjustForMinimum(value, digits, options.minimumNonZero)
+  const precision = significantDigits
+    ? { maximumSignificantDigits: significantDigits }
+    : { maximumFractionDigits: options.compact ? 1 : digits }
 
   if (meta.kind === 'currency') {
     if (!options.showSymbol) {
       return new Intl.NumberFormat(options.locale, {
         notation: options.compact ? 'compact' : 'standard',
         minimumFractionDigits: 0,
-        maximumFractionDigits: options.compact ? 1 : digits,
+        ...precision,
       }).format(adjustedValue)
     }
 
@@ -339,7 +352,7 @@ function formatCurrencyValue(
       currencyDisplay: 'narrowSymbol',
       notation: options.compact ? 'compact' : 'standard',
       minimumFractionDigits: 0,
-      maximumFractionDigits: options.compact ? 1 : digits,
+      ...precision,
     }).format(adjustedValue)
     return formatted
   }
@@ -347,7 +360,7 @@ function formatCurrencyValue(
   const decimal = new Intl.NumberFormat(options.locale, {
     notation: options.compact ? 'compact' : 'standard',
     minimumFractionDigits: 0,
-    maximumFractionDigits: options.compact ? 1 : digits,
+    ...precision,
   }).format(adjustedValue)
 
   return options.showSymbol ? `${meta.symbol} ${decimal}` : decimal
@@ -474,15 +487,9 @@ export function formatBillingCurrencyFromUSD(
 ): string {
   if (amountUSD == null || Number.isNaN(amountUSD)) return '-'
 
-  const { config } = getCurrencyDisplay()
-  const meta = getBillingDisplayMeta(config)
+  const meta = getBillingCurrencyDisplay()
   const merged = mergeOptions(options)
-  const value =
-    meta.kind === 'currency' || meta.kind === 'custom'
-      ? amountUSD * meta.exchangeRate
-      : amountUSD
-
-  return formatCurrencyValue(value, merged, meta)
+  return formatCurrencyValue(amountUSD * meta.exchangeRate, merged, meta)
 }
 
 /**
@@ -491,18 +498,14 @@ export function formatBillingCurrencyFromUSD(
  * Billing displays intentionally fall back to USD when balances are configured
  * to display as tokens, matching formatBillingCurrencyFromUSD().
  */
-export function convertBillingCurrencyToUSD(amount: number): number {
+export function convertBillingCurrencyToUSD(
+  amount: number,
+  currency?: CurrencyConfig
+): number {
   if (!Number.isFinite(amount)) return 0
 
-  const { config } = getCurrencyDisplay()
-  const meta = getBillingDisplayMeta(config)
-  if (
-    (meta.kind === 'currency' || meta.kind === 'custom') &&
-    meta.exchangeRate > 0
-  ) {
-    return amount / meta.exchangeRate
-  }
-  return amount
+  const { exchangeRate } = getBillingCurrencyDisplay(currency)
+  return amount / exchangeRate
 }
 
 /**
@@ -645,12 +648,12 @@ export function isCurrencyDisplayEnabled(): boolean {
  */
 export function formatLocalCurrencyAmount(
   amount: number | null | undefined,
-  options?: CurrencyFormatOptions
+  options?: CurrencyFormatOptions,
+  currency?: CurrencyConfig
 ): string {
   if (amount == null || Number.isNaN(amount)) return '-'
 
-  const { config } = getCurrencyDisplay()
-  const meta = getBillingDisplayMeta(config)
+  const meta = getBillingCurrencyDisplay(currency)
   const merged = mergeOptions(options)
 
   return formatCurrencyValue(amount, merged, meta)

@@ -34,6 +34,10 @@ import { buildDynamicRoutingFormValues } from '@/features/system-settings/models
 import { DYNAMIC_ROUTING_FLAT_DEFAULTS } from '@/features/system-settings/types'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
+import {
+  DEFAULT_CURRENCY_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
 
 import { routingPoolKeys, type RoutingPoolView } from '../api'
 import { PoolCard } from '../pool-card'
@@ -44,6 +48,9 @@ const clients: QueryClient[] = []
 afterEach(() => {
   clients.forEach((client) => client.clear())
   useAuthStore.getState().auth.setUser(null)
+  useSystemConfigStore
+    .getState()
+    .setConfig({ currency: DEFAULT_CURRENCY_CONFIG })
 })
 
 function fixture(): RoutingPoolView {
@@ -77,6 +84,28 @@ function fixture(): RoutingPoolView {
     ],
   }
 }
+
+test('updates routing pool unit prices when the site currency changes', () => {
+  const pool = fixture()
+  pool.candidates[0].cost_unit_override = 'per_request'
+  pool.candidates[0].cost_price_override = 0.616438356
+  pool.candidates[1].effective_cost_discount = 0.3
+  mountCard(pool)
+
+  act(() =>
+    useSystemConfigStore.getState().setConfig({
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        quotaDisplayType: 'CUSTOM',
+        customCurrencySymbol: '€',
+        customCurrencyExchangeRate: 2,
+      },
+    })
+  )
+
+  expect(screen.getByText('Per Request · € 1.232876712')).toBeVisible()
+  expect(screen.getByLabelText('Upstream cost discount: 0.3×')).toBeVisible()
+})
 
 test.each([
   { scope: 'default', serviceTypeId: undefined, value: '0', expected: 0 },
@@ -1337,7 +1366,7 @@ test.each([
   ['vi', '0,07', '7%'],
   ['invalid_locale', '0.07', '7%'],
 ])(
-  'switching to %s updates discount numbers without floating-point artifacts',
+  'switching to %s formats discounts and unit prices for that language',
   async (language, multiplier, percent) => {
     const instance = createInstance()
     const translation = { 'Upstream cost discount': 'Upstream cost discount' }
@@ -1348,6 +1377,16 @@ test.each([
     })
     const pool = fixture()
     pool.candidates[0].effective_cost_discount = 0.07
+    pool.candidates[1].cost_unit_override = 'per_request'
+    pool.candidates[1].cost_price_override = 0.035
+    useSystemConfigStore.getState().setConfig({
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        quotaDisplayType: 'CUSTOM',
+        customCurrencySymbol: '€',
+        customCurrencyExchangeRate: 2,
+      },
+    })
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })
@@ -1370,6 +1409,7 @@ test.each([
       screen.getByLabelText(`Upstream cost discount: ${multiplier}×`)
         .textContent
     ).toBe(percent)
+    expect(screen.getByText(`Per Request · € ${multiplier}`)).toBeVisible()
   }
 )
 

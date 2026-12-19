@@ -18,6 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { TFunction } from 'i18next'
 
+import {
+  formatLocalCurrencyAmount,
+  getBillingCurrencyDisplay,
+} from '@/lib/currency'
+import type { CurrencyConfig } from '@/stores/system-config-store'
+
 import type {
   CostUnit,
   ModelRoutingOverride,
@@ -28,6 +34,35 @@ import type {
 export const MAX_MODEL_CAPACITY = Number.MAX_SAFE_INTEGER
 
 export const MAX_MODEL_ROUTING_WEIGHT = 2_147_483_637
+
+export function normalizeUpstreamCostConversion(amount: number): number {
+  // Snap away one rounding step of binary conversion noise when possible.
+  const rounded = Number(amount.toPrecision(15))
+  return Math.abs(amount - rounded) <= Math.abs(amount) * Number.EPSILON
+    ? rounded
+    : amount
+}
+
+export function upstreamCostPriceFromUSD(
+  amountUSD: number,
+  exchangeRate: number
+): number {
+  if (exchangeRate === 1) return amountUSD
+  return normalizeUpstreamCostConversion(amountUSD * exchangeRate)
+}
+
+export function formatUpstreamCostPrice(
+  amountUSD: number,
+  locale: Intl.LocalesArgument,
+  currency: CurrencyConfig
+): string {
+  const { exchangeRate } = getBillingCurrencyDisplay(currency)
+  return formatLocalCurrencyAmount(
+    upstreamCostPriceFromUSD(amountUSD, exchangeRate),
+    { locale, maximumSignificantDigits: 17 },
+    currency
+  )
+}
 
 export type ModelRoutingOverrideDraft = Pick<
   Record<keyof ModelRoutingOverridePatch, string>,

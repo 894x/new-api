@@ -23,8 +23,18 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { toIntlLocale } from '@/i18n/languages'
+import {
+  convertBillingCurrencyToUSD,
+  getBillingCurrencyDisplay,
+} from '@/lib/currency'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
-import { parseCostOverride } from '../lib/model-routing-overrides'
+import {
+  formatUpstreamCostPrice,
+  normalizeUpstreamCostConversion,
+  parseCostOverride,
+  upstreamCostPriceFromUSD,
+} from '../lib/model-routing-overrides'
 import type { ModelRoutingOverride } from '../types'
 
 const CostExpressionDialog = lazy(() => import('./cost-expression-dialog'))
@@ -44,8 +54,18 @@ export function UpstreamCostFields(props: {
   const id = useId()
   const suffix = props.rowLabel ? ` · ${props.rowLabel}` : ''
   const [editing, setEditing] = useState(false)
+  // Keep the text being typed while the parent draft holds the USD value.
+  const [priceInput, setPriceInput] = useState<{
+    text: string
+    usd: string
+    exchangeRate: number
+  } | null>(null)
+  const currency = useSystemConfigStore((state) => state.config.currency)
+  const billingCurrency = getBillingCurrencyDisplay(currency)
+  const { exchangeRate } = billingCurrency
   const custom = props.unit === 'task_expr' || props.unit === 'tiered_expr'
   const discount = !props.unit
+  const fixedPrice = !custom && !discount
   const inherited = props.row.default_cost_discount
   const cost = parseCostOverride(props.unit, props.value, props.row)
   const effective = discount
@@ -54,15 +74,52 @@ export function UpstreamCostFields(props: {
   let label = t('Unknown')
   if (cost && effective != null) {
     const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-    // Keep the exact configured USD unit and precision even on token-display sites.
     label = discount
       ? effective.toLocaleString(locale, { maximumFractionDigits: 20 })
-      : `USD ${effective}`
+      : formatUpstreamCostPrice(effective, locale, currency)
   }
-  let placeholder = t('Unit price (USD)')
+  const priceLabel = t('Unit price ({{currency}})', {
+    currency:
+      billingCurrency.kind === 'currency'
+        ? billingCurrency.currencyCode
+        : billingCurrency.symbol,
+  })
+  let placeholder = priceLabel
   if (discount) {
     placeholder =
       inherited == null ? t('Unknown') : `${t('Inherit')} (${inherited})`
+  }
+  let inputValue = props.value
+  if (fixedPrice && exchangeRate !== 1) {
+    if (
+      priceInput?.usd === props.value &&
+      priceInput.exchangeRate === exchangeRate
+    ) {
+      inputValue = priceInput.text
+    } else if (cost?.cost_price_override != null) {
+      inputValue = String(
+        upstreamCostPriceFromUSD(cost.cost_price_override, exchangeRate)
+      )
+    }
+  }
+
+  function changeValue(text: string): void {
+    const amount = Number(text)
+    if (
+      !fixedPrice ||
+      exchangeRate === 1 ||
+      !text.trim() ||
+      !Number.isFinite(amount)
+    ) {
+      setPriceInput(null)
+      props.onChange(text)
+      return
+    }
+    const converted = convertBillingCurrencyToUSD(amount, currency)
+    const price = normalizeUpstreamCostConversion(converted)
+    const usd = String(amount !== 0 && price === 0 ? Number.NaN : price)
+    setPriceInput({ text, usd, exchangeRate })
+    props.onChange(usd)
   }
   return (
     <div className='grid gap-1'>
@@ -73,6 +130,7 @@ export function UpstreamCostFields(props: {
           value={custom ? 'expression' : props.unit}
           disabled={props.disabled}
           onChange={(event) => {
+            setPriceInput(null)
             if (event.target.value === 'expression') setEditing(true)
             else props.onUnitChange(event.target.value)
           }}
@@ -114,12 +172,11 @@ export function UpstreamCostFields(props: {
             step='any'
             inputMode='decimal'
             autoComplete='off'
-            value={props.value}
-            onChange={(event) => props.onChange(event.target.value)}
+            value={inputValue}
+            onChange={(event) => changeValue(event.target.value)}
             disabled={props.disabled}
             aria-label={
-              (discount ? t('Upstream cost discount') : t('Unit price (USD)')) +
-              suffix
+              (discount ? t('Upstream cost discount') : priceLabel) + suffix
             }
             aria-invalid={props.invalid}
             aria-describedby={id}

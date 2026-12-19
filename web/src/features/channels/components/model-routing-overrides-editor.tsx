@@ -446,7 +446,7 @@ function ModelRoutingOverrideRows(props: ModelRoutingOverrideRowsProps) {
           </p>
           <p className='text-muted-foreground text-sm'>
             {t(
-              'Unit prices are in USD and replace the channel discount. Leave the discount blank to inherit it. Customer charges are unchanged.'
+              'Unit prices use the site currency and replace the channel discount. Leave the discount blank to inherit it.'
             )}
           </p>
         </div>

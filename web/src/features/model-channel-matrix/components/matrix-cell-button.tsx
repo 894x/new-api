@@ -25,9 +25,13 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { costUnitLabel } from '@/features/channels/lib/model-routing-overrides'
+import {
+  costUnitLabel,
+  formatUpstreamCostPrice,
+} from '@/features/channels/lib/model-routing-overrides'
 import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import type { MatrixCell } from '../types'
 
@@ -38,6 +42,7 @@ export function MatrixCellButton(props: {
   onSelect: (cell: MatrixCell, trigger: HTMLElement) => void
 }) {
   const { t, i18n } = useTranslation()
+  const currency = useSystemConfigStore((state) => state.config.currency)
   const descriptionId = useId()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const fields = [
@@ -86,7 +91,11 @@ export function MatrixCellButton(props: {
     } else if (field.fullWidth && props.cell.cost_expression_override) {
       value = t('Custom')
     } else if (field.fullWidth && props.cell.cost_price_override != null) {
-      value = `USD ${props.cell.cost_price_override}`
+      value = formatUpstreamCostPrice(
+        props.cell.cost_price_override,
+        locale,
+        currency
+      )
     } else if (field.value != null) {
       value = field.value.toLocaleString(locale, { maximumFractionDigits: 20 })
     }

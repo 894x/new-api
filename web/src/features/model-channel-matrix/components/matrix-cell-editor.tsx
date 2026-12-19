@@ -335,7 +335,7 @@ export function MatrixCellEditor(props: {
           </FieldGroup>
           <p className='text-muted-foreground text-xs'>
             {t(
-              'Unit prices are in USD and replace the channel discount. Leave the discount blank to inherit it. Customer charges are unchanged.'
+              'Unit prices use the site currency and replace the channel discount. Leave the discount blank to inherit it.'
             )}
           </p>
           <p className='text-muted-foreground text-xs'>
