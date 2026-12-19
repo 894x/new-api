@@ -219,23 +219,11 @@ func estimateFinalGeminiChannelModelCapacityTokens(c *gin.Context, info *relayco
 	total := int64(0)
 	promptTotal := int64(0)
 	if len(request.Contents) > 0 || request.SystemInstructions != nil || len(request.Requests) == 0 {
+		// GetTokenCountMeta already includes system instructions and tools.
 		meta := request.GetTokenCountMeta()
-		if request.SystemInstructions != nil {
-			for _, part := range request.SystemInstructions.Parts {
-				if part.Text != "" {
-					if meta.CombineText != "" {
-						meta.CombineText += "\n"
-					}
-					meta.CombineText += part.Text
-				}
-			}
-		}
 		capacityTexts := make([]string, 0, 6)
 		if meta.CombineText != "" {
 			capacityTexts = append(capacityTexts, meta.CombineText)
-		}
-		if len(request.Tools) > 0 && string(request.Tools) != "null" {
-			capacityTexts = append(capacityTexts, string(request.Tools))
 		}
 		if request.ToolConfig != nil {
 			toolConfig, err := common.Marshal(request.ToolConfig)
@@ -427,10 +415,16 @@ func scanProviderSpecificCapacityJSON(
 				}
 			}
 			if isChannelModelCapacitySchemaKey(normalizedKey) {
-				if schema, err := common.Marshal(child); err == nil {
-					scan.promptTexts = append(scan.promptTexts, string(schema))
-					if isOpaqueChannelModelCapacitySchemaKey(normalizedKey) {
-						scan.opaqueTexts = append(scan.opaqueTexts, string(schema))
+				schema, err := common.Marshal(child)
+				if err != nil {
+					continue
+				}
+				full := string(schema)
+				scan.promptTexts = append(scan.promptTexts, full)
+				if isOpaqueChannelModelCapacitySchemaKey(normalizedKey) {
+					extra := channelCapacitySchemaSupplement(info, path, typed, key, full)
+					if extra != "" {
+						scan.opaqueTexts = append(scan.opaqueTexts, extra)
 					}
 				}
 				continue
@@ -454,6 +448,81 @@ func scanProviderSpecificCapacityJSON(
 			scan.opaqueTokenIDs = saturatingChannelModelCapacityAdd(scan.opaqueTokenIDs, 1)
 		}
 	}
+}
+
+// Keep the complete JSON estimate as a floor. Only supplement the typed
+// prompt for fields outside the final protocol's GetTokenCountMeta coverage.
+func channelCapacitySchemaSupplement(info *relaycommon.RelayInfo, path []string, parent map[string]any, key, full string) string {
+	var extra []any
+	switch info.GetFinalRequestRelayFormat() {
+	case relaytypes.RelayFormatOpenAI:
+		calls, ok := parent[key].([]any)
+		if !ok || len(path) != 1 || path[0] != "messages" || key != "tool_calls" {
+			return full
+		}
+		for _, item := range calls {
+			call, _ := item.(map[string]any)
+			function, _ := call["function"].(map[string]any)
+			if _, ok := function["arguments"].(string); !ok && call["custom"] == nil {
+				extra = append(extra, item)
+			}
+		}
+	case relaytypes.RelayFormatOpenAIResponses:
+		if len(path) != 1 || path[0] != "input" {
+			return full
+		}
+		switch parent["type"] {
+		case "function_call":
+			if key != "arguments" {
+				return full
+			}
+		case "function_call_output", "custom_tool_call_output", "local_shell_call_output":
+			if key != "output" {
+				return full
+			}
+		default:
+			return full
+		}
+		switch output := parent[key].(type) {
+		case string:
+			return ""
+		case []any:
+			for _, item := range output {
+				part, _ := item.(map[string]any)
+				switch part["type"] {
+				case "input_text", "output_text", "input_image", "input_file":
+					continue
+				}
+				extra = append(extra, item)
+			}
+		default:
+			return full
+		}
+	case relaytypes.RelayFormatOpenAIResponsesCompaction:
+		// Compaction counts the entire raw input.
+		if len(path) == 0 || path[0] != "input" {
+			return full
+		}
+	case relaytypes.RelayFormatGemini:
+		for len(path) > 0 && path[0] == "requests" {
+			path = path[1:]
+		}
+		if info.RelayMode == relayconstant.RelayModeEmbeddings ||
+			len(path) != 2 || path[0] != "contents" || path[1] != "parts" ||
+			(key != "functionCall" && key != "functionResponse") {
+			return full
+		}
+	default:
+		return full
+	}
+	if len(extra) == 0 {
+		return ""
+	}
+	data, err := common.Marshal(extra)
+	if err != nil {
+		return full
+	}
+	return string(data)
 }
 
 func normalizeChannelModelCapacityJSONKey(key string) string {

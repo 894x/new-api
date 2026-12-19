@@ -240,6 +240,69 @@ func TestChannelCapacitySpilloverPreservesAutoGroupAndParameterFilters(t *testin
 	}
 }
 
+func TestFinalChannelCapacityCountsReplayedToolsOnce(t *testing.T) {
+	const modelName = "deepseek-v4.1-flash-1214"
+	payload := strings.Repeat("tool result 1234. ", 80)
+	for _, tc := range []struct {
+		name    string
+		format  types.RelayFormat
+		request dto.Request
+		body    string
+	}{
+		{"responses", types.RelayFormatOpenAIResponses, &dto.OpenAIResponsesRequest{},
+			`{"input":[
+				{"type":"function_call","name":"lookup","arguments":"%[1]s"},
+				{"type":"function_call_output","output":"%[1]s"},
+				{"type":"custom_tool_call_output","output":[{"type":"input_text","text":"%[1]s"}]},
+				{"type":"local_shell_call_output","output":"%[1]s"}
+			],"max_output_tokens":512}`},
+		{"compaction", types.RelayFormatOpenAIResponsesCompaction, &dto.OpenAIResponsesCompactionRequest{},
+			`{"input":[{"type":"function_call_output","output":"%[1]s"}]}`},
+		{"chat", types.RelayFormatOpenAI, &dto.GeneralOpenAIRequest{},
+			`{"messages":[{"role":"assistant","tool_calls":[
+				{"type":"function","function":{"name":"lookup","arguments":"%[1]s"}},
+				{"type":"custom","custom":{"name":"run","input":"%[1]s"}}
+			]}],"max_tokens":512}`},
+		{"gemini", types.RelayFormatGemini, &dto.GeminiChatRequest{},
+			`{"systemInstruction":{"parts":[{"text":"%[1]s"}]},
+			  "tools":[{"functionDeclarations":[{"name":"lookup","description":"%[1]s"}]}],
+			  "contents":[{"parts":[
+				{"functionCall":{"name":"lookup","args":{"q":"%[1]s"}}},
+				{"functionResponse":{"name":"lookup","response":{"result":"%[1]s"}}}
+			  ]}],"generationConfig":{"maxOutputTokens":512}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			common.SetContextKey(c, constant.ContextKeyOriginalModel, modelName)
+			info := &relaycommon.RelayInfo{
+				OriginModelName: modelName, RelayMode: relayconstant.RelayModeChatCompletions,
+				RelayFormat: types.RelayFormatOpenAI, FinalRequestRelayFormat: tc.format,
+			}
+			data := []byte(fmt.Sprintf(tc.body, payload))
+			require.NoError(t, common.Unmarshal(data, tc.request))
+			prompt, err := CountRequestToken(c, tc.request.GetTokenCountMeta(), &relaycommon.RelayInfo{RelayFormat: tc.format})
+			require.NoError(t, err)
+			require.Greater(t, prompt, CountTextToken(payload, modelName))
+			info.SetEstimatePromptTokens(prompt)
+			body, closer, err := relaycommon.NewOutboundJSONBody(data)
+			require.NoError(t, err)
+			defer closer.Close()
+			reserved, err := EstimateFinalChannelModelCapacityTokens(c, info, body, 0)
+			require.NoError(t, err)
+			switch tc.format {
+			case types.RelayFormatOpenAIResponsesCompaction:
+				assert.Equal(t, int64(prompt+8192), reserved)
+			case types.RelayFormatGemini:
+				// Gemini also takes the larger JSON estimate plus maxOutputTokens.
+				assert.GreaterOrEqual(t, reserved, int64(prompt+512))
+				assert.LessOrEqual(t, reserved, int64(CountTextToken(string(data), modelName)+512))
+			default:
+				assert.Equal(t, int64(prompt+512), reserved)
+			}
+		})
+	}
+}
+
 func TestFinalChannelCapacityReservesOutputAndPreservesExplicitZero(t *testing.T) {
 	db := setupChannelSelectAutoGroupsTest(t)
 	createChannelSelectAutoGroupsChannel(t, db, 8301, "default", "capacity-model")
@@ -264,6 +327,10 @@ func TestFinalChannelCapacityReservesOutputAndPreservesExplicitZero(t *testing.T
 		{"missing output", `{"messages":[{"role":"user","content":"hi"}]}`, false},
 		{"explicit maximum", `{"messages":[],"max_tokens":101}`, false},
 		{"multiple choices", `{"messages":[],"max_tokens":60,"n":2}`, false},
+		{"replayed tool fits", `{"messages":[{"role":"assistant","tool_calls":[{"type":"function","function":{"name":"run","arguments":"` + strings.Repeat("abc ", 40) + `"}}]}],"max_tokens":20}`, true},
+		{"replayed tool over budget", `{"messages":[{"role":"assistant","tool_calls":[{"type":"function","function":{"name":"run","arguments":"` + strings.Repeat("abc ", 40) + `"}}]}],"max_tokens":60}`, false},
+		{"vendor tool still counts", `{"messages":[{"role":"assistant","tool_calls":[{"type":"vendor","data":"` + strings.Repeat("abc ", 40) + `"}]}],"max_tokens":60}`, false},
+		{"mixed tools fit", `{"messages":[{"role":"assistant","tool_calls":[{"function":{"name":"run","arguments":"` + strings.Repeat("abc ", 30) + `"}},{"type":"vendor","data":"extra"}]}],"max_tokens":20}`, true},
 		{"transformed prompt", `{"messages":[{"role":"system","content":"` + strings.Repeat("hello ", 120) + `"}],"max_tokens":0}`, false},
 		{"unsigned overflow", `{"messages":[],"max_tokens":18446744073709551615}`, false},
 	} {
