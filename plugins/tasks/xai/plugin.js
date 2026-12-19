@@ -71,13 +71,14 @@ const GROK_IMAGINE_VIDEO_1_5_USAGE_SCHEMA = {
 export const meta = {
   apiVersion: 1,
   key: "xai",
+  capabilities: ["video"],
   name: "xAI",
   icon: "XAI",
   description: {
     en: "xAI Grok Imagine video generation (text-to-video, image-to-video, reference-to-video, video editing, and video extension)",
     zh: "xAI Grok Imagine 视频生成（文生视频、图生视频、参考生视频、视频编辑、视频延长）",
   },
-  version: "1.1.0",
+  version: "1.1.1",
   author: { name: "QuantumNous" },
   channelTypes: [48], // xAI-type channels serve the video API with the same key
   baseUrl: "https://api.x.ai",
@@ -566,7 +567,7 @@ function outputResolution(url) {
     const track = videoTrack(url);
     if (!track) return "";
     return Math.min(track.width, track.height) > 480 ? "720p" : "480p";
-  } catch (_error) {
+  } catch {
     return "";
   }
 }

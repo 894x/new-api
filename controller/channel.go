@@ -132,14 +132,10 @@ func applyChannelStatusFilter(query *gorm.DB, statusFilter int) *gorm.DB {
 	return query
 }
 
-func buildChannelListQuery(group string, statusFilter int, typeFilter int) *gorm.DB {
+func buildChannelListQuery(group string, statusFilter int) *gorm.DB {
 	query := model.DB.Model(&model.Channel{})
 	query = model.ApplyChannelGroupFilter(query, group)
-	query = applyChannelStatusFilter(query, statusFilter)
-	if typeFilter >= 0 {
-		query = query.Where("type = ?", typeFilter)
-	}
-	return query
+	return applyChannelStatusFilter(query, statusFilter)
 }
 
 func GetChannelOps(c *gin.Context) {
@@ -194,16 +190,49 @@ func GetAllChannels(c *gin.Context) {
 		}
 	}
 
+	capability, valid := parseChannelCapabilityFilter(c.Query("capability"))
+	if !valid {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	base := buildChannelListQuery(groupFilter, statusFilter)
+	if capability != nil {
+		var pluginIDs []int
+		if len(capability.plugins) > 0 {
+			boundTypes := []int{constant.ChannelTypeTaskPlugin}
+			if len(capability.newAPIPlugins) > 0 && !slices.Contains(capability.types, constant.ChannelTypeNewAPI) {
+				boundTypes = append(boundTypes, constant.ChannelTypeNewAPI)
+			}
+			var candidates []model.Channel
+			err := base.Session(&gorm.Session{}).Where("type IN ?", boundTypes).
+				Select("id", "type", "setting").Find(&candidates).Error
+			if err != nil {
+				common.ApiErrorT(c, "Failed to fetch channels. Please try again later")
+				return
+			}
+			for i := range candidates {
+				if capability.matches(&candidates[i]) {
+					pluginIDs = append(pluginIDs, candidates[i].Id)
+				}
+			}
+		}
+		base = base.Where("(type IN ? OR id IN ?)", capability.types, pluginIDs)
+	}
+	countQuery := base.Session(&gorm.Session{})
+	if typeFilter >= 0 {
+		base = base.Session(&gorm.Session{}).Where("type = ?", typeFilter)
+	}
+	listQuery := base.Session(&gorm.Session{})
 	var total int64
 
 	if enableTagMode {
-		tags, err := model.GetPaginatedChannelTags(buildChannelListQuery(groupFilter, statusFilter, typeFilter), pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+		tags, err := model.GetPaginatedChannelTags(listQuery, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 		if err != nil {
 			common.SysError(common.LogText("failed to get paginated tags: %s", err.Error()))
 			common.ApiErrorT(c, "Failed to fetch tags. Please try again later")
 			return
 		}
-		total, err = model.CountChannelTags(buildChannelListQuery(groupFilter, statusFilter, typeFilter))
+		total, err = model.CountChannelTags(listQuery)
 		if err != nil {
 			common.SysError(common.LogText("failed to count tags: %s", err.Error()))
 			common.ApiErrorT(c, "Failed to count tags. Please try again later")
@@ -214,7 +243,7 @@ func GetAllChannels(c *gin.Context) {
 				continue
 			}
 			var tagChannels []*model.Channel
-			err := sortOptions.Apply(buildChannelListQuery(groupFilter, statusFilter, typeFilter).Where("tag = ?", *tag)).
+			err := sortOptions.Apply(listQuery.Where("tag = ?", *tag)).
 				Omit("key").
 				Find(&tagChannels).Error
 			if err != nil {
@@ -225,13 +254,13 @@ func GetAllChannels(c *gin.Context) {
 			channelData = append(channelData, tagChannels...)
 		}
 	} else {
-		if err := buildChannelListQuery(groupFilter, statusFilter, typeFilter).Count(&total).Error; err != nil {
+		if err := listQuery.Count(&total).Error; err != nil {
 			common.SysError(common.LogText("failed to count channels: %s", err.Error()))
 			common.ApiErrorT(c, "Failed to count channels. Please try again later")
 			return
 		}
 
-		err := sortOptions.Apply(buildChannelListQuery(groupFilter, statusFilter, typeFilter)).
+		err := sortOptions.Apply(listQuery).
 			Limit(pageInfo.GetPageSize()).
 			Offset(pageInfo.GetStartIdx()).
 			Omit("key").
@@ -247,7 +276,6 @@ func GetAllChannels(c *gin.Context) {
 		clearChannelInfo(datum)
 	}
 
-	countQuery := buildChannelListQuery(groupFilter, statusFilter, -1)
 	var results []struct {
 		Type  int64
 		Count int64
@@ -348,6 +376,11 @@ func FixChannelsAbilities(c *gin.Context) {
 }
 
 func SearchChannels(c *gin.Context) {
+	capability, valid := parseChannelCapabilityFilter(c.Query("capability"))
+	if !valid {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
 	keyword := c.Query("keyword")
 	group := c.Query("group")
 	modelKeyword := c.Query("model")
@@ -366,7 +399,7 @@ func SearchChannels(c *gin.Context) {
 		for _, tag := range tags {
 			if tag != nil && *tag != "" {
 				var tagChannels []*model.Channel
-				err := sortOptions.Apply(buildChannelListQuery(group, -1, -1).Where("tag = ?", *tag)).
+				err := sortOptions.Apply(buildChannelListQuery(group, -1).Where("tag = ?", *tag)).
 					Omit("key").
 					Find(&tagChannels).Error
 				if err != nil {
@@ -385,13 +418,16 @@ func SearchChannels(c *gin.Context) {
 		channelData = channels
 	}
 
-	if statusFilter == common.ChannelStatusEnabled || statusFilter == 0 {
+	if statusFilter == common.ChannelStatusEnabled || statusFilter == 0 || capability != nil {
 		filtered := make([]*model.Channel, 0, len(channelData))
 		for _, ch := range channelData {
 			if statusFilter == common.ChannelStatusEnabled && ch.Status != common.ChannelStatusEnabled {
 				continue
 			}
 			if statusFilter == 0 && ch.Status == common.ChannelStatusEnabled {
+				continue
+			}
+			if !capability.matches(ch) {
 				continue
 			}
 			filtered = append(filtered, ch)

@@ -149,6 +149,7 @@ export function ChannelsTable() {
         },
       },
       { columnId: 'type', searchKey: 'type', type: 'array' },
+      { columnId: 'models', searchKey: 'capability', type: 'array' },
       { columnId: 'group', searchKey: 'group', type: 'array' },
       { columnId: 'model', searchKey: 'model', type: 'string' },
     ],
@@ -179,6 +180,9 @@ export function ChannelsTable() {
   )
   const groupFilter =
     (columnFilters.find((f) => f.id === 'group')?.value as string[]) || []
+  const capabilities = columnFilters.find((f) => f.id === 'models')?.value as
+    | string[]
+    | undefined
   const {
     value: modelFilter,
     inputValue: modelFilterInput,
@@ -232,78 +236,39 @@ export function ChannelsTable() {
     [groupsData]
   )
 
-  // Fetch channels data
-  // eslint-disable-next-line @tanstack/query/exhaustive-deps
+  const listParams = {
+    group: groupFilter.includes('all') ? undefined : groupFilter[0],
+    status: statusFilter.includes('all') ? undefined : statusFilter[0],
+    type:
+      typeFilter[0] && !typeFilter.includes('all')
+        ? Number(typeFilter[0])
+        : undefined,
+    capability: capabilities?.join(','),
+    tag_mode: enableTagMode,
+    id_sort: idSort,
+    ...sortParams,
+    p: pagination.pageIndex + 1,
+    page_size: pagination.pageSize,
+  }
   const { data, isLoading, isFetching, refetch } = useQuery({
+    // A plugin can be toggled without changing the channel or the filter URL.
+    ...(listParams.capability && { staleTime: 0, refetchOnWindowFocus: true }),
     queryKey: channelsQueryKeys.list({
+      ...listParams,
       keyword: globalFilter,
       model: modelFilter,
-      group:
-        groupFilter.length > 0 && !groupFilter.includes('all')
-          ? groupFilter[0]
-          : undefined,
-      status:
-        statusFilter.length > 0 && !statusFilter.includes('all')
-          ? statusFilter[0]
-          : undefined,
-      type:
-        typeFilter.length > 0 && !typeFilter.includes('all')
-          ? Number(typeFilter[0])
-          : undefined,
-      tag_mode: enableTagMode,
-      id_sort: idSort,
-      ...sortParams,
-      p: pagination.pageIndex + 1,
-      page_size: pagination.pageSize,
     }),
     queryFn: async () => {
       if (shouldSearch) {
         return requireServerSuccess(
           await searchChannels({
+            ...listParams,
             keyword: globalFilter,
             model: modelFilter,
-            group:
-              groupFilter.length > 0 && !groupFilter.includes('all')
-                ? groupFilter[0]
-                : undefined,
-            status:
-              statusFilter.length > 0 && !statusFilter.includes('all')
-                ? statusFilter[0]
-                : undefined,
-            type:
-              typeFilter.length > 0 && !typeFilter.includes('all')
-                ? Number(typeFilter[0])
-                : undefined,
-            tag_mode: enableTagMode,
-            id_sort: idSort,
-            ...sortParams,
-            p: pagination.pageIndex + 1,
-            page_size: pagination.pageSize,
-          })
-        )
-      } else {
-        return requireServerSuccess(
-          await getChannels({
-            group:
-              groupFilter.length > 0 && !groupFilter.includes('all')
-                ? groupFilter[0]
-                : undefined,
-            status:
-              statusFilter.length > 0 && !statusFilter.includes('all')
-                ? statusFilter[0]
-                : undefined,
-            type:
-              typeFilter.length > 0 && !typeFilter.includes('all')
-                ? Number(typeFilter[0])
-                : undefined,
-            tag_mode: enableTagMode,
-            id_sort: idSort,
-            ...sortParams,
-            p: pagination.pageIndex + 1,
-            page_size: pagination.pageSize,
           })
         )
       }
+      return requireServerSuccess(await getChannels(listParams))
     },
     placeholderData: (previousData) => previousData,
   })
@@ -594,6 +559,16 @@ export function ChannelsTable() {
                 title: t('Type'),
                 options: typeFilterOptions,
                 singleSelect: true,
+              },
+              {
+                columnId: 'models',
+                title: t('Capabilities'),
+                options: [
+                  { label: 'Text', value: 'text' },
+                  { label: 'Image', value: 'image' },
+                  { label: 'Video', value: 'video' },
+                  { label: 'Audio', value: 'audio' },
+                ],
               },
               {
                 columnId: 'group',

@@ -216,13 +216,14 @@ function wanVideoUsageProfiles() {
 export const meta = {
   apiVersion: 1,
   key: "alibaba",
+  capabilities: ["image", "video"],
   name: "Alibaba Bailian",
   icon: "Bailian.Color",
   description: {
     en: "Alibaba Cloud Bailian image and video generation (Wan, Qwen-Image, Z-Image)",
     zh: "阿里云百炼图片与视频生成（万相、千问图像、Z-Image）",
   },
-  version: "1.4.2",
+  version: "1.4.3",
   author: { name: "QuantumNous" },
   channelTypes: [17],
   // Literal metadata also supports the dashboard's static script preview.

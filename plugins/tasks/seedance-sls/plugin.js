@@ -1,8 +1,9 @@
 export const meta = {
   apiVersion: 1,
   key: "seedance-sls",
+  capabilities: ["video"],
   name: "Seedance SLS",
-  version: "1.0.2",
+  version: "1.0.3",
   author: { name: "QuantumNous" },
   channelTypes: [104],
   models: [

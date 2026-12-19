@@ -82,13 +82,14 @@ const V1_METADATA_FIELDS = [
 export const meta = {
   apiVersion: 1,
   key: "hailuo",
+  capabilities: ["video"],
   name: "Hailuo Video",
   icon: "Hailuo.Color",
   description: {
     en: "MiniMax Hailuo video generation (text-to-video, image-to-video, and MiniMax-H3 multimodal reference)",
     zh: "MiniMax 海螺视频生成（文生视频、图生视频、MiniMax-H3 多模态参考生视频）",
   },
-  version: "1.3.0",
+  version: "1.3.1",
   author: { name: "QuantumNous" },
   channelTypes: [35],
   models: [H3_MODEL].concat(V1_MODELS),

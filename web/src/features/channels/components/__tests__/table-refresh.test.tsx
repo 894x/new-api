@@ -32,7 +32,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 
-import type { Channel } from '../../types'
+import type { Channel, SearchChannelsParams } from '../../types'
 import { ChannelsProvider } from '../channels-provider'
 import { ChannelsTable } from '../channels-table'
 
@@ -85,9 +85,12 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function renderChannelsPage(searchGate: () => Promise<void>) {
+async function renderChannelsPage(
+  searchGate: () => Promise<void>,
+  initialEntry = '/channels/?filter=prod&group=%5B%22vip%22%5D&status=%5B%22enabled%22%5D&model=gpt-4o'
+) {
   const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
-    if (url === '/api/channel/search') {
+    if (url === '/api/channel/search' || url === '/api/channel') {
       await searchGate()
       return {
         data: {
@@ -113,8 +116,6 @@ async function renderChannelsPage(searchGate: () => Promise<void>) {
       </ChannelsProvider>
     ),
   })
-  const initialEntry =
-    '/channels/?filter=prod&group=%5B%22vip%22%5D&status=%5B%22enabled%22%5D&model=gpt-4o'
   const router = createRouter({
     routeTree: root.addChildren([auth.addChildren([channelsRoute])]),
     history: createMemoryHistory({ initialEntries: [initialEntry] }),
@@ -130,6 +131,66 @@ async function renderChannelsPage(searchGate: () => Promise<void>) {
   expect((await screen.findAllByText('prod')).length).toBeGreaterThan(0)
   return get
 }
+
+it('combines capabilities with search filters and clears just the capabilities', async () => {
+  const get = await renderChannelsPage(() => Promise.resolve())
+  const user = userEvent.setup()
+  const searchParams = () => {
+    const calls = get.mock.calls.filter(
+      ([url]) => url === '/api/channel/search'
+    )
+    return calls.at(-1)?.[1]?.params as SearchChannelsParams | undefined
+  }
+  await user.click(screen.getByRole('button', { name: 'Capabilities' }))
+  await user.click(await screen.findByRole('option', { name: 'Video' }))
+  await waitFor(() => expect(searchParams()?.capability).toBe('video'))
+  await user.click(screen.getByRole('option', { name: 'Text' }))
+  await waitFor(() =>
+    expect(searchParams()).toMatchObject({
+      capability: 'video,text',
+      group: 'vip',
+      status: 'enabled',
+      keyword: 'prod',
+      model: 'gpt-4o',
+    })
+  )
+  await user.click(screen.getByRole('option', { name: 'Clear filters' }))
+  await waitFor(() => expect(searchParams()?.capability).toBeUndefined())
+  expect(searchParams()?.model).toBe('gpt-4o')
+})
+
+it('restores capabilities from the channel list URL alongside the channel type', async () => {
+  const get = await renderChannelsPage(
+    () => Promise.resolve(),
+    '/channels/?capability=%5B%22image%22%2C%22audio%22%5D&type=%5B%2235%22%5D'
+  )
+  expect(
+    get.mock.calls.find(([url]) => url === '/api/channel')?.[1]?.params
+  ).toMatchObject({ capability: 'image,audio', type: 35 })
+  expect(
+    screen.getByRole('button', { name: /Capabilities.*Image.*Audio/ })
+  ).toBeVisible()
+})
+
+it('rechecks plugin availability when a recent capability filter is selected again', async () => {
+  const get = await renderChannelsPage(() => Promise.resolve(), '/channels/')
+  const client = clients[0]
+  client.setQueryDefaults(['channels'], { staleTime: Infinity })
+  const user = userEvent.setup()
+  const videoRequests = () =>
+    get.mock.calls.filter(
+      ([url, config]) =>
+        url === '/api/channel' &&
+        (config?.params as SearchChannelsParams)?.capability === 'video'
+    )
+  await user.click(screen.getByRole('button', { name: 'Capabilities' }))
+  await user.click(await screen.findByRole('option', { name: 'Video' }))
+  await waitFor(() => expect(videoRequests()).toHaveLength(1))
+  await user.click(screen.getByRole('option', { name: 'Clear filters' }))
+  await screen.findByRole('button', { name: 'Capabilities' })
+  await user.click(screen.getByRole('option', { name: 'Video' }))
+  await waitFor(() => expect(videoRequests()).toHaveLength(2))
+})
 
 it('refetches the channel list with the current filters and marks Refresh busy while it runs', async () => {
   let gate = Promise.resolve()

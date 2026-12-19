@@ -83,7 +83,17 @@ func (t *LocalizedText) UnmarshalJSON(data []byte) error {
 	}
 }
 
+// Task capabilities describe independently available outputs. RequiredCapabilities
+// lists features the host must provide to run the plugin.
+const (
+	TaskCapabilityText  = "text"
+	TaskCapabilityImage = "image"
+	TaskCapabilityVideo = "video"
+	TaskCapabilityAudio = "audio"
+)
+
 type Meta struct {
+	Capabilities         []string                    `json:"capabilities,omitempty"`
 	RequiredCapabilities []string                    `json:"requiredCapabilities,omitempty"`
 	SubmitResponseTypes  []string                    `json:"submitResponseTypes,omitempty"`
 	SortPriority         int                         `json:"sortPriority,omitempty"`
@@ -883,6 +893,7 @@ func (r *Registry) Snapshot() RegistrySnapshot {
 }
 
 func cloneMeta(meta Meta) Meta {
+	meta.Capabilities = slices.Clone(meta.Capabilities)
 	meta.SubmitResponseTypes = slices.Clone(meta.SubmitResponseTypes)
 	meta.RequiredCapabilities = slices.Clone(meta.RequiredCapabilities)
 	meta.ChannelTypes = append([]int(nil), meta.ChannelTypes...)
@@ -1030,7 +1041,7 @@ func decodeMeta(value any) (Meta, error) {
 	}
 	for field := range object {
 		switch field {
-		case "requiredCapabilities", "submitResponseTypes", "sortPriority", "website", "apiVersion", "key", "name", "icon", "description", "version", "author", "baseUrl", "channelTypes", "channelType", "compatibleChannelTypes", "models", "fetchMode", "allowedHosts", "upstreams", "routes", "protocols", "usageSchema", "usageExamples", "usageProfiles", "auth", "endpoints", "submitPaths", "actions":
+		case "capabilities", "requiredCapabilities", "submitResponseTypes", "sortPriority", "website", "apiVersion", "key", "name", "icon", "description", "version", "author", "baseUrl", "channelTypes", "channelType", "compatibleChannelTypes", "models", "fetchMode", "allowedHosts", "upstreams", "routes", "protocols", "usageSchema", "usageExamples", "usageProfiles", "auth", "endpoints", "submitPaths", "actions":
 		default:
 			return Meta{}, &UnknownMetaFieldError{Field: field}
 		}
@@ -1112,6 +1123,12 @@ func decodeMeta(value any) (Meta, error) {
 				return Meta{}, fmt.Errorf("invalid or duplicate submitResponseTypes value %q", kind)
 			}
 			seen[kind] = true
+		}
+	}
+	if _, present := object["capabilities"]; present {
+		meta.Capabilities, err = strictStringSlice(object, "capabilities")
+		if err != nil {
+			return Meta{}, err
 		}
 	}
 	meta.RequiredCapabilities, err = strictStringSlice(object, "requiredCapabilities")
@@ -1208,6 +1225,19 @@ func ValidateV1Meta(meta Meta) error {
 }
 
 func normalizeV1Meta(meta *Meta) error {
+	if meta.Capabilities != nil && len(meta.Capabilities) == 0 {
+		return fmt.Errorf("plugin meta capabilities must not be empty")
+	}
+	for i, name := range meta.Capabilities {
+		switch name {
+		case TaskCapabilityText, TaskCapabilityImage, TaskCapabilityVideo, TaskCapabilityAudio:
+		default:
+			return fmt.Errorf("unsupported plugin capability %q", name)
+		}
+		if slices.Contains(meta.Capabilities[:i], name) {
+			return fmt.Errorf("duplicate plugin capability %q", name)
+		}
+	}
 	seenCapabilities := make(map[string]bool, len(meta.RequiredCapabilities))
 	for _, name := range meta.RequiredCapabilities {
 		if !HasCapability(name) || seenCapabilities[name] {

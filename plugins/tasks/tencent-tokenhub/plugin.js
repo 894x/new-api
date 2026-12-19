@@ -1,8 +1,9 @@
 export const meta = {
   apiVersion: 1,
   key: "tencent-tokenhub",
+  capabilities: ["video"],
   name: "Tencent TokenHub Video",
-  version: "1.0.0",
+  version: "1.0.1",
   author: { name: "QuantumNous" },
   channelTypes: [100],
   models: [

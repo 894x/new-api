@@ -12,6 +12,21 @@ import (
 
 var expectedKeys = []string{"alibaba", "doubao", "google", "hailuo", "jimeng", "kling", "sora", "sunoapi", "vertex-ai", "vidu", "xai"}
 
+func TestBuiltInTaskPluginCapabilities(t *testing.T) {
+	for _, meta := range jsplugin.DefaultRegistry.Snapshot().Factory {
+		require.NotEmpty(t, meta.Capabilities, "built-in plugin %s must declare capabilities", meta.Key)
+		switch meta.Key {
+		case "alibaba", "doubao", "linshuai":
+			assert.ElementsMatch(t, []string{"image", "video"}, meta.Capabilities, meta.Key)
+		case "sunoapi":
+			assert.ElementsMatch(t, []string{"text", "audio"}, meta.Capabilities, meta.Key)
+		case "google", "hailuo", "huahuo", "jimeng", "kling", "manju", "moyu-wan3", "scenora",
+			"seedance-sls", "sora", "tencent-tokenhub", "vertex-ai", "vidu", "xai":
+			assert.Equal(t, []string{"video"}, meta.Capabilities, meta.Key)
+		}
+	}
+}
+
 func TestBuiltInVendorPluginsDeclareNativeRoutesAndLegacyChannelTypes(t *testing.T) {
 	generation := jsplugin.DefaultRegistry.Generation()
 	require.NotNil(t, generation)

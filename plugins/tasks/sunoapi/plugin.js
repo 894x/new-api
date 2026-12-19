@@ -3,13 +3,14 @@
 export const meta = {
   apiVersion: 1,
   key: "sunoapi",
+  capabilities: ["text", "audio"],
   name: "SunoAPI",
   icon: "text",
   description: {
     en: "SunoAPI project music and lyrics generation",
     zh: "SunoAPI 项目 音乐与歌词生成",
   },
-  version: "1.1.0",
+  version: "1.1.1",
   author: { name: "QuantumNous" },
   channelTypes: [36],
   models: ["suno_music", "suno_lyrics"],

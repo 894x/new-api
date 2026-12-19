@@ -4,12 +4,13 @@ const RATIOS = ["adaptive", "16:9", "4:3", "1:1", "3:4", "9:16"];
 export const meta = {
   apiVersion: 1,
   key: "moyu-wan3",
+  capabilities: ["video"],
   name: "Moyu Wan3",
   description: {
     en: "Translate the official Wan3 video API to Moyu's asynchronous video API",
     zh: "将官方 Wan3 视频接口转换为魔芋异步视频接口",
   },
-  version: "1.0.1",
+  version: "1.0.2",
   author: { name: "QuantumNous" },
   baseUrl: "https://www.moyu.info",
   models: ["wan3.0-video", "wan3.0-video-prime"],

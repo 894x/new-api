@@ -686,6 +686,7 @@ func GetTaskPluginOptions(c *gin.Context) {
 				"website":       meta.Website,
 				"models":        meta.Models,
 				"channelTypes":  meta.ChannelTypes,
+				"capabilities":  meta.Capabilities,
 				"upstreams":     meta.Upstreams,
 				"usageSchema":   meta.UsageSchema,
 				"usageProfiles": meta.UsageProfiles,

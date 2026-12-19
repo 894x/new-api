@@ -6,9 +6,10 @@ const IMAGE = "linshuai-image";
 export const meta = {
   apiVersion: 1,
   key: "linshuai",
+  capabilities: ["image", "video"],
   name: "Linshuai",
   icon: "text:LS",
-  version: "1.0.0",
+  version: "1.0.1",
   author: { name: "QuantumNous" },
   description: { en: "Video and image generation via Linshuai", zh: "通过 Linshuai 生成视频和图片" },
   baseUrl: "https://api.linshuai.cc",

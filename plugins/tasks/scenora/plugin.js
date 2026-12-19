@@ -31,8 +31,9 @@ models.set("seedance-2.5-max-2160p", models.get("seedance-2.5-max-4k"));
 export const meta = {
   apiVersion: 1,
   key: "scenora",
+  capabilities: ["video"],
   name: "Scenora",
-  version: "1.0.0",
+  version: "1.0.1",
   author: { name: "QuantumNous" },
   description: { en: "Video generation via Scenora", zh: "通过映流生成视频" },
   website: "https://scenora.ink/developers",

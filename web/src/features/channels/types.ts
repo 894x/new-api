@@ -405,6 +405,7 @@ export interface GetChannelsParams {
   page_size?: number
   status?: string // 'enabled', 'disabled', or empty for all
   type?: number
+  capability?: string
   group?: string
   id_sort?: boolean
   tag_mode?: boolean
@@ -412,18 +413,9 @@ export interface GetChannelsParams {
   sort_order?: ChannelSortOrder
 }
 
-export interface SearchChannelsParams {
+export interface SearchChannelsParams extends GetChannelsParams {
   keyword?: string
-  group?: string
   model?: string
-  status?: string
-  type?: number
-  id_sort?: boolean
-  tag_mode?: boolean
-  sort_by?: ChannelSortBy
-  sort_order?: ChannelSortOrder
-  p?: number
-  page_size?: number
 }
 
 export interface ChannelTestParams {

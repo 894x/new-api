@@ -1,13 +1,14 @@
 export const meta = {
   apiVersion: 1,
   key: "sora",
+  capabilities: ["video"],
   name: "Sora",
   icon: "Sora.Color",
   description: {
     en: "OpenAI Sora video generation (text-to-video, image-to-video, and remix)",
     zh: "OpenAI Sora 视频生成（文生视频、图生视频、remix）",
   },
-  version: "1.1.0",
+  version: "1.1.1",
   channelTypes: [55, 1], // OpenAI-type channels natively serve sora with the same wire format
   author: { name: "QuantumNous" },
   models: ["sora-2", "sora-2-pro"],

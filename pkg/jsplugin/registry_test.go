@@ -1053,11 +1053,18 @@ func TestDecodeIconDataURI(t *testing.T) {
 func TestPluginDisplayMetadata(t *testing.T) {
 	for _, tc := range []struct {
 		name, fields string
+		capabilities []string
 		priority     int
 		website      string
 		invalid      bool
 	}{
 		{name: "omitted"},
+		{name: "multiple outputs", fields: `capabilities: ["audio", "text", "image", "video"],`, capabilities: []string{"audio", "text", "image", "video"}},
+		{name: "empty outputs", fields: `capabilities: [],`, invalid: true},
+		{name: "duplicate output", fields: `capabilities: ["video", "video"],`, invalid: true},
+		{name: "unknown output", fields: `capabilities: ["json-order@1"],`, invalid: true},
+		{name: "invalid output type", fields: `capabilities: ["video", 1],`, invalid: true},
+		{name: "non-array outputs", fields: `capabilities: "video",`, invalid: true},
 		{name: "zero and empty", fields: `sortPriority: 0, website: "",`},
 		{name: "positive", fields: `sortPriority: 20, website: " https://example.com/docs?q=1#intro ",`, priority: 20, website: "https://example.com/docs?q=1#intro"},
 		{name: "minimum", fields: `sortPriority: -2147483648,`, priority: -2147483648},
@@ -1094,6 +1101,7 @@ func TestPluginDisplayMetadata(t *testing.T) {
 			require.NoError(t, common.Unmarshal(encoded, &decoded))
 			assert.Equal(t, tc.priority, decoded.SortPriority)
 			assert.Equal(t, tc.website, decoded.Website)
+			assert.Equal(t, tc.capabilities, decoded.Capabilities)
 		})
 	}
 }

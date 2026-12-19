@@ -6,9 +6,10 @@ const REFERENCES = ["input_reference", "input_images", "video_reference", "input
 export const meta = {
   apiVersion: 1,
   key: "huahuo",
+  capabilities: ["video"],
   name: "HUAHUO",
   icon: "text:花火",
-  version: "1.0.0",
+  version: "1.0.1",
   author: { name: "QuantumNous" },
   description: { en: "Video generation via HUAHUO", zh: "通过花火生成视频" },
   baseUrl: "https://huahuo.ccwu.cc",

@@ -5,9 +5,10 @@ const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 export const meta = {
   apiVersion: 1,
   key: "manju",
+  capabilities: ["video"],
   name: "Manju",
   icon: "text:MJ",
-  version: "1.0.0",
+  version: "1.0.1",
   author: { name: "QuantumNous" },
   description: { en: "Seedance 2.5 video generation via Manju", zh: "通过 Manju 生成 Seedance 2.5 视频" },
   website: "https://manju.my/docs/#m-seedance-2-5",
@@ -55,7 +56,7 @@ function references(request, fields, limit, multipart, allowInline = false) {
   for (const name of fields) {
     const value = request[name] ?? request[name + "[]"];
     if (value == null) continue;
-    const items = multipart && typeof value === "string" && /^\s*[\[{]/.test(value) ? JSON.parse(value) : value;
+    const items = multipart && typeof value === "string" && /^\s*[[{]/.test(value) ? JSON.parse(value) : value;
     for (const item of Array.isArray(items) ? items : [items]) {
       let source = item;
       if (name === "input_reference" && item && typeof item === "object") {

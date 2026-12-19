@@ -41,6 +41,8 @@ export type TaskPluginRoute = {
   models?: string[]
 }
 
+export type TaskPluginCapability = 'text' | 'image' | 'video' | 'audio'
+
 export type TaskPluginMeta = {
   sortPriority?: number
   website?: string
@@ -56,6 +58,7 @@ export type TaskPluginMeta = {
   }
   baseUrl?: string
   channelTypes?: number[] | null
+  capabilities?: TaskPluginCapability[]
   models: string[] | null
   fetchMode: string
   routes?: TaskPluginRoute[]
