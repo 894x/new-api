@@ -146,6 +146,7 @@ function SplitHeaderTableView<TData>({
           props.splitHeaderScrollClassName,
           props.bodyContainerClassName
         )}
+        {...props.splitHeaderScrollProps}
       >
         <Table
           withContainer={false}

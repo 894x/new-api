@@ -23,7 +23,7 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
 export function MatrixPagination(props: {
-  axis: 'models' | 'channels' | 'groups'
+  axis: 'models' | 'channels'
   page: number
   pageSize: number
   total: number
@@ -36,17 +36,14 @@ export function MatrixPagination(props: {
   const labels = {
     models: t('Models'),
     channels: t('Channels'),
-    groups: t('Groups'),
   }
   const previousLabels = {
     models: t('Previous models'),
     channels: t('Previous channels'),
-    groups: t('Previous groups'),
   }
   const nextLabels = {
     models: t('Next models'),
     channels: t('Next channels'),
-    groups: t('Next groups'),
   }
   const label = labels[props.axis]
   return (

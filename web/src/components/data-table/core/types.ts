@@ -64,6 +64,10 @@ export type DataTableViewProps<TData> = {
   tableBodyRowClassName?: string
   splitHeader?: boolean
   splitHeaderScrollClassName?: string
+  splitHeaderScrollProps?: Omit<
+    React.ComponentProps<'div'>,
+    'className' | 'children'
+  >
   bodyContainerClassName?: string
   containerClassName?: string
   containerProps?: Omit<React.ComponentProps<'div'>, 'className' | 'children'>

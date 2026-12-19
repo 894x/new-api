@@ -29,11 +29,13 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { routingPoolKeys } from '@/features/model-routing/api'
 import { FormNavigationGuard } from '@/features/system-settings/components/form-navigation-guard'
+import { toIntlLocale } from '@/i18n/languages'
 import {
   ADMIN_PERMISSION_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
   hasPermission,
 } from '@/lib/admin-permissions'
+import { formatNumber } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -49,7 +51,8 @@ import { MatrixPagination } from './matrix-pagination'
 export function GroupModelWorkspace(props: {
   onDirtyChange: (dirty: boolean) => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const noChannelId = useId()
   const user = useAuthStore((state) => state.auth.user)
   const canRead =
@@ -73,7 +76,6 @@ export function GroupModelWorkspace(props: {
   } | null>(null)
   const [groupFilter, setGroupFilter] = useState('')
   const [modelFilter, setModelFilter] = useState('')
-  const [groupPage, setGroupPage] = useState(1)
   const [modelPage, setModelPage] = useState(1)
   const dirty = draft !== null
   const notifyDirty = useEffectEvent(props.onDirtyChange)
@@ -115,10 +117,6 @@ export function GroupModelWorkspace(props: {
   const models = data.models.filter((model) =>
     model.toLowerCase().includes(modelFilter.toLowerCase())
   )
-  const currentGroupPage = Math.min(
-    groupPage,
-    Math.max(1, Math.ceil(groups.length / 20))
-  )
   const currentModelPage = Math.min(
     modelPage,
     Math.max(1, Math.ceil(models.length / 10))
@@ -132,10 +130,7 @@ export function GroupModelWorkspace(props: {
           aria-label={t('Search groups')}
           placeholder={t('Search groups')}
           value={groupFilter}
-          onChange={(event) => {
-            setGroupFilter(event.target.value)
-            setGroupPage(1)
-          }}
+          onChange={(event) => setGroupFilter(event.target.value)}
         />
         <Input
           className='w-full sm:w-64'
@@ -181,10 +176,7 @@ export function GroupModelWorkspace(props: {
         <GroupModelTable
           data={data}
           noChannelId={noChannelId}
-          groups={groups.slice(
-            (currentGroupPage - 1) * 20,
-            currentGroupPage * 20
-          )}
+          groups={groups}
           models={models.slice(
             (currentModelPage - 1) * 10,
             currentModelPage * 10
@@ -207,14 +199,9 @@ export function GroupModelWorkspace(props: {
         <EmptyState title={t('No Data')} />
       )}
       <div className='flex shrink-0 flex-wrap items-center justify-between gap-3'>
-        <MatrixPagination
-          axis='groups'
-          page={currentGroupPage}
-          pageSize={20}
-          total={groups.length}
-          disabled={false}
-          onPageChange={setGroupPage}
-        />
+        <span className='text-muted-foreground text-xs'>
+          {t('Groups')} · {formatNumber(groups.length, locale)}
+        </span>
         <MatrixPagination
           axis='models'
           page={currentModelPage}

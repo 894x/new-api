@@ -36,7 +36,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { ModelChannelMatrix } from '..'
 import { matrixSearchSchema } from '../types'
-import { createMatrixQueryFixture } from './fixtures'
+import { createMatrixFixture, createMatrixQueryFixture } from './fixtures'
 
 let queryFixture: ReturnType<typeof createMatrixQueryFixture>
 afterEach(() => {
@@ -45,13 +45,14 @@ afterEach(() => {
   localStorage.removeItem('status')
 })
 
-test('routing views share the heading row and the group matrix hides the routing user picker', async () => {
+test('routing views share the heading row and both matrices hide the routing user picker', async () => {
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
   queryFixture = createMatrixQueryFixture()
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     let data: unknown = { items: [], total: 0, page: 1, page_size: 12 }
+    if (url.endsWith('/model-matrix')) data = createMatrixFixture()
     if (url.endsWith('/catalog')) data = { groups: {}, models: [] }
     if (url.endsWith('/routing-service-types')) data = []
     if (url.endsWith('/group-model-matrix')) {
@@ -105,6 +106,15 @@ test('routing views share the heading row and the group matrix hides the routing
   expect(
     screen.queryByText(/^Channel group membership/)
   ).not.toBeInTheDocument()
+  await user.click(
+    screen.getByRole('button', { name: 'Channel defaults matrix' })
+  )
+  await screen.findByRole('table')
+  expect(screen.queryByRole('combobox', picker)).not.toBeInTheDocument()
+  expect(screen.queryByText(/^Limits are shared/)).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Description' }))
+  expect(await screen.findByText(/^Limits are shared/)).toBeVisible()
+  await user.keyboard('{Escape}')
   await user.click(screen.getByRole('button', { name: 'Routing pools' }))
   expect(await screen.findByRole('combobox', picker)).toBeVisible()
 })

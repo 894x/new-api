@@ -185,12 +185,7 @@ export function ModelChannelMatrix() {
         {view !== 'monitor' && layoutPicker}
       </SectionPageLayout.Actions>
       <SectionPageLayout.Content>
-        <div className='flex h-full min-h-0 flex-col gap-3'>
-          {!search.user_id && view === 'matrix' && (
-            <div className='flex flex-wrap gap-2'>{scopeSelect}</div>
-          )}
-          {workspace}
-        </div>
+        <div className='flex h-full min-h-0 flex-col gap-3'>{workspace}</div>
       </SectionPageLayout.Content>
     </SectionPageLayout>
   )

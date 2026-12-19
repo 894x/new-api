@@ -46,7 +46,7 @@ test('pagination numbers follow language changes for all interface languages and
   const previousLanguage = i18next.language
   render(
     <MatrixPagination
-      axis='groups'
+      axis='models'
       page={1234}
       pageSize={10}
       total={12345}
@@ -72,7 +72,7 @@ test('pagination numbers follow language changes for all interface languages and
     ] as const) {
       await act(() => i18next.changeLanguage(language))
       expect(
-        screen.getByText(`${i18next.t('Groups')} · ${total}`, {
+        screen.getByText(`${i18next.t('Models')} · ${total}`, {
           normalizer: (text) => text,
         })
       ).toBeVisible()
@@ -144,7 +144,14 @@ test('shows groups as rows and models as columns with accessible allow controls'
       name: 'Allow default to use model-a',
     })
   ).toBeChecked()
-  expect(within(region).getByRole('table')).toHaveClass('[&_tbody>tr]:h-10')
+  expect(within(region).getByRole('table')).toHaveClass(
+    '[&_tbody>tr]:h-10',
+    'border-spacing-y-1'
+  )
+  expect(within(region).getByRole('table').querySelector('thead')).toHaveClass(
+    'sticky',
+    'top-0'
+  )
   expect(within(region).queryByText('No channel')).not.toBeInTheDocument()
   expect(screen.getByText('No channel')).toBeVisible()
   const missing = within(region).getByRole('checkbox', {
@@ -179,6 +186,29 @@ test('shows groups as rows and models as columns with accessible allow controls'
   expect(controls).toContainElement(
     within(row).getByRole('button', { name: 'Clear' })
   )
+})
+
+test('shows all groups without paging and keeps edits when filtering past the former page boundary', async () => {
+  const data = fixture()
+  data.groups = Array.from({ length: 21 }, (_, index) => `group-${index + 1}`)
+  data.models = ['model-a']
+  mountWorkspace(data)
+  const user = userEvent.setup()
+  await screen.findByRole('table')
+  expect(screen.getAllByRole('rowheader')).toHaveLength(21)
+  expect(screen.getByText('Groups · 21')).toBeVisible()
+  expect(
+    screen.queryByRole('navigation', { name: 'Groups' })
+  ).not.toBeInTheDocument()
+  const filter = screen.getByRole('textbox', { name: 'Search groups' })
+  await user.type(filter, '21')
+  expect(screen.getAllByRole('rowheader')).toHaveLength(1)
+  expect(screen.getByText('Groups · 1')).toBeVisible()
+  await user.click(screen.getByRole('checkbox'))
+  await user.clear(filter)
+  expect(
+    screen.getByRole('checkbox', { name: 'Allow group-21 to use model-a' })
+  ).not.toBeChecked()
 })
 
 test('saves a whitelist while preserving selections outside model filters', async () => {
@@ -285,7 +315,7 @@ test('read-only administrators can inspect but cannot change group model access'
 
 test('model pagination preserves pending choices and full model names remain discoverable', async () => {
   const data = fixture()
-  const longName = 'long-model-name-'.repeat(15)
+  const longName = `deepseek-${'long-model-name-'.repeat(15)}`
   data.models = [
     longName,
     ...Array.from({ length: 10 }, (_, index) => `model-${index}`),
@@ -293,7 +323,13 @@ test('model pagination preserves pending choices and full model names remain dis
   mountWorkspace(data)
   const user = userEvent.setup()
   const heading = await screen.findByRole('columnheader', { name: longName })
-  expect(within(heading).getByTitle(longName)).toBeVisible()
+  expect(heading.querySelector('svg')).toBeInTheDocument()
+  await user.hover(within(heading).getByText(longName))
+  expect(
+    await screen.findByText(longName, {
+      selector: '[data-slot="tooltip-content"]',
+    })
+  ).toBeVisible()
   await user.click(
     screen.getByRole('checkbox', { name: `Allow default to use ${longName}` })
   )

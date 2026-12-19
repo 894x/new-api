@@ -114,32 +114,15 @@ export function MatrixWorkspace(props: {
 
   return (
     <div className='flex h-full min-h-0 min-w-0 flex-col gap-3'>
-      <p className='text-muted-foreground shrink-0 text-sm'>
-        {t('Compare and edit routing limits for each model and channel.')}
-      </p>
       <MatrixFilters
         search={props.search}
         groups={query.data?.groups ?? []}
         models={models}
         channels={[...channels.values()]}
         onSearchChange={props.onSearchChange}
+        refreshing={query.isFetching}
+        onRefresh={() => void query.refetch()}
       />
-      <div className='flex shrink-0 flex-wrap items-center justify-between gap-2'>
-        <p className='text-muted-foreground max-w-4xl text-xs'>
-          {t(
-            'Limits are shared across users and groups for each channel and public model. Async tasks and Realtime are excluded.'
-          )}
-        </p>
-        <Button
-          type='button'
-          variant='outline'
-          size='sm'
-          disabled={query.isFetching}
-          onClick={() => void query.refetch()}
-        >
-          {t('Refresh')}
-        </Button>
-      </div>
       {query.isFetching && (
         <span className='sr-only' role='status'>
           {t('Loading...')}
