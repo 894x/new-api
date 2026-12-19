@@ -568,6 +568,21 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const showAdminIp =
     !!props.log.ip && (showTiming || (props.isAdmin && isTopup))
   const adminInfo = other?.admin_info
+  const videoRoute = props.isAdmin ? adminInfo?.video_routing : undefined
+  const routeReasons: Record<string, string> = {
+    priority: t('Priority routing'),
+    measured: t('Based on history'),
+    learning: t('Insufficient history'),
+    slow: t('Above target'),
+    inherited: t('Inherited'),
+    pinned: t('Pinned channel'),
+  }
+  let videoOwner = t('Default resource pool')
+  if (videoRoute?.scope?.user_id) {
+    videoOwner = `${t('User override')} #${videoRoute.scope.user_id}`
+  } else if (videoRoute?.scope?.service_type_id) {
+    videoOwner = `${t('Service type pool')} #${videoRoute.scope.service_type_id}`
+  }
   let earlyChunkModeLabel = t('Unknown')
   if (adminInfo?.early_chunk?.mode === 'off') {
     earlyChunkModeLabel = t('Disabled')
@@ -1065,6 +1080,67 @@ export function DetailsDialog(props: DetailsDialogProps) {
           </DetailSection>
         )}
 
+        {videoRoute?.scope && (
+          <DetailSection label={t('Resolution pools')}>
+            <DetailRow label={t('Source')} value={videoOwner} />
+            <DetailRow
+              label={t('Routing pool')}
+              value={`${videoRoute.scope.routing_group} · ${videoRoute.scope.model} · ${videoRoute.inherited ? t('Default pool') : videoRoute.resolution}`}
+            />
+            {videoRoute.requested && (
+              <DetailRow
+                label={t('Requested resolution')}
+                value={videoRoute.requested}
+                mono
+              />
+            )}
+            <DetailRow
+              label={t('Resolution')}
+              value={
+                videoRoute.resolution === 'unspecified'
+                  ? t('Unspecified resolution')
+                  : videoRoute.resolution
+              }
+              mono
+            />
+            <DetailRow
+              label={t('Scheduling strategy')}
+              value={
+                videoRoute.mode === 'smart'
+                  ? t('Smart routing')
+                  : t('Priority routing')
+              }
+            />
+            <DetailRow
+              label={t('Reason')}
+              value={routeReasons[videoRoute.reason] ?? t('Unknown')}
+            />
+            {videoRoute.target_seconds_per_second != null && (
+              <DetailRow
+                label={t('Target seconds per output second')}
+                value={formatNumber(videoRoute.target_seconds_per_second)}
+              />
+            )}
+            {videoRoute.seconds_per_second != null && (
+              <DetailRow
+                label={t('Seconds per output second')}
+                value={formatNumber(videoRoute.seconds_per_second)}
+              />
+            )}
+            {videoRoute.score != null && (
+              <DetailRow
+                label={t('Adjusted seconds per output second')}
+                value={formatNumber(videoRoute.score)}
+              />
+            )}
+            {videoRoute.samples != null && (
+              <DetailRow
+                label={t('Valid historical samples')}
+                value={formatNumber(videoRoute.samples)}
+              />
+            )}
+          </DetailSection>
+        )}
         {props.isAdmin && adminInfo?.task_plugin ? (
           <DetailSection label={t('Task Plugin')}>
             <DetailRow

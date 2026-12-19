@@ -1,3 +1,6 @@
+import { useId } from 'react'
+import { useTranslation } from 'react-i18next'
+
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,9 +20,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Plus, Trash2 } from '@/components/icons'
-import { useId } from 'react'
-import { useTranslation } from 'react-i18next'
-
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Field, FieldLabel } from '@/components/ui/field'
@@ -31,6 +31,12 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import {
+  CHANNEL_TYPE_SEEDANCE_SLS,
+  CHANNEL_TYPES,
+} from '@/features/channels/constants'
+import { parseModelsString } from '@/features/channels/lib/model-mapping-validation'
+import { isVideoGenerationModel } from '@/lib/video-model'
 
 type MonitorTarget = { model: string; endpoint_type: string }
 type MonitorConfig = {
@@ -79,6 +85,8 @@ function parseMonitorConfig(value: string): MonitorConfig {
 export function ChannelMonitorConfigEditor(props: {
   value: string
   models: string
+  channelType?: number
+  modelMapping?: string | null
   onChange: (value: string) => void
   disabled?: boolean
 }) {
@@ -86,12 +94,42 @@ export function ChannelMonitorConfigEditor(props: {
   const config = parseMonitorConfig(props.value)
   const activeProbeId = useId()
   const enabled = config.enabled !== false
-  const activeProbeEnabled = config.active_probe_enabled === true
-  const targets = Array.isArray(config.targets) ? config.targets : []
-  const models = props.models
-    .split(',')
-    .map((model) => model.trim())
-    .filter(Boolean)
+  const allModels = parseModelsString(props.models)
+  const videoOnlyChannel =
+    props.channelType === CHANNEL_TYPE_SEEDANCE_SLS ||
+    CHANNEL_TYPES[props.channelType as keyof typeof CHANNEL_TYPES] === 'Sora'
+  let mapping: Record<string, unknown> = {}
+  if (props.modelMapping) {
+    try {
+      const parsed: unknown = JSON.parse(props.modelMapping)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        mapping = parsed as Record<string, unknown>
+      }
+    } catch {
+      // The channel form validates unfinished mappings before saving.
+    }
+  }
+  const models = allModels.filter((name) => {
+    if (videoOnlyChannel) return false
+    const visited = new Set<string>()
+    let current = name
+    while (!visited.has(current)) {
+      if (isVideoGenerationModel(current)) return false
+      visited.add(current)
+      const next = mapping[current]
+      if (typeof next !== 'string' || !next || next === current) return true
+      current = next
+    }
+    return false
+  })
+  const videoOnly =
+    videoOnlyChannel || (allModels.length > 0 && models.length === 0)
+  const configured = config.targets ?? []
+  const targets = configured.filter((item) => models.includes(item.model))
+  const activeProbeEnabled =
+    !videoOnly &&
+    config.active_probe_enabled === true &&
+    (!configured.length || targets.length > 0)
   const availableTarget = protocols
     .flatMap((protocol) =>
       models.map((model) => ({
@@ -108,7 +146,12 @@ export function ChannelMonitorConfigEditor(props: {
         )
     )
   function update(patch: Partial<MonitorConfig>) {
-    props.onChange(JSON.stringify({ ...config, ...patch }))
+    const next = { ...config, ...patch }
+    if (videoOnly) next.active_probe_enabled = false
+    if (patch.active_probe_enabled && targets.length !== configured.length) {
+      next.targets = targets
+    }
+    props.onChange(JSON.stringify(next))
   }
   return (
     <div
@@ -120,9 +163,13 @@ export function ChannelMonitorConfigEditor(props: {
         <div className='space-y-1'>
           <p className='text-sm font-medium'>{t('Channel monitoring')}</p>
           <p className='text-muted-foreground text-xs'>
-            {t(
-              'Combine active probes and live traffic to show channel health in model routing.'
-            )}
+            {videoOnly
+              ? t(
+                  'Video models use real request history only. Active probes are disabled.'
+                )
+              : t(
+                  'Combine active probes and live traffic to show channel health in model routing.'
+                )}
           </p>
         </div>
         <Switch
@@ -144,9 +191,16 @@ export function ChannelMonitorConfigEditor(props: {
           onCheckedChange={(checked) =>
             update({ active_probe_enabled: checked })
           }
-          disabled={props.disabled}
+          disabled={props.disabled || videoOnly}
         />
       </Field>
+      {!videoOnly && models.length < allModels.length && (
+        <p className='text-muted-foreground text-xs'>
+          {t(
+            'Video models use real request history only. Active probes are disabled.'
+          )}
+        </p>
+      )}
       {enabled && activeProbeEnabled && (
         <>
           <p className='text-muted-foreground text-xs'>

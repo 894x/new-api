@@ -3,12 +3,14 @@ package model
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"gorm.io/gorm/clause"
 )
@@ -26,9 +28,9 @@ type ChannelMonitorConfig struct {
 	Targets            []ChannelMonitorTarget `json:"targets,omitempty"`
 }
 
-func (channel *Channel) AllowsActiveProbes() bool {
+func (channel *Channel) AllowsActiveProbesFor(name string) bool {
 	config, err := channel.GetMonitorConfig()
-	return err == nil && config.ActiveProbeEnabled
+	return err == nil && config.ActiveProbeEnabled && !channel.IsVideoProbeTarget(name)
 }
 
 func (channel *Channel) GetMonitorConfig() (ChannelMonitorConfig, error) {
@@ -63,6 +65,46 @@ func (channel *Channel) GetMonitorConfig() (ChannelMonitorConfig, error) {
 	return config, nil
 }
 
+// Plugin endpoints are authoritative, with a name fallback for generic
+// OpenAI-compatible channels that do not register generation endpoints.
+var videoGenerationName = regexp.MustCompile(`(?i)(?:^|[/_.-])(?:seedance|sora|veo|kling|hailuo|viduq?|happywan|pixverse|t2v|i2v|kf2v|v2v|s2v|minimax-h3|video)(?:[0-9]|[./_-]|$)`)
+
+func (channel *Channel) IsVideoProbeTarget(name string) bool {
+	switch channel.Type {
+	case constant.ChannelTypeSora, constant.ChannelTypeSeedanceSLS:
+		return true
+	}
+	upstream, mapped, err := channel.ResolveUpstreamModelName(name)
+	if err != nil {
+		// The actual destination cannot be determined safely.
+		return true
+	}
+	generation := jsplugin.DefaultRegistry.Generation()
+	for _, path := range []string{"/v1/videos", "/v1/video/generations", "/api/v1/services/aigc/video-generation/video-synthesis"} {
+		if _, found := generation.LookupEndpoint("POST", path, upstream); found {
+			return true
+		}
+	}
+	if _, image := generation.LookupEndpoint("POST", "/v1/images/generations", upstream); image || common.IsImageGenerationModel(upstream) {
+		return false
+	}
+	switch channel.Type {
+	case constant.ChannelTypeDoubaoVideo, constant.ChannelTypeKling, constant.ChannelTypeVidu:
+		return true
+	}
+	return videoGenerationName.MatchString(upstream) || mapped && videoGenerationName.MatchString(name)
+}
+
+func (channel *Channel) DefaultProbeModel() string {
+	if channel.TestModel != nil && strings.TrimSpace(*channel.TestModel) != "" {
+		return strings.TrimSpace(*channel.TestModel)
+	}
+	if models := channel.GetModels(); len(models) > 0 {
+		return strings.TrimSpace(models[0])
+	}
+	return ""
+}
+
 func (channel *Channel) MonitorTargets() (bool, []ChannelMonitorTarget, error) {
 	config, err := channel.GetMonitorConfig()
 	if err != nil {
@@ -76,19 +118,13 @@ func (channel *Channel) MonitorTargets() (bool, []ChannelMonitorTarget, error) {
 		return true, nil, nil
 	}
 	if len(config.Targets) > 0 {
-		return true, config.Targets, nil
+		targets := slices.DeleteFunc(config.Targets, func(target ChannelMonitorTarget) bool {
+			return channel.IsVideoProbeTarget(target.Model)
+		})
+		return true, targets, nil
 	}
-	modelName := ""
-	if channel.TestModel != nil {
-		modelName = strings.TrimSpace(*channel.TestModel)
-	}
-	if modelName == "" {
-		models := channel.GetModels()
-		if len(models) > 0 {
-			modelName = strings.TrimSpace(models[0])
-		}
-	}
-	if modelName == "" || len(modelName) > 128 {
+	modelName := channel.DefaultProbeModel()
+	if modelName == "" || len(modelName) > 128 || channel.IsVideoProbeTarget(modelName) {
 		return true, nil, nil
 	}
 	return true, []ChannelMonitorTarget{{Model: modelName}}, nil

@@ -331,6 +331,16 @@ func TestUserAuthAppliesAccessTokenRouteRules(t *testing.T) {
 	router.GET("/api/undeclared", UserAuth(), ok)
 	router.GET("/api/channel/", AdminAuth(), RequirePermission(authz.ChannelRead), ok)
 	router.GET("/api/user/:id/routing-monitor", AdminAuth(), RequirePermission(authz.UserGroupConfigRead), RequirePermission(authz.ChannelRead), ok)
+	router.GET("/api/user/:id/video-routing-pools", AdminAuth(), RequirePermission(authz.UserGroupConfigRead), RequirePermission(authz.ChannelRead), ok)
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		router.Handle(method, "/api/user/:id/video-routing-pools", AdminAuth(), RequirePermission(authz.UserGroupConfigRead), RequirePermission(authz.ChannelRead), RequirePermission(authz.UserGroupConfigWrite), ok)
+		req := httptest.NewRequest(method, "/api/user/2/video-routing-pools", nil)
+		req.Header.Set("Authorization", "Bearer "+monitor)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusForbidden, rec.Code)
+		assert.Contains(t, rec.Body.String(), "ACCESS_TOKEN_SCOPE_DENIED")
+	}
 	router.GET("/api/pricing", TryUserAuth(), ok)
 
 	for _, test := range []struct {
@@ -341,6 +351,8 @@ func TestUserAuthAppliesAccessTokenRouteRules(t *testing.T) {
 		{name: "missing scope", path: "/api/user/self", token: channel, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},
 		{name: "undeclared route", path: "/api/undeclared", token: profile, status: http.StatusForbidden, code: "ACCESS_TOKEN_ROUTE_UNDECLARED", reason: "route_undeclared"},
 		{name: "session route", path: "/api/user/access_tokens", token: profile, status: http.StatusForbidden, code: "AUTH_SESSION_REQUIRED", reason: "session_required"},
+		{name: "video routing requires group permission", path: "/api/user/2/video-routing-pools", token: channel, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},
+		{name: "video routing reads require both scopes", path: "/api/user/2/video-routing-pools", token: monitor, status: http.StatusOK},
 		{name: "routing monitor requires the group read scope too", path: "/api/user/2/routing-monitor", token: channel, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},
 		{name: "routing monitor with both grants", path: "/api/user/2/routing-monitor", token: monitor, status: http.StatusOK},
 		{name: "permission route with its scope", path: "/api/channel/", token: channel, status: http.StatusOK},

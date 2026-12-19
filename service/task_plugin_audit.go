@@ -79,6 +79,11 @@ func AppendTaskPluginAuditInfo(other *model.LogOther, snapshot *model.TaskPlugin
 // AppendTaskPluginContextAuditInfo is used before a task row exists, such as
 // an upstream submission error log.
 func AppendTaskPluginContextAuditInfo(ctx *gin.Context, other *model.LogOther) {
+	if ctx != nil && other != nil {
+		if route := VideoSnapshot(ctx); route != nil {
+			other.SetAdmin("video_routing", route)
+		}
+	}
 	execution := TaskExecutionSnapshotFromContext(ctx)
 	if execution == nil {
 		return

@@ -79,6 +79,13 @@ func TestDynamicRecoveryProbeUsesBoundedSyntheticInputAndHonorsManualDisable(t *
 	channel := model.Channel{Type: constant.ChannelTypeOpenAI, Key: "fixture-key", BaseURL: &baseURL, Models: "gpt-4o-mini", Group: "default", Status: common.ChannelStatusEnabled, MonitorConfig: `{"active_probe_enabled":true}`}
 	require.NoError(t, db.Create(&channel).Error)
 	model.InitChannelCache()
+	require.NoError(t, db.AutoMigrate(&model.VideoRoutingPool{}))
+	require.NoError(t, db.Create(&model.VideoRoutingPool{VideoPoolScope: model.VideoPoolScope{RoutingGroup: "default", Model: "studio-custom"}, Resolution: "1080p", Mode: "priority", ChannelsJSON: "[]"}).Error)
+	for _, name := range []string{"doubao-seedance-2-5-260628", "studio-custom", "viduq2"} {
+		_, sent := probeDynamicRoutingRecovery(t.Context(), dynamicrouting.ObservationKey{ChannelID: channel.Id, Model: name})
+		require.False(t, sent, name)
+		require.Empty(t, requests, "video recovery must not generate upstream traffic")
+	}
 	key := dynamicrouting.ObservationKey{ChannelID: channel.Id, Model: "gpt-4o-mini"}
 	sample, observed := probeDynamicRoutingRecovery(context.Background(), key)
 	require.True(t, observed)
@@ -245,8 +252,14 @@ func TestChannelMonitoringTaskUsesExistingRelayAndPreservesChannelStatus(t *test
 	baseURL := upstream.URL
 	channel := model.Channel{Type: constant.ChannelTypeOpenAI, Key: "fixture-key", Name: "observed channel", BaseURL: &baseURL, Models: "gpt-4o-mini", Group: "default", Status: common.ChannelStatusAutoDisabled, MonitorConfig: `{"active_probe_enabled":true}`}
 	require.NoError(t, db.Create(&channel).Error)
-	videoChannel := model.Channel{Type: constant.ChannelTypeSora, Key: "fixture-video-key", BaseURL: &baseURL, Models: "muse-video,muse-video-20s", Group: "default", Status: common.ChannelStatusEnabled}
+	videoChannel := model.Channel{Type: constant.ChannelTypeSora, Key: "fixture-video-key", BaseURL: &baseURL, Models: "muse-video,muse-video-20s", Group: "default", Status: common.ChannelStatusEnabled, MonitorConfig: `{"active_probe_enabled":true}`}
 	require.NoError(t, db.Create(&videoChannel).Error)
+	require.NoError(t, db.AutoMigrate(&model.VideoRoutingPool{}))
+	require.NoError(t, db.Create(&model.VideoRoutingPool{VideoPoolScope: model.VideoPoolScope{RoutingGroup: "default", Model: "custom-render"}, Resolution: "720p", ChannelsJSON: "[]", Mode: "priority"}).Error)
+	channel.Models = "gpt-4o-mini,custom-render,studio-alias"
+	channel.ModelMapping = common.GetPointer(`{"studio-alias":"veo-3.1-generate-preview"}`)
+	channel.MonitorConfig = `{"active_probe_enabled":true,"targets":[{"model":"custom-render"},{"model":"studio-alias"},{"model":"gpt-4o-mini"}]}`
+	require.NoError(t, db.Save(&channel).Error)
 	legacyChannel := model.Channel{Type: constant.ChannelTypeOpenAI, Key: "fixture-legacy-key", BaseURL: &baseURL, Models: "gpt-4o-mini", Group: "default", Status: common.ChannelStatusEnabled, MonitorConfig: `{"enabled":true,"targets":[{"model":"gpt-4o-mini","endpoint_type":"openai"}]}`}
 	require.NoError(t, db.Create(&legacyChannel).Error)
 	task := model.SystemTask{TaskID: "channel-monitor-fixture", Type: model.SystemTaskTypeChannelMonitor, Status: model.SystemTaskStatusRunning, LockedBy: "monitor-fixture"}
@@ -978,12 +991,13 @@ func TestSelectChannelsForAutomaticTestScheduledOnlyUsesEligibleChannels(t *test
 		{Id: 4, Type: constant.ChannelTypeSora, Status: common.ChannelStatusEnabled},
 		{Id: 5, Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, MonitorConfig: `{"active_probe_enabled":false}`},
 		{Id: 6, Type: constant.ChannelTypeSora, Status: common.ChannelStatusEnabled, MonitorConfig: `{"active_probe_enabled":true}`},
+		{Id: 7, Type: constant.ChannelTypeOpenAI, Models: "text,studio", TestModel: common.GetPointer("studio"), ModelMapping: common.GetPointer(`{"studio":"video-alias","video-alias":"veo-3.1-generate-preview"}`), Status: common.ChannelStatusEnabled, MonitorConfig: `{"active_probe_enabled":true}`},
 	}
 
 	scheduled := selectChannelsForTest(channels, operation_setting.ChannelTestModeScheduledAll, true)
-	assert.Equal(t, []*model.Channel{channels[0], channels[1], channels[5]}, scheduled)
+	assert.Equal(t, []*model.Channel{channels[0], channels[1]}, scheduled)
 	manual := selectChannelsForTest(channels, operation_setting.ChannelTestModeScheduledAll, false)
-	assert.Equal(t, []*model.Channel{channels[0], channels[1], channels[3], channels[4], channels[5]}, manual)
+	assert.Equal(t, []*model.Channel{channels[0], channels[1], channels[4]}, manual)
 }
 
 func TestSelectChannelsForAutomaticTestAutoBanOnlyUsesEligibleChannels(t *testing.T) {

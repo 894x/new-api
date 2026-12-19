@@ -185,7 +185,8 @@ export function ChannelStatusDialog(props: ChannelStatusDialogProps) {
       id: 'model',
       header: t('Model'),
       className: 'w-48',
-      cell: (row) => row.model,
+      cell: (row) =>
+        row.resolution ? `${row.model} · ${row.resolution}` : row.model,
     },
     {
       id: 'group',
@@ -346,6 +347,8 @@ export function ChannelStatusDialog(props: ChannelStatusDialogProps) {
                     row.channel_id,
                     row.model,
                     row.routing_group,
+                    row.service_type_id,
+                    row.resolution,
                   ])
                 }
                 tableClassName='min-w-[60rem] table-fixed'

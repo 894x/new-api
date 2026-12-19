@@ -17,6 +17,11 @@ func (p *RetryParam) ModelRoutingPool(group string) (*model.ModelRoutingPool, er
 	if group == "" || group == "auto" {
 		return nil, nil
 	}
+	if route, err := p.videoRoute(group); err != nil {
+		return nil, err
+	} else if route != nil {
+		return route.modelPool(), nil
+	}
 	if p.routingPools == nil {
 		p.routingPools = make(map[string]*model.ModelRoutingPool)
 	}

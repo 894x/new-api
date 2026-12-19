@@ -10,6 +10,11 @@ import (
 // Resolve strategy separately from the pool: a strategy-only override must not
 // synthesize an empty candidate pool or grant any additional channel access.
 func (p *RetryParam) RoutingStrategy(group string) (*model.UserRoutingStrategy, error) {
+	if route, err := p.videoRoute(group); err != nil {
+		return nil, err
+	} else if route != nil && route.Pool != nil {
+		return &model.UserRoutingStrategy{Mode: model.RoutingModePriority}, nil
+	}
 	if strategy, loaded := p.routingStrategies[group]; loaded {
 		return strategy, nil
 	}
@@ -53,6 +58,15 @@ func (p *RetryParam) RoutingStrategy(group string) (*model.UserRoutingStrategy, 
 // One database snapshot per request, shared by retries and copied RetryParams.
 // No process-local policy cache: the next request sees edits on every replica.
 func (p *RetryParam) UserChannelRoutingForGroup(group string) (map[int]model.UserChannelRoutingOverride, error) {
+	if route, err := p.videoRoute(group); err != nil {
+		return nil, err
+	} else if route != nil {
+		return route.UserDefaults, nil
+	}
+	return p.defaultUserChannelRoutingForGroup(group)
+}
+
+func (p *RetryParam) defaultUserChannelRoutingForGroup(group string) (map[int]model.UserChannelRoutingOverride, error) {
 	if !p.userRoutingLoaded {
 		userID := common.GetContextKeyInt(p.Ctx, constant.ContextKeyUserId)
 		rows, err := model.ListUserGroupChannelRoutingOverrides(userID, p.ModelName)

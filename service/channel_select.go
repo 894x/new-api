@@ -470,6 +470,7 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 	}
 	if retry.AttemptIndex == 0 && retry.GetRetry() == 0 && !hasUserRouting {
 		preferDynamic := false
+		hasVideoPool := false
 		groups := []string{usingGroup}
 		if usingGroup == "auto" {
 			groups = GetRequestAutoGroups(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
@@ -478,6 +479,11 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 			strategy, err := retry.RoutingStrategy(group)
 			if err != nil {
 				return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "model_routing_pool_unavailable"}
+			}
+			if route, err := retry.videoRoute(group); err != nil {
+				return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "model_routing_pool_unavailable"}
+			} else if route != nil && route.Pool != nil {
+				hasVideoPool = true
 			}
 			if strategy.UsesDynamicRouting() {
 				preferDynamic = true
@@ -490,7 +496,7 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 		// affinity retains dynamic-routing and video-delivery tier precedence.
 		if preferredChannelID, found := GetPreferredChannelByAffinity(c, modelName, usingGroup); found &&
 			(RequestPolicy(c).SessionMode == "strict" ||
-				(!RequestHasVideoMedia(retry.RequestBody) && (!retry.DynamicRoutingEligible || !preferDynamic))) {
+				(!hasVideoPool && !RequestHasVideoMedia(retry.RequestBody) && (!retry.DynamicRoutingEligible || !preferDynamic))) {
 			affinityUsable := false
 			preferred, err := model.CacheGetChannel(preferredChannelID)
 			affinitySatisfied := false

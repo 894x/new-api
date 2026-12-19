@@ -2,15 +2,19 @@ package router
 
 import (
 	"bytes"
+	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -425,6 +429,135 @@ func TestVideoResolutionParameterCapabilitiesIgnoreRemovedLegacyConfigE2E(t *tes
 		require.NoError(t, common.UnmarshalJsonStr(<-compatibleBodies, &payload))
 		assert.Equal(t, "1080p", payload["resolution"])
 		assert.Equal(t, "doubao-seedance-2-0-260128", payload["model"])
+	}
+}
+
+// Rate windows are process-local and outlive a disposable test database.
+var videoRouteTestChannelID atomic.Int32
+
+func TestVideoResolutionPoolSelectsBeforeTaskDispatch(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.ChannelModelOverride{}, &model.Log{}, &model.Task{}, &model.UserSubscription{}, &model.Option{}))
+	ratio_setting.InitRatioSettings()
+	originalCache := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = true
+	t.Cleanup(func() { common.MemoryCacheEnabled = originalCache })
+	require.NoError(t, model.MigrateGrossProfit(model.DB))
+	user := model.User{Username: "resolution-route", Group: "default", Status: common.UserStatusEnabled, Quota: 100_000_000}
+	require.NoError(t, model.DB.Create(&user).Error)
+	require.NoError(t, model.DB.Create(&model.Token{UserId: user.Id, Key: "resolutionrouteonly", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true}).Error)
+	name := "doubao-seedance-2-0-260128"
+	var calls [2]atomic.Int32
+	ids := make([]int, 2)
+	for i := range 2 {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls[i].Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"upstream-task"}`)
+		}))
+		t.Cleanup(server.Close)
+		ch := &model.Channel{Type: constant.ChannelTypeDoubaoVideo, Name: fmt.Sprintf("route-%d", i), Models: name, Group: "default", Key: "secret", Status: common.ChannelStatusEnabled, BaseURL: common.GetPointer(server.URL), Priority: common.GetPointer(int64(100 - i*50))}
+		if i == 1 {
+			ch.RPM = common.GetPointer(int64(7))
+		}
+		ch.Id = 7400 + int(videoRouteTestChannelID.Add(1))
+		require.NoError(t, model.DB.Create(ch).Error)
+		require.NoError(t, ch.AddAbilities(nil))
+		ids[i] = ch.Id
+	}
+	model.InitChannelCache()
+	scope := model.VideoPoolScope{RoutingGroup: "default", Model: name}
+	rows := []model.VideoRoutingPool{
+		{VideoPoolScope: scope, Resolution: "1080p", Mode: "priority", WindowMinutes: 30, MinSamples: 1, Channels: []model.ModelRoutingPoolChannel{{ChannelID: ids[1], Enabled: true}}},
+		{VideoPoolScope: scope, Resolution: "480p", Mode: "priority", WindowMinutes: 30, MinSamples: 1, Channels: []model.ModelRoutingPoolChannel{}},
+		{VideoPoolScope: scope, Resolution: "4k", Mode: "smart", WindowMinutes: 30, MinSamples: 1, TargetSecondsPerSecond: 10, Channels: []model.ModelRoutingPoolChannel{{ChannelID: ids[0], Enabled: true, Priority: 100}, {ChannelID: ids[1], Enabled: true, Priority: 10}}},
+	}
+	require.NoError(t, model.SaveVideoRoutingPools(rows))
+	// The lower-priority provider took longer per job but was faster per
+	// output second. Prove that real HTTP dispatch uses the normalized time.
+	now := time.Now().UnixMilli()
+	history := []model.VideoRouteAttempt{
+		{PoolKey: scope.MetricKey("4k"), ChannelID: ids[0], StartedMS: now - 37000, FinishedMS: now - 1000, Success: true, OutputSeconds: 4},
+		{PoolKey: scope.MetricKey("4k"), ChannelID: ids[1], StartedMS: now - 49000, FinishedMS: now - 1000, Success: true, OutputSeconds: 8},
+	}
+	require.NoError(t, model.DB.Create(&history).Error)
+	engine := gin.New()
+	SetVideoRouter(engine)
+	SetTaskPluginProtocolRouter(engine)
+	engine.NoRoute(SetPluginRouter(engine))
+	for _, tc := range []struct {
+		path, body string
+		form       bool
+		want       int
+		status     int
+	}{
+		{"/v1/video/generations", `{"prompt":"6s per second beats 9s","resolution":"4k","duration":4}`, false, 1, 200},
+		{"/v1/video/generations", `{"prompt":"one","size":"1080x1920","duration":4}`, false, 1, 200},
+		{"/v1/videos", `{"prompt":"two","metadata":{"resolution":"1080p"},"seconds":4}`, false, 1, 200},
+		{"/v1/videos", `{"prompt":"three","size":"1920x1080","seconds":"4"}`, true, 1, 200},
+		{"/api/v3/contents/generations/tasks", `{"content":[{"type":"text","text":"native"}],"resolution":"1080p","duration":4}`, false, 1, 200},
+		{"/doubao/api/v3/contents/generations/tasks", `{"content":[{"type":"text","text":"native"}],"resolution":"1080p","duration":4}`, false, 1, 200},
+		{"/v1/responses", `{"input":"submit video","background":true,"resolution":"1080p","duration":4}`, false, 1, 200},
+		{"/v1/responses", `{"input":"deny video","background":true,"resolution":"480p","duration":4}`, false, -1, 503},
+		{"/v1/video/generations", `{"prompt":"lower","resolution":"720p","duration":4}`, false, 0, 200},
+		{"/v1/video/generations", `{"prompt":"shared rate limit spills to 4k backup","resolution":"4k","duration":4}`, false, 0, 200},
+		{"/v1/video/generations", `{"prompt":"exhausted","resolution":"1080p","duration":4}`, false, -1, 429},
+		{"/v1/video/generations", `{"prompt":"deny","resolution":"480p","duration":4}`, false, -1, 503},
+		{"/v1/videos", `{"prompt":"conflict","resolution":"720p","metadata":{"resolution":"1080p"}}`, false, -1, 400},
+	} {
+		var fields map[string]any
+		require.NoError(t, common.UnmarshalJsonStr(tc.body, &fields))
+		fields["model"] = name
+		data, err := common.Marshal(fields)
+		require.NoError(t, err)
+		ct := "application/json"
+		if tc.form {
+			var buf bytes.Buffer
+			writer := multipart.NewWriter(&buf)
+			for k, v := range fields {
+				require.NoError(t, writer.WriteField(k, fmt.Sprint(v)))
+			}
+			require.NoError(t, writer.Close())
+			ct, data = writer.FormDataContentType(), buf.Bytes()
+		}
+		before := [2]int32{calls[0].Load(), calls[1].Load()}
+		req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewReader(data))
+		req.Header.Set("Content-Type", ct)
+		req.Header.Set("Authorization", "Bearer resolutionrouteonly")
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, tc.status, rec.Code, "%s %s %s", tc.path, tc.body, rec.Body.String())
+		if tc.want >= 0 {
+			before[tc.want]++
+		}
+		assert.Equal(t, before, [2]int32{calls[0].Load(), calls[1].Load()}, tc.body)
+	}
+	var tasks []model.Task
+	require.NoError(t, model.DB.Order("id").Find(&tasks).Error)
+	require.Len(t, tasks, 9)
+	var observations int64
+	require.NoError(t, model.DB.Model(&model.VideoRouteAttempt{}).Count(&observations).Error)
+	assert.EqualValues(t, len(history)+len(tasks), observations, "rate denials must release their slots and not create a failure sample")
+	for i, task := range tasks {
+		snapshot := task.PrivateData.VideoRouting
+		require.NotNil(t, snapshot)
+		assert.Positive(t, snapshot.AttemptID)
+		assert.Equal(t, i == 7, snapshot.Inherited)
+		switch i {
+		case 7:
+			assert.Equal(t, "720p", snapshot.Resolution)
+		case 0, 8:
+			assert.Equal(t, "4k", snapshot.Resolution)
+			assert.Equal(t, "smart", snapshot.Mode)
+			assert.Equal(t, "measured", snapshot.Reason)
+			assert.Equal(t, 1, snapshot.Samples)
+			assert.Equal(t, 10.0, snapshot.TargetSecondsPerSecond)
+			assert.Equal(t, map[int]float64{ids[0]: 9, ids[1]: 6}[task.ChannelId], snapshot.SecondsPerSecond)
+			assert.Equal(t, snapshot.SecondsPerSecond, snapshot.Score)
+		default:
+			assert.Equal(t, "1080p", snapshot.Resolution)
+		}
 	}
 }
 

@@ -22,11 +22,29 @@ import (
 
 type channelMonitoringRequestKey struct{}
 
+// Custom model names with a video pool may have no plugin registration.
+// Resolve them once per monitoring cycle, never on the live traffic path.
+func videoPoolProbeExclusions(ctx context.Context) (map[string]bool, error) {
+	var names []string
+	if err := model.DB.WithContext(ctx).Model(&model.VideoRoutingPool{}).Distinct().Pluck("model", &names).Error; err != nil {
+		return nil, err
+	}
+	excluded := make(map[string]bool, len(names))
+	for _, name := range names {
+		excluded[name] = true
+	}
+	return excluded, nil
+}
+
 // Recovery checks carry synthetic input, use the administrator test executor,
 // and publish health only; their tiny payload must not calibrate customer latency.
 func probeDynamicRoutingRecovery(ctx context.Context, key dynamicrouting.ObservationKey) (dynamicrouting.Sample, bool) {
 	channel, err := model.CacheGetChannel(key.ChannelID)
-	if err != nil || channel.Status != common.ChannelStatusEnabled || !channel.AllowsActiveProbes() {
+	if err != nil || channel.Status != common.ChannelStatusEnabled || !channel.AllowsActiveProbesFor(key.Model) {
+		return dynamicrouting.Sample{}, false
+	}
+	var configured []string
+	if err := model.DB.WithContext(ctx).Model(&model.VideoRoutingPool{}).Where("model = ?", key.Model).Limit(1).Pluck("model", &configured).Error; err != nil || len(configured) > 0 {
 		return dynamicrouting.Sample{}, false
 	}
 	endpoint := channel.MonitoringEndpoint(model.ChannelMonitorTarget{Model: key.Model})
@@ -154,6 +172,11 @@ func (channelMonitoringHandler) Run(ctx context.Context, task *model.SystemTask,
 		finishSystemTaskHandler(task, runnerID, model.SystemTaskStatusFailed, nil, err)
 		return
 	}
+	videoModels, err := videoPoolProbeExclusions(ctx)
+	if err != nil {
+		finishSystemTaskHandler(task, runnerID, model.SystemTaskStatusFailed, nil, err)
+		return
+	}
 	progress := service.NewSystemTaskProgressReporter(task, runnerID)
 	results := runChannelTestWorkers(ctx, channels, settings.ChannelTestConcurrency, func(ctx context.Context, channel *model.Channel) channelTestSummary {
 		summary := channelTestSummary{}
@@ -166,6 +189,9 @@ func (channelMonitoringHandler) Run(ctx context.Context, task *model.SystemTask,
 			return summary
 		}
 		for _, target := range targets {
+			if videoModels[target.Model] {
+				continue
+			}
 			if ctx.Err() != nil {
 				return summary
 			}

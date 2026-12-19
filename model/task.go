@@ -127,6 +127,7 @@ func (m Properties) Value() (driver.Value, error) {
 
 type TaskPrivateData struct {
 	GrossProfit         *TaskCostSnapshot      `json:"gross_profit,omitempty"`
+	VideoRouting        *VideoRouteSnapshot    `json:"video_routing,omitempty"`
 	PendingSubmission   *TaskPendingSubmission `json:"pending_submission,omitempty"`
 	Execution           *TaskExecutionSnapshot `json:"execution,omitempty"`
 	ResponsesBackground bool                   `json:"responses_background,omitempty"`
@@ -266,7 +267,7 @@ func (p *TaskPrivateData) Scan(val any) error {
 
 func (p TaskPrivateData) Value() (driver.Value, error) {
 	if p.Key == "" && p.UpstreamTaskID == "" && p.ResultURL == "" &&
-		p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
+		p.VideoRouting == nil && p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
 		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil && p.GrossProfit == nil &&
 		!p.ResponsesBackground && p.Usage == nil && p.AssetReferences == nil &&
 		len(p.PluginState) == 0 && p.PollFailures == 0 && !p.ResultDiscarded && p.PendingSubmission == nil {
@@ -569,7 +570,11 @@ func (Task *Task) InsertWithContext(ctx context.Context, omitColumns ...string) 
 	if len(omitColumns) > 0 {
 		tx = tx.Omit(omitColumns...)
 	}
-	return tx.Create(Task).Error
+	if err := tx.Create(Task).Error; err != nil {
+		return err
+	}
+	Task.RecordVideoRouting(time.Now().UnixMilli())
+	return nil
 }
 
 func (t *Task) BeforeCreate(_ *gorm.DB) error {
@@ -761,6 +766,9 @@ func (t *Task) UpdateWithStatus(fromStatus TaskStatus) (bool, error) {
 	result := DB.Model(t).Where("status = ?", fromStatus).Select("*").Updates(t)
 	if result.Error != nil {
 		return false, result.Error
+	}
+	if result.RowsAffected > 0 && (t.Status == TaskStatusSuccess || t.Status == TaskStatusFailure) {
+		t.RecordVideoRouting(time.Now().UnixMilli())
 	}
 	return result.RowsAffected > 0, nil
 }

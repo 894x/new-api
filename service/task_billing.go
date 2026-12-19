@@ -240,6 +240,9 @@ func appendTaskLogInfo(task *model.Task, other *model.LogOther) {
 		// persisted, so no artifact can be retrieved for this task.
 		other.SetPublic("result_discarded", true)
 	}
+	if task.PrivateData.VideoRouting != nil {
+		other.SetAdmin("video_routing", task.PrivateData.VideoRouting)
+	}
 	if task.PrivateData.Execution != nil {
 		AppendTaskPluginAuditInfo(other, task.PrivateData.Execution.TaskPlugin)
 	}

@@ -817,10 +817,15 @@ func executeTaskSubmissionWith(
 	diagnostics.start(relayInfo)
 	var result *relay.TaskSubmitResult
 	var taskErr *taskdto.TaskError
+	var videoAttempt *model.VideoRouteSnapshot
 	durable := false
 	settlementStarted := false
 	stage := "start"
 	defer func() {
+		if !durable && videoAttempt != nil {
+			service.FinishVideoSubmission(videoAttempt, false)
+			service.ReleaseUndispatchedCapacity(c, relayInfo, true)
+		}
 		if !durable && !settlementStarted && relayInfo.Billing != nil {
 			diagnostics.refund(stage)
 			relayInfo.Billing.Refund(c)
@@ -848,6 +853,12 @@ func executeTaskSubmissionWith(
 		Retry:           common.GetPointer(0),
 	}
 
+	if service.HasVideoRouting(c) {
+		if _, err := service.ConfigureChannelModelCapacity(retryParam, relayInfo); err != nil {
+			logger.LogWarn(c, common.LogText("video capacity lookup failed: %s", err.Error()))
+			return nil, service.TaskErrorWrapperLocal(errors.New(i18n.T(c, i18n.MsgVideoRouteUnavailable)), "video_capacity_unavailable", http.StatusServiceUnavailable)
+		}
+	}
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
 		stage = "select_channel"
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
@@ -906,6 +917,13 @@ func executeTaskSubmissionWith(
 		c.Request.Body = io.NopCloser(bodyStorage)
 
 		stage = "submit"
+		var admissionErr error
+		videoAttempt, admissionErr = retryParam.BeginVideoSubmission(channel.Id)
+		if admissionErr != nil {
+			logger.LogWarn(c, common.LogText("video route admission failed: %s", admissionErr.Error()))
+			taskErr = service.TaskErrorWrapperLocal(errors.New(i18n.T(c, i18n.MsgVideoRouteUnavailable)), "video_route_unavailable", http.StatusServiceUnavailable)
+			break
+		}
 		result, taskErr = submit(c, relayInfo)
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
 			diagnostics.cancelled("after_submit", retryParam.AttemptIndex+1)
@@ -917,6 +935,26 @@ func executeTaskSubmissionWith(
 			break
 		}
 
+		if retryParam.Capacity != nil {
+			service.ReleaseUndispatchedCapacity(c, relayInfo, false)
+			var denied *service.ChannelModelCapacityError
+			if errors.As(taskErr.Error, &denied) {
+				service.FinishVideoSubmission(videoAttempt, false)
+				videoAttempt = nil
+				_, pinned, _ := service.GetChannelConstraints(c).ResolvedPin()
+				if _, forced := c.Get("specific_channel_id"); forced || pinned || relayInfo.LockedChannel != nil {
+					_ = channelCapacityAPIError(c, denied)
+					break
+				}
+				delete(retryParam.AttemptedChannelIds, channel.Id)
+				retryParam.RetryAfterCapacityDenial()
+				taskErr = nil
+				continue
+			}
+		}
+		transient := taskErr.StatusCode >= 500 || taskErr.StatusCode == http.StatusTooManyRequests || taskErr.StatusCode == http.StatusRequestTimeout
+		service.FinishVideoSubmission(videoAttempt, relayInfo.UpstreamRequestStarted && !taskErr.LocalError && transient)
+		videoAttempt = nil
 		taskAPIError := taskSubmissionAPIError(taskErr)
 		relayInfo.LastError = taskAPIError
 		remaining := retryParam.RemainingRetries()
@@ -986,6 +1024,7 @@ func executeTaskSubmissionWith(
 
 	stage = "insert"
 	task := model.InitTask(result.Platform, relayInfo)
+	task.PrivateData.VideoRouting = videoAttempt
 	settlementKey := "task:" + relayInfo.PublicTaskID
 	if request, exists := c.Get("task_request"); exists {
 		task.Properties.RequestParameters = taskRequestParametersFromRequest(request)

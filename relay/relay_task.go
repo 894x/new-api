@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
@@ -553,6 +554,18 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		}
 	}
 
+	// Channel rate limits keep their public model identity. A capacity denial
+	// is a local skip before quota reservation and must never reach the vendor.
+	if service.HasVideoRouting(c) {
+		if err := service.AdmitFinalChannelModelCapacity(c, info, nil); err != nil {
+			var denied *service.ChannelModelCapacityError
+			if errors.As(err, &denied) {
+				return nil, service.TaskErrorWrapperLocal(denied, "channel_model_capacity_exhausted", http.StatusTooManyRequests)
+			}
+			logger.LogWarn(c, common.LogText("video capacity admission failed: %s", err.Error()))
+			return nil, service.TaskErrorWrapperLocal(errors.New(i18n.T(c, i18n.MsgVideoRouteUnavailable)), "video_capacity_unavailable", http.StatusServiceUnavailable)
+		}
+	}
 	// 7. Reserve the safe amount for every routing attempt. A retry can switch
 	// groups and reprice the task, so an existing billing session may need to be
 	// raised before any request body is built or sent upstream.

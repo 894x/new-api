@@ -77,6 +77,46 @@ describe('channel details', () => {
     )
   })
 
+  test.each([true, false])(
+    'shows the chosen resolution and service tier only for admins (admin %s)',
+    (isAdmin) => {
+      renderDetails(isAdmin, {
+        admin_info: {
+          video_routing: {
+            mode: 'smart',
+            reason: 'measured',
+            target_seconds_per_second: 7.75,
+            seconds_per_second: 5.25,
+            score: 5.63,
+            samples: 28,
+            requested: '1920x1080',
+            resolution: '1080p',
+            inherited: false,
+            scope: {
+              service_type_id: 4,
+              model: 'seedance',
+              routing_group: 'standard',
+            },
+          },
+        },
+      })
+      if (isAdmin) {
+        expect(screen.getByText('1920x1080')).toBeVisible()
+        expect(screen.getByText('standard · seedance · 1080p')).toBeVisible()
+        expect(screen.getByText('Service type pool #4')).toBeVisible()
+        expect(screen.getByText('Based on history')).toBeVisible()
+        for (const detail of ['7.75', '5.25', '5.63', '28']) {
+          expect(screen.getByText(detail)).toBeVisible()
+        }
+      } else {
+        expect(screen.queryByText('1920x1080')).not.toBeInTheDocument()
+        expect(screen.queryByText('5.63')).not.toBeInTheDocument()
+        expect(
+          screen.queryByText('Service type pool #4')
+        ).not.toBeInTheDocument()
+      }
+    }
+  )
   test('hides channel diagnostics from non-admins', () => {
     renderDetails(false, {
       admin_info: { use_channel: [198, 211], upstream_retry_count: 1 },

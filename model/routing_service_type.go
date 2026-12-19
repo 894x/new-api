@@ -119,6 +119,9 @@ func DeleteRoutingServiceType(id int, revision string) error {
 		if err := tx.Where("service_type_id = ?", id).Delete(&RoutingServiceTypePool{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("service_type_id = ?", id).Delete(&VideoRoutingPool{}).Error; err != nil {
+			return err
+		}
 		return tx.Delete(&current).Error
 	})
 }

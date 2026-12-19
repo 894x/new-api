@@ -369,6 +369,12 @@ func RouteTaskPluginEndpoint() gin.HandlerFunc {
 			return
 		}
 
+		if endpoint.Protocol == "openai_video" || endpoint.Protocol == pluginruntime.ProtocolVideoGenerations || endpoint.Protocol == pluginruntime.ProtocolWanVideo {
+			if err := prepareVideoSelection(c, request); err != nil {
+				abortWithOpenAiMessage(c, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
 		filter := dto.ChannelFilter{Kind: dto.FilterTaskPluginEndpoint}
 		if endpoint.Protocol == "openai_video" || endpoint.Protocol == pluginruntime.ProtocolVideoGenerations {
 			filter.VideoRelayChannelTypes = generation.VideoRelayChannelTypes()

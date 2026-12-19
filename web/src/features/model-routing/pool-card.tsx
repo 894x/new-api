@@ -54,6 +54,7 @@ import {
 } from '@/lib/admin-permissions'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
+import { isVideoGenerationModel } from '@/lib/video-model'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
@@ -74,6 +75,7 @@ import { PoolChannelList } from './pool-channel-list'
 import { PoolModeSelect } from './pool-mode-select'
 import { PoolMonitorDisplay } from './pool-monitor-display'
 import { PoolTuningPanel } from './pool-tuning-panel'
+import { VideoPoolControl } from './video-pool-control'
 
 const poolFormSchema = z.object({
   mode: z.enum(['priority', 'smart', 'discount']),
@@ -299,6 +301,42 @@ export function PoolCard(props: {
     save.mutate(data)
   }
 
+  const videoShortcut =
+    !!props.pool.video_resolutions?.length ||
+    isVideoGenerationModel(props.pool.model)
+  const videoControl = (
+    <VideoPoolControl
+      scope={{
+        model: props.pool.model,
+        routing_group: props.pool.routing_group,
+        service_type_id: props.pool.service_type_id,
+      }}
+      canWrite={props.canWrite}
+      disabled={dirty || save.isPending || restore.isPending}
+      resolutions={props.pool.video_resolutions}
+    />
+  )
+  if (props.pool.video_only) {
+    return (
+      <Card className='min-w-0 gap-3 py-4'>
+        <CardHeader className='px-3'>
+          <PoolCardTitle
+            model={props.pool.model}
+            targetLabel={props.targetLabel}
+          />
+        </CardHeader>
+        <CardContent className='space-y-3 px-3'>
+          <Badge variant='secondary'>
+            {props.groupLabel ?? props.pool.routing_group}
+          </Badge>
+          <p className='text-muted-foreground text-xs'>
+            {t('The default pool is inherited.')}
+          </p>
+          {videoControl}
+        </CardContent>
+      </Card>
+    )
+  }
   return (
     <PoolMonitorDisplay
       embedded={props.embedded}
@@ -424,6 +462,7 @@ export function PoolCard(props: {
                       )}
                     </p>
                   </div>
+                  {!videoShortcut && videoControl}
                   <EarlyChunkSettings
                     value={values.tuning.chat_early_chunk}
                     disabled={disabled}
@@ -455,6 +494,7 @@ export function PoolCard(props: {
               {t(ROUTING_MODE_LABELS[values.mode])}
             </span>
           </div>
+          {videoShortcut && videoControl}
         </CardHeader>
         <form
           className='contents'
