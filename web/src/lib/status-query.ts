@@ -22,6 +22,7 @@ import { getStatus } from '@/lib/api'
 import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
 import { applyFaviconToDom } from '@/lib/dom-utils'
 import {
+  getLogo,
   useSystemConfigStore,
   type CurrencyConfig,
   type CurrencyDisplayType,
@@ -84,7 +85,8 @@ export function mapStatusDataToConfig(
       DEFAULT_CURRENCY_CONFIG.usdExchangeRate
     ),
     customCurrencySymbol:
-      (data.custom_currency_symbol as string | undefined)?.trim() ||
+      (typeof data.custom_currency_symbol === 'string' &&
+        data.custom_currency_symbol.trim()) ||
       DEFAULT_CURRENCY_CONFIG.customCurrencySymbol,
     customCurrencyExchangeRate: toNumber(
       data.custom_currency_exchange_rate,
@@ -94,7 +96,7 @@ export function mapStatusDataToConfig(
 
   return {
     systemName: (data.system_name as string | undefined) || DEFAULT_SYSTEM_NAME,
-    logo: (data.logo as string | undefined) || DEFAULT_LOGO,
+    logo: (typeof data.logo === 'string' && data.logo.trim()) || DEFAULT_LOGO,
     footerHtml: data.footer_html as string | undefined,
     demoSiteEnabled: data.demo_site_enabled as boolean | undefined,
     displayTokenStatEnabled: data.display_token_stat_enabled as
@@ -126,19 +128,47 @@ function writeCachedStatus(status: StatusData | null): void {
   }
 }
 
-/**
- * The single `/api/status` request.
- *
- * Keep the favicon in sync on every refresh, even on pages without a logo.
- */
+function syncSystemConfig(status: StatusData): void {
+  useSystemConfigStore.getState().setConfig(mapStatusDataToConfig(status))
+  applyFaviconToDom(getLogo())
+}
+
+function applySystemTitle(name: unknown): void {
+  if (typeof name !== 'string' || !name) return
+  document.title = name
+  document.querySelector('meta[name="title"]')?.setAttribute('content', name)
+}
+
+/** Restore the page and tab together, then prime the shared query before React mounts. */
+export async function initializeSystemBranding(
+  queryClient: QueryClient
+): Promise<void> {
+  try {
+    window.localStorage.removeItem('system-config-storage')
+  } catch {
+    // The legacy store may be inaccessible in private mode.
+  }
+  const cached = readCachedStatus()
+  if (cached) {
+    syncSystemConfig(cached)
+    applySystemTitle(cached.system_name)
+  }
+
+  const status = await ensureStatus(queryClient).catch(() => null)
+  if (status) {
+    applySystemTitle(status.system_name)
+  } else if (!cached) {
+    // Avoid flashing the default icon while a custom logo may still arrive.
+    applyFaviconToDom(getLogo())
+  }
+}
+
 async function fetchStatus(): Promise<StatusData | null> {
   const status = (await getStatus()) as StatusData | null
 
   if (status) {
     try {
-      const config = mapStatusDataToConfig(status)
-      if (config.logo) applyFaviconToDom(config.logo)
-      useSystemConfigStore.getState().setConfig(config)
+      syncSystemConfig(status)
     } catch (err) {
       if (import.meta.env.DEV) {
         // eslint-disable-next-line no-console

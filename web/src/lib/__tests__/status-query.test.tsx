@@ -22,6 +22,7 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
 import { useStatus } from '@/hooks/use-status'
+import { useSystemConfig } from '@/hooks/use-system-config'
 import { api } from '@/lib/api'
 import { DEFAULT_LOGO } from '@/lib/constants'
 import {
@@ -31,9 +32,10 @@ import {
 import {
   STATUS_QUERY_KEY,
   ensureStatus,
+  initializeSystemBranding,
   statusQueryOptions,
 } from '@/lib/status-query'
-import { useSystemConfigStore } from '@/stores/system-config-store'
+import { getLogo, useSystemConfigStore } from '@/stores/system-config-store'
 
 /**
  * Guards the deduplication contract of the shared `['status']` query: several
@@ -94,6 +96,55 @@ afterEach(() => {
 })
 
 describe('site favicon', () => {
+  test.each([
+    { logo: '/cached.svg', expected: '/cached.svg' },
+    { logo: '', expected: DEFAULT_LOGO },
+  ])(
+    'restores "$logo" for both the page and tab before a failed refresh',
+    async ({ logo, expected }) => {
+      const queryClient = createQueryClient()
+      window.localStorage.setItem('status', JSON.stringify({ logo }))
+      window.localStorage.setItem(
+        'system-config-storage',
+        JSON.stringify({ state: { config: { logo: '/obsolete.png' } } })
+      )
+      apiClient.get = async () => {
+        throw new Error('Status unavailable')
+      }
+
+      const refresh = initializeSystemBranding(queryClient)
+      const { result } = renderHook(() => useSystemConfig(), {
+        wrapper: wrapper(queryClient),
+      })
+      expect(result.current.logo).toBe(expected)
+      expect(document.head.querySelector('link[rel~="icon"]')).toHaveAttribute(
+        'href',
+        expected
+      )
+      expect(window.localStorage.getItem('system-config-storage')).toBeNull()
+
+      await refresh
+      expect(result.current.logo).toBe(expected)
+      expect(document.head.querySelector('link[rel~="icon"]')).toHaveAttribute(
+        'href',
+        expected
+      )
+    }
+  )
+
+  test('uses the default logo for both surfaces when the cache is unreadable and the network fails', async () => {
+    window.localStorage.setItem('status', '{')
+    apiClient.get = async () => {
+      throw new Error('Status unavailable')
+    }
+    await initializeSystemBranding(createQueryClient())
+    expect(getLogo()).toBe(DEFAULT_LOGO)
+    expect(document.head.querySelector('link[rel~="icon"]')).toHaveAttribute(
+      'href',
+      DEFAULT_LOGO
+    )
+  })
+
   test('uses the site logo on first load and replaces it when settings change', async () => {
     const queryClient = createQueryClient()
     const placeholder = document.createElement('link')
@@ -109,6 +160,8 @@ describe('site favicon', () => {
       const icons = document.head.querySelectorAll('link[rel~="icon"]')
       expect(icons).toHaveLength(1)
       expect(icons[0]).toHaveAttribute('href', logo || DEFAULT_LOGO)
+      expect(getLogo()).toBe(logo || DEFAULT_LOGO)
+      expect(window.localStorage.getItem('system-config-storage')).toBeNull()
     }
   })
 

@@ -27,7 +27,6 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createJSONStorage } from 'zustand/middleware'
 
 import { api } from '@/lib/api'
 import {
@@ -54,22 +53,7 @@ function pricingModel(overrides: Partial<PricingModel> = {}): PricingModel {
 }
 
 let queryClient: QueryClient
-const originalStorage = useSystemConfigStore.persist.getOptions().storage
 beforeEach(() => {
-  const storage = new Map<string, string>()
-  vi.stubGlobal('localStorage', {
-    getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => storage.set(key, value),
-    removeItem: (key: string) => storage.delete(key),
-    clear: () => storage.clear(),
-    key: (index: number) => [...storage.keys()][index] ?? null,
-    get length() {
-      return storage.size
-    },
-  })
-  useSystemConfigStore.persist.setOptions({
-    storage: createJSONStorage(() => localStorage),
-  })
   useSystemConfigStore.getState().setConfig({
     currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: 'USD' },
   })
@@ -83,8 +67,6 @@ afterEach(() => {
     .getState()
     .setConfig({ currency: { ...DEFAULT_CURRENCY_CONFIG } })
   vi.useRealTimers()
-  vi.unstubAllGlobals()
-  useSystemConfigStore.persist.setOptions({ storage: originalStorage })
 })
 
 describe('model cards', () => {

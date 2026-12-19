@@ -17,7 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
 
 import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
 
@@ -65,43 +64,30 @@ interface SystemConfigState {
   setLoading: (loading: boolean) => void
 }
 
-/**
- * System configuration store with automatic persistence
- * Manages system name, logo, footer HTML and loading states
- */
-export const useSystemConfigStore = create<SystemConfigState>()(
-  persist(
-    (set) => ({
+// The status snapshot is the only persisted configuration. Image readiness
+// belongs to the current document and must not survive a reload.
+export const useSystemConfigStore = create<SystemConfigState>((set) => ({
+  config: {
+    systemName: DEFAULT_SYSTEM_NAME,
+    logo: DEFAULT_LOGO,
+    currency: { ...DEFAULT_CURRENCY_CONFIG },
+  },
+  loading: true,
+  loadedLogoUrl: DEFAULT_LOGO,
+  setConfig: (newConfig) =>
+    set((state) => ({
       config: {
-        systemName: DEFAULT_SYSTEM_NAME,
-        logo: DEFAULT_LOGO,
-        currency: { ...DEFAULT_CURRENCY_CONFIG },
+        ...state.config,
+        ...newConfig,
+        currency: {
+          ...state.config.currency,
+          ...newConfig.currency,
+        },
       },
-      loading: true,
-      loadedLogoUrl: DEFAULT_LOGO,
-      setConfig: (newConfig) =>
-        set((state) => ({
-          config: {
-            ...state.config,
-            ...newConfig,
-            currency: {
-              ...state.config.currency,
-              ...(newConfig.currency ?? {}),
-            },
-          },
-        })),
-      setLoadedLogoUrl: (url) => set({ loadedLogoUrl: url }),
-      setLoading: (loading) => set({ loading }),
-    }),
-    {
-      name: 'system-config-storage',
-      partialize: (state) => ({
-        config: state.config,
-        loadedLogoUrl: state.loadedLogoUrl,
-      }),
-    }
-  )
-)
+    })),
+  setLoadedLogoUrl: (url) => set({ loadedLogoUrl: url }),
+  setLoading: (loading) => set({ loading }),
+}))
 
 // Selector helpers for convenience
 export const getSystemName = () =>
