@@ -16,11 +16,11 @@ func TestBuiltInTaskPluginCapabilities(t *testing.T) {
 	for _, meta := range jsplugin.DefaultRegistry.Snapshot().Factory {
 		require.NotEmpty(t, meta.Capabilities, "built-in plugin %s must declare capabilities", meta.Key)
 		switch meta.Key {
-		case "alibaba", "doubao", "linshuai":
+		case "alibaba", "doubao":
 			assert.ElementsMatch(t, []string{"image", "video"}, meta.Capabilities, meta.Key)
 		case "sunoapi":
 			assert.ElementsMatch(t, []string{"text", "audio"}, meta.Capabilities, meta.Key)
-		case "google", "hailuo", "huahuo", "jimeng", "kling", "manju", "moyu-wan3", "scenora",
+		case "google", "hailuo", "huahuo", "jimeng", "kling", "linshuai", "manju", "moyu-wan3", "scenora",
 			"seedance-sls", "sora", "tencent-tokenhub", "vertex-ai", "vidu", "xai":
 			assert.Equal(t, []string{"video"}, meta.Capabilities, meta.Key)
 		}

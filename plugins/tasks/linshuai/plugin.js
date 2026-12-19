@@ -1,42 +1,33 @@
-// Routing names only. Map a routing name to a vendor model, or map each
-// vendor display name to its routing name to serve several models per channel.
-const VIDEO = "linshuai-video";
-const IMAGE = "linshuai-image";
+const SEEDANCE_MODELS = [
+  "doubao-seedance-2-5-260628",
+  "doubao-seedance-2-5-flash-261115",
+  "doubao-seedance-2-0-fast-260128",
+];
+const VIDEO_MODELS = [...SEEDANCE_MODELS, "MiniMax-H3", "happywan"];
+// Stored tasks can still carry the old routing names.
+const LEGACY_VIDEO = "linshuai-video";
+const LEGACY_IMAGE = "linshuai-image";
 
 export const meta = {
   apiVersion: 1,
   key: "linshuai",
-  capabilities: ["image", "video"],
+  capabilities: ["video"],
   name: "Linshuai",
   icon: "text:LS",
-  version: "1.0.1",
+  version: "2.0.0",
   author: { name: "QuantumNous" },
-  description: { en: "Video and image generation via Linshuai", zh: "通过 Linshuai 生成视频和图片" },
+  description: { en: "Video generation via Linshuai", zh: "通过 Linshuai 生成视频" },
   baseUrl: "https://api.linshuai.cc",
-  models: [VIDEO, IMAGE],
+  models: VIDEO_MODELS,
   fetchMode: "per_task",
   protocols: [
-    { name: "openai_video", models: [VIDEO] },
-    { name: "video_generations", models: [VIDEO] },
-    { name: "openai_image", models: [IMAGE] },
+    { name: "openai_video", models: VIDEO_MODELS },
+    { name: "video_generations", models: VIDEO_MODELS },
   ],
   usageSchema: {
     seconds: { type: "number", unit: "second", description: { en: "Video generation unit price", zh: "视频生成单价" } },
     requests: { type: "number", unit: "count", unitLabel: { en: "request", zh: "次" }, description: { en: "Video request unit price", zh: "视频请求单价" } },
   },
-  usageProfiles: [
-    {
-      models: [IMAGE],
-      schema: {
-        image_count: {
-          type: "number",
-          unit: "count",
-          unitLabel: { en: "image", zh: "张" },
-          description: { en: "Image generation unit price", zh: "图片生成单价" },
-        },
-      },
-    },
-  ],
 };
 
 function apiRoot(ctx) {
@@ -110,17 +101,15 @@ function generationBody(request, model, image) {
 }
 
 function decodeRequest(ctx) {
-  const image = ctx.protocol === "openai_image";
-  if (ctx.operation === "edit") throw new Error("Linshuai does not support image editing");
   let request = ctx.body.value;
-  if (!image && ctx.body.kind === "multipart") {
+  if (ctx.body.kind === "multipart") {
     if (ctx.body.files?.length) throw new Error("Use public HTTPS references instead of uploaded files");
     request = Object.fromEntries(
       Object.entries(ctx.body.fields).map(([name, values]) => [name.replace(/\[\]$/, ""), values.length === 1 ? values[0] : values])
     );
   } else if (ctx.body.kind !== "json") throw new Error("A JSON body is required");
-  const body = generationBody(request, ctx.model, image);
-  const action = image ? "text_to_image" : body.reference_images || body.videos || body.audios ? "reference_to_video" : "text_to_video";
+  const body = generationBody(request, ctx.model, false);
+  const action = body.reference_images || body.videos || body.audios ? "reference_to_video" : "text_to_video";
   return { kind: "submit", model: ctx.model, action, requestBody: body };
 }
 
@@ -133,26 +122,21 @@ export const protocols = {
       return task.status === "SUCCESS" ? { url: task.result_url } : {};
     },
   },
-  openai_image: {
-    decodeRequest,
-    render(_ctx, task) {
-      if (!httpsURL(task.result_url)) throw new Error("Image URL unavailable");
-      return { data: [{ url: task.result_url }] };
-    },
-  },
 };
 
 function isImage(ctx) {
-  return ctx.model === IMAGE || ctx.upstreamModel === IMAGE || ctx.action === "text_to_image";
+  return ctx.model === LEGACY_IMAGE || ctx.upstreamModel === LEGACY_IMAGE || ctx.action === "text_to_image";
 }
 
 export function buildSubmitRequest(ctx) {
   if (ctx.files?.length) throw new Error("Only public HTTPS references are supported");
   const image = isImage(ctx);
   const target = ctx.upstreamModel || ctx.model;
-  const model = target === VIDEO || target === IMAGE ? ctx.model : target;
-  if (ctx.modelMappingResolved && (model === VIDEO || model === IMAGE)) throw new Error("Configure a Linshuai model mapping on the channel");
-  if (image && (ctx.model === VIDEO || target === VIDEO)) throw new Error("Invalid Linshuai image model mapping");
+  const model = target === LEGACY_VIDEO || target === LEGACY_IMAGE ? ctx.model : target;
+  if (ctx.modelMappingResolved && (model === LEGACY_VIDEO || model === LEGACY_IMAGE || SEEDANCE_MODELS.includes(model))) {
+    throw new Error("Configure a Linshuai model mapping on the channel");
+  }
+  if (image && (ctx.model === LEGACY_VIDEO || target === LEGACY_VIDEO)) throw new Error("Invalid Linshuai image model mapping");
   return {
     method: "POST",
     url: apiRoot(ctx) + (image ? "/images/generations" : "/videos/generations"),

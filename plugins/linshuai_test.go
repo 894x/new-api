@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -16,37 +17,33 @@ func TestBuiltInLinshuaiGeneration(t *testing.T) {
 	plugin, found := generation.Get("linshuai")
 	require.True(t, found)
 	require.NoError(t, jsplugin.ValidateV1Meta(plugin.Meta))
+	assert.ElementsMatch(t, []string{
+		"doubao-seedance-2-5-260628", "doubao-seedance-2-5-flash-261115", "doubao-seedance-2-0-fast-260128", "MiniMax-H3", "happywan",
+	}, plugin.Meta.Models)
+	assert.Empty(t, generation.LookupEndpointCandidates("POST", "/v1/videos", "linshuai-video"))
+	assert.Empty(t, generation.LookupEndpointCandidates("POST", "/v1/video/generations", "linshuai-video"))
+	assert.Empty(t, generation.LookupEndpointCandidates("POST", "/v1/images/generations", "linshuai-image"))
 
 	for _, tc := range []struct {
 		path, protocol, model, upstream, request, endpoint, payload, usage string
 	}{
 		{
-			"/v1/video/generations", "video_generations", "vendor-video", "linshuai-video",
+			"/v1/video/generations", "video_generations", "doubao-seedance-2-5-260628", "sd25-1-pro",
 			`{"prompt":"waves","seconds":"7","size":"1280x720","resolution":"720p","image_urls":["https://example.com/a"],"audios":["https://example.com/b"],"videos":["https://example.com/c"],"requests":50}`,
 			"/videos/generations",
-			`{"model":"vendor-video","prompt":"waves","seconds":7,"aspect_ratio":"16:9","resolution":"720p","reference_images":["https://example.com/a"],"audios":["https://example.com/b"],"videos":["https://example.com/c"]}`,
+			`{"model":"sd25-1-pro","prompt":"waves","seconds":7,"aspect_ratio":"16:9","resolution":"720p","reference_images":["https://example.com/a"],"audios":["https://example.com/b"],"videos":["https://example.com/c"]}`,
 			`{"seconds":7,"requests":1}`,
 		},
 		{
-			"/v1/videos", "openai_video", "linshuai-video", "vendor-video",
+			"/v1/videos", "openai_video", "happywan", "happywan",
 			`{"prompt":"waves"}`, "/videos/generations",
-			`{"model":"vendor-video","prompt":"waves","seconds":10}`, `{"seconds":10,"requests":1}`,
-		},
-		{
-			"/v1/images/generations", "openai_image", "vendor-image", "linshuai-image",
-			`{"prompt":"sunrise","aspect_ratio":"3:4","n":1,"response_format":"b64_json"}`, "/images/generations",
-			`{"model":"vendor-image","prompt":"sunrise","aspect_ratio":"3:4"}`, `{"image_count":1}`,
+			`{"model":"happywan","prompt":"waves","seconds":10}`, `{"seconds":10,"requests":1}`,
 		},
 	} {
 		t.Run(tc.protocol, func(t *testing.T) {
-			route := tc.upstream
-			if tc.model == "linshuai-video" {
-				route = tc.model
-			}
-			binding, found := generation.LookupEndpoint("POST", tc.path, route)
-			require.True(t, found)
-			require.Same(t, plugin, binding.Plugin)
-			require.Equal(t, tc.protocol, binding.Protocol)
+			assert.True(t, slices.ContainsFunc(generation.LookupEndpointCandidates("POST", tc.path, tc.model), func(binding jsplugin.ProtocolBinding) bool {
+				return binding.Plugin == plugin && binding.Protocol == tc.protocol
+			}), "Linshuai must be a candidate for %s", tc.model)
 			var request map[string]any
 			require.NoError(t, common.UnmarshalJsonStr(tc.request, &request))
 			intent, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{tc.protocol, "decodeRequest"}, map[string]any{
@@ -92,20 +89,22 @@ func TestBuiltInLinshuaiGeneration(t *testing.T) {
 func TestLinshuaiRejectsUnsupportedRequests(t *testing.T) {
 	plugin, ok := jsplugin.DefaultRegistry.Generation().Get("linshuai")
 	require.True(t, ok)
+	const seedance = "doubao-seedance-2-5-260628"
 	for _, tc := range []struct {
-		model, body string
+		model, upstream, body string
 	}{
-		{"linshuai-video", `{"prompt":"waves","seconds":0}`},
-		{"linshuai-video", `{"prompt":"waves","duration":"3601"}`},
-		{"linshuai-video", `{"prompt":"waves","seconds":1.5}`},
-		{"linshuai-video", `{"prompt":"waves","reference_images":["data:image/png;base64,abc"]}`},
-		{"linshuai-image", `{"prompt":"sunrise","n":2}`},
-		{"linshuai-image", `{"prompt":"sunrise","image":"https://example.com/a"}`},
+		{seedance, "sd25-1-pro", `{"prompt":"waves","seconds":0}`},
+		{seedance, "sd25-1-pro", `{"prompt":"waves","duration":"3601"}`},
+		{seedance, "sd25-1-pro", `{"prompt":"waves","seconds":1.5}`},
+		{seedance, "sd25-1-pro", `{"prompt":"waves","reference_images":["data:image/png;base64,abc"]}`},
+		{seedance, seedance, `{"prompt":"waves","seconds":7}`},
+		{"linshuai-image", "vendor-model", `{"prompt":"sunrise","n":2}`},
+		{"linshuai-image", "vendor-model", `{"prompt":"sunrise","image":"https://example.com/a"}`},
 	} {
 		var request map[string]any
 		require.NoError(t, common.UnmarshalJsonStr(tc.body, &request))
 		_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
-			"model": tc.model, "upstreamModel": "vendor-model", "modelMappingResolved": true, "baseUrl": "https://api.example", "requestBody": request,
+			"model": tc.model, "upstreamModel": tc.upstream, "modelMappingResolved": true, "baseUrl": "https://api.example", "requestBody": request,
 		})
 		assert.Error(t, err, tc.body)
 	}
@@ -159,10 +158,6 @@ func TestLinshuaiTaskLifecycle(t *testing.T) {
 			continue
 		}
 		require.Equal(t, "SUCCESS", parsed["status"])
-		rendered, err := engine.CallPath(t.Context(), "protocols", []string{"openai_image", "render"}, nil, map[string]any{"result_url": parsed["url"]})
-		require.NoError(t, err)
-		data, err := common.Marshal(rendered)
-		require.NoError(t, err)
-		assert.JSONEq(t, `{"data":[{"url":"https://cdn.example/image"}]}`, string(data))
+		assert.Equal(t, "https://cdn.example/image", parsed["url"])
 	}
 }

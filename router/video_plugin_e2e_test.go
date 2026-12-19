@@ -23,6 +23,10 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	builtinplugins "github.com/QuantumNous/new-api/plugins"
+	pluginadaptor "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -213,6 +217,114 @@ func (f *videoPluginE2EFixture) request(t *testing.T, method, path, token string
 	data, err := io.ReadAll(response.Body)
 	require.NoError(t, err)
 	return response.StatusCode, response.Header, data
+}
+
+func TestLinshuaiOfficialModelRouting(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, projecti18n.Init())
+	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.ChannelModelOverride{}))
+	ratio_setting.InitRatioSettings()
+	previousCache := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = true
+	t.Cleanup(func() { common.MemoryCacheEnabled = previousCache })
+
+	user := model.User{Username: "linshuai-routing", Group: "default", Status: common.UserStatusEnabled}
+	require.NoError(t, model.DB.Create(&user).Error)
+	require.NoError(t, model.DB.Create(&model.Token{
+		UserId: user.Id, Key: "linshuairoutingtest", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true,
+	}).Error)
+	const (
+		pro   = "doubao-seedance-2-5-260628"
+		flash = "doubao-seedance-2-5-flash-261115"
+		fast  = "doubao-seedance-2-0-fast-260128"
+		h3    = "MiniMax-H3"
+		wan   = "happywan"
+	)
+	primaryModels := []string{pro, flash, fast, h3, wan}
+	primaryMapping := map[string]string{pro: "sd25-1-pro", flash: "sd25-1-flash", fast: "2.0fast"}
+	secondaryModels := []string{pro, fast}
+	secondaryMapping := map[string]string{pro: "sd2.5", fast: "sd2.0-fast"}
+	for _, fixture := range []struct {
+		id       int
+		priority int64
+		models   []string
+		mapping  map[string]string
+	}{
+		{215, 20, primaryModels, primaryMapping},
+		{216, 10, secondaryModels, secondaryMapping},
+	} {
+		mapping, err := common.Marshal(fixture.mapping)
+		require.NoError(t, err)
+		channel := model.Channel{
+			Id: fixture.id, Name: "Linshuai fixture", Type: constant.ChannelTypeTaskPlugin,
+			Group: "default", Key: "test-key", BaseURL: common.GetPointer("https://example.invalid"),
+			Status: common.ChannelStatusEnabled, Priority: &fixture.priority,
+			Models: strings.Join(fixture.models, ","), ModelMapping: common.GetPointer(string(mapping)),
+			Setting: common.GetPointer(`{"task_plugin_key":"linshuai"}`),
+		}
+		require.NoError(t, model.DB.Create(&channel).Error)
+		require.NoError(t, channel.AddAbilities(nil))
+	}
+	model.InitChannelCache()
+
+	engine := gin.New()
+	engine.Use(middleware.BodyStorageCleanup())
+	endpoints := []struct{ path, protocol string }{
+		{"/v1/videos", "openai_video"},
+		{"/v1/video/generations", "video_generations"},
+	}
+	for _, endpoint := range endpoints {
+		handlers, err := taskPluginProtocolHandlers(endpoint.protocol, "create")
+		require.NoError(t, err)
+		// Build the actual upstream payload without sending it or charging the user.
+		handlers[len(handlers)-1] = func(c *gin.Context) {
+			pinned := c.MustGet(pluginruntime.ContextKeyPinnedEndpoint).(pluginruntime.PinnedEndpoint)
+			info, err := relaycommon.GenRelayInfo(c, types.RelayFormatTask, nil, nil)
+			require.NoError(t, err)
+			info.InitChannelMeta(c)
+			require.NoError(t, helper.ModelMappedHelper(c, info, nil))
+			adaptor := pluginadaptor.New(pinned.Plugin)
+			adaptor.Init(info)
+			require.Nil(t, adaptor.ValidateRequestAndSetAction(c, info))
+			require.Nil(t, adaptor.ValidateMappedRequest(c, info))
+			body, err := adaptor.BuildRequestBody(c, info)
+			require.NoError(t, err)
+			var payload map[string]any
+			require.NoError(t, common.DecodeJson(body, &payload))
+			c.JSON(http.StatusOK, gin.H{
+				"channel": common.GetContextKeyInt(c, constant.ContextKeyChannelId),
+				"plugin":  pinned.Plugin.Meta.Key, "model": info.OriginModelName, "payload": payload,
+			})
+		}
+		engine.POST(endpoint.path, handlers...)
+	}
+	checkRoutes := func(channel int, models []string, mapping map[string]string) {
+		for _, endpoint := range endpoints {
+			for _, name := range models {
+				body, err := common.Marshal(gin.H{"model": name, "prompt": "A wave", "resolution": "720p", "seconds": 10})
+				require.NoError(t, err)
+				request := httptest.NewRequest(http.MethodPost, endpoint.path, bytes.NewReader(body))
+				request.Header.Set("Content-Type", "application/json")
+				request.Header.Set("Authorization", "Bearer linshuairoutingtest")
+				response := httptest.NewRecorder()
+				engine.ServeHTTP(response, request)
+				require.Equal(t, http.StatusOK, response.Code, "%s %s: %s", endpoint.path, name, response.Body.String())
+				upstream := mapping[name]
+				if upstream == "" {
+					upstream = name
+				}
+				expected, err := common.Marshal(gin.H{
+					"channel": channel, "plugin": "linshuai", "model": name,
+					"payload": gin.H{"model": upstream, "prompt": "A wave", "resolution": "720p", "seconds": 10},
+				})
+				require.NoError(t, err)
+				assert.JSONEq(t, string(expected), response.Body.String(), "%s %s", endpoint.path, name)
+			}
+		}
+	}
+	checkRoutes(215, primaryModels, primaryMapping)
+	require.True(t, model.UpdateChannelStatus(215, "test-key", common.ChannelStatusManuallyDisabled, "local routing test"))
+	checkRoutes(216, secondaryModels, secondaryMapping)
 }
 
 func TestDoubaoPluginForwardsDirectMedia(t *testing.T) {
