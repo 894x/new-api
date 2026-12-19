@@ -44,6 +44,41 @@ import type { PricingModel, BillingUsageSchema } from '../types'
 
 vi.mock('@visactor/react-vchart', () => ({ VChart: () => null }))
 
+it('shows the selected billing group video prices without reapplying its multiplier', () => {
+  const video: PricingModel = {
+    id: 1,
+    model_name: 'video-fixture',
+    quota_type: 1,
+    model_ratio: 0,
+    completion_ratio: 0,
+    model_price: 1,
+    enable_groups: ['basic', 'premium'],
+    group_ratio: { basic: 1, premium: 0.5 },
+    group_model_prices: [
+      {
+        group: 'basic',
+        model: 'video-fixture',
+        resolution: '1080p',
+        unit: 'second',
+        price: 0.45,
+      },
+      {
+        group: 'premium',
+        model: 'video-fixture',
+        resolution: '1080p',
+        unit: 'second',
+        price: 0.35,
+      },
+    ],
+  }
+  render(
+    <ModelPriceCell model={video} options={{ selectedGroup: 'premium' }} />
+  )
+  expect(screen.getByText('1080p')).toBeVisible()
+  expect(screen.getByText(/\$0\.35.*Per second/)).toBeVisible()
+  expect(screen.queryByText(/0\.45|0\.175/)).not.toBeInTheDocument()
+})
+
 it('shows an explicit free request price alongside token prices with distinct units', () => {
   render(
     <DynamicPricingBreakdown

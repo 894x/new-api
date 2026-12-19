@@ -55,6 +55,14 @@ export type BillingPluginVariant = {
   billing_usage_examples?: BillingUsageExample[]
 }
 
+export type DirectGroupModelPrice = {
+  group: string
+  model: string
+  resolution?: string
+  unit: 'request' | 'second'
+  price: number
+}
+
 export type PricingModel = {
   billing_plugin_variants?: BillingPluginVariant[]
   id: number
@@ -79,6 +87,7 @@ export type PricingModel = {
   supported_endpoint_types?: string[]
   key?: string
   group_ratio?: Record<string, number>
+  group_model_prices?: DirectGroupModelPrice[]
   /** Billing mode (e.g. "tiered_expr") used to flag dynamic pricing */
   billing_mode?: string
   /** Raw expression describing dynamic / tiered billing */
@@ -128,6 +137,7 @@ export type PricingData = {
   vendors: PricingVendor[]
   group_ratio: Record<string, number>
   group_model_ratio?: Record<string, Record<string, number>>
+  group_model_prices?: DirectGroupModelPrice[]
   usable_group: Record<string, { desc: string; ratio: number }>
   supported_endpoint: Record<string, string>
   auto_groups: string[]

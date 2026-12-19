@@ -1,3 +1,19 @@
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import { useWatch, type UseFormReturn } from 'react-hook-form'
+import { useTranslation } from 'react-i18next'
+
+import {
+  sideDrawerContentClassName,
+  sideDrawerFormClassName,
+  sideDrawerHeaderClassName,
+} from '@/components/drawer-layout'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,22 +33,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { AlertTriangle, Code2, Eye, HelpCircle } from '@/components/icons'
-import {
-  memo,
-  useCallback,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react'
-import { useWatch, type UseFormReturn } from 'react-hook-form'
-import { useTranslation } from 'react-i18next'
-
-import {
-  sideDrawerContentClassName,
-  sideDrawerFormClassName,
-  sideDrawerHeaderClassName,
-} from '@/components/drawer-layout'
 import { JsonCodeEditor } from '@/components/json-code-editor'
 import {
   Accordion,
@@ -42,14 +42,6 @@ import {
 } from '@/components/ui/accordion'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import {
   Form,
   FormControl,
@@ -68,6 +60,14 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 
 import {
   SettingsForm,
@@ -77,6 +77,7 @@ import {
 import { SettingsPageActionsPortal } from '../components/settings-page-context'
 import { safeJsonParse } from '../utils/json-parser'
 import { safeNumberFieldProps } from '../utils/numeric-field'
+import { GroupModelPriceEditor } from './group-model-price-editor'
 import { GroupModelTieredRatioEditor } from './group-model-tiered-ratio-editor'
 import {
   GroupRatioVisualEditor,
@@ -89,6 +90,7 @@ type GroupFormValues = {
   UserUsableGroups: string
   GroupGroupRatio: string
   GroupGroupModelRatio?: string
+  GroupModelPrices?: string
   AutoGroups: string
   MaxTokenAutoGroups: number
   DefaultUseAutoGroup: boolean
@@ -304,6 +306,22 @@ export const GroupRatioForm = memo(function GroupRatioForm({
               }
             />
 
+            {section === 'pricing' && (
+              <FormField
+                control={form.control}
+                name='GroupModelPrices'
+                render={({ field, fieldState }) => (
+                  <FormItem data-invalid={fieldState.invalid}>
+                    <GroupModelPriceEditor
+                      value={field.value ?? '[]'}
+                      groups={pricingGroupNames}
+                      onChange={field.onChange}
+                    />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
             <FormField
               control={form.control}
               name='ModelTieredRatios'
@@ -551,6 +569,25 @@ export const GroupRatioForm = memo(function GroupRatioForm({
               )}
             />
 
+            <FormField
+              control={form.control}
+              name='GroupModelPrices'
+              render={({ field, fieldState }) => (
+                <FormItem data-invalid={fieldState.invalid}>
+                  <FormLabel>{t('Direct group model prices')}</FormLabel>
+                  <FormControl>
+                    <JsonCodeEditor
+                      value={field.value ?? '[]'}
+                      onChange={field.onChange}
+                      name={field.name}
+                      onBlur={field.onBlur}
+                      textareaRef={field.ref}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
             <FormField
               control={form.control}
               name='ModelTieredRatios'

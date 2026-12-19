@@ -78,6 +78,7 @@ type BillingSnapshot struct {
 	QuotaPerUnit              float64            `json:"quota_per_unit"`
 	ExprVersion               int                `json:"expr_version"`
 	TaskUsageBilling          bool               `json:"task_usage_billing,omitempty"`
+	GroupModelPriceUnit       string             `json:"group_model_price_unit,omitempty"`
 	UsageFacts                map[string]any     `json:"usage_facts,omitempty"`
 	RequestInput              *RequestInput      `json:"request_input,omitempty"`
 	RequestRules              []RequestRuleTrace `json:"request_rules,omitempty"`

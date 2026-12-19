@@ -143,8 +143,9 @@ type OptionUpdateRequest struct {
 }
 
 type groupPricingOptionUpdateRequest struct {
-	GroupRatio        string `json:"group_ratio"`
-	ModelTieredRatios string `json:"model_tiered_ratios"`
+	GroupRatio        string  `json:"group_ratio"`
+	ModelTieredRatios string  `json:"model_tiered_ratios"`
+	GroupModelPrices  *string `json:"group_model_prices"`
 }
 
 func UpdateGroupPricingOptions(c *gin.Context) {
@@ -157,16 +158,22 @@ func UpdateGroupPricingOptions(c *gin.Context) {
 		return
 	}
 
-	if err := model.UpdateOptionsBulk(map[string]string{
+	updates := map[string]string{
 		"GroupRatio":                             request.GroupRatio,
 		ratio_setting.ModelTieredRatiosOptionKey: request.ModelTieredRatios,
-	}); err != nil {
+	}
+	keys := []string{"GroupRatio", ratio_setting.ModelTieredRatiosOptionKey}
+	if request.GroupModelPrices != nil {
+		updates[ratio_setting.GroupModelPricesOptionKey] = *request.GroupModelPrices
+		keys = append(keys, ratio_setting.GroupModelPricesOptionKey)
+	}
+	if err := model.UpdateOptionsBulk(updates); err != nil {
 		common.ApiError(c, err)
 		return
 	}
 
-	recordManageAudit(c, "option.update", map[string]interface{}{
-		"keys": []string{"GroupRatio", ratio_setting.ModelTieredRatiosOptionKey},
+	recordManageAudit(c, "option.update", map[string]any{
+		"keys": keys,
 	})
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

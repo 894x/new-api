@@ -132,16 +132,19 @@ type dynamicRoutingAttempt struct {
 }
 
 type RelayInfo struct {
-	TokenId           int
-	TokenKey          string
-	TokenGroup        string
-	UserId            int
-	UsingGroup        string // 使用的分组，当auto跨分组重试时，会变动
-	UserGroup         string // 用户所在分组
-	TokenUnlimited    bool
-	StartTime         time.Time
-	FirstResponseTime time.Time
-	RequestTiming     *common.RequestTiming
+	TokenId             int
+	TokenKey            string
+	TokenGroup          string
+	UserId              int
+	UsingGroup          string // 使用的分组，当auto跨分组重试时，会变动
+	UserGroup           string // 用户所在分组
+	groupModelPrices    ratio_setting.GroupModelPrices
+	GroupPriceGroup     string // Billing group used for the current synchronous price estimate.
+	groupPricesCaptured bool
+	TokenUnlimited      bool
+	StartTime           time.Time
+	FirstResponseTime   time.Time
+	RequestTiming       *common.RequestTiming
 	// UpstreamRequestStarted tracks dispatch even when dynamic routing is disabled.
 	UpstreamRequestStarted bool
 	upstreamAttempts       int
@@ -336,10 +339,29 @@ func (info *RelayInfo) ResolveGroupModelDiscount() (groupdiscount.Snapshot, bool
 	if _, matched := info.ResolveModelGroupSpecialRatio(); matched {
 		return groupdiscount.Snapshot{}, false, nil
 	}
+	if len(info.CaptureGroupModelPrices()[info.UsingGroup]) != 0 {
+		return groupdiscount.Snapshot{}, false, nil
+	}
 	if info.GroupModelDiscountResolver == nil || info.GroupModelDiscountResolverOriginModel != info.GetBillingModelName() {
 		info.BindGroupModelDiscountResolver()
 	}
 	return info.GroupModelDiscountResolver.Resolve(info.UsingGroup)
+}
+
+// CaptureGroupModelPrices keeps one price configuration through channel retries.
+func (info *RelayInfo) CaptureGroupModelPrices() ratio_setting.GroupModelPrices {
+	if !info.groupPricesCaptured {
+		model := info.PublicModelName
+		if model == "" {
+			model = info.OriginModelName
+		}
+		if model == "" {
+			return nil
+		}
+		info.groupModelPrices = ratio_setting.CaptureGroupModelPrices(model)
+		info.groupPricesCaptured = true
+	}
+	return info.groupModelPrices
 }
 
 // BindGroupModelDiscountResolver freezes the current monthly policy set for

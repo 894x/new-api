@@ -62,6 +62,7 @@ const defaultBillingSettings: BillingSettings = {
   DefaultUseAutoGroup: false,
   'group_ratio_setting.group_special_usable_group': '{}',
   'group_ratio_setting.model_tiered_ratios': '{}',
+  group_model_prices: '[]',
   PayAddress: '',
   EpayId: '',
   EpayKey: '',

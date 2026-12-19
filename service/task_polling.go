@@ -19,6 +19,8 @@ import (
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/types"
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/samber/lo"
@@ -769,7 +771,7 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 		return false
 	}
 	if bc := task.PrivateData.BillingContext; bc != nil && bc.TieredSnapshot != nil {
-		result, err := billingexpr.ComputeTaskUsageQuota(bc.TieredSnapshot, taskResult.UsageFacts)
+		result, err := ComputeTaskUsagePrice(bc.TieredSnapshot, taskResult)
 		if err != nil {
 			logger.LogWarn(ctx, common.LogText("task %s expression settlement failed, keeping the pre-consumed quota: %v", task.TaskID, err))
 			return true
@@ -818,6 +820,30 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 		return RecalculateTaskQuotaByTokens(ctx, task, tokens, taskResult.QuotaClamp)
 	}
 	return false
+}
+
+const GroupPriceVideoSecondsFact = "group_model_price_seconds"
+
+func ValidGroupPriceVideoSeconds(seconds float64) bool {
+	return seconds > 0 && seconds <= relaycommon.MaxTaskDurationSeconds
+}
+
+// ComputeTaskUsagePrice uses output duration for a direct video rate. Missing
+// measured duration retains the validated reservation estimate.
+func ComputeTaskUsagePrice(snap *billingexpr.BillingSnapshot, result *relaycommon.TaskInfo) (billingexpr.TieredResult, error) {
+	if snap.GroupModelPriceUnit != ratio_setting.GroupModelPricePerSecond {
+		return billingexpr.ComputeTaskUsageQuota(snap, result.UsageFacts)
+	}
+	var seconds float64
+	if usage := result.Usage; usage != nil && usage.Kind == types.TaskUsageKindVideoDuration && usage.Unit == types.TaskUsageUnitSecond {
+		seconds = usage.Output
+	} else {
+		seconds, _ = result.UsageFacts["seconds"].(float64)
+	}
+	if !ValidGroupPriceVideoSeconds(seconds) {
+		return billingexpr.ComputeTaskUsageQuota(snap, nil)
+	}
+	return billingexpr.ComputeTaskUsageQuota(snap, map[string]any{GroupPriceVideoSecondsFact: seconds})
 }
 
 func classifyPollHTTP(statusCode int) string {

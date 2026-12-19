@@ -24,6 +24,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getAccountPricing, getPricing } from '../api'
+import type { DirectGroupModelPrice } from '../types'
 
 export function usePricingData(
   enabled = true,
@@ -58,6 +59,12 @@ export function usePricingData(
     if (!data?.data || !data?.vendors) return []
 
     const vendorMap = new Map(data.vendors.map((v) => [v.id, v]))
+    const modelPrices = new Map<string, DirectGroupModelPrice[]>()
+    for (const price of data.group_model_prices ?? []) {
+      const prices = modelPrices.get(price.model) ?? []
+      prices.push(price)
+      modelPrices.set(price.model, prices)
+    }
 
     return data.data.map((model) => {
       const vendor = model.vendor_id
@@ -78,6 +85,7 @@ export function usePricingData(
         vendor_icon: vendor?.icon,
         vendor_description: vendor?.description,
         group_ratio: groupRatios,
+        group_model_prices: modelPrices.get(model.model_name),
       }
     })
   }, [data])

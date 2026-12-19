@@ -55,6 +55,7 @@ const getGroupDefaults = (settings: BillingSettings) => ({
   GroupSpecialUsableGroup:
     settings['group_ratio_setting.group_special_usable_group'],
   ModelTieredRatios: settings['group_ratio_setting.model_tiered_ratios'],
+  GroupModelPrices: settings.group_model_prices ?? '[]',
 })
 
 const BILLING_SECTIONS = [

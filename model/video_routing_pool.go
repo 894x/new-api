@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -38,8 +39,6 @@ type VideoRoutingPool struct {
 	ExcludeQueue           bool                      `json:"exclude_queue"`
 	AllowEstimates         bool                      `json:"allow_estimates"`
 }
-
-var videoResolutions = []string{"360p", "480p", "512p", "540p", "576p", "720p", "768p", "900p", "1024p", "1080p", "1440p", "2k", "4k", "8k", "unspecified"}
 
 const DefaultVideoWindowMinutes = 240
 
@@ -76,9 +75,9 @@ func (row *VideoRoutingPool) SampleWindowMinutes() int {
 	return row.WindowMinutes
 }
 
-func VideoResolutions() []string { return slices.Clone(videoResolutions) }
+func VideoResolutions() []string { return constant.VideoResolutions() }
 
-func ValidVideoResolution(value string) bool { return slices.Contains(videoResolutions, value) }
+func ValidVideoResolution(value string) bool { return constant.ValidVideoResolution(value) }
 
 func (scope VideoPoolScope) Valid() bool {
 	return scope.UserID >= 0 && scope.ServiceTypeID >= 0 && (scope.UserID == 0 || scope.ServiceTypeID == 0) &&
@@ -156,7 +155,7 @@ func (row *VideoRoutingPool) normalize() error {
 
 // Batch copies are optimistic and atomic. An omitted revision can only create a new row.
 func SaveVideoRoutingPools(rows []VideoRoutingPool) error {
-	if len(rows) == 0 || len(rows) > len(videoResolutions) {
+	if len(rows) == 0 || len(rows) > len(VideoResolutions()) {
 		return ErrInvalidRoutingPool
 	}
 	seen := make(map[string]bool, len(rows))

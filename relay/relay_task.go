@@ -28,6 +28,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -391,9 +392,30 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		pluginKey = pinnedPlugin.Plugin.Meta.Key
 	}
 	exprStr, exists := billing_setting.ResolveTaskBillingExpr(pluginKey, modelName, info.UpstreamModelName)
+	groupRatioInfo := helper.HandleGroupRatio(c, info)
+	prices := info.CaptureGroupModelPrices()
+	var groupPrice ratio_setting.GroupModelPrice
+	var hasGroupPrice bool
+	videoRoute := service.VideoSnapshot(c)
+	if len(prices[info.UsingGroup]) != 0 {
+		resolution := ""
+		if videoRoute != nil {
+			resolution = videoRoute.Resolution
+		}
+		groupPrice, hasGroupPrice = prices.Resolve(info.UsingGroup, resolution)
+		if !hasGroupPrice {
+			message := i18n.T(c, i18n.MsgRelayGroupPriceResolutionMissing, map[string]any{"Resolution": resolution})
+			return nil, service.TaskErrorWrapperLocal(errors.New(message), "model_price_error", http.StatusBadRequest)
+		}
+		exprStr = fmt.Sprintf(`tier("request", %g)`, groupPrice.Price)
+		if groupPrice.Unit == ratio_setting.GroupModelPricePerSecond {
+			exprStr = fmt.Sprintf(`tier("video", u(%q) * %g)`, service.GroupPriceVideoSecondsFact, groupPrice.Price)
+		}
+		exists = true
+	}
 	useTiered := exists || billing_setting.GetBillingMode(modelName) == billing_setting.BillingModeTieredExpr
 	frozenBilling := info.TieredBillingSnapshot
-	reuseTaskExpression := frozenBilling != nil && frozenBilling.TaskUsageBilling && frozenBilling.ModelName == modelName && (frozenBilling.TaskPluginKey == "" || frozenBilling.TaskPluginKey == pluginKey) &&
+	reuseTaskExpression := !hasGroupPrice && frozenBilling != nil && frozenBilling.GroupModelPriceUnit == "" && frozenBilling.TaskUsageBilling && frozenBilling.ModelName == modelName && (frozenBilling.TaskPluginKey == "" || frozenBilling.TaskPluginKey == pluginKey) &&
 		(frozenBilling.TaskUpstreamModel == "" || frozenBilling.TaskUpstreamModel == info.UpstreamModelName)
 	if reuseTaskExpression || useTiered {
 		quotaPerUnit := common.QuotaPerUnit
@@ -407,11 +429,11 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		if billingexpr.UsesFixedPricing(exprStr) {
 			return nil, service.TaskErrorWrapper(fmt.Errorf("fixed pricing is not supported for task usage expressions"), "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
 		}
-		if !exists || !supported {
+		if !exists || (!supported && !hasGroupPrice) {
 			return nil, service.TaskErrorWrapper(fmt.Errorf("task model %s has no usage expression or meter", modelName), "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
 		}
 		sharedModel := pinnedPlugin.Generation.SharedModel(modelName) || pinnedPlugin.Generation.SharedModel(info.UpstreamModelName)
-		if sharedModel && pinnedPlugin.Plugin != nil {
+		if !hasGroupPrice && sharedModel && pinnedPlugin.Plugin != nil {
 			schema, _ := pinnedPlugin.Plugin.Meta.UsageForModels(info.UpstreamModelName, modelName)
 			if !billing_setting.TaskExprCompatible(exprStr, schema) {
 				return nil, service.TaskErrorWrapper(fmt.Errorf("task model %s pricing is not configured for plugin %s", modelName, pluginKey), "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
@@ -423,8 +445,24 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 			if err != nil {
 				return nil, service.TaskErrorWrapperLocal(err, "plugin_usage_invalid", http.StatusBadRequest)
 			}
-		} else {
+		} else if supported {
 			facts = provider.ExtractUsageFacts(c, info)
+		}
+		if groupPrice.Unit == ratio_setting.GroupModelPricePerSecond {
+			var seconds float64
+			if videoRoute != nil {
+				seconds = videoRoute.RequestedSeconds
+			}
+			if !service.ValidGroupPriceVideoSeconds(seconds) {
+				seconds, _ = facts["seconds"].(float64)
+			}
+			if !service.ValidGroupPriceVideoSeconds(seconds) {
+				return nil, service.TaskErrorWrapperLocal(errors.New(i18n.T(c, i18n.MsgRelayGroupPriceDurationRequired)), "model_price_error", http.StatusBadRequest)
+			}
+			if facts == nil {
+				facts = make(map[string]any)
+			}
+			facts[service.GroupPriceVideoSecondsFact] = seconds
 		}
 		input := billingexpr.RequestInput{}
 		if info.BillingRequestInput != nil {
@@ -446,7 +484,6 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 			}
 			return nil, service.TaskErrorWrapper(runErr, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
 		}
-		groupRatioInfo := helper.HandleGroupRatio(c, info)
 		snapshot, active, snapshotErr := info.ResolveGroupModelDiscount()
 		if snapshotErr != nil {
 			return nil, service.TaskErrorWrapperLocal(snapshotErr, "model_price_error", http.StatusBadRequest)
@@ -464,12 +501,16 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		}
 		quota, clamp := common.QuotaRoundChecked(cost * quotaPerUnit * groupRatioInfo.GroupRatio)
 		noteTaskQuotaClamp(info, clamp)
+		if hasGroupPrice && clamp != nil {
+			return nil, service.TaskErrorWrapperLocal(clamp, "pre_consume_quota_failed", http.StatusBadRequest)
+		}
 		priceData = types.PriceData{OriginalQuota: originalQuota, Quota: quota, QuotaToPreConsume: quota, GroupRatioInfo: groupRatioInfo}
 		info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{BillingMode: billing_setting.BillingModeTieredExpr, ModelName: modelName, ExprString: exprStr, ExprHash: billingexpr.ExprHashString(exprStr), GroupRatio: groupRatioInfo.GroupRatio, EstimatedQuotaBeforeGroup: cost * quotaPerUnit, EstimatedQuotaAfterGroup: quota, EstimatedTier: trace.MatchedTier, QuotaPerUnit: quotaPerUnit, ExprVersion: billingexpr.ExprVersion(exprStr), TaskUsageBilling: true, UsageFacts: facts}
 		info.TieredBillingSnapshot.RequestInput = frozenRequest
 		info.TieredBillingSnapshot.TaskPluginKey = pluginKey
 		info.TieredBillingSnapshot.TaskUpstreamModel = info.UpstreamModelName
 		info.TieredBillingSnapshot.RequestRules = trace.RequestRules
+		info.TieredBillingSnapshot.GroupModelPriceUnit = groupPrice.Unit
 	} else {
 		info.TieredBillingSnapshot = nil
 		priceData, err = helper.ModelPriceHelperPerCall(c, info)
@@ -664,7 +705,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 func priceImmediateTaskCompletion(c *gin.Context, adaptor channel.TaskAdaptor, info *relaycommon.RelayInfo, platform constant.TaskPlatform, parsed *channel.TaskSubmitResponse) int {
 	result := parsed.Immediate
 	if snap := info.TieredBillingSnapshot; snap != nil {
-		price, err := billingexpr.ComputeTaskUsageQuota(snap, result.UsageFacts)
+		price, err := service.ComputeTaskUsagePrice(snap, result)
 		if err != nil {
 			logger.LogWarn(c, "immediate task expression failed; retaining reservation: "+err.Error())
 			return info.PriceData.Quota

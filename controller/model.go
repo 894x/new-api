@@ -274,7 +274,7 @@ func ListModels(c *gin.Context, modelType int) {
 				continue
 			}
 		}
-		if !acceptUnsetRatioModel && !helper.HasModelBillingConfig(modelName) {
+		if !acceptUnsetRatioModel && !helper.HasModelBillingConfig(modelName, ownerGroups...) {
 			continue
 		}
 		if id := common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId); id > 0 && service.ValidateSelectedChannelGroupPolicy(c, id, modelName) != nil {

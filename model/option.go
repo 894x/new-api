@@ -52,6 +52,7 @@ func AllOption() ([]*Option, error) {
 
 func InitOptionMap() {
 	_ = applyGroupModelAccess("{}")
+	_ = ratio_setting.UpdateGroupModelPrices("[]")
 	common.OptionMapRWMutex.Lock()
 	common.OptionMap = make(map[string]string)
 	common.OptionMap[GroupModelAccessOptionKey] = "{}"
@@ -445,6 +446,9 @@ func UpdateOption(key string, value string) error {
 	if IsModelPricingOption(key) {
 		return UpdateModelPricingOptions(map[string]string{key: value})
 	}
+	if key == ratio_setting.GroupModelPricesOptionKey {
+		return UpdateOptionsBulk(map[string]string{key: value})
+	}
 	updatesGroupPricing := key == "GroupRatio" || key == ratio_setting.ModelTieredRatiosOptionKey
 	var groupRatios string
 	var modelTieredRatios string
@@ -520,8 +524,9 @@ func updateOptionsBulk(values map[string]string, change *UserGroupTransition) er
 	}
 	groupRatios, hasGroupRatios := values["GroupRatio"]
 	modelTieredRatios, hasModelTieredRatios := values[ratio_setting.ModelTieredRatiosOptionKey]
+	directPrices, hasDirectPrices := values[ratio_setting.GroupModelPricesOptionKey]
 	updatesGroupPricing := hasGroupRatios || hasModelTieredRatios
-	if updatesGroupPricing {
+	if updatesGroupPricing || hasDirectPrices {
 		groupPricingOptionMutex.Lock()
 		defer groupPricingOptionMutex.Unlock()
 		currentGroupRatios, currentModelTieredRatios := currentGroupPricingOptionValues()
@@ -531,8 +536,15 @@ func updateOptionsBulk(values map[string]string, change *UserGroupTransition) er
 		if !hasModelTieredRatios {
 			modelTieredRatios = currentModelTieredRatios
 		}
-		if err := ratio_setting.CheckGroupPricingConfiguration(groupRatios, modelTieredRatios); err != nil {
-			return err
+		if updatesGroupPricing {
+			if err := ratio_setting.CheckGroupPricingConfiguration(groupRatios, modelTieredRatios); err != nil {
+				return err
+			}
+		}
+		if hasDirectPrices {
+			if err := ratio_setting.CheckGroupModelPrices(directPrices, groupRatios); err != nil {
+				return err
+			}
 		}
 	}
 	for key, value := range values {
@@ -681,6 +693,13 @@ func updateOptionMap(key string, value string) (err error) {
 	}
 	common.OptionMapRWMutex.Lock()
 	defer common.OptionMapRWMutex.Unlock()
+	if key == ratio_setting.GroupModelPricesOptionKey {
+		if err := ratio_setting.UpdateGroupModelPrices(value); err != nil {
+			return err
+		}
+		common.OptionMap[key] = value
+		return nil
+	}
 	if key == ratio_setting.GroupGroupModelRatioOptionKey {
 		if err := ratio_setting.UpdateGroupGroupModelRatioByJSONString(value); err != nil {
 			return err

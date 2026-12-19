@@ -75,6 +75,17 @@ export function CachedPriceCell(props: {
     ]
   )
 
+  if (
+    model.group_model_prices?.some(
+      (price) =>
+        !selectedGroup ||
+        selectedGroup === 'all' ||
+        selectedGroup === price.group
+    )
+  ) {
+    return <span className='text-muted-foreground/30 text-xs'>—</span>
+  }
+
   if (dynamicSummary) {
     if (dynamicSummary.isSpecialExpression) {
       return (

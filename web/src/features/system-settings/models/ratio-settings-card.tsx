@@ -45,6 +45,7 @@ import { useUpdateOption } from '../hooks/use-update-option'
 import { safeJsonParse } from '../utils/json-parser'
 import { positiveIntegerSchema } from '../utils/numeric-field'
 import { GroupRatioForm } from './group-ratio-form'
+import { groupModelPricesSchema } from './lib/group-model-prices'
 import { groupModelSpecialRatiosSchema } from './lib/group-model-special-ratios'
 import {
   formatGroupModelTieredRatiosForTextarea,
@@ -151,6 +152,11 @@ const createGroupSchema = (t: Translate) =>
         predicate: (parsed) =>
           groupModelSpecialRatiosSchema.safeParse(parsed).success,
         predicateMessage: 'Invalid model special ratios',
+      }).optional(),
+      GroupModelPrices: createJsonStringField(t, {
+        predicate: (parsed) => groupModelPricesSchema.safeParse(parsed).success,
+        predicateMessage:
+          'Enter valid group model prices without duplicate rows',
       }).optional(),
       AutoGroups: createJsonStringField(t, {
         predicate: (parsed) =>
@@ -314,6 +320,9 @@ export function RatioSettingsCard({
     TopupGroupRatio: normalizeJsonString(groupDefaults.TopupGroupRatio),
     UserUsableGroups: normalizeJsonString(groupDefaults.UserUsableGroups),
     GroupGroupRatio: normalizeJsonString(groupDefaults.GroupGroupRatio),
+    GroupModelPrices: normalizeJsonString(
+      groupDefaults.GroupModelPrices ?? '[]'
+    ),
     GroupGroupModelRatio: normalizeJsonString(
       groupDefaults.GroupGroupModelRatio || '{}'
     ),
@@ -357,6 +366,9 @@ export function RatioSettingsCard({
     mode: 'onChange',
     defaultValues: {
       ...groupDefaults,
+      GroupModelPrices: formatJsonForTextarea(
+        groupDefaults.GroupModelPrices ?? '[]'
+      ),
       GroupRatio: formatJsonForTextarea(groupDefaults.GroupRatio),
       TopupGroupRatio: formatJsonForTextarea(groupDefaults.TopupGroupRatio),
       UserUsableGroups: formatJsonForTextarea(groupDefaults.UserUsableGroups),
@@ -418,6 +430,9 @@ export function RatioSettingsCard({
       TopupGroupRatio: normalizeJsonString(groupDefaults.TopupGroupRatio),
       UserUsableGroups: normalizeJsonString(groupDefaults.UserUsableGroups),
       GroupGroupRatio: normalizeJsonString(groupDefaults.GroupGroupRatio),
+      GroupModelPrices: normalizeJsonString(
+        groupDefaults.GroupModelPrices ?? '[]'
+      ),
       GroupGroupModelRatio: normalizeJsonString(
         groupDefaults.GroupGroupModelRatio || '{}'
       ),
@@ -435,6 +450,9 @@ export function RatioSettingsCard({
 
     groupForm.reset({
       ...groupDefaults,
+      GroupModelPrices: formatJsonForTextarea(
+        groupDefaults.GroupModelPrices ?? '[]'
+      ),
       GroupRatio: formatJsonForTextarea(groupDefaults.GroupRatio),
       TopupGroupRatio: formatJsonForTextarea(groupDefaults.TopupGroupRatio),
       UserUsableGroups: formatJsonForTextarea(groupDefaults.UserUsableGroups),
@@ -510,6 +528,7 @@ export function RatioSettingsCard({
         TopupGroupRatio: normalizeJsonString(values.TopupGroupRatio),
         UserUsableGroups: normalizeJsonString(values.UserUsableGroups),
         GroupGroupRatio: normalizeJsonString(values.GroupGroupRatio),
+        GroupModelPrices: normalizeJsonString(values.GroupModelPrices ?? '[]'),
         GroupGroupModelRatio: normalizeJsonString(
           values.GroupGroupModelRatio || '{}'
         ),
@@ -530,19 +549,27 @@ export function RatioSettingsCard({
           'group_ratio_setting.group_special_usable_group',
         ModelTieredRatios: 'group_ratio_setting.model_tiered_ratios',
         GroupGroupModelRatio: 'group_ratio_setting.group_group_model_ratio',
+        GroupModelPrices: 'group_model_prices',
       }
 
-      const pricingPairChanged =
+      const directPriceChanged =
+        normalized.GroupModelPrices !==
+        groupNormalizedDefaults.current.GroupModelPrices
+      const pricingChanged =
+        directPriceChanged ||
         normalized.GroupRatio !== groupNormalizedDefaults.current.GroupRatio ||
         normalized.ModelTieredRatios !==
           groupNormalizedDefaults.current.ModelTieredRatios
 
-      if (pricingPairChanged) {
+      if (pricingChanged) {
         let response
         try {
           response = await updateGroupPricing.mutateAsync({
             group_ratio: normalized.GroupRatio,
             model_tiered_ratios: normalized.ModelTieredRatios,
+            ...(directPriceChanged && {
+              group_model_prices: normalized.GroupModelPrices,
+            }),
           })
         } catch {
           return
@@ -553,6 +580,7 @@ export function RatioSettingsCard({
           ...groupNormalizedDefaults.current,
           GroupRatio: normalized.GroupRatio,
           ModelTieredRatios: normalized.ModelTieredRatios,
+          GroupModelPrices: normalized.GroupModelPrices,
         }
       }
 
@@ -565,7 +593,10 @@ export function RatioSettingsCard({
           groupNormalizedDefaults.current = nextBaseline
         },
       })
-      if (result.allSucceeded && (pricingPairChanged || result.hadChanges)) {
+      if (directPriceChanged) {
+        await queryClient.invalidateQueries({ queryKey: ['pricing'] })
+      }
+      if (result.allSucceeded && (pricingChanged || result.hadChanges)) {
         await queryClient.invalidateQueries({ queryKey: ['system-options'] })
       }
     },

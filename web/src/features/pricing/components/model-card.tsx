@@ -41,6 +41,7 @@ import { isTokenBasedModel } from '../lib/model-helpers'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, PriceType, TokenUnit } from '../types'
+import { GroupModelPriceList } from './group-model-price-list'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
 
@@ -112,7 +113,23 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     [props.model, dynamicPriceOptions, currency]
   )
   let priceSummary: ReactNode
-  if (dynamicSummary) {
+  const directPrices = props.model.group_model_prices?.filter(
+    (price) =>
+      !props.selectedGroup ||
+      props.selectedGroup === 'all' ||
+      props.selectedGroup === price.group
+  )
+  if (directPrices?.length) {
+    priceSummary = (
+      <div className='col-span-full'>
+        <GroupModelPriceList
+          prices={directPrices}
+          selectedGroup={props.selectedGroup}
+          options={dynamicPriceOptions}
+        />
+      </div>
+    )
+  } else if (dynamicSummary) {
     const cacheReadEntries = dynamicSummary.secondaryEntries.filter(
       (entry) => entry.field === 'cacheReadPrice' && entry.unit === 'token'
     )
@@ -337,8 +354,10 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           aria-label={t('Pricing')}
           className='mt-auto flex min-w-0 flex-col gap-1.5 rounded-xl bg-[var(--studio-code-tray)] px-3 py-2.5'
         >
-          <ModelBillingModeBadge model={props.model} appearance='caption' />
-          {dynamicSummary?.providerCount && (
+          {!directPrices?.length && (
+            <ModelBillingModeBadge model={props.model} appearance='caption' />
+          )}
+          {!directPrices?.length && dynamicSummary?.providerCount && (
             <span className='text-muted-foreground text-xs break-words'>
               {t('{{count}} providers', {
                 count: dynamicSummary.providerCount,

@@ -34,6 +34,7 @@ import { isTokenBasedModel } from '../lib/model-helpers'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 import { taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, TokenUnit } from '../types'
+import { GroupModelPriceList } from './group-model-price-list'
 
 export type ModelPriceCellOptions = {
   tokenUnit?: TokenUnit
@@ -83,6 +84,21 @@ export function ModelPriceCell(props: {
       currency,
     ]
   )
+  const directPrices = props.model.group_model_prices?.filter(
+    (price) =>
+      !options.selectedGroup ||
+      options.selectedGroup === 'all' ||
+      options.selectedGroup === price.group
+  )
+  if (directPrices?.length) {
+    return (
+      <GroupModelPriceList
+        prices={directPrices}
+        selectedGroup={options.selectedGroup}
+        options={{ ...options, tokenUnit, showCurrencySymbol: true }}
+      />
+    )
+  }
   let metrics: Array<{ label: string; value: string }>
   const providerCaption = dynamic?.providerCount
     ? t('{{count}} providers', { count: dynamic.providerCount })

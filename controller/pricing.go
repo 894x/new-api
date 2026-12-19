@@ -2,6 +2,7 @@ package controller
 
 import (
 	"maps"
+	"slices"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -61,6 +62,26 @@ func GetPricing(c *gin.Context) {
 
 	usableGroup = service.GetUserUsableGroups(group)
 	pricing = filterPricingByUsableGroups(pricing, usableGroup)
+	enabledGroups := make(map[string][]string, len(pricing))
+	for _, item := range pricing {
+		enabledGroups[item.ModelName] = item.EnableGroup
+	}
+	groupModelPrices := make([]ratio_setting.GroupModelPrice, 0)
+	for _, price := range ratio_setting.ListGroupModelPrices() {
+		if _, usable := usableGroup[price.Group]; !usable || !slices.Contains(enabledGroups[price.Model], price.Group) {
+			continue
+		}
+		if exists {
+			ratio, matched := groupModelRatio[price.Group][price.Model]
+			if !matched {
+				ratio, matched = ratio_setting.GetGroupGroupRatio(group, price.Group)
+			}
+			if matched {
+				price.Price *= ratio
+			}
+		}
+		groupModelPrices = append(groupModelPrices, price)
+	}
 	for billingGroup := range groupModelRatio {
 		if _, usable := usableGroup[billingGroup]; !usable {
 			delete(groupModelRatio, billingGroup)
@@ -79,6 +100,7 @@ func GetPricing(c *gin.Context) {
 		"vendors":            model.GetVendors(),
 		"group_ratio":        groupRatio,
 		"group_model_ratio":  groupModelRatio,
+		"group_model_prices": groupModelPrices,
 		"usable_group":       usableGroup,
 		"supported_endpoint": model.GetSupportedEndpointMap(),
 		"auto_groups":        service.GetUserAutoGroup(group),

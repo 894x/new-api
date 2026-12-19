@@ -101,6 +101,7 @@ import type {
   TokenUnit,
 } from '../types'
 import { DynamicPricingBreakdown } from './dynamic-pricing-breakdown'
+import { GroupModelPriceList } from './group-model-price-list'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelDetailsApi } from './model-details-api'
 import { ModelDetailsPerformance } from './model-details-performance'
@@ -998,6 +999,39 @@ type GroupPricingSectionProps = {
 
 export function GroupPricingSection(props: GroupPricingSectionProps) {
   const { t } = useTranslation()
+  const prices = props.model.group_model_prices
+  if (!prices?.length) return <LegacyGroupPricingSection {...props} />
+
+  const groupsWithDirectPrices = new Set(prices.map((price) => price.group))
+  const legacyGroups = props.model.enable_groups.filter(
+    (group) => !groupsWithDirectPrices.has(group)
+  )
+  return (
+    <>
+      <section className='space-y-3'>
+        <SectionTitle>{t('Direct group model prices')}</SectionTitle>
+        <GroupModelPriceList
+          prices={prices}
+          options={{
+            tokenUnit: props.tokenUnit,
+            priceRate: props.priceRate,
+            usdExchangeRate: props.usdExchangeRate,
+            showRechargePrice: props.showRechargePrice,
+          }}
+        />
+      </section>
+      {legacyGroups.length > 0 && (
+        <LegacyGroupPricingSection
+          {...props}
+          model={{ ...props.model, enable_groups: legacyGroups }}
+        />
+      )}
+    </>
+  )
+}
+
+function LegacyGroupPricingSection(props: GroupPricingSectionProps) {
+  const { t } = useTranslation()
   const variants = props.model.billing_plugin_variants
   if (!variants?.length) {
     return <ProviderGroupPricingSection {...props} />
@@ -1484,6 +1518,11 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
     !props.model.billing_usage_schema ||
     simpleTaskPricing ||
     taskTiers.length === 0
+  const allGroupsHaveDirectPrices =
+    props.model.group_model_prices?.length &&
+    props.model.enable_groups.every((group) =>
+      props.model.group_model_prices?.some((price) => price.group === group)
+    )
 
   return (
     <div className='@container/details space-y-4'>
@@ -1511,7 +1550,7 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
 
           <section className='bg-card/60 space-y-5 rounded-xl border p-4 shadow-sm'>
             <SectionTitle>{t('Pricing')}</SectionTitle>
-            {showBasePrices && (
+            {showBasePrices && !allGroupsHaveDirectPrices && (
               <PriceSection
                 model={props.model}
                 priceRate={props.priceRate}
@@ -1520,7 +1559,7 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
                 showRechargePrice={showRechargePrice}
               />
             )}
-            {isDynamic && !simpleTaskPricing && (
+            {isDynamic && !simpleTaskPricing && !allGroupsHaveDirectPrices && (
               <DynamicPricingBreakdown
                 billingExpr={props.model.billing_expr}
                 usageSchema={props.model.billing_usage_schema}

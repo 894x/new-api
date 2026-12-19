@@ -73,7 +73,10 @@ const groupDefaults = {
   ModelTieredRatios: '{}',
 }
 
-function renderRatioSettingsCard(modelTieredRatios: string) {
+function renderRatioSettingsCard(
+  modelTieredRatios: string,
+  groupModelPrices = '[]'
+) {
   const queryClient = new QueryClient({
     defaultOptions: {
       mutations: { retry: false },
@@ -92,6 +95,7 @@ function renderRatioSettingsCard(modelTieredRatios: string) {
           groupDefaults={{
             ...groupDefaults,
             ModelTieredRatios: modelTieredRatios,
+            GroupModelPrices: groupModelPrices,
           }}
           toolPricesDefault='{}'
           visibleTabs={['groups']}
@@ -104,6 +108,42 @@ function renderRatioSettingsCard(modelTieredRatios: string) {
 }
 
 describe('ratio settings card tiered-discount persistence', () => {
+  test('saves a direct per-second video price in the group pricing update', async () => {
+    const user = userEvent.setup()
+    renderRatioSettingsCard(
+      '{}',
+      JSON.stringify([
+        {
+          group: 'premium',
+          model: 'video-fixture',
+          unit: 'second',
+          resolution: '1080p',
+          price: 0.35,
+        },
+      ])
+    )
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Unit price (USD)' }),
+      { target: { value: '0.45' } }
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Save group settings' })
+    )
+    await waitFor(() =>
+      expect(updateGroupPricingOptions).toHaveBeenCalledTimes(1)
+    )
+    const [request] = vi.mocked(updateGroupPricingOptions).mock.calls[0]
+    expect(JSON.parse(request.group_model_prices ?? '[]')).toEqual([
+      {
+        group: 'premium',
+        model: 'video-fixture',
+        unit: 'second',
+        resolution: '1080p',
+        price: 0.45,
+      },
+    ])
+  })
+
   test('group settings omit retired resource pool controls in visual and JSON modes', async () => {
     const user = userEvent.setup()
     renderRatioSettingsCard('{}')

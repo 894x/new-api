@@ -58,7 +58,7 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) hostty
 		groupRatioInfo.GroupSpecialRatio = userGroupRatio
 		groupRatioInfo.GroupRatio = userGroupRatio
 		groupRatioInfo.HasSpecialRatio = true
-	} else {
+	} else if len(relayInfo.CaptureGroupModelPrices()[relayInfo.UsingGroup]) == 0 {
 		// normal group ratio
 		groupRatioInfo.GroupRatio = ratio_setting.GetGroupRatio(relayInfo.UsingGroup)
 	}
@@ -113,14 +113,30 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	modelPrice, usePrice := ratio_setting.GetModelPrice(billingModelName, false)
 
 	groupRatioInfo := HandleGroupRatio(c, info)
+	prices := info.CaptureGroupModelPrices()
+	if len(prices) != 0 {
+		info.GroupPriceGroup = info.UsingGroup
+	}
 	groupModelDiscountActive, err := captureGroupModelDiscountSnapshot(info)
 	if err != nil {
 		return hosttypes.PriceData{}, err
 	}
 
+	if len(prices[info.UsingGroup]) != 0 {
+		price, found := prices.Resolve(info.UsingGroup, "")
+		if !found || price.Unit != ratio_setting.GroupModelPricePerRequest {
+			return hosttypes.PriceData{}, errors.New(i18n.T(c, i18n.MsgRelayGroupPriceVideoRequired))
+		}
+		expr := fmt.Sprintf(`tier("request", fixed(%g))`, price.Price)
+		return modelPriceHelperTiered(c, info, billingModelName, promptTokens, groupRatioInfo, expr)
+	}
 	// Check if this model uses tiered_expr billing
 	if billing_setting.GetBillingMode(billingModelName) == billing_setting.BillingModeTieredExpr {
-		return modelPriceHelperTiered(c, info, billingModelName, promptTokens, groupRatioInfo)
+		expr, found := billing_setting.GetBillingExpr(billingModelName)
+		if !found {
+			return hosttypes.PriceData{}, fmt.Errorf("model %s is configured as tiered_expr but has no billing expression", billingModelName)
+		}
+		return modelPriceHelperTiered(c, info, billingModelName, promptTokens, groupRatioInfo, expr)
 	}
 
 	var preConsumedQuota int
@@ -300,7 +316,17 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 		return hosttypes.PriceData{}, err
 	}
 
-	modelPrice, success := ratio_setting.GetModelPrice(info.OriginModelName, true)
+	var modelPrice float64
+	var success bool
+	if prices := info.CaptureGroupModelPrices(); len(prices[info.UsingGroup]) != 0 {
+		price, found := prices.Resolve(info.UsingGroup, "")
+		if !found || price.Unit != ratio_setting.GroupModelPricePerRequest {
+			return hosttypes.PriceData{}, modelPriceNotConfiguredError(c, info.OriginModelName, info.UserId)
+		}
+		modelPrice, success = price.Price, true
+	} else {
+		modelPrice, success = ratio_setting.GetModelPrice(info.OriginModelName, true)
+	}
 	usePrice := success
 	var modelRatio float64
 
@@ -375,7 +401,13 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 	return priceData, nil
 }
 
-func HasModelBillingConfig(modelName string) bool {
+func HasModelBillingConfig(modelName string, billingGroups ...string) bool {
+	prices := ratio_setting.CaptureGroupModelPrices(modelName)
+	for _, group := range billingGroups {
+		if len(prices[group]) != 0 {
+			return true
+		}
+	}
 	if _, ok := ratio_setting.GetModelPrice(modelName, false); ok {
 		return true
 	}
@@ -438,11 +470,7 @@ func resolveBillingModelName(origin string) string {
 	return matched
 }
 
-func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billingModelName string, promptTokens int, groupRatioInfo hosttypes.GroupRatioInfo) (hosttypes.PriceData, error) {
-	exprStr, ok := billing_setting.GetBillingExpr(billingModelName)
-	if !ok {
-		return hosttypes.PriceData{}, fmt.Errorf("model %s is configured as tiered_expr but has no billing expression", billingModelName)
-	}
+func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billingModelName string, promptTokens int, groupRatioInfo hosttypes.GroupRatioInfo, exprStr string) (hosttypes.PriceData, error) {
 	exprHash := billingexpr.ExprHashString(exprStr)
 	usedVars := billingexpr.UsedVarsByHash(exprStr, exprHash)
 	if usedVars["u"] {

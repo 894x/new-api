@@ -72,6 +72,23 @@ func PrepareRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.N
 	return service.PreConsumeBilling(c, priceData.QuotaToPreConsume, info)
 }
 
+// PrepareSelectedGroupBilling reprices auto-group attempts when their public
+// unit price changes, then uses the existing reservation and refund lifecycle.
+func PrepareSelectedGroupBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
+	prices := info.CaptureGroupModelPrices()
+	if info.GroupPriceGroup != info.UsingGroup && (len(prices[info.GroupPriceGroup]) != 0 || len(prices[info.UsingGroup]) != 0) {
+		meta := &types.TokenCountMeta{}
+		if request, ok := info.Request.(*dto.ImageRequest); ok {
+			meta = request.GetTokenCountMeta()
+		}
+		info.TieredBillingSnapshot = nil
+		if _, err := helper.ModelPriceHelper(c, info, info.GetEstimatePromptTokens(), meta); err != nil {
+			return types.NewErrorWithStatusCode(err, types.ErrorCodeModelPriceError, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
+	}
+	return service.PrepareTieredBillingForSelectedGroup(c, info)
+}
+
 // RefundFailedRequestBilling settles dispatched text requests canceled by the
 // client from local input usage, and refunds other final failures.
 func RefundFailedRequestBilling(c *gin.Context, info *relaycommon.RelayInfo, apiErr *types.NewAPIError) *types.NewAPIError {

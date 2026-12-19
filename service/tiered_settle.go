@@ -302,7 +302,7 @@ func PrepareTieredBillingForSelectedGroup(c *gin.Context, relayInfo *relaycommon
 	if relayInfo.Billing == nil {
 		return PreConsumeBilling(c, targetQuota, relayInfo)
 	}
-	if _, modelContract := relayInfo.ResolveModelGroupSpecialRatio(); modelContract {
+	if _, modelContract := relayInfo.ResolveModelGroupSpecialRatio(); modelContract || len(relayInfo.CaptureGroupModelPrices()[relayInfo.UsingGroup]) != 0 {
 		err = relayInfo.Billing.ReserveForAdmission(targetQuota)
 	} else {
 		err = relayInfo.Billing.Reserve(targetQuota)
