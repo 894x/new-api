@@ -193,6 +193,21 @@ describe('User group quick configuration', () => {
     }
   )
 
+  it('shows saved rolling limits for the requested model without editing policy', async () => {
+    setGroupPermissions(true, false)
+    renderGroupConfig()
+    fireEvent.click(await screen.findByRole('tab', { name: 'Rate limits' }))
+    fireEvent.change(
+      screen.getByRole('combobox', { name: 'Check model usage' }),
+      { target: { value: 'model-x' } }
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Check usage' }))
+    expect(await screen.findByText('Used 60 · Available 30')).toBeVisible()
+    expect(screen.getByText('Used 2 · Available 3')).toBeVisible()
+    expect(screen.getByText('Reserved 10')).toBeVisible()
+    expect(api.put).not.toHaveBeenCalled()
+  })
+
   it('keeps every tab and preview usable while disabling mutations for a read-only manager', async () => {
     setGroupPermissions(true, false)
     vi.mocked(api.post).mockResolvedValue({
@@ -570,6 +585,18 @@ describe('User group quick configuration', () => {
     vi.clearAllMocks()
     useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
     vi.mocked(api.get).mockImplementation(async (url, options) => {
+      if (url === '/api/user/42/rate-limit-usage') {
+        return {
+          data: {
+            success: true,
+            data: {
+              limits: [5, 0, 100],
+              requests: { rpm: 2, rpm_next: 20 },
+              tokens: { tpm: 70, reserved: 10, tpm_next: 18 },
+            },
+          },
+        }
+      }
       if (url === '/api/channel/models_enabled') {
         return { data: { success: true, data: [] } }
       }

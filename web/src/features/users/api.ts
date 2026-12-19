@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { AxiosRequestConfig } from 'axios'
 
+import type { RateLimitSnapshot } from '@/components/rate-limit-usage'
 import type { PermissionCatalog } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
 import type { CustomOAuthBinding } from '@/lib/oauth'
@@ -37,6 +38,17 @@ import type {
   UserChannelRoutingConfig,
   UserChannelRoutingPatch,
 } from './types'
+
+export async function getUserRateLimitUsage(id: number, model: string) {
+  const response = await api.get<
+    ApiResponse<{
+      limits: [number, number, number]
+      requests: RateLimitSnapshot
+      tokens: RateLimitSnapshot
+    }>
+  >(`/api/user/${id}/rate-limit-usage`, { params: { model } })
+  return requireServerSuccess(response.data).data ?? null
+}
 
 export async function getUserChannelRouting(
   id: number,

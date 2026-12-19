@@ -57,7 +57,7 @@ export function RateLimitModelRulesEditor() {
       </p>
       <p className='text-muted-foreground text-xs'>
         {t(
-          'Use exact request model names. RPM overrides count all requests per minute; inherited request limits keep the group period and success limit.'
+          'Use exact model names. An RPM override counts all requests in the last 60 seconds and replaces both group request limits.'
         )}
       </p>
       {rules.fields.map((rule, index) => (

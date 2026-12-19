@@ -40,6 +40,7 @@ import {
   sideDrawerHeaderClassName,
 } from '@/components/drawer-layout'
 import { ChevronDown, Loader2, Plus, Trash2 } from '@/components/icons'
+import { RateLimitUsage } from '@/components/rate-limit-usage'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -87,6 +88,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import {
   createDedicatedUserGroup,
   getUserGroupConfig,
+  getUserRateLimitUsage,
   updateUserGroupConfig,
 } from '../api'
 import { USER_ROLE } from '../constants'
@@ -297,6 +299,102 @@ function BillingGroupDiscount(props: {
         )}
       </CollapsibleContent>
     </Collapsible>
+  )
+}
+
+function UserRateLimitUsage(props: { config: UserGroupConfig }) {
+  const { t } = useTranslation()
+  const [model, setModel] = useState('')
+  const [selected, setSelected] = useState('')
+  const usage = useQuery({
+    queryKey: [
+      'user-rate-limit-usage',
+      props.config.user_id,
+      props.config.group,
+      selected,
+    ],
+    queryFn: () => getUserRateLimitUsage(props.config.user_id, selected),
+    enabled: Boolean(selected),
+    refetchInterval: 5000,
+  })
+  const data = usage.data
+  return (
+    <div className='space-y-2'>
+      <p className='text-muted-foreground text-xs'>
+        {t(
+          'Live usage reflects saved limits over the last 60 seconds. Reserved tokens are replaced by actual usage on completion.'
+        )}
+      </p>
+      <div className='flex items-center gap-2'>
+        <Combobox
+          aria-label={t('Check model usage')}
+          placeholder={t('Model')}
+          className='min-w-0 flex-1'
+          options={Object.keys(props.config.rate_limit.models ?? {}).map(
+            (value) => ({ value, label: value })
+          )}
+          allowCustomValue
+          maxLength={255}
+          value={model}
+          onValueChange={(value) => {
+            setModel(value ?? '')
+            setSelected('')
+          }}
+        />
+        <Button
+          type='button'
+          variant='outline'
+          disabled={!model.trim() || usage.isFetching}
+          onClick={() => {
+            if (selected === model.trim()) {
+              void usage.refetch()
+            } else {
+              setSelected(model.trim())
+            }
+          }}
+        >
+          {t('Check usage')}
+        </Button>
+      </div>
+      {selected && usage.isError && (
+        <p role='alert'>{t('Usage unavailable')}</p>
+      )}
+      {selected && data && !usage.isError && (
+        <div className='grid gap-3 text-sm sm:grid-cols-3'>
+          {data.limits.every((limit) => limit === 0) && <p>{t('Unlimited')}</p>}
+          {data.limits[0] > 0 && (
+            <div>
+              {t('RPM')}
+              <RateLimitUsage
+                snapshot={data.requests}
+                kind='rpm'
+                limit={data.limits[0]}
+              />
+            </div>
+          )}
+          {data.limits[1] > 0 && (
+            <div>
+              {t('Max successful requests')}
+              <RateLimitUsage
+                snapshot={data.requests}
+                kind='tpm'
+                limit={data.limits[1]}
+              />
+            </div>
+          )}
+          {data.limits[2] > 0 && (
+            <div>
+              {t('TPM')}
+              <RateLimitUsage
+                snapshot={data.tokens}
+                kind='tpm'
+                limit={data.limits[2]}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -600,6 +698,12 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
                           'These limits match the user group, even when an API key selects a different channel group.'
                         )}
                       />
+                      {config?.global_rate_limit_enabled && (
+                        <UserRateLimitUsage
+                          key={config.user_id}
+                          config={config}
+                        />
+                      )}
                       {config && !config.global_rate_limit_enabled && (
                         <Alert>
                           <AlertDescription>

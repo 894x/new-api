@@ -17,11 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, RotateCcw } from '@/components/icons'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { Loader2, RotateCcw } from '@/components/icons'
+import { RateLimitUsage } from '@/components/rate-limit-usage'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -197,6 +198,11 @@ function ModelRoutingOverrideRow(props: ModelRoutingOverrideRowProps) {
             <div className='text-muted-foreground mt-1 text-xs'>
               {t('Effective')}: {effective}
             </div>
+            <RateLimitUsage
+              snapshot={props.row.capacity}
+              kind={kind}
+              limit={props.row[`effective_${kind}`] ?? 0}
+            />
             {invalid && (
               <p className='text-destructive text-xs' role='alert'>
                 {t('Use a non-negative safe integer; 0 means unlimited.')}
@@ -286,6 +292,12 @@ export function ModelRoutingOverridesEditor(
       if (props.model) return getModelChannelRoutingOverrides(props.model)
       throw new Error('A channel ID or model is required')
     },
+    refetchInterval: (query) =>
+      query.state.data?.data?.some(
+        (row) => row.effective_rpm || row.effective_tpm
+      )
+        ? 5000
+        : false,
     enabled: canRead && (props.channelId !== undefined || Boolean(props.model)),
   })
 
@@ -308,7 +320,7 @@ export function ModelRoutingOverridesEditor(
     )
   }
 
-  if (routingQuery.isError) {
+  if (routingQuery.isError && !routingQuery.data) {
     return (
       <Alert variant='destructive'>
         <AlertDescription className='flex items-center justify-between gap-3'>
@@ -330,6 +342,7 @@ export function ModelRoutingOverridesEditor(
     <ModelRoutingOverrideRows
       key={showChannel ? props.model : props.channelId}
       rows={routingQuery.data?.data ?? EMPTY_MODEL_ROUTING_OVERRIDES}
+      usageUnavailable={routingQuery.isError}
       queryKey={queryKey}
       channelId={props.channelId}
       model={props.model}
@@ -343,6 +356,7 @@ export function ModelRoutingOverridesEditor(
 
 type ModelRoutingOverrideRowsProps = {
   rows: ModelRoutingOverride[]
+  usageUnavailable: boolean
   queryKey: readonly unknown[]
   channelId?: number
   model?: string
@@ -453,6 +467,11 @@ function ModelRoutingOverrideRows(props: ModelRoutingOverrideRowsProps) {
           </h3>
           <p className='text-muted-foreground text-sm'>
             {t(
+              'Live usage reflects saved limits over the last 60 seconds. Reserved tokens are replaced by actual usage on completion.'
+            )}
+          </p>
+          <p className='text-muted-foreground text-sm'>
+            {t(
               'Leave a field empty to inherit the channel default. Zero is saved as an explicit override.'
             )}
           </p>
@@ -527,7 +546,11 @@ function ModelRoutingOverrideRows(props: ModelRoutingOverrideRowsProps) {
                 return (
                   <ModelRoutingOverrideRow
                     key={key}
-                    row={row}
+                    row={
+                      props.usageUnavailable
+                        ? { ...row, capacity: undefined }
+                        : row
+                    }
                     draft={draft}
                     showChannel={props.showChannel}
                     disabled={

@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
+import type { RateLimitSnapshot } from '@/components/rate-limit-usage'
+
 // ============================================================================
 // Channel Schema & Types
 // ============================================================================
@@ -81,6 +83,7 @@ export const channelSchema = z.object({
 export type Channel = z.infer<typeof channelSchema>
 
 export interface ModelRoutingOverride {
+  capacity?: RateLimitSnapshot
   channel_id: number
   channel_name: string
   channel_type: number

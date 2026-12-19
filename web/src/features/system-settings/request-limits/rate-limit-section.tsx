@@ -135,37 +135,10 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
             )}
           />
 
-          <div className='grid items-start gap-4 @lg/settings:grid-cols-2 @5xl/settings:grid-cols-4'>
-            <FormField
-              control={form.control}
-              name='ModelRequestRateLimitDurationMinutes'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Limit period')}</FormLabel>
-                  <FormControl>
-                    <div className='flex items-center gap-2'>
-                      <Input
-                        type='number'
-                        min={0}
-                        step={1}
-                        {...field}
-                        onChange={(e) =>
-                          field.onChange(Number.parseInt(e.target.value) || 0)
-                        }
-                      />
-                      <span className='text-muted-foreground shrink-0 text-sm'>
-                        {t('minutes')}
-                      </span>
-                    </div>
-                  </FormControl>
-                  <FormDescription>
-                    {t('Time window for rate limiting')}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
+          <p className='text-muted-foreground text-sm'>
+            {t('All model rate limits use a rolling 60-second window.')}
+          </p>
+          <div className='grid items-start gap-4 @lg/settings:grid-cols-3'>
             <FormField
               control={form.control}
               name='ModelRequestRateLimitCount'

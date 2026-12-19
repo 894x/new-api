@@ -51,6 +51,15 @@ function installRoutingFixture(): void {
       data: [
         {
           channel_id: 7,
+          effective_rpm: 5,
+          effective_tpm: 2000,
+          capacity: {
+            rpm: 3,
+            tpm: 1100,
+            reserved: 200,
+            rpm_next: 21,
+            tpm_next: 15,
+          },
           channel_name: 'Enabled channel',
           channel_type: 1,
           channel_status: 1,
@@ -106,6 +115,31 @@ afterEach(() => {
 })
 
 describe('model routing overrides editor', () => {
+  test('shows live usage, pending tokens and available capacity against saved limits while editing', async () => {
+    installRoutingFixture()
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+    renderEditor()
+    const input = await screen.findByRole('spinbutton', {
+      name: 'RPM · Enabled channel',
+    })
+    fireEvent.change(input, { target: { value: '20' } })
+    expect(screen.getByText('Used 3 · Available 2')).toBeVisible()
+    expect(screen.getByText('Used 900 · Available 900')).toBeVisible()
+    expect(screen.getByText('Reserved 200')).toBeVisible()
+    expect(screen.getByText('Next release in 15s')).toBeVisible()
+    apiClient.get = async () => {
+      throw new Error('offline')
+    }
+    await queryClient?.refetchQueries()
+    await waitFor(() =>
+      expect(screen.getAllByText('Usage unavailable')).toHaveLength(2)
+    )
+    expect(input).toHaveValue(20)
+    expect(screen.queryByText('Reserved 200')).toBeNull()
+  })
+
   test('saves fractional cost discounts, rejects invalid input and resets to channel inheritance', async () => {
     installRoutingFixture()
     useAuthStore
