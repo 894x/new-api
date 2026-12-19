@@ -80,6 +80,7 @@ var channelPermissionRoutes = []permissionRoute{
 	{method: http.MethodDelete, path: "/routing-pool", permission: authz.ChannelWrite, handler: controller.DeleteModelRoutingPool},
 	{method: http.MethodGet, path: "/model-routing-overrides", permission: authz.ChannelRead, handler: controller.GetModelChannelRoutingOverrides},
 	{method: http.MethodPatch, path: "/model-routing-overrides", permission: authz.ChannelWrite, handler: controller.PatchModelChannelRoutingOverrides},
+	{method: http.MethodGet, path: "/:id/cost-schema", permission: authz.ChannelRead, handler: controller.GetChannelCostSchema},
 	{method: http.MethodGet, path: "/:id/model-routing-overrides", permission: authz.ChannelRead, handler: controller.GetChannelModelRoutingOverrides},
 	{method: http.MethodPatch, path: "/:id/model-routing-overrides", permission: authz.ChannelWrite, handler: controller.PatchChannelModelRoutingOverrides},
 	{method: http.MethodGet, path: "/:id", permission: authz.ChannelRead, handler: controller.GetChannel},

@@ -193,7 +193,11 @@ export function tryParseTaskMatrixConfig(
   schema: BillingUsageSchema
 ): TaskMatrixConfig | null {
   if (!expression) return null
-  const tiers = parseTaskTiersFromExpr(expression, schema)
+  const tiers = parseTaskTiersFromExpr(
+    expression,
+    schema,
+    getTaskEnumFields(schema).some(([, field]) => field.type === 'boolean')
+  )
   if (tiers.length === 0) return null
 
   const numberFields = getTaskNumberFields(schema)
@@ -366,20 +370,30 @@ function generateTaskTierCall(
   return `tier(${JSON.stringify(tier.label)}, ${generateTaskTierBody(tier, numberFields)})`
 }
 
-function generateTaskCondition(conditions: TaskVisualCondition[]): string {
+function generateTaskCondition(
+  conditions: TaskVisualCondition[],
+  schema: BillingUsageSchema
+): string {
   return conditions
     .map(
       (condition) =>
-        `u(${JSON.stringify(condition.field)}) == ${JSON.stringify(condition.value)}`
+        `u(${JSON.stringify(condition.field)}) == ${schema[condition.field]?.type === 'boolean' ? String(condition.value === 'true') : JSON.stringify(condition.value)}`
     )
     .join(' && ')
 }
 
 export function generateTaskExprFromConfig(
   config: TaskVisualConfig | null | undefined,
-  schema: BillingUsageSchema
+  schema: BillingUsageSchema,
+  omitUnusedPrices = false
 ): string {
-  const numberFields = getTaskNumberFields(schema)
+  let numberFields = getTaskNumberFields(schema)
+  if (omitUnusedPrices) {
+    const active = numberFields.filter(([field]) =>
+      config?.tiers.some((tier) => (tier.unitPrices[field] ?? 0) > 0)
+    )
+    if (active.length > 0) numberFields = active
+  }
   if (numberFields.length === 0) return ''
   const normalized = normalizeTaskVisualConfig(config, schema)
   if (normalized.tiers.length === 1) {
@@ -394,7 +408,7 @@ export function generateTaskExprFromConfig(
       parts.push(call)
       continue
     }
-    const condition = generateTaskCondition(tier.conditions)
+    const condition = generateTaskCondition(tier.conditions, schema)
     if (!condition) return ''
     parts.push(`${condition} ? ${call}`)
   }
@@ -406,7 +420,11 @@ export function tryParseTaskVisualConfig(
   schema: BillingUsageSchema
 ): TaskVisualConfig | null {
   if (!expression) return null
-  const tiers = parseTaskTiersFromExpr(expression, schema)
+  const tiers = parseTaskTiersFromExpr(
+    expression,
+    schema,
+    getTaskEnumFields(schema).some(([, field]) => field.type === 'boolean')
+  )
   if (tiers.length === 0) return null
   return normalizeTaskVisualConfig(
     {

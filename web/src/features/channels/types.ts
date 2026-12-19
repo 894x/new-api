@@ -82,6 +82,13 @@ export const channelSchema = z.object({
 
 export type Channel = z.infer<typeof channelSchema>
 
+export type CostExpressionMode = 'task_expr' | 'tiered_expr'
+export type CostUnit =
+  | 'per_second'
+  | 'per_request'
+  | 'per_image'
+  | CostExpressionMode
+
 export interface ModelRoutingOverride {
   capacity?: RateLimitSnapshot
   channel_id: number
@@ -103,6 +110,9 @@ export interface ModelRoutingOverride {
   effective_tpm?: number
   default_cost_discount?: number | null
   cost_discount_override?: number | null
+  cost_unit_override?: CostUnit | null
+  cost_expression_override?: string | null
+  cost_price_override?: number | null
   effective_cost_discount?: number | null
   cost_discount_source?: 'unknown' | 'channel' | 'model'
 }
@@ -116,6 +126,9 @@ export type ModelRoutingOverridePatch = Pick<
   | 'rpm_override'
   | 'tpm_override'
   | 'cost_discount_override'
+  | 'cost_unit_override'
+  | 'cost_price_override'
+  | 'cost_expression_override'
 >
 
 // ============================================================================

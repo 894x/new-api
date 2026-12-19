@@ -75,6 +75,7 @@ import { cn } from '@/lib/utils'
 const TASK_MATRIX_GROUP_THRESHOLD = 24
 
 type TaskPricingMatrixProps = {
+  procurement?: boolean
   currency?: PricingCurrency
   rows: TaskMatrixRow[]
   usageSchema: BillingUsageSchema
@@ -167,6 +168,7 @@ function FillColumnPopover(props: FillColumnPopoverProps) {
 }
 
 type TaskMatrixTableProps = {
+  procurement?: boolean
   currency?: PricingCurrency
   entries: IndexedTaskMatrixRow[]
   enumFields: [string, BillingUsageFieldSchema][]
@@ -370,11 +372,15 @@ function TaskMatrixTable(props: TaskMatrixTableProps) {
                     >
                       <AlertTriangle aria-hidden='true' />
                       <span className='sr-only'>
-                        {t('This combination will be billed as free.')}
+                        {props.procurement
+                          ? t('The upstream cost for this combination is zero.')
+                          : t('This combination will be billed as free.')}
                       </span>
                     </TooltipTrigger>
                     <TooltipContent>
-                      {t('This combination will be billed as free.')}
+                      {props.procurement
+                        ? t('The upstream cost for this combination is zero.')
+                        : t('This combination will be billed as free.')}
                     </TooltipContent>
                   </Tooltip>
                 ) : null}
@@ -432,7 +438,9 @@ function TaskMatrixGroup(props: TaskMatrixGroupProps) {
               <AlertTriangle aria-hidden='true' />
               {freeCount}
               <span className='sr-only'>
-                {t('This combination will be billed as free.')}
+                {props.procurement
+                  ? t('The upstream cost for this combination is zero.')
+                  : t('This combination will be billed as free.')}
               </span>
             </span>
           ) : null}
@@ -513,9 +521,11 @@ export function TaskPricingMatrix(props: TaskPricingMatrixProps) {
           <Alert className='border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'>
             <AlertTriangle aria-hidden='true' />
             <AlertDescription className='text-xs text-current'>
-              {t(
-                'All combinations are priced at zero. Matching requests will be billed as free.'
-              )}
+              {props.procurement
+                ? t('All combinations have zero upstream cost.')
+                : t(
+                    'All combinations are priced at zero. Matching requests will be billed as free.'
+                  )}
             </AlertDescription>
           </Alert>
         ) : null}
@@ -546,6 +556,7 @@ export function TaskPricingMatrix(props: TaskPricingMatrixProps) {
                 }
                 firstRow={firstRow}
                 allRowsFree={allRowsFree}
+                procurement={props.procurement}
                 matchedRowIndex={props.matchedRowIndex}
                 onRowChange={props.onRowChange}
                 onFillColumn={props.onFillColumn}
@@ -561,6 +572,7 @@ export function TaskPricingMatrix(props: TaskPricingMatrixProps) {
             numberFields={numberFields}
             firstRow={firstRow}
             allRowsFree={allRowsFree}
+            procurement={props.procurement}
             matchedRowIndex={props.matchedRowIndex}
             onRowChange={props.onRowChange}
             onFillColumn={props.onFillColumn}

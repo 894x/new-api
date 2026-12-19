@@ -43,6 +43,7 @@ func TestChannelModelRoutingOverrideRoutesUseChannelPermissions(t *testing.T) {
 	assertChannelRoutePermission(t, http.MethodPut, "/group-model-matrix", authz.ChannelWrite, controller.SaveGroupModelMatrix)
 	assertChannelRoutePermission(t, http.MethodGet, "/monitoring", authz.ChannelRead, controller.GetChannelMonitoring)
 	assertChannelRoutePermission(t, http.MethodGet, "/model-matrix", authz.ChannelRead, controller.GetChannelModelMatrix)
+	assertChannelRoutePermission(t, http.MethodGet, "/:id/cost-schema", authz.ChannelRead, controller.GetChannelCostSchema)
 	assertChannelRoutePermission(t, http.MethodGet, "/:id/model-routing-overrides", authz.ChannelRead, controller.GetChannelModelRoutingOverrides)
 	assertChannelRoutePermission(t, http.MethodPatch, "/:id/model-routing-overrides", authz.ChannelWrite, controller.PatchChannelModelRoutingOverrides)
 	assertChannelRoutePermission(t, http.MethodGet, "/model-routing-overrides", authz.ChannelRead, controller.GetModelChannelRoutingOverrides)

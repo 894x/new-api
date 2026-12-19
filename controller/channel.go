@@ -508,6 +508,25 @@ func respondWithRoutingCapacity(c *gin.Context, routings []model.ChannelModelRou
 	common.ApiSuccess(c, rows)
 }
 
+func GetChannelCostSchema(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	channel, err := model.GetChannelById(id, false)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	schema, err := channel.ChannelCostSchema(strings.TrimSpace(c.Query("model")))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, schema)
+}
+
 func GetChannelModelRoutingOverrides(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {

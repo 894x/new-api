@@ -1066,6 +1066,8 @@ func executeTaskSubmissionWith(
 			insertOmits = append(insertOmits, "data")
 		}
 	}
+	task.PrivateData.GrossProfit = result.CostSnapshot
+	task.FreezeTaskGrossProfit(result.Immediate)
 	diagnostics.insertStart(task)
 	if insertErr := task.InsertWithContext(c.Request.Context(), insertOmits...); insertErr != nil {
 		common.SysError(common.LogText("insert task error: %s", insertErr.Error()))

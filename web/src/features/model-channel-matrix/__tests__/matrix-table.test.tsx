@@ -25,6 +25,20 @@ import { MatrixTable } from '../components/matrix-table'
 import { createMatrixFixture } from './fixtures'
 
 describe('model-channel matrix table', () => {
+  test('shows a configured unit price instead of an inherited discount', () => {
+    const fixture = createMatrixFixture()
+    fixture.cells[0].cost_unit_override = 'per_image'
+    fixture.cells[0].cost_price_override = 0.003125
+    fixture.cells[0].default_cost_discount = 0.3
+    render(<MatrixTable data={fixture} busy={false} onSelect={vi.fn()} />)
+    const cell = screen.getByRole('button', {
+      name: 'Configure model-a on Alpha (#7)',
+    })
+    expect(cell).toHaveAccessibleDescription(
+      /Per image.*USD 0.003125.*Override/
+    )
+  })
+
   test('shows explicit free cost and preserves fractional precision', () => {
     const fixture = createMatrixFixture()
     fixture.cells[0].effective_cost_discount = 0.003125

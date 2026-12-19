@@ -1,13 +1,20 @@
 package model
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -55,7 +62,27 @@ type preCostDiscountOverride struct {
 
 func (preCostDiscountOverride) TableName() string { return "channel_model_overrides" }
 
+type discountOnlyOverride struct {
+	ChannelId    int    `gorm:"primaryKey;autoIncrement:false;index"`
+	Model        string `gorm:"type:varchar(255);primaryKey;autoIncrement:false;index"`
+	Priority     *int64 `gorm:"bigint"`
+	Weight       *uint
+	RPM          *int64 `gorm:"bigint"`
+	TPM          *int64 `gorm:"bigint"`
+	CostDiscount *float64
+}
+
+func (discountOnlyOverride) TableName() string { return "channel_model_overrides" }
+
 func TestChannelCostDiscountDatabaseMatrix(t *testing.T) {
+	source := pricingUsagePluginSource("1.0.0", `{
+        seconds:{type:"number",unit:"second",description:"Video generation unit price"},
+        resolution:{enum:["720p","1080p"],description:"Output video resolution"},
+        generate_audio:{type:"boolean",description:"Whether audio is generated"}
+    }`)
+	_, err := jsplugin.DefaultRegistry.Register(source, jsplugin.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, jsplugin.DefaultRegistry.Unregister("pricing-usage-probe")) })
 	for _, engine := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(engine, func(t *testing.T) {
 			var driver gorm.Dialector
@@ -99,12 +126,19 @@ func TestChannelCostDiscountDatabaseMatrix(t *testing.T) {
 			require.NoError(t, db.Raw(query).Scan(&version).Error)
 			t.Logf("%s version: %s", engine, version)
 
-			for _, layout := range []string{"fresh", "released-rc47", "fork-before-discount"} {
+			t.Cleanup(func() {
+				require.NoError(t, db.Migrator().DropTable(&Ability{}, &ChannelModelOverride{}, &Channel{}))
+			})
+			for _, layout := range []string{"fresh", "released-rc47", "fork-before-discount", "discount-only"} {
 				t.Run(layout, func(t *testing.T) {
 					require.NoError(t, db.Migrator().DropTable(&Ability{}, &ChannelModelOverride{}, &Channel{}))
 					if layout != "fresh" {
 						require.NoError(t, db.AutoMigrate(&releasedCostDiscountChannel{}))
 						require.NoError(t, db.Create(&releasedCostDiscountChannel{Type: 1, Key: "fixture", Name: "Existing channel", Status: common.ChannelStatusEnabled, Models: "model-a,model-b", Group: "default", Priority: common.GetPointer(int64(10))}).Error)
+						if layout == "discount-only" {
+							require.NoError(t, db.AutoMigrate(&discountOnlyOverride{}))
+							require.NoError(t, db.Create(&discountOnlyOverride{ChannelId: 1, Model: "model-a", CostDiscount: common.GetPointer(0.4)}).Error)
+						}
 						if layout == "fork-before-discount" {
 							require.NoError(t, db.AutoMigrate(&preCostDiscountOverride{}))
 							require.NoError(t, db.Create(&preCostDiscountOverride{ChannelId: 1, Model: "model-a", Priority: common.GetPointer(int64(20))}).Error)
@@ -127,8 +161,14 @@ func TestChannelCostDiscountDatabaseMatrix(t *testing.T) {
 					routes, err := ListChannelModelRoutings(channel.Id)
 					require.NoError(t, err)
 					require.Len(t, routes, 2)
-					assert.Nil(t, routes[0].EffectiveCostDiscount)
-					assert.Equal(t, "unknown", routes[0].CostDiscountSource)
+					if layout == "discount-only" {
+						assert.Equal(t, common.GetPointer(0.4), routes[0].EffectiveCostDiscount)
+						assert.Nil(t, routes[0].CostPrice)
+						assert.True(t, db.Migrator().HasIndex(&ChannelModelOverride{}, "idx_channel_model_overrides_model"))
+					} else {
+						assert.Nil(t, routes[0].EffectiveCostDiscount)
+						assert.Equal(t, "unknown", routes[0].CostDiscountSource)
+					}
 					if layout == "fork-before-discount" {
 						assert.EqualValues(t, 20, routes[0].EffectivePriority)
 					}
@@ -181,6 +221,9 @@ func TestChannelCostDiscountDatabaseMatrix(t *testing.T) {
 					require.NoError(t, db.Model(&ChannelModelOverride{}).Where("channel_id = ?", channel.Id).Count(&remaining).Error)
 					assert.Zero(t, remaining, "clearing the last override prunes the row")
 
+					t.Run("unit price overrides and settled profit", func(t *testing.T) {
+						testUpstreamCost(t, db, channel.Id)
+					})
 					sparseUpdate := Channel{Id: channel.Id, Name: "Renamed"}
 					require.NoError(t, sparseUpdate.Update())
 					assert.Equal(t, common.GetPointer(0.3), sparseUpdate.CostDiscount, "omitted defaults are preserved")
@@ -240,3 +283,184 @@ type releasedCostDiscountChannel struct {
 }
 
 func (releasedCostDiscountChannel) TableName() string { return "channels" }
+
+func testUpstreamCost(t *testing.T, db *gorm.DB, channelID int) {
+	t.Helper()
+	ctx := context.Background()
+	oldEnabled, oldUnit := common.LogConsumeEnabled, common.QuotaPerUnit
+	common.LogConsumeEnabled, common.QuotaPerUnit = true, 500000
+	t.Cleanup(func() { common.LogConsumeEnabled, common.QuotaPerUnit = oldEnabled, oldUnit })
+	require.NoError(t, MigrateGrossProfit(db))
+	t.Cleanup(func() {
+		require.NoError(t, db.Migrator().DropTable(&GrossProfitBucket{}, &GrossProfitEvent{}, &GrossProfitRollupState{}))
+	})
+	require.NoError(t, db.Model(&Channel{}).Where("id = ?", channelID).Update("invoice_vat_rate", 0.06).Error)
+	patch := ChannelModelOverridePatch{ChannelId: channelID, Model: "model-a", CostUnit: CostPerSecond, CostPrice: common.GetPointer(0.15)}
+	for _, invalid := range []ChannelModelOverridePatch{
+		{CostUnit: CostPerSecond}, {CostUnit: "bad", CostPrice: common.GetPointer(1.0)},
+		{CostUnit: CostPerImage, CostPrice: common.GetPointer(-1.0)},
+		{CostUnit: CostPerImage, CostPrice: common.GetPointer(math.Inf(1))},
+		{CostUnit: CostPerRequest, CostPrice: common.GetPointer(0.1), CostDiscount: common.GetPointer(0.3)},
+	} {
+		invalid.ChannelId, invalid.Model = channelID, "model-a"
+		require.Error(t, PatchChannelModelOverrides([]ChannelModelOverridePatch{invalid}))
+	}
+	require.NoError(t, PatchChannelModelOverrides([]ChannelModelOverridePatch{patch}))
+	var legacy ChannelModelOverridePatch
+	require.NoError(t, common.UnmarshalJsonStr(fmt.Sprintf(`{"channel_id":%d,"model":"model-a","priority_override":8,"cost_discount_override":null}`, channelID), &legacy))
+	require.NoError(t, PatchChannelModelOverrides([]ChannelModelOverridePatch{legacy}))
+	routes, err := ListChannelModelRoutings(channelID)
+	require.NoError(t, err)
+	require.Len(t, routes, 2)
+	assert.Nil(t, routes[0].EffectiveCostDiscount)
+	assert.Equal(t, CostPerSecond, routes[0].CostUnit)
+	assert.Equal(t, common.GetPointer(0.15), routes[0].CostPrice)
+	discounts, err := ResolveChannelSelectionDiscounts([]Ability{{ChannelId: channelID, Model: "model-a"}})
+	require.NoError(t, err)
+	assert.Nil(t, discounts[channelID])
+
+	at := time.Date(2026, 11, 12, 12, 0, 0, 0, time.UTC).Unix()
+	task := Task{ID: 42, Status: TaskStatusSubmitted, ChannelId: channelID, Quota: 1000000, FinishTime: at}
+	task.PrivateData.BillingContext = &TaskBillingContext{OriginModelName: "model-a", ChargeState: TaskChargeStateCharged, OtherRatios: map[string]float64{"seconds": 10}, GroupRatio: 0.5}
+	task.FreezeTaskGrossProfit(nil)
+	submission := NewLogOther()
+	recordConsumeGrossProfit(RecordConsumeLogParams{Task: &task, Quota: task.Quota, Other: submission})
+	keys, err := QueueGrossProfitLogs(ctx, []Log{{Type: LogTypeConsume, CreatedAt: at, ChannelId: channelID, Quota: task.Quota, Other: submission.JSONString()}})
+	require.NoError(t, err)
+	assert.Empty(t, keys)
+	encoded, err := task.PrivateData.Value()
+	require.NoError(t, err)
+	task.PrivateData = TaskPrivateData{}
+	require.NoError(t, task.PrivateData.Scan(encoded))
+	require.NotNil(t, task.PrivateData.GrossProfit)
+	patch.CostUnit, patch.CostPrice = CostPerRequest, common.GetPointer(1.25)
+	require.NoError(t, PatchChannelModelOverrides([]ChannelModelOverridePatch{patch}))
+	task.Status, task.Quota = TaskStatusSuccess, 530000
+	task.PrivateData.Usage = &types.TaskUsage{Kind: types.TaskUsageKindVideoDuration, Unit: types.TaskUsageUnitSecond, Input: 2, Output: 4, Total: 6}
+	task.CaptureCostQuantity(nil)
+	// A lost completion event is recoverable from the submission log plus
+	// the durable terminal state, even after the channel price has changed.
+	if !db.Migrator().HasTable(&Task{}) {
+		require.NoError(t, db.AutoMigrate(&Task{}))
+		t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(&Task{})) })
+	}
+	require.NoError(t, db.Create(&task).Error)
+	t.Cleanup(func() { require.NoError(t, db.Delete(&Task{}, task.ID).Error) })
+	require.NoError(t, reconcileTaskGrossProfit(ctx, []Log{{Other: submission.JSONString()}}, time.Unix(at+3600, 0)))
+	recovered, err := GetGrossProfitReport(ctx, "2026-11-12", "2026-11-13", "UTC")
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, recovered.Summary.KnownRequests)
+	for range 2 {
+		require.NoError(t, task.RecordCompletedTaskProfit(ctx))
+	}
+	task.PrivateData.GrossProfit = CaptureTaskCost(channelID, "model-a")
+	task.Status = TaskStatusFailure
+	require.NoError(t, task.RecordCompletedTaskProfit(ctx))
+	report, err := GetGrossProfitReport(ctx, "2026-11-12", "2026-11-13", "UTC")
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, report.Summary.KnownRequests)
+	assert.Zero(t, report.Summary.UnknownRequests)
+	assert.InDelta(t, 1.06, report.Summary.KnownRevenueUSD, 1e-12)
+	assert.InDelta(t, 0.60, report.Summary.CostUSD, 1e-12)
+	assert.InDelta(t, 1-0.6/1.06, report.Summary.ProfitUSD, 1e-12)
+	for _, tc := range []struct {
+		unit  string
+		price float64
+		count int
+		want  string
+	}{
+		{CostPerRequest, 1.25, 3, "1.25"}, {CostPerRequest, 2, 0, "2"}, {CostPerImage, 0.025, 4, "0.1"}, {CostPerImage, 0, 0, "0"},
+		{CostPerImage, 0.1, 0, ""}, {CostPerImage, 0.1, 999, ""}, {CostPerSecond, 0.1, 4, ""},
+	} {
+		patch.CostUnit, patch.CostPrice = tc.unit, &tc.price
+		require.NoError(t, PatchChannelModelOverrides([]ChannelModelOverridePatch{patch}))
+		other := NewLogOther()
+		recordConsumeGrossProfit(RecordConsumeLogParams{ChannelId: channelID, ModelName: "model-a", Other: other, ImageCount: tc.count})
+		snapshot := other.rootInfo["gross_profit"].(consumeGrossProfit)
+		assert.Nil(t, snapshot.ChannelDiscount)
+		if tc.want == "" {
+			assert.Equal(t, "cost_quantity_missing", snapshot.Reason)
+			assert.Nil(t, snapshot.CostUSD)
+		} else {
+			assert.Equal(t, common.GetPointer(tc.want), snapshot.CostUSD)
+		}
+	}
+	patch.CostUnit, patch.CostPrice = CostPerImage, common.GetPointer(0.25)
+	require.NoError(t, PatchChannelModelOverrides([]ChannelModelOverridePatch{patch}))
+	task.Status = TaskStatusSuccess
+	task.PrivateData.GrossProfit = CaptureTaskCost(channelID, "model-a")
+	task.FreezeTaskGrossProfit(&relaycommon.TaskInfo{Status: TaskStatusSuccess, UsageFacts: map[string]any{"image_count": float64(3)}})
+	other := NewLogOther()
+	recordConsumeGrossProfit(RecordConsumeLogParams{Task: &task, Quota: task.Quota, Other: other})
+	assert.Equal(t, common.GetPointer("0.75"), other.rootInfo["gross_profit"].(consumeGrossProfit).CostUSD)
+	patch.CostUnit, patch.CostPrice, patch.CostExpression = CostRelayExpression, nil, `tier("image", fixed(0.125)) * image_count`
+	require.NoError(t, PatchChannelModelOverrides([]ChannelModelOverridePatch{patch}))
+	relayLog := NewLogOther()
+	recordConsumeGrossProfit(RecordConsumeLogParams{ChannelId: channelID, ModelName: "model-a", Other: relayLog, CostInput: func(_ map[string]bool) (billingexpr.TokenParams, billingexpr.RequestInput, error) {
+		return billingexpr.TokenParams{}, billingexpr.RequestInput{ImageCount: common.GetPointer(3)}, nil
+	}})
+	assert.Equal(t, common.GetPointer("0.375"), relayLog.rootInfo["gross_profit"].(consumeGrossProfit).CostUSD)
+	patch.CostExpression = `tier("tokens",p * 2 + c * 8 + cr * 0.5)`
+	require.NoError(t, PatchChannelModelOverrides([]ChannelModelOverridePatch{patch}))
+	tokens := NewLogOther()
+	recordConsumeGrossProfit(RecordConsumeLogParams{ChannelId: channelID, ModelName: "model-a", Other: tokens, CostInput: func(vars map[string]bool) (billingexpr.TokenParams, billingexpr.RequestInput, error) {
+		require.True(t, vars["cr"])
+		return billingexpr.TokenParams{P: 1000, C: 500, CR: 200}, billingexpr.RequestInput{}, nil
+	}})
+	assert.Equal(t, common.GetPointer("0.0061"), tokens.rootInfo["gross_profit"].(consumeGrossProfit).CostUSD)
+
+	require.NoError(t, db.Model(&Channel{}).Where("id = ?", channelID).Updates(map[string]any{
+		"type": constant.ChannelTypeTaskPlugin, "setting": `{"task_plugin_key":"pricing-usage-probe"}`,
+		"model_mapping": `{"model-a":"pricing-usage-model"}`,
+	}).Error)
+	patch.CostUnit = CostTaskExpression
+	for _, invalid := range []string{"", `tier("x",p * 3)`, `tier("x", u("duration") * 2)`, `tier("x",u("seconds") * -1)`, `tier("x",fixed(1))`, `tier("x",u(param("field")))`, `tier("x",1`} {
+		patch.CostExpression = invalid
+		require.Error(t, PatchChannelModelOverrides([]ChannelModelOverridePatch{patch}), invalid)
+	}
+	patch.CostExpression = `u("resolution") == "1080p" && u("generate_audio") == true ? tier("hd-audio",u("seconds") * 0.3) : tier("base",u("seconds") * 0.1)`
+	require.NoError(t, PatchChannelModelOverrides([]ChannelModelOverridePatch{patch}))
+	require.NoError(t, PatchChannelModelOverrides([]ChannelModelOverridePatch{legacy}))
+	matrix, err := ListChannelModelMatrix(ChannelModelMatrixFilter{ChannelPageSize: 20, ModelPageSize: 20})
+	require.NoError(t, err)
+	require.NotEmpty(t, matrix.Cells)
+	assert.Equal(t, patch.CostExpression, matrix.Cells[0].CostExpression)
+	assert.Nil(t, matrix.Cells[0].EffectiveCostDiscount)
+	missing := Task{Status: TaskStatusSuccess, ChannelId: channelID}
+	missing.PrivateData.GrossProfit = CaptureTaskCost(channelID, "model-a")
+	missing.PrivateData.GrossProfit.Request = &billingexpr.RequestInput{}
+	missing.PrivateData.GrossProfit.SetUsage(map[string]any{"seconds": float64(3), "resolution": "720p"})
+	incomplete := NewLogOther()
+	recordConsumeGrossProfit(RecordConsumeLogParams{Task: &missing, Other: incomplete})
+	assert.Equal(t, "cost_quantity_missing", incomplete.rootInfo["gross_profit"].(consumeGrossProfit).Reason)
+	for _, tc := range []struct {
+		resolution string
+		audio      bool
+		cost       string
+	}{
+		{"1080p", true, "1.5"}, {"1080p", false, "0.5"}, {"720p", true, "0.5"},
+	} {
+		job := Task{Status: TaskStatusSuccess, ChannelId: channelID, Quota: 100}
+		job.PrivateData.BillingContext = &TaskBillingContext{OriginModelName: "model-a", ChargeState: TaskChargeStateCharged}
+		frozen := CaptureTaskCost(channelID, "model-a")
+		frozen.Request = &billingexpr.RequestInput{}
+		frozen.SetUsage(map[string]any{"resolution": tc.resolution, "generate_audio": tc.audio, "seconds": float64(10), "ignored": "not stored"})
+		job.PrivateData.GrossProfit = frozen
+		encoded, err := job.PrivateData.Value()
+		require.NoError(t, err)
+		job.PrivateData = TaskPrivateData{}
+		require.NoError(t, job.PrivateData.Scan(encoded))
+		job.CaptureCostQuantity(map[string]any{"seconds": float64(5)})
+		log := NewLogOther()
+		recordConsumeGrossProfit(RecordConsumeLogParams{Task: &job, Quota: job.Quota, Other: log})
+		assert.Equal(t, common.GetPointer(tc.cost), log.rootInfo["gross_profit"].(consumeGrossProfit).CostUSD)
+		assert.Equal(t, 100, job.Quota)
+		assert.NotContains(t, log.public, "gross_profit")
+	}
+	var reset ChannelModelOverridePatch
+	require.NoError(t, common.UnmarshalJsonStr(fmt.Sprintf(`{"channel_id":%d,"model":"model-a","cost_unit_override":null,"cost_price_override":null,"cost_discount_override":null}`, channelID), &reset))
+	require.NoError(t, PatchChannelModelOverrides([]ChannelModelOverridePatch{reset}))
+	routes, err = ListChannelModelRoutings(channelID)
+	require.NoError(t, err)
+	assert.Equal(t, common.GetPointer(0.3), routes[0].EffectiveCostDiscount)
+}

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -19,13 +20,16 @@ var ErrInvalidChannelSettings = errors.New("invalid channel settings")
 // channel. A nil field inherits the channel-level default; an all-nil record is
 // deleted instead of being persisted.
 type ChannelModelOverride struct {
-	ChannelId    int      `json:"channel_id" gorm:"primaryKey;autoIncrement:false;index"`
-	Model        string   `json:"model" gorm:"type:varchar(255);primaryKey;autoIncrement:false;index"`
-	Priority     *int64   `json:"priority_override" gorm:"bigint"`
-	Weight       *uint    `json:"weight_override"`
-	RPM          *int64   `json:"rpm_override" gorm:"bigint"`
-	TPM          *int64   `json:"tpm_override" gorm:"bigint"`
-	CostDiscount *float64 `json:"cost_discount_override"`
+	ChannelId      int      `json:"channel_id" gorm:"primaryKey;autoIncrement:false;index"`
+	Model          string   `json:"model" gorm:"type:varchar(255);primaryKey;autoIncrement:false;index"`
+	Priority       *int64   `json:"priority_override" gorm:"bigint"`
+	Weight         *uint    `json:"weight_override"`
+	RPM            *int64   `json:"rpm_override" gorm:"bigint"`
+	TPM            *int64   `json:"tpm_override" gorm:"bigint"`
+	CostExpression string   `json:"cost_expression_override,omitempty" gorm:"type:text"`
+	CostDiscount   *float64 `json:"cost_discount_override"`
+	CostUnit       string   `json:"cost_unit_override" gorm:"type:varchar(16)"`
+	CostPrice      *float64 `json:"cost_price_override"`
 }
 
 type ChannelModelOverridePatch struct {
@@ -38,7 +42,11 @@ type ChannelModelOverridePatch struct {
 	KeepRPM          bool     `json:"-"`
 	KeepTPM          bool     `json:"-"`
 	CostDiscount     *float64 `json:"cost_discount_override"`
-	KeepCostDiscount bool     `json:"-"`
+	CostExpression   string   `json:"cost_expression_override,omitempty"`
+	CostUnit         string   `json:"cost_unit_override,omitempty"`
+	CostPrice        *float64 `json:"cost_price_override,omitempty"`
+	keepUnitPrice    bool
+	KeepCostDiscount bool `json:"-"`
 }
 
 // Omitted capacity and cost fields preserve their existing overrides for older
@@ -58,7 +66,12 @@ func (patch *ChannelModelOverridePatch) UnmarshalJSON(data []byte) error {
 	_, tpmPresent := present["tpm_override"]
 	_, costDiscountPresent := present["cost_discount_override"]
 	patch.KeepRPM, patch.KeepTPM = !rpmPresent, !tpmPresent
-	patch.KeepCostDiscount = !costDiscountPresent
+	_, unitPresent := present["cost_unit_override"]
+	_, pricePresent := present["cost_price_override"]
+	_, exprPresent := present["cost_expression_override"]
+	// Older editors always send a null discount for rows they cannot price.
+	patch.keepUnitPrice = !unitPresent && !pricePresent && !exprPresent && patch.CostDiscount == nil
+	patch.KeepCostDiscount = !costDiscountPresent && patch.keepUnitPrice
 	return nil
 }
 
@@ -82,6 +95,9 @@ type ChannelModelRouting struct {
 	EffectiveTPM          int64    `json:"effective_tpm"`
 	DefaultCostDiscount   *float64 `json:"default_cost_discount"`
 	CostDiscountOverride  *float64 `json:"cost_discount_override"`
+	CostExpression        string   `json:"cost_expression_override,omitempty"`
+	CostUnit              string   `json:"cost_unit_override,omitempty"`
+	CostPrice             *float64 `json:"cost_price_override,omitempty"`
 	EffectiveCostDiscount *float64 `json:"effective_cost_discount"`
 	CostDiscountSource    string   `json:"cost_discount_source"`
 }
@@ -93,6 +109,36 @@ func ValidateChannelCostDiscount(discount *float64) error {
 		return fmt.Errorf("cost discount must be a finite number between 0 and 1")
 	}
 	return nil
+}
+
+const (
+	CostPerSecond  = "per_second"
+	CostPerRequest = "per_request"
+	CostPerImage   = "per_image"
+)
+
+func validateChannelCost(unit string, price, discount *float64) error {
+	if unit == "" && price == nil {
+		return ValidateChannelCostDiscount(discount)
+	}
+	if unit != CostPerSecond && unit != CostPerRequest && unit != CostPerImage {
+		return errors.New("invalid upstream cost unit")
+	}
+	if discount != nil || price == nil || *price < 0 || math.IsNaN(*price) || math.IsInf(*price, 0) || *price > math.MaxFloat64/relaycommon.MaxTaskDurationSeconds {
+		return errors.New("unit pricing requires a finite non-negative USD price without a discount")
+	}
+	return nil
+}
+
+// A unit price is not comparable to a discount, even when the channel has a default.
+func (o ChannelModelOverride) effectiveDiscount(fallback *float64) *float64 {
+	if o.CostUnit != "" || o.CostPrice != nil {
+		return nil
+	}
+	if o.CostDiscount != nil {
+		return o.CostDiscount
+	}
+	return fallback
 }
 
 func normalizeChannelModels(channel *Channel) []string {
@@ -149,11 +195,11 @@ func effectiveChannelModelRouting(channel *Channel, modelName string, override *
 	if costDiscount != nil {
 		costDiscountSource = "channel"
 	}
-	var costDiscountOverride *float64
-	if override != nil {
-		costDiscountOverride = override.CostDiscount
-		if costDiscountOverride != nil {
-			costDiscount = costDiscountOverride
+	if override == nil {
+		override = &ChannelModelOverride{}
+	} else {
+		costDiscount = override.effectiveDiscount(channel.CostDiscount)
+		if override.CostDiscount != nil || override.CostUnit != "" {
 			costDiscountSource = "model"
 		}
 		rpmOverride, tpmOverride = override.RPM, override.TPM
@@ -174,7 +220,10 @@ func effectiveChannelModelRouting(channel *Channel, modelName string, override *
 	}
 	return ChannelModelRouting{
 		DefaultCostDiscount:   channel.CostDiscount,
-		CostDiscountOverride:  costDiscountOverride,
+		CostDiscountOverride:  override.CostDiscount,
+		CostExpression:        override.CostExpression,
+		CostUnit:              override.CostUnit,
+		CostPrice:             override.CostPrice,
 		EffectiveCostDiscount: costDiscount,
 		CostDiscountSource:    costDiscountSource,
 		DefaultRPM:            defaultRPM, DefaultTPM: defaultTPM,
@@ -291,12 +340,25 @@ func validateChannelModelOverridePatch(channel *Channel, patch ChannelModelOverr
 	if err := ValidateChannelModelRateLimit(patch.TPM); err != nil {
 		return ChannelModelOverride{}, fmt.Errorf("tpm override: %w", err)
 	}
-	if err := ValidateChannelCostDiscount(patch.CostDiscount); err != nil {
+	patch.CostExpression = strings.TrimSpace(patch.CostExpression)
+	if patch.CostUnit == CostTaskExpression || patch.CostUnit == CostRelayExpression || patch.CostExpression != "" {
+		if patch.CostPrice != nil || patch.CostDiscount != nil || patch.CostExpression == "" {
+			return ChannelModelOverride{}, errors.New("provide only the upstream cost expression")
+		}
+		if !patch.keepUnitPrice && !patch.KeepCostDiscount {
+			if err := channel.validateCostExpression(patch); err != nil {
+				return ChannelModelOverride{}, err
+			}
+		}
+	} else if err := validateChannelCost(patch.CostUnit, patch.CostPrice, patch.CostDiscount); err != nil {
 		return ChannelModelOverride{}, err
 	}
 	return ChannelModelOverride{
-		CostDiscount: patch.CostDiscount,
-		RPM:          patch.RPM, TPM: patch.TPM,
+		CostExpression: patch.CostExpression,
+		CostDiscount:   patch.CostDiscount,
+		CostUnit:       patch.CostUnit,
+		CostPrice:      patch.CostPrice,
+		RPM:            patch.RPM, TPM: patch.TPM,
 		ChannelId: channel.Id,
 		Model:     patch.Model,
 		Priority:  patch.Priority,
@@ -350,7 +412,7 @@ func PatchChannelModelOverrides(patches []ChannelModelOverridePatch) error {
 	}
 	validated := make([]ChannelModelOverride, 0, len(patches))
 	for _, patch := range patches {
-		if patch.KeepRPM || patch.KeepTPM || patch.KeepCostDiscount {
+		if patch.KeepRPM || patch.KeepTPM || patch.KeepCostDiscount || patch.keepUnitPrice {
 			var previous ChannelModelOverride
 			err := tx.Where("channel_id = ? AND model = ?", patch.ChannelId, strings.TrimSpace(patch.Model)).Take(&previous).Error
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -362,6 +424,10 @@ func PatchChannelModelOverrides(patches []ChannelModelOverridePatch) error {
 			}
 			if patch.KeepTPM {
 				patch.TPM = previous.TPM
+			}
+			if patch.keepUnitPrice || patch.KeepCostDiscount {
+				patch.CostUnit, patch.CostPrice = previous.CostUnit, previous.CostPrice
+				patch.CostExpression = previous.CostExpression
 			}
 			if patch.KeepCostDiscount {
 				patch.CostDiscount = previous.CostDiscount
@@ -376,7 +442,7 @@ func PatchChannelModelOverrides(patches []ChannelModelOverridePatch) error {
 	}
 
 	for _, override := range validated {
-		if override.Priority == nil && override.Weight == nil && override.RPM == nil && override.TPM == nil && override.CostDiscount == nil {
+		if override.Priority == nil && override.Weight == nil && override.RPM == nil && override.TPM == nil && override.CostDiscount == nil && override.CostPrice == nil && override.CostExpression == "" {
 			if err := tx.Where("channel_id = ? AND model = ?", override.ChannelId, override.Model).
 				Delete(&ChannelModelOverride{}).Error; err != nil {
 				tx.Rollback()
@@ -386,7 +452,7 @@ func PatchChannelModelOverrides(patches []ChannelModelOverridePatch) error {
 		}
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "channel_id"}, {Name: "model"}},
-			DoUpdates: clause.AssignmentColumns([]string{"priority", "weight", "rpm", "tpm", "cost_discount"}),
+			DoUpdates: clause.AssignmentColumns([]string{"priority", "weight", "rpm", "tpm", "cost_discount", "cost_unit", "cost_price", "cost_expression"}),
 		}).Create(&override).Error; err != nil {
 			tx.Rollback()
 			return err

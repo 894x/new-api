@@ -11,7 +11,11 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/shopspring/decimal"
 	"github.com/tidwall/gjson"
 )
@@ -21,9 +25,15 @@ import (
 const grossProfitOutputVATRate = 0.06
 
 type consumeGrossProfit struct {
+	MatchedTier      string   `json:"cost_tier,omitempty"`
+	Expression       string   `json:"cost_expr,omitempty"`
 	EventID          string   `json:"event_id,omitempty"`
 	Version          int      `json:"version"`
 	ChannelDiscount  *float64 `json:"channel_discount,omitempty"`
+	CostUnit         string   `json:"cost_unit,omitempty"`
+	UnitPrice        *float64 `json:"unit_price_usd,omitempty"`
+	Quantity         *float64 `json:"quantity,omitempty"`
+	QuotaPerUnit     float64  `json:"quota_per_unit,omitempty"`
 	CustomerDiscount string   `json:"customer_discount,omitempty"`
 	CostUSD          *string  `json:"cost_usd,omitempty"`
 	OutputVATRate    *float64 `json:"output_vat_rate,omitempty"`
@@ -40,29 +50,272 @@ func ValidateChannelInvoiceVATRate(rate *float64) error {
 	return nil
 }
 
-func recordConsumeGrossProfit(params RecordConsumeLogParams) {
+func captureGrossProfit(channelID int, modelName string) consumeGrossProfit {
 	snapshot := consumeGrossProfit{Version: 2, Reason: "discount_unconfigured", EventID: common.NewRequestId(), OutputVATRate: common.GetPointer(grossProfitOutputVATRate)}
-	defer func() { params.Other.SetRoot("gross_profit", snapshot) }()
 	var channel Channel
-	if err := DB.Select("id", "models", "cost_discount", "invoice_vat_rate").First(&channel, params.ChannelId).Error; err != nil {
+	if err := DB.Select("id", "models", "cost_discount", "invoice_vat_rate").First(&channel, channelID).Error; err != nil {
 		snapshot.Reason = "discount_unavailable"
-		return
+		return snapshot
 	}
 	snapshot.InputVATRate = channel.InvoiceVATRate
-	modelName := params.ModelName
 	if !slices.Contains(strings.Split(channel.Models, ","), modelName) {
 		modelName = ratio_setting.RoutingMatchModelName(modelName)
 	}
-	overrides, err := getChannelModelOverrideMap(DB, channel.Id)
-	if err != nil {
+	// Expressions can be large. Read only this channel/model pair.
+	var override ChannelModelOverride
+	if err := DB.Where("channel_id = ? AND model = ?", channel.Id, modelName).Limit(1).Find(&override).Error; err != nil {
 		snapshot.Reason = "discount_unavailable"
+		return snapshot
+	}
+	snapshot.ChannelDiscount = override.effectiveDiscount(channel.CostDiscount)
+	snapshot.CostUnit, snapshot.UnitPrice = override.CostUnit, override.CostPrice
+	snapshot.Expression = override.CostExpression
+	if override.CostPrice != nil {
+		// Task expressions return USD directly, including constant per-call prices.
+		price := strconv.FormatFloat(*override.CostPrice, 'g', -1, 64)
+		switch override.CostUnit {
+		case CostPerRequest:
+			snapshot.Expression = `tier("base", ` + price + `)`
+		case CostPerSecond:
+			snapshot.Expression = `tier("base", u("seconds") * ` + price + `)`
+		case CostPerImage:
+			snapshot.Expression = `tier("base", u("image_count") * ` + price + `)`
+		}
+	}
+	return snapshot
+}
+
+// TaskCostSnapshot belongs only to task.private_data. Request probes and
+// provider facts must never be copied into a consumption log.
+type TaskCostSnapshot struct {
+	consumeGrossProfit
+	Usage   map[string]any            `json:"usage,omitempty"`
+	Request *billingexpr.RequestInput `json:"request,omitempty"`
+}
+
+func CaptureTaskCost(channelID int, modelName string) *TaskCostSnapshot {
+	if !common.LogConsumeEnabled || DB == nil || channelID <= 0 {
+		return nil
+	}
+	snapshot := captureGrossProfit(channelID, modelName)
+	snapshot.QuotaPerUnit = common.QuotaPerUnit
+	return &TaskCostSnapshot{consumeGrossProfit: snapshot}
+}
+
+// SetUsage retains only scalar facts used by this procurement rule.
+func (snapshot *TaskCostSnapshot) SetUsage(facts map[string]any) {
+	if snapshot.Usage == nil {
+		snapshot.Usage = make(map[string]any)
+	}
+	for key := range billingexpr.UsedUsageKeys(snapshot.Expression) {
+		switch v := facts[key].(type) {
+		case float64:
+			if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) || v > common.MaxQuota {
+				continue
+			}
+			if key == "image_count" && (v < 1 || v > dto.MaxImageN || math.Trunc(v) != v) {
+				continue
+			}
+			if key == "seconds" && (v <= 0 || v > relaycommon.MaxTaskDurationSeconds) {
+				continue
+			}
+			snapshot.Usage[key] = v
+		case bool, string:
+			snapshot.Usage[key] = v
+		}
+	}
+}
+
+func (task *Task) FreezeTaskGrossProfit(immediate *relaycommon.TaskInfo) {
+	if task.PrivateData.BillingContext == nil {
 		return
 	}
-	var override *ChannelModelOverride
-	if value, ok := overrides[modelName]; ok {
-		override = &value
+	if task.PrivateData.GrossProfit == nil {
+		task.PrivateData.GrossProfit = CaptureTaskCost(task.ChannelId, task.PrivateData.BillingContext.OriginModelName)
 	}
-	snapshot.ChannelDiscount = effectiveChannelModelRouting(&channel, modelName, override).EffectiveCostDiscount
+	if immediate != nil {
+		task.CaptureCostQuantity(immediate.UsageFacts)
+	}
+}
+
+// CaptureCostQuantity runs before persisting terminal status, since settlement
+// may consume/replace the provider facts and may not change the billed quota.
+func (task *Task) CaptureCostQuantity(measured map[string]any) {
+	snapshot := task.PrivateData.GrossProfit
+	if task.Status != TaskStatusSuccess || snapshot == nil {
+		return
+	}
+	if snapshot.CostUnit == CostTaskExpression {
+		snapshot.SetUsage(measured)
+		keys := billingexpr.UsedUsageKeys(snapshot.Expression)
+		if keys["seconds"] {
+			seconds := task.costQuantity(CostPerSecond, measured)
+			if seconds > 0 && seconds <= relaycommon.MaxTaskDurationSeconds {
+				snapshot.Usage["seconds"] = seconds
+			} else if task.Properties.RequestParameters != nil && task.Properties.RequestParameters.Duration == -1 {
+				delete(snapshot.Usage, "seconds")
+			}
+		}
+		if keys["image_count"] && snapshot.Usage["image_count"] == nil {
+			n := task.costQuantity(CostPerImage, measured)
+			if n >= 1 && n <= dto.MaxImageN && math.Trunc(n) == n {
+				snapshot.Usage["image_count"] = n
+			}
+		}
+		return
+	}
+	if snapshot.UnitPrice == nil || snapshot.Quantity != nil {
+		return
+	}
+	quantity := task.costQuantity(snapshot.CostUnit, measured)
+	if quantity > 0 && quantity <= relaycommon.MaxTaskDurationSeconds {
+		snapshot.Quantity = &quantity
+	}
+}
+
+func (task *Task) costQuantity(unit string, measured map[string]any) float64 {
+	if unit == CostPerRequest {
+		return 1
+	}
+	key := "image_count"
+	if unit == CostPerSecond {
+		key = "seconds"
+		if usage := task.PrivateData.Usage; usage != nil && usage.Kind == types.TaskUsageKindVideoDuration && usage.Unit == types.TaskUsageUnitSecond && usage.Output > 0 {
+			return usage.Output
+		}
+	}
+	bc := task.PrivateData.BillingContext
+	if value, ok := measured[key].(float64); ok && value > 0 && (unit != CostPerImage || value <= dto.MaxImageN && math.Trunc(value) == value) {
+		return value
+	}
+	if unit == CostPerSecond && task.Properties.RequestParameters != nil && task.Properties.RequestParameters.Duration == -1 {
+		// An automatic duration may reserve the maximum, not the delivered length.
+		return 0
+	}
+	if snapshot := task.PrivateData.GrossProfit; snapshot != nil {
+		if value, ok := snapshot.Usage[key].(float64); ok && value > 0 {
+			return value
+		}
+	}
+	if bc.TieredSnapshot != nil {
+		if value, ok := bc.TieredSnapshot.UsageFacts[key].(float64); ok && value > 0 {
+			return value
+		}
+	}
+	if value := bc.OtherRatios[key]; value > 0 {
+		return value
+	}
+	if unit == CostPerSecond {
+		if value := bc.OtherRatios["duration"]; value > 0 {
+			return value
+		}
+		if params := task.Properties.RequestParameters; params != nil {
+			return float64(params.Duration)
+		}
+	}
+	return 0
+}
+
+func (snapshot *consumeGrossProfit) evaluateCost(tokens billingexpr.TokenParams, input billingexpr.RequestInput) {
+	amount, trace, err := billingexpr.RunExprWithRequest(snapshot.Expression, tokens, input)
+	if err != nil || amount < 0 || math.IsNaN(amount) || math.IsInf(amount, 0) {
+		snapshot.Reason = "billing_metadata_missing"
+		return
+	}
+	cost := decimal.NewFromFloat(amount)
+	if snapshot.CostUnit == CostRelayExpression {
+		cost = cost.Shift(-6)
+	}
+	snapshot.MatchedTier = trace.MatchedTier
+	snapshot.CostUSD, snapshot.Reason = common.GetPointer(cost.String()), ""
+}
+
+func recordConsumeGrossProfit(params RecordConsumeLogParams) {
+	var snapshot consumeGrossProfit
+	if task := params.Task; task != nil && task.PrivateData.GrossProfit != nil {
+		if task.Status != TaskStatusSuccess {
+			// Submission and adjustment logs remain available for customer
+			// accounting. Only successful completion enters the profit report.
+			params.Other.SetRoot("task_profit_deferred", true)
+			params.Other.SetRoot("task_profit_id", task.ID)
+			params.Other.SetRoot("task_profit_event", task.PrivateData.GrossProfit.EventID)
+			return
+		}
+		snapshot = task.PrivateData.GrossProfit.consumeGrossProfit
+		params.Other.SetPublic("quota_per_unit", snapshot.QuotaPerUnit)
+	} else {
+		snapshot = captureGrossProfit(params.ChannelId, params.ModelName)
+	}
+	defer func() { params.Other.SetRoot("gross_profit", snapshot) }()
+	if snapshot.CostUnit == CostTaskExpression || snapshot.CostUnit == CostRelayExpression {
+		snapshot.Reason = "billing_metadata_missing"
+		if params.Quota < 0 || snapshot.Expression == "" {
+			return
+		}
+		var tokens billingexpr.TokenParams
+		var input billingexpr.RequestInput
+		if snapshot.CostUnit == CostTaskExpression {
+			if params.Task == nil || params.Task.PrivateData.GrossProfit == nil {
+				return
+			}
+			frozen := params.Task.PrivateData.GrossProfit
+			if frozen.Request == nil {
+				return
+			}
+			input = *frozen.Request
+			input.Usage = frozen.Usage
+			for key := range billingexpr.UsedUsageKeys(snapshot.Expression) {
+				if _, ok := input.Usage[key]; !ok {
+					snapshot.Reason = "cost_quantity_missing"
+					return
+				}
+			}
+		} else {
+			if params.Task != nil || params.CostInput == nil {
+				return
+			}
+			var err error
+			tokens, input, err = params.CostInput(billingexpr.UsedVars(snapshot.Expression))
+			if err != nil {
+				return
+			}
+		}
+		snapshot.evaluateCost(tokens, input)
+		return
+	}
+	if snapshot.CostUnit != "" || snapshot.UnitPrice != nil {
+		if validateChannelCost(snapshot.CostUnit, snapshot.UnitPrice, snapshot.ChannelDiscount) != nil || params.Quota < 0 {
+			snapshot.Reason = "billing_metadata_missing"
+			return
+		}
+		var quantity float64
+		if snapshot.CostUnit == CostPerRequest {
+			quantity = 1
+		} else if snapshot.Quantity != nil {
+			quantity = *snapshot.Quantity
+		} else if snapshot.CostUnit == CostPerImage {
+			quantity = float64(params.ImageCount)
+		}
+		if !(quantity > 0 && quantity <= relaycommon.MaxTaskDurationSeconds) ||
+			(snapshot.CostUnit == CostPerImage && (quantity > dto.MaxImageN || math.Trunc(quantity) != quantity)) {
+			if *snapshot.UnitPrice != 0 {
+				snapshot.Reason = "cost_quantity_missing"
+				return
+			}
+			quantity = 0
+		} else {
+			snapshot.Quantity = &quantity
+		}
+		usage := make(map[string]any)
+		switch snapshot.CostUnit {
+		case CostPerSecond:
+			usage["seconds"] = quantity
+		case CostPerImage:
+			usage["image_count"] = quantity
+		}
+		snapshot.evaluateCost(billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: usage})
+		return
+	}
 	if snapshot.ChannelDiscount == nil {
 		return
 	}
@@ -112,6 +365,35 @@ func recordConsumeGrossProfit(params RecordConsumeLogParams) {
 	}
 	costString := cost.String()
 	snapshot.CostUSD, snapshot.Reason = &costString, ""
+}
+
+// RecordCompletedTaskProfit sends a single settled event to the existing
+// outbox without adding a second customer-facing consumption log.
+func (task *Task) RecordCompletedTaskProfit(ctx context.Context) error {
+	bc := task.PrivateData.BillingContext
+	if task.Status != TaskStatusSuccess || task.PrivateData.GrossProfit == nil || bc == nil || bc.ChargeState != TaskChargeStateCharged || task.BillingRecoveryPending || bc.RefundState != "" {
+		return nil
+	}
+	other := NewLogOther()
+	other.SetPublic("group_ratio", bc.GroupRatio)
+	if bc.DiscountSettlementID != "" {
+		other.SetPublic("group_model_discount", map[string]any{"original_quota": bc.OriginalQuota})
+	}
+	recordConsumeGrossProfit(RecordConsumeLogParams{Task: task, Quota: task.Quota, Other: other})
+	at := task.FinishTime
+	if at == 0 {
+		at = common.GetTimestamp()
+	}
+	keys, err := QueueGrossProfitLogs(ctx, []Log{{Type: LogTypeConsume, CreatedAt: at, ChannelId: task.ChannelId, Quota: task.Quota, Other: other.JSONString()}})
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		if err := ApplyGrossProfitEvent(ctx, key); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type GrossProfitTotals struct {

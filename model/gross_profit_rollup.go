@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -84,6 +85,10 @@ func MigrateGrossProfit(db *gorm.DB) error {
 	}).Error
 }
 
+func grossProfitEventKey(identity string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
+}
+
 // QueueGrossProfitLogs persists before attempting rollup updates. OnConflict
 // never replaces an applied event with a pending one. Historical log repair
 // uses the same operation and never looks up today's discounts.
@@ -103,6 +108,9 @@ func QueueGrossProfitLogs(ctx context.Context, logs []Log) ([]string, error) {
 			continue
 		}
 		metadata := gjson.Parse(entry.Other)
+		if metadata.Get("root_info.task_profit_deferred").Bool() {
+			continue
+		}
 		unit := decimal.NewFromFloat(common.QuotaPerUnit)
 		if raw := metadata.Get("quota_per_unit"); raw.Exists() {
 			parsed, err := decimal.NewFromString(raw.Raw)
@@ -167,7 +175,7 @@ func QueueGrossProfitLogs(ctx context.Context, logs []Log) ([]string, error) {
 			}
 			identity = string(data)
 		}
-		event.EventKey = fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
+		event.EventKey = grossProfitEventKey(identity)
 		if _, duplicate := seen[event.EventKey]; duplicate {
 			continue
 		}
@@ -243,6 +251,61 @@ func ApplyGrossProfitEvent(ctx context.Context, key string) error {
 		}
 		return tx.Model(&event).Update("applied_at", common.GetTimestamp()).Error
 	})
+}
+
+// Recover successful jobs interrupted between settling and queueing their
+// event. Only inspect the current log page and never reprice historical jobs.
+func reconcileTaskGrossProfit(ctx context.Context, logs []Log, now time.Time) error {
+	ids := make(map[string]int64)
+	keys := make([]string, 0)
+	for _, entry := range logs {
+		if !strings.Contains(entry.Other, "task_profit_id") {
+			continue
+		}
+		metadata := gjson.Parse(entry.Other)
+		id := metadata.Get("root_info.task_profit_id").Int()
+		event := metadata.Get("root_info.task_profit_event").String()
+		if id <= 0 || event == "" {
+			continue
+		}
+		key := grossProfitEventKey(event)
+		ids[key] = id
+		keys = append(keys, key)
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	var recorded []string
+	if err := DB.WithContext(ctx).Model(&GrossProfitEvent{}).Where("event_key IN ?", keys).Pluck("event_key", &recorded).Error; err != nil {
+		return err
+	}
+	for _, key := range recorded {
+		delete(ids, key)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	pending := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		pending = append(pending, id)
+	}
+	// Avoid racing live settlement immediately following the terminal CAS.
+	var tasks []Task
+	if err := DB.WithContext(ctx).Select("id", "channel_id", "private_data", "quota", "status", "finish_time", "billing_recovery_pending").
+		Where("id IN ? AND status = ? AND finish_time > 0 AND finish_time < ?", pending, TaskStatusSuccess, now.Add(-5*time.Minute).Unix()).Find(&tasks).Error; err != nil {
+		return err
+	}
+	for i := range tasks {
+		task := &tasks[i]
+		snapshot := task.PrivateData.GrossProfit
+		if snapshot == nil || ids[grossProfitEventKey(snapshot.EventID)] != task.ID {
+			continue
+		}
+		if err := task.RecordCompletedTaskProfit(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ReconcileGrossProfit retries durable pending events, then imports one log
@@ -356,6 +419,9 @@ func ReconcileGrossProfit(ctx context.Context, batchSize int, now time.Time) err
 		}
 	} else if err := query.Order("created_at ASC, id ASC, request_id ASC, other ASC").Limit(batchSize).Find(&logs).Error; err != nil {
 		return errors.Join(failures, err)
+	}
+	if err := reconcileTaskGrossProfit(ctx, logs, now); err != nil {
+		failures = errors.Join(failures, err)
 	}
 	if _, err := QueueGrossProfitLogs(ctx, logs); err != nil {
 		return errors.Join(failures, err)

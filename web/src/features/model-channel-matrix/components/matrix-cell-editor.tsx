@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useForm } from 'react-hook-form'
+import { Controller, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { z } from 'zod'
@@ -42,11 +42,12 @@ import {
 } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { patchChannelModelRoutingOverrides } from '@/features/channels/api'
+import { UpstreamCostFields } from '@/features/channels/components/upstream-cost-fields'
 import { channelsQueryKeys } from '@/features/channels/lib/channel-actions'
 import {
   MAX_MODEL_ROUTING_WEIGHT,
   parseRoutingOverrideInput,
-  parseCostDiscountInput,
+  parseCostOverride,
 } from '@/features/channels/lib/model-routing-overrides'
 import { toIntlLocale } from '@/i18n/languages'
 
@@ -57,10 +58,12 @@ const overrideFields = [
   'tpm_override',
   'priority_override',
   'weight_override',
-  'cost_discount_override',
 ] as const
 type OverrideField = (typeof overrideFields)[number]
-type OverrideValues = Record<OverrideField, string>
+type OverrideValues = Record<
+  OverrideField | 'cost_discount_override' | 'cost_unit_override',
+  string
+>
 
 export function MatrixCellEditor(props: {
   cell: MatrixCell
@@ -75,14 +78,12 @@ export function MatrixCellEditor(props: {
     tpm_override: t('TPM'),
     priority_override: t('Priority'),
     weight_override: t('Weight'),
-    cost_discount_override: t('Upstream cost discount'),
   }
   const defaults = {
     rpm_override: props.cell.default_rpm ?? 0,
     tpm_override: props.cell.default_tpm ?? 0,
     priority_override: props.cell.default_priority,
     weight_override: props.cell.default_weight,
-    cost_discount_override: props.cell.default_cost_discount ?? null,
   }
   const schema = z
     .object({
@@ -91,19 +92,25 @@ export function MatrixCellEditor(props: {
       priority_override: z.string(),
       weight_override: z.string(),
       cost_discount_override: z.string(),
+      cost_unit_override: z.string(),
     })
     .superRefine((values, ctx) => {
+      if (
+        !parseCostOverride(
+          values.cost_unit_override,
+          values.cost_discount_override,
+          props.cell
+        )
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['cost_discount_override'],
+          message: values.cost_unit_override
+            ? t('Enter a finite, non-negative price.')
+            : t('Use a number between 0 and 1.'),
+        })
+      }
       for (const field of overrideFields) {
-        if (field === 'cost_discount_override') {
-          if (parseCostDiscountInput(values[field]) === undefined) {
-            ctx.addIssue({
-              code: 'custom',
-              path: [field],
-              message: t('Use a number between 0 and 1.'),
-            })
-          }
-          continue
-        }
         const value = parseRoutingOverrideInput(values[field])
         const min = field === 'priority_override' ? -Number.MAX_SAFE_INTEGER : 0
         const max =
@@ -128,10 +135,13 @@ export function MatrixCellEditor(props: {
   const form = useForm<OverrideValues>({
     resolver: zodResolver(schema),
     defaultValues: {
-      cost_discount_override:
-        props.cell.cost_discount_override == null
-          ? ''
-          : String(props.cell.cost_discount_override),
+      cost_unit_override: props.cell.cost_unit_override ?? '',
+      cost_discount_override: String(
+        props.cell.cost_expression_override ??
+          props.cell.cost_price_override ??
+          props.cell.cost_discount_override ??
+          ''
+      ),
       rpm_override:
         props.cell.rpm_override == null ? '' : String(props.cell.rpm_override),
       tpm_override:
@@ -148,14 +158,20 @@ export function MatrixCellEditor(props: {
   })
   const mutation = useMutation({
     mutationFn: async (values: OverrideValues) => {
+      const cost = parseCostOverride(
+        values.cost_unit_override,
+        values.cost_discount_override,
+        props.cell
+      )
+      if (!cost) throw new Error(t('Enter a finite, non-negative price.'))
       const response = await patchChannelModelRoutingOverrides(
         props.cell.channel_id,
         [
           {
             channel_id: props.cell.channel_id,
             model: props.cell.model,
-            cost_discount_override:
-              parseCostDiscountInput(values.cost_discount_override) ?? null,
+            cost_discount_override: null,
+            ...cost,
             rpm_override:
               parseRoutingOverrideInput(values.rpm_override) ?? null,
             tpm_override:
@@ -168,7 +184,9 @@ export function MatrixCellEditor(props: {
         ]
       )
       if (!response.success) {
-        throw new Error('Failed to update model routing overrides.')
+        throw new Error(
+          response.message || t('Failed to update model routing overrides.')
+        )
       }
       return response
     },
@@ -235,10 +253,7 @@ export function MatrixCellEditor(props: {
           <FieldGroup className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
             {overrideFields.map((field) => {
               const error = form.formState.errors[field]
-              const parsed =
-                field === 'cost_discount_override'
-                  ? parseCostDiscountInput(values[field])
-                  : parseRoutingOverrideInput(values[field])
+              const parsed = parseRoutingOverrideInput(values[field])
               const effective = parsed ?? defaults[field]
               const capacity =
                 field === 'rpm_override' || field === 'tpm_override'
@@ -257,7 +272,6 @@ export function MatrixCellEditor(props: {
               }
               let inputMode: 'text' | 'numeric' | 'decimal' = 'numeric'
               if (field === 'priority_override') inputMode = 'text'
-              if (field === 'cost_discount_override') inputMode = 'decimal'
               return (
                 <Field
                   key={field}
@@ -293,10 +307,35 @@ export function MatrixCellEditor(props: {
                 </Field>
               )
             })}
+            <Field className='sm:col-span-2' data-disabled={disabled}>
+              <FieldLabel>{t('Upstream cost')}</FieldLabel>
+              <Controller
+                name='cost_discount_override'
+                control={form.control}
+                render={({ field, fieldState }) => (
+                  <UpstreamCostFields
+                    row={props.cell}
+                    unit={values.cost_unit_override}
+                    value={field.value}
+                    inputRef={field.ref}
+                    invalid={fieldState.invalid}
+                    disabled={disabled}
+                    onChange={field.onChange}
+                    onUnitChange={(unit, value = '') => {
+                      form.setValue('cost_unit_override', unit, {
+                        shouldDirty: true,
+                      })
+                      field.onChange(value)
+                      form.clearErrors('cost_discount_override')
+                    }}
+                  />
+                )}
+              />
+            </Field>
           </FieldGroup>
           <p className='text-muted-foreground text-xs'>
             {t(
-              'Cost discount is upstream cost metadata: 0.3 means 30% of the reference price. An unset effective value is unknown.'
+              'Unit prices are in USD and replace the channel discount. Leave the discount blank to inherit it. Customer charges are unchanged.'
             )}
           </p>
           <p className='text-muted-foreground text-xs'>
@@ -306,9 +345,7 @@ export function MatrixCellEditor(props: {
           </p>
           {mutation.isError && (
             <Alert variant='destructive'>
-              <AlertDescription>
-                {t('Failed to update model routing overrides.')}
-              </AlertDescription>
+              <AlertDescription>{mutation.error.message}</AlertDescription>
             </Alert>
           )}
           <DialogFooter className='flex-wrap'>
@@ -318,7 +355,11 @@ export function MatrixCellEditor(props: {
                 variant='ghost'
                 disabled={disabled}
                 onClick={() => {
-                  for (const field of overrideFields) {
+                  for (const field of [
+                    ...overrideFields,
+                    'cost_unit_override',
+                    'cost_discount_override',
+                  ] as const) {
                     form.setValue(field, '', {
                       shouldDirty: true,
                       shouldValidate: true,

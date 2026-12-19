@@ -58,7 +58,7 @@ func ResolveChannelSelectionDiscounts(candidates []Ability) (map[int]*float64, e
 		result[channel.Id] = channel.CostDiscount
 	}
 	var overrides []ChannelModelOverride
-	if err := DB.Select("channel_id", "model", "cost_discount").Where("channel_id IN ? AND model IN ?", ids, models).Find(&overrides).Error; err != nil {
+	if err := DB.Select("channel_id", "model", "cost_discount", "cost_unit", "cost_price").Where("channel_id IN ? AND model IN ?", ids, models).Find(&overrides).Error; err != nil {
 		return nil, err
 	}
 	byModel := make(map[string]map[int]*float64)
@@ -66,10 +66,10 @@ func ResolveChannelSelectionDiscounts(candidates []Ability) (map[int]*float64, e
 		if byModel[override.Model] == nil {
 			byModel[override.Model] = make(map[int]*float64)
 		}
-		byModel[override.Model][override.ChannelId] = override.CostDiscount
+		byModel[override.Model][override.ChannelId] = override.effectiveDiscount(result[override.ChannelId])
 	}
 	for _, candidate := range candidates {
-		if discount := byModel[candidate.Model][candidate.ChannelId]; discount != nil {
+		if discount, ok := byModel[candidate.Model][candidate.ChannelId]; ok {
 			result[candidate.ChannelId] = discount
 		}
 	}

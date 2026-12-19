@@ -83,6 +83,18 @@ func TestImageExpressionUsesCompletedCountAndProtectsAbortedStreams(t *testing.T
 	}
 }
 
+func TestImageTokenPricingPreservesUpstreamCostQuantity(t *testing.T) {
+	c, _, resp, info := newImageTestContext(t, `{"data":[{"url":"https://example.com/a.png"},{"b64_json":"first"},{"revised_prompt":"only metadata"}],"usage":{"input_tokens":12,"output_tokens":50,"total_tokens":62}}`, "application/json", false)
+	info.ImageRequestCount = 3
+	info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{ExprString: "p * 2 + c * 5"}
+	usage, err := OpenaiImageHandler(c, info, resp)
+	require.Nil(t, err)
+	require.NotNil(t, usage)
+	assert.Equal(t, 1, info.UpstreamImageCount)
+	assert.Nil(t, info.BillingImageCount)
+	assert.Empty(t, info.PriceData.OtherRatios())
+}
+
 func TestImageCacheUsageAcrossResponseFormats(t *testing.T) {
 	previousTimeout := constant.StreamingTimeout
 	constant.StreamingTimeout = 30

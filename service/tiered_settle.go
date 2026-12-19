@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
@@ -11,6 +12,47 @@ import (
 	hosttypes "github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 )
+
+// Resolve procurement inputs lazily, with token categories chosen by the
+// upstream expression independently of the categories used for retail pricing.
+func relayCostInput(info *relaycommon.RelayInfo, usage *dto.Usage, realtime *dto.RealtimeUsage, claude bool) func(map[string]bool) (billingexpr.TokenParams, billingexpr.RequestInput, error) {
+	return func(vars map[string]bool) (billingexpr.TokenParams, billingexpr.RequestInput, error) {
+		var input billingexpr.RequestInput
+		if info.BillingRequestInput != nil {
+			input = *info.BillingRequestInput
+		} else {
+			input.Headers = info.RequestHeaders
+			if vars["param"] {
+				if info.Request == nil {
+					return billingexpr.TokenParams{}, input, fmt.Errorf("missing pricing request")
+				}
+				var err error
+				if image, ok := info.Request.(*dto.ImageRequest); ok {
+					input.Body, err = common.Marshal(map[string]any{"model": image.Model, "n": info.RequestedImageCount(), "size": image.Size, "quality": image.Quality, "parameters": image.BillingParameters})
+				} else {
+					input.Body, err = common.Marshal(info.Request)
+				}
+				if err != nil {
+					return billingexpr.TokenParams{}, input, err
+				}
+			}
+		}
+		if vars["image_count"] {
+			count := info.UpstreamImageCount
+			if count < 1 || count > dto.MaxImageN {
+				return billingexpr.TokenParams{}, input, fmt.Errorf("missing pricing image count")
+			}
+			input.ImageCount = &count
+		}
+		if realtime != nil {
+			return buildRealtimeTieredTokenParams(realtime, vars), input, nil
+		}
+		if usage == nil {
+			return billingexpr.TokenParams{}, input, fmt.Errorf("missing pricing usage")
+		}
+		return BuildTieredTokenParams(usage, claude, vars), input, nil
+	}
+}
 
 // TieredResultWrapper wraps billingexpr.TieredResult for use at the service layer.
 type TieredResultWrapper = billingexpr.TieredResult

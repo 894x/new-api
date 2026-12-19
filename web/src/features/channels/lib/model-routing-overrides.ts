@@ -16,7 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { TFunction } from 'i18next'
+
 import type {
+  CostUnit,
   ModelRoutingOverride,
   ModelRoutingOverridePatch,
   ModelRoutingOverridesResponse,
@@ -33,6 +36,7 @@ export type ModelRoutingOverrideDraft = Pick<
   rpm_override?: string
   tpm_override?: string
   cost_discount_override?: string
+  cost_unit_override?: string
 }
 
 export type ModelRoutingOverrideDraftField = keyof ModelRoutingOverrideDraft
@@ -85,12 +89,17 @@ export function createModelRoutingOverrideDrafts(
     rows.map((row) => [
       getModelRoutingOverrideKey(row.channel_id, row.model),
       {
-        ...(row.cost_discount_override !== undefined
+        ...(row.cost_unit_override
+          ? { cost_unit_override: row.cost_unit_override }
+          : {}),
+        ...(row.cost_discount_override !== undefined || row.cost_unit_override
           ? {
-              cost_discount_override:
-                row.cost_discount_override === null
-                  ? ''
-                  : String(row.cost_discount_override),
+              cost_discount_override: String(
+                row.cost_expression_override ??
+                  row.cost_price_override ??
+                  row.cost_discount_override ??
+                  ''
+              ),
             }
           : {}),
         ...(row.rpm_override !== undefined
@@ -142,7 +151,6 @@ export function mergeModelRoutingOverrideDraftState(
       'weight_override',
       'rpm_override',
       'tpm_override',
-      'cost_discount_override',
     ] as const) {
       const dirtyFieldKey = getModelRoutingOverrideDirtyFieldKey(key, field)
       if (
@@ -156,6 +164,23 @@ export function mergeModelRoutingOverrideDraftState(
       mergedDirtyFields.add(dirtyFieldKey)
     }
 
+    // Refresh the unit and amount as a pair. A background refetch must
+    // never reinterpret an unsaved discount as a dollar price.
+    const costFields = ['cost_unit_override', 'cost_discount_override'] as const
+    if (
+      currentDraft &&
+      costFields.some((field) =>
+        currentState.dirtyFields.has(
+          getModelRoutingOverrideDirtyFieldKey(key, field)
+        )
+      )
+    ) {
+      for (const field of costFields) {
+        if ((currentDraft[field] ?? '') === (serverDraft[field] ?? '')) continue
+        mergedDraft[field] = currentDraft[field] ?? ''
+        mergedDirtyFields.add(getModelRoutingOverrideDirtyFieldKey(key, field))
+      }
+    }
     mergedDrafts[key] = mergedDraft
   }
 
@@ -209,6 +234,7 @@ export function resetModelRoutingOverrideDraft(
     'rpm_override',
     'tpm_override',
     'cost_discount_override',
+    'cost_unit_override',
   ] as const) {
     state = updateModelRoutingOverrideDraftField(state, row, field, '')
   }
@@ -279,27 +305,26 @@ export function collectChangedModelRoutingOverrides(
     if (invalidCapacity) {
       continue
     }
-    const costDiscount: Pick<
-      ModelRoutingOverridePatch,
-      'cost_discount_override'
-    > = {}
-    if (
-      draft.cost_discount_override !== undefined ||
-      row.cost_discount_override !== undefined
-    ) {
-      const value = parseCostDiscountInput(draft.cost_discount_override ?? '')
-      if (value === undefined) {
-        errors.push({ key, field: 'cost_discount_override' })
-        continue
-      }
-      costDiscount.cost_discount_override = value
+    const cost = parseCostOverride(
+      draft.cost_unit_override ?? '',
+      draft.cost_discount_override ?? '',
+      row
+    )
+    if (!cost) {
+      errors.push({ key, field: 'cost_discount_override' })
+      continue
     }
     if (
       priorityOverride === row.priority_override &&
       weightOverride === row.weight_override &&
       (capacity.rpm_override ?? null) === (row.rpm_override ?? null) &&
       (capacity.tpm_override ?? null) === (row.tpm_override ?? null) &&
-      (costDiscount.cost_discount_override ?? null) ===
+      (cost.cost_unit_override ?? null) === (row.cost_unit_override ?? null) &&
+      (cost.cost_expression_override ?? null) ===
+        (row.cost_expression_override ?? null) &&
+      (cost.cost_price_override ?? null) ===
+        (row.cost_price_override ?? null) &&
+      (cost.cost_discount_override ?? null) ===
         (row.cost_discount_override ?? null)
     ) {
       continue
@@ -307,7 +332,7 @@ export function collectChangedModelRoutingOverrides(
 
     changedOverrides.push({
       ...capacity,
-      ...costDiscount,
+      ...cost,
       channel_id: row.channel_id,
       model: row.model,
       priority_override: priorityOverride,
@@ -318,6 +343,60 @@ export function collectChangedModelRoutingOverrides(
   return { overrides: changedOverrides, errors }
 }
 
+export function parseCostOverride(
+  unit: string,
+  raw: string,
+  row: ModelRoutingOverride
+):
+  | Pick<
+      ModelRoutingOverridePatch,
+      | 'cost_discount_override'
+      | 'cost_unit_override'
+      | 'cost_price_override'
+      | 'cost_expression_override'
+    >
+  | undefined {
+  if (unit === 'task_expr' || unit === 'tiered_expr') {
+    if (!raw.trim()) return undefined
+    return {
+      cost_unit_override: unit,
+      cost_expression_override: raw.trim(),
+      cost_price_override: null,
+      cost_discount_override: null,
+    }
+  }
+  if (unit === '') {
+    const discount = parseCostDiscountInput(raw)
+    if (discount === undefined) return undefined
+    if (row.cost_unit_override) {
+      return {
+        cost_unit_override: null,
+        cost_price_override: null,
+        cost_discount_override: discount,
+      }
+    }
+    if (discount == null && row.cost_discount_override === undefined) return {}
+    return { cost_discount_override: discount }
+  }
+  if (unit !== 'per_image' && unit !== 'per_second' && unit !== 'per_request') {
+    return undefined
+  }
+  const price = Number(raw)
+  if (
+    !raw.trim() ||
+    !Number.isFinite(price) ||
+    price < 0 ||
+    price > Number.MAX_VALUE / 3600
+  ) {
+    return undefined
+  }
+  return {
+    cost_unit_override: unit,
+    cost_price_override: price,
+    cost_discount_override: null,
+  }
+}
+
 export function parseCostDiscountInput(
   rawValue: string
 ): number | null | undefined {
@@ -325,4 +404,11 @@ export function parseCostDiscountInput(
   const value = Number(rawValue)
   if (!Number.isFinite(value) || value < 0 || value > 1) return undefined
   return value
+}
+
+export function costUnitLabel(unit: CostUnit, t: TFunction): string {
+  if (unit === 'task_expr' || unit === 'tiered_expr') return t('Expression')
+  if (unit === 'per_second') return t('Per Second')
+  if (unit === 'per_request') return t('Per Request')
+  return t('Per image')
 }

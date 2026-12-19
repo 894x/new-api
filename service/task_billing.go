@@ -87,6 +87,7 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 	appendTaskLogInfo(task, other)
 	attachQuotaSaturation(c, info, other)
 	model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
+		Task:      task,
 		ChannelId: info.ChannelId,
 		ModelName: info.OriginModelName,
 		TokenName: tokenName,
@@ -634,6 +635,9 @@ func recordTaskQuotaDeltaLog(task *model.Task, preConsumedQuota int, actualQuota
 	}
 	other := taskBillingOther(task)
 	other.SetPublic("task_id", task.TaskID)
+	if task.PrivateData.GrossProfit != nil {
+		other.SetRoot("task_profit_deferred", true)
+	}
 	other.SetPublic("pre_consumed_quota", preConsumedQuota)
 	other.SetPublic("actual_quota", actualQuota)
 	for _, clamp := range clamps {

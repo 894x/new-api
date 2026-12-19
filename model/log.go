@@ -12,6 +12,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
@@ -335,18 +336,21 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 }
 
 type RecordConsumeLogParams struct {
-	ChannelId        int               `json:"channel_id"`
-	PromptTokens     int               `json:"prompt_tokens"`
-	CompletionTokens int               `json:"completion_tokens"`
-	ModelName        string            `json:"model_name"`
-	TokenName        string            `json:"token_name"`
-	Quota            int               `json:"quota"`
-	Content          []*common.Message `json:"content"`
-	TokenId          int               `json:"token_id"`
-	UseTimeSeconds   int               `json:"use_time_seconds"`
-	IsStream         bool              `json:"is_stream"`
-	Group            string            `json:"group"`
-	Other            *LogOther         `json:"other"`
+	CostInput        func(map[string]bool) (billingexpr.TokenParams, billingexpr.RequestInput, error) `json:"-"`
+	Task             *Task                                                                            `json:"-"`
+	ImageCount       int                                                                              `json:"-"`
+	ChannelId        int                                                                              `json:"channel_id"`
+	PromptTokens     int                                                                              `json:"prompt_tokens"`
+	CompletionTokens int                                                                              `json:"completion_tokens"`
+	ModelName        string                                                                           `json:"model_name"`
+	TokenName        string                                                                           `json:"token_name"`
+	Quota            int                                                                              `json:"quota"`
+	Content          []*common.Message                                                                `json:"content"`
+	TokenId          int                                                                              `json:"token_id"`
+	UseTimeSeconds   int                                                                              `json:"use_time_seconds"`
+	IsStream         bool                                                                             `json:"is_stream"`
+	Group            string                                                                           `json:"group"`
+	Other            *LogOther                                                                        `json:"other"`
 }
 
 func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {

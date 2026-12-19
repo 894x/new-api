@@ -25,6 +25,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { costUnitLabel } from '@/features/channels/lib/model-routing-overrides'
 import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
 
@@ -65,9 +66,15 @@ export function MatrixCellButton(props: {
       capacity: false,
     },
     {
-      label: t('Upstream cost discount'),
-      value: props.cell.effective_cost_discount,
-      override: props.cell.cost_discount_override,
+      label: props.cell.cost_unit_override
+        ? costUnitLabel(props.cell.cost_unit_override, t)
+        : t('Upstream cost discount'),
+      value:
+        props.cell.cost_price_override ?? props.cell.effective_cost_discount,
+      override:
+        props.cell.cost_expression_override ??
+        props.cell.cost_price_override ??
+        props.cell.cost_discount_override,
       capacity: false,
       fullWidth: true,
     },
@@ -76,6 +83,10 @@ export function MatrixCellButton(props: {
     let value = t('Unknown')
     if (unlimited) {
       value = t('Unlimited')
+    } else if (field.fullWidth && props.cell.cost_expression_override) {
+      value = t('Custom')
+    } else if (field.fullWidth && props.cell.cost_price_override != null) {
+      value = `USD ${props.cell.cost_price_override}`
     } else if (field.value != null) {
       value = field.value.toLocaleString(locale, { maximumFractionDigits: 20 })
     }
@@ -145,7 +156,7 @@ export function MatrixCellButton(props: {
                   <span
                     className={cn(
                       'truncate',
-                      field.value == null
+                      field.value == null && field.override == null
                         ? 'text-muted-foreground'
                         : 'font-medium!'
                     )}

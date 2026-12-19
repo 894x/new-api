@@ -403,6 +403,12 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 
 		isDone := task.Status == model.TaskStatusSuccess || task.Status == model.TaskStatusFailure
 		terminalTransition := isDone && snap.Status != task.Status
+		if terminalTransition && task.Status == model.TaskStatusSuccess {
+			if task.FinishTime == 0 {
+				task.FinishTime = common.GetTimestamp()
+			}
+			task.CaptureCostQuantity(responseItem.TaskInfo.UsageFacts)
+		}
 		won, updateErr := task.UpdateWithStatus(snap.Status)
 		if updateErr != nil {
 			common.SysLog(common.LogText("UpdateSunoTask task error: %s", updateErr.Error()))
@@ -676,6 +682,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 
 	isDone := task.Status == model.TaskStatusSuccess || task.Status == model.TaskStatusFailure
 	if isDone && snap.Status != task.Status {
+		task.CaptureCostQuantity(taskResult.UsageFacts)
 		won, err := task.UpdateWithStatus(snap.Status)
 		if err != nil {
 			logger.LogError(ctx, common.LogText("UpdateWithStatus failed for task %s: %s", task.TaskID, err.Error()))
@@ -704,6 +711,13 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 func finalizeTerminalTask(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, taskResult *relaycommon.TaskInfo) {
 	perfmetrics.RecordTaskResult(task, taskResult)
 	billingSettled := settleTaskBillingOnComplete(ctx, adaptor, task, taskResult)
+	if task.Status == model.TaskStatusSuccess && task.PrivateData.GrossProfit != nil {
+		profitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := task.RecordCompletedTaskProfit(profitCtx); err != nil {
+			logger.LogError(ctx, fmt.Sprintf("failed to record gross profit for task %s: %v", task.TaskID, err))
+		}
+	}
 	if task.Status == model.TaskStatusFailure && !billingSettled && taskNeedsBillingRefund(task) {
 		RefundTaskQuota(ctx, task, task.FailReason)
 	}

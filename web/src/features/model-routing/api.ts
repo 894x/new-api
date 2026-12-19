@@ -115,6 +115,8 @@ export interface PoolChannel {
 }
 
 export interface PoolCandidate {
+  cost_unit_override?: import('@/features/channels/types').CostUnit
+  cost_price_override?: number
   channel_id: number
   channel_name: string
   priority: number

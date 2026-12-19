@@ -16,6 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type {
+  BillingUsageSchema,
+  BillingUsageExample,
+} from '@/features/pricing/types'
 import { getGroups as getUserGroups } from '@/features/users/api'
 import { api, type ApiRequestConfig } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -24,6 +28,7 @@ import type { PriorityMove, PriorityOrder } from './lib/channel-priority-order'
 import type { InferenceStatus } from './lib/inference-status'
 import { ensureSuccessfulModelRoutingOverridesResponse } from './lib/model-routing-overrides'
 import type {
+  CostExpressionMode,
   AddChannelRequest,
   BatchDeleteParams,
   BatchSetTagParams,
@@ -161,6 +166,20 @@ export async function searchChannels(
 export async function getChannel(id: number): Promise<GetChannelResponse> {
   const res = await api.get(`/api/channel/${id}`)
   return res.data
+}
+
+export type ChannelCostSchema = {
+  mode: CostExpressionMode
+  usage_schema?: BillingUsageSchema
+  usage_examples?: BillingUsageExample[]
+}
+
+export async function getChannelCostSchema(channelId: number, model: string) {
+  const response = await api.get<{ success: boolean; data: ChannelCostSchema }>(
+    `/api/channel/${channelId}/cost-schema`,
+    channelActionConfig({ params: { model } })
+  )
+  return requireServerSuccess(response.data).data
 }
 
 export async function getChannelModelRoutingOverrides(

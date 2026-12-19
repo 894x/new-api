@@ -140,6 +140,46 @@ describe('model routing overrides editor', () => {
     expect(screen.queryByText('Reserved 200')).toBeNull()
   })
 
+  test('changing to a per-second price clears the old discount and saves the USD price', async () => {
+    installRoutingFixture()
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+    const patch = vi
+      .spyOn(api, 'patch')
+      .mockResolvedValue({ data: { success: true, data: [] } })
+    renderEditor()
+    const mode = await screen.findByRole('combobox', {
+      name: 'Pricing mode · Enabled channel',
+    })
+    fireEvent.change(
+      screen.getByLabelText('Upstream cost discount · Enabled channel'),
+      { target: { value: '0.5' } }
+    )
+    fireEvent.change(mode, { target: { value: 'per_second' } })
+    const amount = screen.getByLabelText('Unit price (USD) · Enabled channel')
+    expect(amount).toHaveValue(null)
+    const save = screen.getByRole('button', { name: 'Save routing overrides' })
+    expect(save).toBeDisabled()
+    fireEvent.change(amount, { target: { value: '0.125' } })
+    fireEvent.click(save)
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith(
+        '/api/channel/model-routing-overrides',
+        expect.objectContaining({
+          overrides: [
+            expect.objectContaining({
+              cost_unit_override: 'per_second',
+              cost_price_override: 0.125,
+              cost_discount_override: null,
+            }),
+          ],
+        }),
+        expect.anything()
+      )
+    )
+  })
+
   test('saves fractional cost discounts, rejects invalid input and resets to channel inheritance', async () => {
     installRoutingFixture()
     useAuthStore

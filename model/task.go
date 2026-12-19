@@ -126,6 +126,7 @@ func (m Properties) Value() (driver.Value, error) {
 }
 
 type TaskPrivateData struct {
+	GrossProfit         *TaskCostSnapshot      `json:"gross_profit,omitempty"`
 	PendingSubmission   *TaskPendingSubmission `json:"pending_submission,omitempty"`
 	Execution           *TaskExecutionSnapshot `json:"execution,omitempty"`
 	ResponsesBackground bool                   `json:"responses_background,omitempty"`
@@ -266,7 +267,7 @@ func (p *TaskPrivateData) Scan(val any) error {
 func (p TaskPrivateData) Value() (driver.Value, error) {
 	if p.Key == "" && p.UpstreamTaskID == "" && p.ResultURL == "" &&
 		p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
-		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
+		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil && p.GrossProfit == nil &&
 		!p.ResponsesBackground && p.Usage == nil && p.AssetReferences == nil &&
 		len(p.PluginState) == 0 && p.PollFailures == 0 && !p.ResultDiscarded && p.PendingSubmission == nil {
 		return nil, nil

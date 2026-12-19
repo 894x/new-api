@@ -115,6 +115,9 @@ export function GrossProfitResults(props: { report: GrossProfitReport }) {
       id: 'reason',
       header: t('Reason'),
       cell: (row) => {
+        if (row.reason === 'cost_quantity_missing') {
+          return t('Usage unavailable')
+        }
         if (row.reason === 'discount_unconfigured') {
           return t('Channel discount not configured')
         }

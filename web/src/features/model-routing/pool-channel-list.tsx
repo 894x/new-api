@@ -37,6 +37,7 @@ import { Switch } from '@/components/ui/switch'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ChannelMonitoringStrip } from '@/features/channel-monitoring/monitoring-strip'
 import { useChannelMonitoring } from '@/features/channel-monitoring/use-channel-monitoring'
+import { costUnitLabel } from '@/features/channels/lib/model-routing-overrides'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -309,6 +310,32 @@ export function PoolChannelList(props: {
                                     className='min-w-0'
                                   />
                                 </TooltipProvider>
+                                {(candidate?.cost_unit_override ===
+                                  'task_expr' ||
+                                  candidate?.cost_unit_override ===
+                                    'tiered_expr') && (
+                                  <Badge
+                                    variant='outline'
+                                    className='h-4 px-1 text-[10px]'
+                                    title={t('Upstream cost')}
+                                  >
+                                    {t('Expression')}
+                                  </Badge>
+                                )}
+                                {candidate?.cost_unit_override &&
+                                  candidate.cost_price_override != null && (
+                                    <Badge
+                                      variant='outline'
+                                      className='h-4 px-1 text-[10px] tabular-nums'
+                                      title={t('Upstream cost')}
+                                    >
+                                      {costUnitLabel(
+                                        candidate.cost_unit_override,
+                                        t
+                                      )}{' '}
+                                      · USD {candidate.cost_price_override}
+                                    </Badge>
+                                  )}
                                 {discount != null &&
                                   Number.isFinite(discount) &&
                                   discount >= 0 &&

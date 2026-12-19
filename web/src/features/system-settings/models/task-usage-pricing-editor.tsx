@@ -1,3 +1,7 @@
+import { memo, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { ConfirmDialog } from '@/components/confirm-dialog'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,10 +21,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { AlertTriangle } from '@/components/icons'
-import { memo, useState } from 'react'
-import { useTranslation } from 'react-i18next'
-
-import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Combobox } from '@/components/ui/combobox'
@@ -79,6 +79,7 @@ import { RequestSimulation } from './request-simulation'
 import { TaskPricingMatrix } from './task-pricing-matrix'
 
 type TaskUsagePricingEditorProps = {
+  procurement?: boolean
   currency?: PricingCurrency
   billingExpr: string
   requestRuleExpr: string
@@ -312,6 +313,17 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
     }
     return sample
   })
+  const simulationUsage = useMemo(() => {
+    if (!props.procurement) return previewSample
+    return Object.fromEntries(
+      Object.entries(previewSample).map(([name, value]) => [
+        name,
+        props.usageSchema[name]?.type === 'boolean'
+          ? String(value) === 'true'
+          : value,
+      ])
+    )
+  }, [previewSample, props.procurement, props.usageSchema])
   const enumFields = getTaskEnumFields(props.usageSchema)
   const numberFields = getTaskNumberFields(props.usageSchema)
   const combinations = getTaskEnumCombinations(props.usageSchema)
@@ -323,7 +335,8 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
   if (editorMode === 'visual') {
     const generatedExpression = generateTaskExprFromConfig(
       { tiers: visualTiers },
-      props.usageSchema
+      props.usageSchema,
+      props.procurement
     )
     if (generatedExpression) previewConfig = { tiers: visualTiers }
     const nextMatchedRowIndex = combinations.findIndex((combination) =>
@@ -350,7 +363,8 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
         {
           tiers: taskMatrixToTiers({ rows: nextRows }, props.usageSchema),
         },
-        props.usageSchema
+        props.usageSchema,
+        props.procurement
       )
     )
   }
@@ -403,7 +417,8 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
     props.onBillingExprChange(
       generateTaskExprFromConfig(
         { tiers: taskMatrixToTiers({ rows: nextRows }, props.usageSchema) },
-        props.usageSchema
+        props.usageSchema,
+        props.procurement
       )
     )
     props.onRequestRuleExprChange(rawMatrix ? rawSplit.requestRuleExpr : '')
@@ -490,6 +505,7 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
                   )}
                 </p>
                 <TaskPricingMatrix
+                  procurement={props.procurement}
                   currency={props.currency}
                   rows={matrixRows}
                   usageSchema={props.usageSchema}
@@ -504,9 +520,11 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
                   <Alert className='border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'>
                     <AlertTriangle aria-hidden='true' />
                     <AlertDescription className='text-xs text-current'>
-                      {t(
-                        'All combinations are priced at zero. Matching requests will be billed as free.'
-                      )}
+                      {props.procurement
+                        ? t('All combinations have zero upstream cost.')
+                        : t(
+                            'All combinations are priced at zero. Matching requests will be billed as free.'
+                          )}
                     </AlertDescription>
                   </Alert>
                 ) : null}
@@ -628,7 +646,11 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
                 onChange={(event) =>
                   props.onRequestRuleExprChange(event.target.value)
                 }
-                placeholder='(header("x-priority") == "high" ? 2 : 1)'
+                placeholder={
+                  props.procurement
+                    ? '(param("resolution") == "1080p" ? 2 : 1)'
+                    : '(header("x-priority") == "high" ? 2 : 1)'
+                }
                 rows={3}
                 className='font-mono text-xs'
                 spellCheck={false}
@@ -653,7 +675,12 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
                 </div>
                 <div>
                   {t('Functions')}: <code>tier(name, value)</code>,{' '}
-                  <code>header(name)</code>, <code>param(path)</code>
+                  {!props.procurement && (
+                    <>
+                      <code>header(name)</code>,{' '}
+                    </>
+                  )}
+                  <code>param(path)</code>
                 </div>
                 {!rawMatrix ? (
                   <div>
@@ -693,12 +720,13 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
             : combineBillingExpr(
                 generateTaskExprFromConfig(
                   { tiers: visualTiers },
-                  props.usageSchema
+                  props.usageSchema,
+                  props.procurement
                 ),
                 props.requestRuleExpr
               )
         }
-        usage={previewSample}
+        usage={simulationUsage}
         usageSchema={props.usageSchema}
         currency={props.currency}
         mode='task'

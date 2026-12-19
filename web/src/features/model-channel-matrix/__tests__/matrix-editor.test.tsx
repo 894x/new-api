@@ -178,6 +178,7 @@ test('reset restores inheritance and a failed save keeps drafts available for re
 
 test('read-only access exposes effective configuration without editable controls', () => {
   renderEditor(false)
+  expect(screen.getByRole('combobox', { name: 'Pricing mode' })).toBeDisabled()
   const dialog = screen.getByRole('dialog')
   expect(
     within(dialog).getByText('You have read-only access to routing overrides.')
@@ -189,4 +190,118 @@ test('read-only access exposes effective configuration without editable controls
   expect(
     screen.queryByRole('button', { name: 'Reset to channel defaults' })
   ).not.toBeInTheDocument()
+})
+
+test.each(['per_second', 'per_image', 'per_request'])(
+  'switching to %s requires a USD amount and clears the discount',
+  async (unit) => {
+    const patch = vi
+      .spyOn(api, 'patch')
+      .mockResolvedValue({ data: { success: true, data: [] } })
+    renderEditor()
+    fireEvent.change(screen.getByLabelText('Upstream cost discount'), {
+      target: { value: '0.4' },
+    })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Pricing mode' }), {
+      target: { value: unit },
+    })
+    const amount = screen.getByLabelText('Unit price (USD)')
+    expect(amount).toHaveValue('')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(amount).toHaveAttribute('aria-invalid', 'true'))
+    expect(patch).not.toHaveBeenCalled()
+    fireEvent.change(amount, { target: { value: '1.25' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith(
+        '/api/channel/7/model-routing-overrides',
+        {
+          overrides: [
+            expect.objectContaining({
+              cost_unit_override: unit,
+              cost_price_override: 1.25,
+              cost_discount_override: null,
+            }),
+          ],
+        },
+        expect.anything()
+      )
+    )
+  }
+)
+
+test('prices video by resolution and audio in the shared editor, then submits only the procurement rule', async () => {
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        mode: 'task_expr',
+        usage_schema: {
+          seconds: {
+            type: 'number',
+            unit: 'second',
+            description: { en: 'Video generation unit price' },
+          },
+          resolution: {
+            enum: ['720p', '1080p'],
+            description: { en: 'Resolution' },
+          },
+          generate_audio: { type: 'boolean', description: { en: 'Audio' } },
+        },
+      },
+    },
+  })
+  const patch = vi
+    .spyOn(api, 'patch')
+    .mockResolvedValue({ data: { success: true, data: [] } })
+  renderEditor()
+  fireEvent.change(screen.getByRole('combobox', { name: 'Pricing mode' }), {
+    target: { value: 'expression' },
+  })
+  const editor = await screen.findByRole(
+    'dialog',
+    { name: 'Upstream cost expression' },
+    { timeout: 10000 }
+  )
+  const amount = await within(editor).findByLabelText(
+    /Video generation unit price: Audio: No.*720p/
+  )
+  expect(get).toHaveBeenCalledWith(
+    '/api/channel/7/cost-schema',
+    expect.objectContaining({ params: { model: 'model-a' } })
+  )
+  fireEvent.change(amount, { target: { value: '0.1' } })
+  fireEvent.change(
+    within(editor).getByLabelText(
+      /Video generation unit price: Audio: Yes.*1080p/
+    ),
+    { target: { value: '0.3' } }
+  )
+  fireEvent.click(within(editor).getByRole('button', { name: 'Apply' }))
+  expect(patch).not.toHaveBeenCalled()
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Expression editor' })
+  )
+  expect(
+    await screen.findByLabelText(/Video generation unit price: Audio: No.*720p/)
+  ).toHaveDisplayValue('0.1')
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(patch).toHaveBeenCalledOnce())
+  expect(patch).toHaveBeenCalledWith(
+    '/api/channel/7/model-routing-overrides',
+    {
+      overrides: [
+        expect.objectContaining({
+          cost_unit_override: 'task_expr',
+          cost_expression_override: expect.stringContaining(
+            'u("generate_audio") == false'
+          ),
+          cost_price_override: null,
+          cost_discount_override: null,
+        }),
+      ],
+    },
+    expect.anything()
+  )
 })

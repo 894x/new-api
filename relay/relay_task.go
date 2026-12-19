@@ -33,6 +33,7 @@ import (
 )
 
 type TaskSubmitResult struct {
+	CostSnapshot      *model.TaskCostSnapshot `json:"-"`
 	UpstreamTaskID    string
 	TaskData          []byte
 	ClientResponse    any
@@ -497,6 +498,52 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		}
 	}
 
+	// Procurement uses a separate snapshot, even when retail pricing is legacy.
+	// A missing cost input affects profit coverage only, never admission.
+	costSnapshot := model.CaptureTaskCost(info.ChannelId, modelName)
+	if costSnapshot != nil && costSnapshot.CostUnit == model.CostTaskExpression {
+		var facts map[string]any
+		if info.TieredBillingSnapshot != nil {
+			facts = info.TieredBillingSnapshot.UsageFacts
+		} else if provider, ok := adaptor.(channel.TaskValidatedUsageFactsProvider); ok {
+			facts, _ = provider.ExtractUsageFactsValidated(c, info)
+		}
+		costSnapshot.SetUsage(facts)
+		var input billingexpr.RequestInput
+		var inputErr error
+		if info.BillingRequestInput != nil {
+			input = *info.BillingRequestInput
+		} else if billingexpr.UsedVars(costSnapshot.Expression)["param"] {
+			input, inputErr = helper.ResolveIncomingBillingExprRequestInput(c, info)
+			if taskResponseFormat != "" {
+				if native := gjson.GetBytes(input.Body, "metadata"); native.IsObject() {
+					input.Body = []byte(native.Raw)
+				}
+			}
+		}
+		if inputErr == nil {
+			frozen, snapshotErr := billingexpr.SnapshotRequestInput(costSnapshot.Expression, input, info.StartTime)
+			if snapshotErr == nil {
+				// Keep scalar pricing conditions only. Neither credentials nor
+				// arbitrary nested payloads belong to the procurement snapshot.
+				for _, v := range frozen.Params {
+					switch value := v.(type) {
+					case nil, bool, float64:
+					case string:
+						if len(value) > 1024 {
+							snapshotErr = errors.New("oversized pricing condition")
+						}
+					default:
+						snapshotErr = errors.New("non-scalar pricing condition")
+					}
+				}
+				if snapshotErr == nil && len(frozen.Body) == 0 && len(frozen.Headers) == 0 {
+					costSnapshot.Request = frozen
+				}
+			}
+		}
+	}
+
 	// 6. 将 OtherRatios 应用到基础额度（饱和转换，防止溢出成负数）
 	if info.TieredBillingSnapshot == nil && !common.StringsContains(constant.TaskPricePatches, modelName) {
 		if ratios := info.PriceData.OtherRatios(); len(ratios) > 0 {
@@ -522,7 +569,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 			return nil, service.TaskErrorWrapperLocal(err, "build_request_failed", http.StatusBadRequest)
 		}
 		if pending != nil {
-			return &TaskSubmitResult{Platform: platform, Quota: info.PriceData.Quota,
+			return &TaskSubmitResult{CostSnapshot: costSnapshot, Platform: platform, Quota: info.PriceData.Quota,
 				OriginalQuota: info.PriceData.OriginalQuota, PendingSubmission: pending}, nil
 		}
 	}
@@ -586,6 +633,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	}
 	info.PriceData.Quota = finalQuota
 	return &TaskSubmitResult{
+		CostSnapshot:   costSnapshot,
 		UpstreamTaskID: parsed.UpstreamTaskID,
 		TaskData:       parsed.TaskData,
 		ClientResponse: parsed.ClientResponse,

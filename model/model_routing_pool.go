@@ -86,6 +86,8 @@ type ModelRoutingPoolCandidate struct {
 	Priority              int64    `json:"priority"`
 	Weight                uint     `json:"weight"`
 	Available             bool     `json:"available"`
+	CostUnit              string   `json:"cost_unit_override,omitempty"`
+	CostPrice             *float64 `json:"cost_price_override,omitempty"`
 	EffectiveCostDiscount *float64 `json:"effective_cost_discount"`
 }
 
@@ -171,16 +173,16 @@ func ListModelRoutingPoolCandidates(group, modelName string) ([]ModelRoutingPool
 	}
 	var overrides []ChannelModelOverride
 	if len(ids) > 0 {
-		if err := DB.Select("channel_id", "model", "cost_discount").Where("channel_id IN ? AND model IN ?", ids, names).Find(&overrides).Error; err != nil {
+		if err := DB.Select("channel_id", "model", "cost_discount", "cost_unit", "cost_price").Where("channel_id IN ? AND model IN ?", ids, names).Find(&overrides).Error; err != nil {
 			return nil, err
 		}
 	}
-	overridesByChannel := make(map[int]map[string]*float64)
+	overridesByChannel := make(map[int]map[string]ChannelModelOverride)
 	for _, override := range overrides {
 		if overridesByChannel[override.ChannelId] == nil {
-			overridesByChannel[override.ChannelId] = make(map[string]*float64)
+			overridesByChannel[override.ChannelId] = make(map[string]ChannelModelOverride)
 		}
-		overridesByChannel[override.ChannelId][override.Model] = override.CostDiscount
+		overridesByChannel[override.ChannelId][override.Model] = override
 	}
 	result := make([]ModelRoutingPoolCandidate, 0, len(channels))
 	seen := make(map[int]bool)
@@ -192,15 +194,14 @@ func ListModelRoutingPoolCandidates(group, modelName string) ([]ModelRoutingPool
 				continue
 			}
 			seen[ability.ChannelId] = true
-			discount := channel.CostDiscount
-			if override := overridesByChannel[channel.Id][name]; override != nil {
-				discount = override
-			}
+			override := overridesByChannel[channel.Id][name]
 			result = append(result, ModelRoutingPoolCandidate{
 				ChannelID: channel.Id, ChannelName: channel.Name,
 				Priority: effectiveAbilityPriority(&ability), Weight: ability.Weight,
 				Available:             ability.Enabled && channel.Status == common.ChannelStatusEnabled,
-				EffectiveCostDiscount: discount,
+				EffectiveCostDiscount: override.effectiveDiscount(channel.CostDiscount),
+				CostUnit:              override.CostUnit,
+				CostPrice:             override.CostPrice,
 			})
 		}
 	}

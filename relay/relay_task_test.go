@@ -1378,3 +1378,53 @@ export function extractUsage() { return {seconds:2}; }
 		})
 	}
 }
+
+func TestTaskProcurementExpressionWithLegacyCustomerPrice(t *testing.T) {
+	db := setupRelayChannelDB(t)
+	service.InitHttpClient()
+	saveBillingConfig(t)
+	savedPrices, oldLog := ratio_setting.ModelPrice2JSONString(), common.LogConsumeEnabled
+	t.Cleanup(func() {
+		common.LogConsumeEnabled = oldLog
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(savedPrices))
+	})
+	common.LogConsumeEnabled = true
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"declared-model":0.04}`))
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		billing_setting.PluginBillingExprOption: `{}`, "billing_setting.billing_mode": `{}`, "billing_setting.billing_expr": `{}`, "group_ratio_setting.group_ratio": `{"default":1}`,
+	}))
+	require.NoError(t, db.AutoMigrate(&model.ChannelModelOverride{}))
+	ch := model.Channel{Models: "declared-model", Name: "test", Key: "test"}
+	require.NoError(t, db.Create(&ch).Error)
+	require.NoError(t, db.Create(&model.ChannelModelOverride{ChannelId: ch.Id, Model: "declared-model", CostUnit: model.CostTaskExpression, CostExpression: `u("audio") == true ? tier("sound",u("seconds") * 0.2) : tier("silent",u("seconds") * 0.1)`}).Error)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"job"}`))
+	}))
+	defer server.Close()
+	c, info := newTaskSubmitContext(t, "declared-model", "")
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+	common.SetContextKey(c, constant.ContextKeyChannelId, ch.Id)
+	c.Set("group", "default")
+	info.UserGroup, info.UsingGroup, info.OriginModelName = "default", "default", "declared-model"
+	info.Billing = &imageReservation{limit: 1 << 30}
+	pinMappingOrderPlugin(t, c, `
+export const meta={apiVersion:1,key:"cost-test",name:"Cost test",version:"1.0.0",author:{name:"Test"},models:["declared-model"],fetchMode:"per_task",usageSchema:{
+ seconds:{type:"number",unit:"second",description:"Video generation unit price"},
+ audio:{type:"boolean",description:"Whether audio is generated"}
+}};
+export function buildSubmitRequest(ctx){return {url:ctx.baseUrl+"/submit",method:"POST",body:{model:ctx.model},action:"text_to_video"};}
+export function parseSubmitResponse(ctx,response){return {taskId:response.body.id};}
+export function buildQueryRequest(ctx){return {url:ctx.baseUrl+"/query"};}
+export function parseTaskResult(){return {status:"SUCCESS"};}
+export function extractUsage(ctx){return ctx.usagePurpose==="facts"?{audio:false,seconds:5}:{};}
+`)
+	result, taskErr := RelayTaskSubmit(c, info)
+	require.Nil(t, taskErr, "%+v", taskErr)
+	require.NotNil(t, result.CostSnapshot)
+	assert.Equal(t, map[string]any{"audio": false, "seconds": float64(5)}, result.CostSnapshot.Usage)
+	assert.NotNil(t, result.CostSnapshot.Request)
+	assert.Equal(t, common.QuotaRound(0.04*common.QuotaPerUnit), result.Quota)
+	assert.Nil(t, info.TieredBillingSnapshot)
+	assert.Empty(t, info.PriceData.OtherRatios())
+}

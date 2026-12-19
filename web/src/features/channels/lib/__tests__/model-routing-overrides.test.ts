@@ -74,6 +74,43 @@ describe('model routing override serialization', () => {
     }
   })
 
+  it('preserves zero USD, rejects invalid prices and explicitly clears the previous unit', () => {
+    const priced = {
+      ...row,
+      cost_unit_override: 'per_image' as const,
+      cost_price_override: 2,
+      cost_discount_override: null,
+    }
+    const drafts = createModelRoutingOverrideDrafts([priced])
+    const key = getModelRoutingOverrideKey(row.channel_id, row.model)
+    expect(
+      collectChangedModelRoutingOverrides([priced], drafts).overrides
+    ).toEqual([])
+    for (const raw of ['', '-1', 'Infinity']) {
+      drafts[key].cost_discount_override = raw
+      expect(
+        collectChangedModelRoutingOverrides([priced], drafts).errors
+      ).toHaveLength(1)
+    }
+    drafts[key].cost_discount_override = '0'
+    expect(
+      collectChangedModelRoutingOverrides([priced], drafts).overrides[0]
+    ).toMatchObject({
+      cost_unit_override: 'per_image',
+      cost_price_override: 0,
+      cost_discount_override: null,
+    })
+    drafts[key].cost_unit_override = ''
+    drafts[key].cost_discount_override = ''
+    expect(
+      collectChangedModelRoutingOverrides([priced], drafts).overrides[0]
+    ).toMatchObject({
+      cost_unit_override: null,
+      cost_price_override: null,
+      cost_discount_override: null,
+    })
+  })
+
   it('keeps a dirty cost discount when server data refreshes', () => {
     const costRow = { ...row, cost_discount_override: null }
     const key = getModelRoutingOverrideKey(row.channel_id, row.model)
