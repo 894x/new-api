@@ -21,6 +21,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import {
+  DEFAULT_CURRENCY_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
+
 import { updateGroupPricingOptions, updateSystemOption } from '../../api'
 import { SettingsPageProvider } from '../../components/settings-page-context'
 import { RatioSettingsCard } from '../ratio-settings-card'
@@ -108,6 +113,8 @@ function renderRatioSettingsCard(
 }
 
 describe('ratio settings card tiered-discount persistence', () => {
+  const originalCurrency = useSystemConfigStore.getState().config.currency
+
   test('saves a direct per-second video price in the group pricing update', async () => {
     const user = userEvent.setup()
     renderRatioSettingsCard(
@@ -123,7 +130,7 @@ describe('ratio settings card tiered-discount persistence', () => {
       ])
     )
     fireEvent.change(
-      screen.getByRole('spinbutton', { name: 'Unit price (USD)' }),
+      screen.getByRole('textbox', { name: 'Unit price (USD)' }),
       { target: { value: '0.45' } }
     )
     await user.click(
@@ -144,6 +151,60 @@ describe('ratio settings card tiered-discount persistence', () => {
     ])
   })
 
+  test.each([
+    { type: 'CNY' as const, label: 'CNY', entered: '2.4' },
+    { type: 'CUSTOM' as const, label: '€', entered: '2.4' },
+  ])(
+    'displays and saves direct group prices in the site currency $label',
+    async ({ type, label, entered }) => {
+      const user = userEvent.setup()
+      useSystemConfigStore.getState().setConfig({
+        currency: {
+          ...DEFAULT_CURRENCY_CONFIG,
+          quotaDisplayType: type,
+          usdExchangeRate: 8,
+          customCurrencyExchangeRate: 8,
+          customCurrencySymbol: '€',
+        },
+      })
+      renderRatioSettingsCard(
+        '{}',
+        JSON.stringify([
+          {
+            group: 'premium',
+            model: 'video-fixture',
+            unit: 'second',
+            resolution: '1080p',
+            price: 0.125,
+          },
+        ])
+      )
+      const price = screen.getByRole('textbox', {
+        name: `Unit price (${label})`,
+      })
+      expect(price).toHaveValue('1')
+      await user.clear(price)
+      await user.type(price, entered)
+      expect(price).toHaveValue(entered)
+      await user.click(
+        screen.getByRole('button', { name: 'Save group settings' })
+      )
+      await waitFor(() =>
+        expect(updateGroupPricingOptions).toHaveBeenCalledTimes(1)
+      )
+      const [request] = vi.mocked(updateGroupPricingOptions).mock.calls[0]
+      expect(JSON.parse(request.group_model_prices ?? '[]')).toEqual([
+        {
+          group: 'premium',
+          model: 'video-fixture',
+          unit: 'second',
+          resolution: '1080p',
+          price: 0.3,
+        },
+      ])
+    }
+  )
+
   test('group settings omit retired resource pool controls in visual and JSON modes', async () => {
     const user = userEvent.setup()
     renderRatioSettingsCard('{}')
@@ -154,6 +215,9 @@ describe('ratio settings card tiered-discount persistence', () => {
     ).not.toBeInTheDocument()
   })
   beforeEach(() => {
+    useSystemConfigStore
+      .getState()
+      .setConfig({ currency: DEFAULT_CURRENCY_CONFIG })
     vi.mocked(updateGroupPricingOptions).mockResolvedValue({
       success: true,
       message: '',
@@ -165,6 +229,7 @@ describe('ratio settings card tiered-discount persistence', () => {
   })
 
   afterEach(() => {
+    useSystemConfigStore.getState().setConfig({ currency: originalCurrency })
     document.querySelector('[data-ratio-settings-actions]')?.remove()
     vi.clearAllMocks()
   })

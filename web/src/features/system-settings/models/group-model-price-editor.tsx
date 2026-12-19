@@ -26,7 +26,10 @@ import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { getEnabledModels } from '@/features/channels/api'
+import { PricingAmountInput } from '@/features/model-pricing/pricing-amount-input'
+import { getBillingCurrencyDisplay } from '@/lib/currency'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { safeJsonParse } from '../utils/json-parser'
 import type { GroupModelPrice } from './lib/group-model-prices'
@@ -41,6 +44,13 @@ export function GroupModelPriceEditor(props: {
   const { t } = useTranslation()
   const id = useId()
   const rowKeys = useRef({ keys: [] as number[], next: 0 })
+  const siteCurrency = useSystemConfigStore((state) => state.config.currency)
+  const display = getBillingCurrencyDisplay(siteCurrency)
+  const currency = {
+    label: display.kind === 'currency' ? display.currencyCode : display.symbol,
+    symbol: display.symbol,
+    exchangeRate: display.exchangeRate,
+  }
   const modelQuery = useQuery({
     queryKey: ['enabled-models'],
     queryFn: async () => requireServerSuccess(await getEnabledModels()),
@@ -133,20 +143,15 @@ export function GroupModelPriceEditor(props: {
               />
             </div>
             <div className='space-y-1.5'>
-              <Label htmlFor={`${prefix}-price`}>{t('Unit price (USD)')}</Label>
-              <Input
+              <Label htmlFor={`${prefix}-price`}>
+                {t('Unit price ({{currency}})', { currency: currency.label })}
+              </Label>
+              <PricingAmountInput
                 id={`${prefix}-price`}
-                type='number'
-                min={0}
-                step='any'
-                value={row.price ?? ''}
-                onChange={(event) =>
-                  update(index, {
-                    price:
-                      event.target.value === ''
-                        ? null
-                        : event.target.valueAsNumber,
-                  })
+                value={row.price == null ? '' : String(row.price)}
+                currency={currency}
+                onChange={(usd) =>
+                  update(index, { price: usd === '' ? null : Number(usd) })
                 }
               />
             </div>
