@@ -22,6 +22,13 @@ const channelCapacityContextKey = "__channel_model_capacity"
 var channelCapacityMemoryLimiter = channelcapacity.NewMemoryLimiter()
 var channelCapacityNow = time.Now
 
+func ChannelCapacityLimiter() *channelcapacity.Limiter {
+	if common.RedisEnabled {
+		return channelcapacity.NewRedisLimiter(common.RDB)
+	}
+	return channelCapacityMemoryLimiter
+}
+
 type ChannelModelCapacityError struct {
 	ChannelID  int
 	Model      string
@@ -33,6 +40,7 @@ func (e *ChannelModelCapacityError) Error() string {
 }
 
 type ChannelCapacityState struct {
+	reservation   *channelcapacity.Reservation
 	blocked       map[int]struct{}
 	eligible      map[int]struct{}
 	retryAfter    time.Duration
@@ -48,7 +56,8 @@ func ConfigureChannelModelCapacity(param *RetryParam, info *relaycommon.RelayInf
 		return false, nil
 	}
 	var candidates []model.Ability
-	if _, forced := param.Ctx.Get("specific_channel_id"); forced {
+	_, pinned, _ := GetChannelConstraints(param.Ctx).ResolvedPin()
+	if _, forced := param.Ctx.Get("specific_channel_id"); forced || pinned {
 		channel, err := model.CacheGetChannel(common.GetContextKeyInt(param.Ctx, constant.ContextKeyChannelId))
 		if err != nil {
 			return false, err
@@ -94,6 +103,9 @@ func (p *RetryParam) RecordCapacitySelection(group string, retry int) {
 	if p.Capacity == nil {
 		return
 	}
+	// Local validation can fail before the next admission. Its cleanup must
+	// never release the previous dispatched attempt.
+	p.Capacity.reservation = nil
 	p.Capacity.selectedGroup, p.Capacity.selectedRetry = group, retry
 }
 
@@ -223,6 +235,7 @@ func AdmitFinalChannelModelCapacity(c *gin.Context, info *relaycommon.RelayInfo,
 	if !ok || param.Capacity == nil {
 		return errors.New("invalid channel capacity state")
 	}
+	param.Capacity.reservation = nil
 	channel, err := model.CacheGetChannel(info.ChannelId)
 	if err != nil {
 		return err
@@ -244,15 +257,13 @@ func AdmitFinalChannelModelCapacity(c *gin.Context, info *relaycommon.RelayInfo,
 			}
 		}
 	}
-	limiter := channelCapacityMemoryLimiter
-	if common.RedisEnabled {
-		limiter = channelcapacity.NewRedisLimiter(common.RDB)
-	}
+	limiter := ChannelCapacityLimiter()
 	decision, err := limiter.Acquire(c.Request.Context(), channelcapacity.Key{ChannelID: channel.Id, Model: capacityModel}, channelcapacity.Limits{RPM: rpm, TPM: tpm}, tokens, channelCapacityNow())
 	if err != nil {
 		return err
 	}
 	if decision.Allowed {
+		param.Capacity.reservation = decision.Reservation
 		return nil
 	}
 	var reason string

@@ -34,13 +34,13 @@ func TestGroupRateLimitsPreserveModelRulesWithLargeCounts(t *testing.T) {
 	}
 }
 
-func TestGroupRateLimitDurationDoesNotWrap(t *testing.T) {
+func TestGroupRateLimitAlwaysUsesRollingMinute(t *testing.T) {
 	previous := ModelRequestRateLimitDurationMinutes
 	t.Cleanup(func() { ModelRequestRateLimitDurationMinutes = previous })
 	for _, tc := range []struct {
 		minutes int
 		want    int64
-	}{{-1, 0}, {0, 0}, {1, 60}, {math.MaxInt, math.MaxInt64}} {
+	}{{-1, 60}, {0, 60}, {1, 60}, {5, 60}, {math.MaxInt, 60}} {
 		t.Run(fmt.Sprint(tc.minutes), func(t *testing.T) {
 			ModelRequestRateLimitDurationMinutes = tc.minutes
 			_, _, _, duration := ResolveGroupModelRateLimit("", "")

@@ -12,17 +12,12 @@ import (
 	hostreasoning "github.com/QuantumNous/new-api/setting/reasoning"
 )
 
-// maxRateLimitDurationSeconds is the largest window the count cap is computed
-// against (24h). Token-bucket capacity is count*duration; this keeps that
-// product inside int64 when the window is at most a day.
-const maxRateLimitDurationSeconds = 24 * 60 * 60
-
-// maxModelRequestRateLimitCount is math.MaxInt64 / maxRateLimitDurationSeconds.
-// It is the largest count that cannot overflow int64(count)*duration for a
-// window of at most 24 hours.
-const maxModelRequestRateLimitCount int64 = math.MaxInt64 / maxRateLimitDurationSeconds
+// Preserve the accepted range of stored request limits and older clients.
+const maxModelRequestRateLimitCount int64 = math.MaxInt64 / (24 * 60 * 60)
 
 var ModelRequestRateLimitEnabled = false
+
+// Retained for legacy option reads. The limiter always uses the last minute.
 var ModelRequestRateLimitDurationMinutes = 1
 var ModelRequestRateLimitCount = 0
 var ModelRequestRateLimitSuccessCount = 1000
@@ -112,25 +107,19 @@ func GetModelRequestRateLimitGroups() map[string]GroupRateLimit {
 	return groups
 }
 
-// ResolveGroupModelRateLimit preserves the legacy request window and success
-// limit when RPM is inherited. An explicit RPM counts all requests in 60 seconds.
+// Explicit model RPM replaces both inherited request limits. All rates
+// use a rolling minute, including installations with a legacy period.
 func ResolveGroupModelRateLimit(group, modelName string) (total, success, tpm int, duration int64) {
 	modelName = ResolveGroupModelRateLimitIdentity(group, modelName)
 	total, success, tpm = ModelRequestRateLimitCount, ModelRequestRateLimitSuccessCount, ModelRequestRateLimitTPM
-	if ModelRequestRateLimitDurationMinutes > 0 {
-		if int64(ModelRequestRateLimitDurationMinutes) > math.MaxInt64/60 {
-			duration = math.MaxInt64
-		} else {
-			duration = int64(ModelRequestRateLimitDurationMinutes) * 60
-		}
-	}
+	duration = 60
 	ModelRequestRateLimitMutex.RLock()
 	defer ModelRequestRateLimitMutex.RUnlock()
 	if config, found := ModelRequestRateLimitGroup[group]; found {
 		total, success, tpm = config.Limits[0], config.Limits[1], config.Limits[2]
 		if limits, found := config.Models[modelName]; found {
 			if limits.RPM != nil {
-				total, success, duration = *limits.RPM, 0, 60
+				total, success = *limits.RPM, 0
 			}
 			if limits.TPM != nil {
 				tpm = *limits.TPM

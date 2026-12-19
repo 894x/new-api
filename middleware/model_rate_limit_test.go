@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/pkg/channelcapacity"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/gin-gonic/gin"
@@ -21,28 +21,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestModelRedisRateLimitUsesUTCRegardlessOfLocalTimezone(t *testing.T) {
-	redisServer, redisClient := useRateLimitMiniRedis(t)
-	previousLocation := time.Local
-	time.Local = time.FixedZone("test-utc-plus-eight", 8*60*60)
-	t.Cleanup(func() { time.Local = previousLocation })
-
-	ctx := context.Background()
-	recordKey := "rateLimit:model-utc-record"
-	recordRedisRequest(ctx, redisClient, recordKey, 2)
-	recorded, err := redisClient.LIndex(ctx, recordKey, 0).Result()
-	require.NoError(t, err)
-	recordedAt, err := time.Parse(modelRateLimitTimeFormat, recorded)
-	require.NoError(t, err)
-	assert.WithinDuration(t, time.Now().UTC(), recordedAt, 2*time.Second)
-
-	checkKey := "rateLimit:model-utc-check"
-	withinWindow := time.Now().UTC().Add(-30 * time.Second).Format(modelRateLimitTimeFormat)
-	_, err = redisServer.Push(checkKey, withinWindow, withinWindow)
-	require.NoError(t, err)
-	allowed, err := checkRedisRateLimit(ctx, redisClient, checkKey, 2, 60)
-	require.NoError(t, err)
-	assert.False(t, allowed, "an existing UTC timestamp inside the window must remain limited on a non-UTC host")
+func TestModelRedisRPMUsesRollingServerTime(t *testing.T) {
+	useGroupModelRateLimitSettings(t, false, `{"vip":{"limits":[0,1,1000],"models":{"a":{"rpm":2}}}}`)
+	server, _ := useRateLimitMiniRedis(t)
+	router := groupModelRateLimitRouter()
+	for _, tc := range []struct {
+		second int64
+		code   int
+		retry  string
+	}{
+		{179, 204, ""}, {180, 204, ""}, {210, 429, "29"}, {238, 429, "1"}, {239, 204, ""}, {239, 429, "1"}, {240, 204, ""},
+	} {
+		server.SetTime(time.Unix(tc.second, 0))
+		response := performGroupModelRequest(router, "701", "a")
+		assert.Equal(t, tc.code, response.Code)
+		assert.Equal(t, tc.retry, response.Header().Get("Retry-After"))
+	}
 }
 
 func TestGroupRPMIsInheritedAndCountedPerUserAndModel(t *testing.T) {
@@ -86,9 +80,6 @@ func TestModelRPMOverrideCanRaiseLimitAndExplicitlyDisableIt(t *testing.T) {
 func useGroupModelRateLimitSettings(t *testing.T, useRedis bool, groups string) {
 	t.Helper()
 	require.NoError(t, i18n.Init())
-	previousMemoryLimiter := modelRequestMemoryRateLimiter
-	modelRequestMemoryRateLimiter = &common.InMemoryRateLimiter{}
-	modelRequestMemoryRateLimiter.Init(0)
 	oldEnabled, oldRedis := setting.ModelRequestRateLimitEnabled, common.RedisEnabled
 	oldDuration := setting.ModelRequestRateLimitDurationMinutes
 	oldGroups := setting.ModelRequestRateLimitGroup2JSONString()
@@ -99,7 +90,7 @@ func useGroupModelRateLimitSettings(t *testing.T, useRedis bool, groups string) 
 		useRateLimitMiniRedis(t)
 	}
 	t.Cleanup(func() {
-		modelRequestMemoryRateLimiter = previousMemoryLimiter
+
 		setting.ModelRequestRateLimitEnabled = oldEnabled
 		setting.ModelRequestRateLimitDurationMinutes = oldDuration
 		common.RedisEnabled = oldRedis
@@ -131,12 +122,13 @@ func TestModelModifiersShareRPMBucketAndKeepExplicitRules(t *testing.T) {
 }
 
 func groupModelRateLimitRouter() *gin.Engine {
+	userBase := int(modelRateLimitTestUsers.Add(1)) * 10000
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.POST("/v1/chat/completions", func(c *gin.Context) {
 		var userID int
 		_, _ = fmt.Sscan(c.GetHeader("Test-User"), &userID)
-		c.Set("id", userID)
+		c.Set("id", userBase+userID)
 		c.Set("role", common.RoleCommonUser)
 		common.SetContextKey(c, constant.ContextKeyUserGroup, "vip")
 		common.SetContextKey(c, constant.ContextKeyTokenGroup, "token-group")
@@ -171,10 +163,10 @@ func TestModelRateLimitStreamFailuresDoNotConsumeSuccessLimit(t *testing.T) {
 		for _, totalLimit := range []int{0, 2} {
 			t.Run(fmt.Sprintf("%s/total=%d", backend, totalLimit), func(t *testing.T) {
 				subject := strconv.Itoa(7200000 + int(modelRateLimitTestUsers.Add(1)))
-				handler := memoryRateLimitHandler(subject, 60, totalLimit, 1)
+				handler := modelRateLimitHandler(channelcapacity.NewMemoryLimiter(), subject, totalLimit, 1)
 				if backend == "redis" {
 					useRateLimitMiniRedis(t)
-					handler = redisRateLimitHandler(subject, 60, totalLimit, 1)
+					handler = modelRateLimitHandler(channelcapacity.NewRedisLimiter(common.RDB), subject, totalLimit, 1)
 				}
 				router := gin.New()
 				router.GET("/:outcome", handler, func(c *gin.Context) {
@@ -199,12 +191,24 @@ func TestModelRateLimitStreamFailuresDoNotConsumeSuccessLimit(t *testing.T) {
 	}
 }
 
-func TestModelMemoryRateLimitReservesConcurrentSuccessAdmission(t *testing.T) {
+func TestModelRateLimitReservesConcurrentSuccessAdmission(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		t.Run(fmt.Sprint(shared), func(t *testing.T) {
+			useGroupModelRateLimitSettings(t, shared, `{}`)
+			testConcurrentSuccessAdmission(t, shared)
+		})
+	}
+}
+func testConcurrentSuccessAdmission(t *testing.T, shared bool) {
 	require.NoError(t, i18n.Init())
 	subject := strconv.Itoa(7200000 + int(modelRateLimitTestUsers.Add(1)))
 	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	router := gin.New()
-	router.GET("/:outcome", memoryRateLimitHandler(subject, 60, 0, 1), func(c *gin.Context) {
+	handler := modelRateLimitHandler(channelcapacity.NewMemoryLimiter(), subject, 0, 1)
+	if shared {
+		handler = modelRateLimitHandler(channelcapacity.NewRedisLimiter(common.RDB), subject, 0, 1)
+	}
+	router.GET("/:outcome", handler, func(c *gin.Context) {
 		if c.Param("outcome") == "failed" {
 			close(entered)
 			<-release
@@ -244,7 +248,7 @@ func TestModelMemoryRateLimitRejectionsReturnOpenAIError(t *testing.T) {
 			router.GET("/", func(c *gin.Context) {
 				c.Set("role", common.RoleAdminUser)
 				c.Set(common.RequestIdKey, "req-limited")
-			}, memoryRateLimitHandler(subject, 60, tc.totalLimit, tc.successLimit), func(c *gin.Context) {
+			}, modelRateLimitHandler(channelcapacity.NewMemoryLimiter(), subject, tc.totalLimit, tc.successLimit), func(c *gin.Context) {
 				c.Status(http.StatusOK)
 			})
 			require.Equal(t, http.StatusOK, performRateLimitRequest(router, "/", "127.0.0.1:1000").Code)
@@ -287,8 +291,6 @@ func TestModelRateLimitCountsConfiguredGroupsSeparately(t *testing.T) {
 		{"b", http.StatusOK}, {"b", http.StatusTooManyRequests},
 		{"c", http.StatusOK}, {"d", http.StatusTooManyRequests},
 	}
-	// The Redis token bucket binds to the first Redis client it sees and another
-	// test already drives it, so the total limit runs on the memory backend only.
 	for _, tc := range []struct {
 		backend, limit string
 		counts         [2]int // [total, success] for groups a and b and for the global limit
@@ -296,6 +298,7 @@ func TestModelRateLimitCountsConfiguredGroupsSeparately(t *testing.T) {
 		{"memory", "success", [2]int{0, 1}},
 		{"redis", "success", [2]int{0, 1}},
 		{"memory", "total", [2]int{1, 1000}},
+		{"redis", "total", [2]int{1, 1000}},
 	} {
 		t.Run(tc.backend+"/"+tc.limit, func(t *testing.T) {
 			if tc.backend == "redis" {

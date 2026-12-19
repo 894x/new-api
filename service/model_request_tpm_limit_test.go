@@ -12,6 +12,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/channelcapacity"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting"
@@ -68,19 +69,12 @@ func useModelRequestTPMMemory(t *testing.T) {
 	t.Helper()
 
 	previousRedisEnabled := common.RedisEnabled
-	modelRequestTPMMemoryStore.Lock()
-	previousWindows := modelRequestTPMMemoryStore.windows
-	previousCleanupAt := modelRequestTPMMemoryStore.lastCleanupAt
-	modelRequestTPMMemoryStore.windows = make(map[string]modelRequestTPMMemoryWindow)
-	modelRequestTPMMemoryStore.lastCleanupAt = time.Time{}
-	modelRequestTPMMemoryStore.Unlock()
+	oldLimiter, oldNow := modelRequestMemoryLimiter, modelRequestTPMNow
+	modelRequestMemoryLimiter = channelcapacity.NewMemoryLimiter()
 	common.RedisEnabled = false
 	t.Cleanup(func() {
 		common.RedisEnabled = previousRedisEnabled
-		modelRequestTPMMemoryStore.Lock()
-		modelRequestTPMMemoryStore.windows = previousWindows
-		modelRequestTPMMemoryStore.lastCleanupAt = previousCleanupAt
-		modelRequestTPMMemoryStore.Unlock()
+		modelRequestMemoryLimiter, modelRequestTPMNow = oldLimiter, oldNow
 	})
 }
 
@@ -337,27 +331,40 @@ func TestMemoryModelRequestTPMUsesTheSameReservationContract(t *testing.T) {
 	assert.False(t, allowed)
 }
 
-func TestMemoryModelRequestTPMSettlementStartsWithActualUsageAfterWindowExpires(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	useModelRequestTPMMemory(t)
-
-	first := newModelRequestTPMTestContext()
-	allowed, _, err := ReserveModelRequestTPM(first, 107, 100, 60)
-	require.NoError(t, err)
-	require.True(t, allowed)
-
-	key := fmt.Sprintf("rateLimit:v2:user:%s:%d", modelRequestTPMRedisMark, 107)
-	modelRequestTPMMemoryStore.Lock()
-	window := modelRequestTPMMemoryStore.windows[key]
-	window.expiresAt = time.Now().Add(-time.Second)
-	modelRequestTPMMemoryStore.windows[key] = window
-	modelRequestTPMMemoryStore.Unlock()
-	require.NoError(t, SettleModelRequestTPM(first, 30, 10))
-
-	afterSettlement := newModelRequestTPMTestContext()
-	allowed, _, err = ReserveModelRequestTPM(afterSettlement, 107, 100, 70)
-	require.NoError(t, err)
-	assert.False(t, allowed)
+func TestLateTPMSettlementDoesNotSubtractFromNewRequests(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		t.Run(fmt.Sprint(shared), func(t *testing.T) {
+			useModelRequestTPMMemory(t)
+			now := time.Unix(179, 0)
+			modelRequestTPMNow = func() time.Time { return now }
+			var server *miniredis.Miniredis
+			if shared {
+				server = useModelRequestTPMRedis(t)
+				server.SetTime(now)
+			}
+			first := newModelRequestTPMTestContext()
+			allowed, _, err := ReserveModelRequestTPM(first, 107, 100, 60)
+			require.NoError(t, err)
+			require.True(t, allowed)
+			now = now.Add(time.Minute)
+			if shared {
+				server.SetTime(now)
+			}
+			second := newModelRequestTPMTestContext()
+			allowed, _, err = ReserveModelRequestTPM(second, 107, 100, 50)
+			require.NoError(t, err)
+			require.True(t, allowed)
+			require.NoError(t, SettleModelRequestTPM(second, 40, 10))
+			require.NoError(t, SettleModelRequestTPM(first, 30, 10))
+			require.NoError(t, SettleModelRequestTPM(first, 30, 10))
+			allowed, _, err = ReserveModelRequestTPM(newModelRequestTPMTestContext(), 107, 100, 11)
+			require.NoError(t, err)
+			assert.False(t, allowed)
+			allowed, _, err = ReserveModelRequestTPM(newModelRequestTPMTestContext(), 107, 100, 10)
+			require.NoError(t, err)
+			assert.True(t, allowed)
+		})
+	}
 }
 
 func TestCountRequestTokenRunsWhenExplicitlyCalledForTPM(t *testing.T) {

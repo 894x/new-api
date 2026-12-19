@@ -250,6 +250,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		return
 	}
 	defer func() {
+		if newAPIError != nil {
+			service.ReleaseUndispatchedCapacity(c, relayInfo, true)
+		}
 		newAPIError = relay.RefundFailedRequestBilling(c, relayInfo, newAPIError)
 	}()
 
@@ -402,9 +405,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			relayInfo.LastError = nil
 			return
 		}
+		service.ReleaseUndispatchedCapacity(c, relayInfo, false)
 		var denied *service.ChannelModelCapacityError
 		if errors.As(newAPIError, &denied) && (!c.Writer.Written() || service.OnlyStreamKeepAlive(c)) {
-			if _, forced := c.Get("specific_channel_id"); forced {
+			_, pinned, _ := service.GetChannelConstraints(c).ResolvedPin()
+			if _, forced := c.Get("specific_channel_id"); forced || pinned {
 				newAPIError = channelCapacityAPIError(c, denied)
 				break
 			}

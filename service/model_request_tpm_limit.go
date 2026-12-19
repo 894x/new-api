@@ -5,91 +5,37 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"strconv"
-	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/channelcapacity"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/gin-gonic/gin"
 )
 
-const (
-	modelRequestTPMWindowSeconds = int64(60)
-	modelRequestTPMRedisMark     = "MRTPM"
-	modelRequestTPMRedisTimeout  = 5 * time.Second
-)
+var modelRequestMemoryLimiter = channelcapacity.NewMemoryLimiter()
+var modelRequestTPMNow = time.Now
 
-// TPM uses the same fixed-window semantics as the existing request limiter.
-// Reservations are atomic, then reconciled with the upstream-reported usage.
-const modelRequestTPMReserveScript = `
-local current = tonumber(redis.call('GET', KEYS[1]) or '0')
-local requested = tonumber(ARGV[1])
-local limit = tonumber(ARGV[2])
-local duration = tonumber(ARGV[3])
-local ttl = redis.call('TTL', KEYS[1])
-if ttl < 0 then
-  ttl = duration
-end
-if current + requested > limit then
-  return {0, current, ttl}
-end
-local next = current
-if requested > 0 then
-  next = redis.call('INCRBY', KEYS[1], requested)
-  local stored_ttl = redis.call('TTL', KEYS[1])
-  if stored_ttl < 0 then
-    redis.call('EXPIRE', KEYS[1], duration)
-    stored_ttl = duration
-  end
-  ttl = stored_ttl
-end
-return {1, next, ttl}
-`
-
-const modelRequestTPMSettleScript = `
-local actual = tonumber(ARGV[1])
-local estimated = tonumber(ARGV[2])
-local duration = tonumber(ARGV[3])
-if redis.call('EXISTS', KEYS[1]) == 0 then
-  if actual > 0 then
-    redis.call('SET', KEYS[1], actual, 'EX', duration)
-  end
-  return actual
-end
-local delta = actual - estimated
-local next = redis.call('INCRBY', KEYS[1], delta)
-if next < 0 then
-  redis.call('SET', KEYS[1], 0)
-  next = 0
-end
-local ttl = redis.call('TTL', KEYS[1])
-if ttl < 0 then
-  redis.call('EXPIRE', KEYS[1], duration)
-end
-return next
-`
-
-type modelRequestTPMReservation struct {
-	mutex           sync.Mutex
-	key             string
-	estimatedTokens int64
-	useRedis        bool
-	settled         bool
+func ModelRequestLimiter() *channelcapacity.Limiter {
+	if common.RedisEnabled {
+		return channelcapacity.NewRedisLimiter(common.RDB)
+	}
+	return modelRequestMemoryLimiter
 }
 
-type modelRequestTPMMemoryWindow struct {
-	tokens    int64
-	expiresAt time.Time
-}
+func ModelRateLimitSubject(userID int, group, modelName string) string {
+	key := fmt.Sprintf("%d", userID)
 
-var modelRequestTPMMemoryStore = struct {
-	sync.Mutex
-	windows       map[string]modelRequestTPMMemoryWindow
-	lastCleanupAt time.Time
-}{
-	windows: make(map[string]modelRequestTPMMemoryWindow),
+	if _, _, _, configured := setting.GetGroupRateLimit(group); configured {
+		key += fmt.Sprintf(":group:%x", sha256.Sum256([]byte(group)))
+	}
+	if modelName != "" {
+		modelName = setting.ResolveGroupModelRateLimitIdentity(group, modelName)
+		key += fmt.Sprintf(":model:%x", sha256.Sum256([]byte(modelName)))
+	}
+	return key
 }
 
 func ResolveModelRequestTPMLimit(c *gin.Context) int {
@@ -116,182 +62,55 @@ func ReserveModelRequestTPM(c *gin.Context, userID, limit, estimatedTokens int) 
 		estimatedTokens = 0
 	}
 
-	key := fmt.Sprintf("rateLimit:v2:user:%s:%d", modelRequestTPMRedisMark, userID)
 	group := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-	if _, _, _, configured := setting.GetGroupRateLimit(group); configured {
-		key += fmt.Sprintf(":group:%x", sha256.Sum256([]byte(group)))
-	}
-	if modelName := common.GetContextKeyString(c, constant.ContextKeyOriginalModel); modelName != "" {
-		modelName = setting.ResolveGroupModelRateLimitIdentity(group, modelName)
-		key += fmt.Sprintf(":model:%x", sha256.Sum256([]byte(modelName)))
-	}
-	requested := int64(estimatedTokens)
-	if common.RedisEnabled {
-		allowed, retryAfter, err := reserveRedisModelRequestTPM(c, key, int64(limit), requested)
-		if err != nil || !allowed {
-			return allowed, retryAfter, err
-		}
-		common.SetContextKey(c, constant.ContextKeyModelRequestTPMReservation, &modelRequestTPMReservation{
-			key:             key,
-			estimatedTokens: requested,
-			useRedis:        true,
-		})
-		return true, retryAfter, nil
-	}
-
-	allowed, retryAfter := reserveMemoryModelRequestTPM(key, int64(limit), requested)
-	if !allowed {
-		return false, retryAfter, nil
-	}
-	common.SetContextKey(c, constant.ContextKeyModelRequestTPMReservation, &modelRequestTPMReservation{
-		key:             key,
-		estimatedTokens: requested,
-	})
-	return true, retryAfter, nil
-}
-
-func SettleModelRequestTPM(c *gin.Context, promptTokens, completionTokens int) error {
-	reservation, ok := common.GetContextKeyType[*modelRequestTPMReservation](c, constant.ContextKeyModelRequestTPMReservation)
-	if !ok || reservation == nil {
-		return nil
-	}
-
-	reservation.mutex.Lock()
-	defer reservation.mutex.Unlock()
-	if reservation.settled {
-		return nil
-	}
-
-	actualTokens := modelRequestTPMTokenTotal(promptTokens, completionTokens)
-	if reservation.useRedis {
-		if err := settleRedisModelRequestTPM(reservation.key, reservation.estimatedTokens, actualTokens); err != nil {
-			return err
-		}
-	} else {
-		settleMemoryModelRequestTPM(reservation.key, reservation.estimatedTokens, actualTokens)
-	}
-	reservation.settled = true
-	return nil
-}
-
-func reserveRedisModelRequestTPM(c *gin.Context, key string, limit, requested int64) (bool, int64, error) {
-	if common.RDB == nil {
-		return false, 0, errors.New("Redis client is not initialized")
-	}
-
+	name := common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
+	key := "user-tpm:" + ModelRateLimitSubject(userID, group, name)
+	limiter := ModelRequestLimiter()
 	ctx := context.Background()
 	if c.Request != nil {
 		ctx = c.Request.Context()
 	}
-	values, err := common.RDB.Eval(
-		ctx,
-		modelRequestTPMReserveScript,
-		[]string{key},
-		requested,
-		limit,
-		modelRequestTPMWindowSeconds,
-	).Slice()
+	decision, err := limiter.Reserve(ctx, key, channelcapacity.Limits{TPM: int64(limit)}, int64(estimatedTokens), modelRequestTPMNow())
 	if err != nil {
 		return false, 0, err
 	}
-	if len(values) != 3 {
-		return false, 0, fmt.Errorf("unexpected Redis TPM rate limit reply length %d", len(values))
+	if decision.Allowed {
+		common.SetContextKey(c, constant.ContextKeyModelRequestTPMReservation, decision.Reservation)
 	}
-
-	allowedValue, err := modelRequestTPMRedisInteger(values[0])
-	if err != nil {
-		return false, 0, err
-	}
-	retryAfter, err := modelRequestTPMRedisInteger(values[2])
-	if err != nil {
-		return false, 0, err
-	}
-	return allowedValue == 1, retryAfter, nil
+	return decision.Allowed, (decision.RetryAfter.Milliseconds() + 999) / 1000, nil
 }
 
-func settleRedisModelRequestTPM(key string, estimated, actual int64) error {
-	if common.RDB == nil {
-		return errors.New("Redis client is not initialized")
-	}
-	// Settlement is accounting work and must survive a disconnected client.
-	ctx, cancel := context.WithTimeout(context.Background(), modelRequestTPMRedisTimeout)
-	defer cancel()
-	return common.RDB.Eval(
-		ctx,
-		modelRequestTPMSettleScript,
-		[]string{key},
-		actual,
-		estimated,
-		modelRequestTPMWindowSeconds,
-	).Err()
+// User reservations span retries. Channel reservations belong only to the
+// attempt reporting usage, including when the user has no token limit.
+func SettleModelRequestTPM(c *gin.Context, promptTokens, completionTokens int) error {
+	user, _ := common.GetContextKeyType[*channelcapacity.Reservation](c, constant.ContextKeyModelRequestTPMReservation)
+	actual := modelRequestTPMTokenTotal(promptTokens, completionTokens)
+	channelErr := channelReservation(c).Settle(actual, channelCapacityNow())
+	return errors.Join(user.Settle(actual, modelRequestTPMNow()), channelErr)
 }
 
-func modelRequestTPMRedisInteger(value any) (int64, error) {
-	switch typed := value.(type) {
-	case int64:
-		return typed, nil
-	case string:
-		return strconv.ParseInt(typed, 10, 64)
-	case []byte:
-		return strconv.ParseInt(string(typed), 10, 64)
-	default:
-		return 0, fmt.Errorf("unexpected Redis integer reply type %T", value)
+func channelReservation(c *gin.Context) *channelcapacity.Reservation {
+	param, _ := c.Get(channelCapacityContextKey)
+	if retry, ok := param.(*RetryParam); ok && retry.Capacity != nil {
+		return retry.Capacity.reservation
 	}
+	return nil
 }
 
-func reserveMemoryModelRequestTPM(key string, limit, requested int64) (bool, int64) {
-	now := time.Now()
-	modelRequestTPMMemoryStore.Lock()
-	defer modelRequestTPMMemoryStore.Unlock()
-
-	cleanupModelRequestTPMMemoryWindows(now)
-	window, found := modelRequestTPMMemoryStore.windows[key]
-	if !found || !now.Before(window.expiresAt) {
-		window = modelRequestTPMMemoryWindow{expiresAt: now.Add(time.Duration(modelRequestTPMWindowSeconds) * time.Second)}
-	}
-	retryAfter := int64((time.Until(window.expiresAt) + time.Second - 1) / time.Second)
-	if retryAfter < 1 {
-		retryAfter = 1
-	}
-	if window.tokens+requested > limit {
-		return false, retryAfter
-	}
-	window.tokens += requested
-	modelRequestTPMMemoryStore.windows[key] = window
-	return true, retryAfter
-}
-
-func settleMemoryModelRequestTPM(key string, estimated, actual int64) {
-	now := time.Now()
-	modelRequestTPMMemoryStore.Lock()
-	defer modelRequestTPMMemoryStore.Unlock()
-
-	window, found := modelRequestTPMMemoryStore.windows[key]
-	if !found || !now.Before(window.expiresAt) {
-		window = modelRequestTPMMemoryWindow{
-			tokens:    actual,
-			expiresAt: now.Add(time.Duration(modelRequestTPMWindowSeconds) * time.Second),
-		}
-		modelRequestTPMMemoryStore.windows[key] = window
-		return
-	}
-	window.tokens += actual - estimated
-	if window.tokens < 0 {
-		window.tokens = 0
-	}
-	modelRequestTPMMemoryStore.windows[key] = window
-}
-
-func cleanupModelRequestTPMMemoryWindows(now time.Time) {
-	if now.Sub(modelRequestTPMMemoryStore.lastCleanupAt) < time.Minute {
-		return
-	}
-	for key, window := range modelRequestTPMMemoryStore.windows {
-		if !now.Before(window.expiresAt) {
-			delete(modelRequestTPMMemoryStore.windows, key)
+// ReleaseUndispatchedCapacity runs before retrying a local error and at final
+// failure. A previous upstream attempt still counts against the user budget.
+func ReleaseUndispatchedCapacity(c *gin.Context, info *relaycommon.RelayInfo, final bool) {
+	if !info.UpstreamRequestStarted {
+		if err := channelReservation(c).Cancel(channelCapacityNow()); err != nil {
+			common.SysError("channel capacity release failed: " + err.Error())
 		}
 	}
-	modelRequestTPMMemoryStore.lastCleanupAt = now
+	if final && info.UpstreamAttempts() == 0 && !info.UpstreamRequestStarted {
+		user, _ := common.GetContextKeyType[*channelcapacity.Reservation](c, constant.ContextKeyModelRequestTPMReservation)
+		if err := user.Cancel(modelRequestTPMNow()); err != nil {
+			common.SysError("user TPM release failed: " + err.Error())
+		}
+	}
 }
 
 func modelRequestTPMTokenTotal(promptTokens, completionTokens int) int64 {

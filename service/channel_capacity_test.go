@@ -331,3 +331,34 @@ func TestChannelCapacityModifierVariantsShareBaseModelOverride(t *testing.T) {
 		})
 	}
 }
+
+func TestUndispatchedCleanupDoesNotCancelEarlierDispatch(t *testing.T) {
+	now := time.Now()
+	limiter := channelcapacity.NewMemoryLimiter()
+	limits := channelcapacity.Limits{RPM: 1, TPM: 100}
+	key := channelcapacity.Key{ChannelID: 16, Model: "first"}
+	initial, err := limiter.Acquire(t.Context(), key, limits, 70, now)
+	require.NoError(t, err)
+	require.True(t, initial.Allowed)
+	c := newModelRequestTPMTestContext()
+	param := &RetryParam{Ctx: c, Capacity: &ChannelCapacityState{reservation: initial.Reservation}}
+	c.Set(channelCapacityContextKey, param)
+	info := &relaycommon.RelayInfo{}
+	info.MarkAttemptUpstreamStarted()
+	param.RecordCapacitySelection("default", 1)
+	info.UpstreamRequestStarted = false
+	ReleaseUndispatchedCapacity(c, info, true)
+	next, err := limiter.Acquire(t.Context(), key, limits, 40, now)
+	require.NoError(t, err)
+	assert.True(t, next.RPMLimited)
+	assert.True(t, next.TPMLimited)
+	second := channelcapacity.Key{ChannelID: 17, Model: "first"}
+	local, err := limiter.Acquire(t.Context(), second, limits, 70, now)
+	require.NoError(t, err)
+	require.True(t, local.Allowed)
+	param.Capacity.reservation = local.Reservation
+	ReleaseUndispatchedCapacity(c, info, false)
+	next, err = limiter.Acquire(t.Context(), second, limits, 100, now)
+	require.NoError(t, err)
+	assert.True(t, next.Allowed)
+}
