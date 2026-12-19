@@ -2422,6 +2422,8 @@ export function ChannelMutateDrawer({
           <FormItem>
             <FormLabel className='sr-only'>{t('Channel monitoring')}</FormLabel>
             <ChannelMonitorConfigEditor
+              channelType={currentType}
+              modelMapping={currentModelMapping}
               value={field.value ?? ''}
               models={form.watch('models')}
               onChange={field.onChange}

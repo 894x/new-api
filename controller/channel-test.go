@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -108,16 +109,9 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 
 	testModel = strings.TrimSpace(testModel)
 	if testModel == "" {
-		if channel.TestModel != nil && *channel.TestModel != "" {
-			testModel = strings.TrimSpace(*channel.TestModel)
-		} else {
-			models := channel.GetModels()
-			if len(models) > 0 {
-				testModel = strings.TrimSpace(models[0])
-			}
-			if testModel == "" {
-				testModel = "gpt-4o-mini"
-			}
+		testModel = channel.DefaultProbeModel()
+		if testModel == "" {
+			testModel = "gpt-4o-mini"
 		}
 	}
 
@@ -1186,6 +1180,13 @@ func runChannelTestTask(ctx context.Context, mode string, notify bool, report fu
 		mode = operation_setting.GetMonitorSetting().ChannelTestMode
 	}
 	selected := selectChannelsForTest(channels, mode, scheduled)
+	videoModels, err := videoPoolProbeExclusions(ctx)
+	if err != nil {
+		return channelTestSummary{}, err
+	}
+	selected = slices.DeleteFunc(selected, func(channel *model.Channel) bool {
+		return videoModels[channel.DefaultProbeModel()]
+	})
 	allowDisable := mode != operation_setting.ChannelTestModePassiveRecovery
 	concurrency := operation_setting.GetMonitorSetting().ChannelTestConcurrency
 	summary := performChannelTests(ctx, selected, testUserID, allowDisable, concurrency, report)
@@ -1209,7 +1210,8 @@ func selectChannelsForTest(channels []*model.Channel, mode string, scheduled boo
 		if mode == operation_setting.ChannelTestModePassiveRecovery && channel.Status != common.ChannelStatusAutoDisabled && !channel.HasAutoDisabledKey() {
 			continue
 		}
-		if scheduled && !channel.AllowsActiveProbes() {
+		name := channel.DefaultProbeModel()
+		if scheduled && !channel.AllowsActiveProbesFor(name) || !scheduled && channel.IsVideoProbeTarget(name) {
 			continue
 		}
 		selected = append(selected, channel)

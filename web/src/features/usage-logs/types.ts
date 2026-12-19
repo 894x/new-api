@@ -132,6 +132,23 @@ export interface LogOtherData {
   client_status_code?: number
   admin_info?: {
     response_model?: LogOtherData['response_model']
+    video_routing?: {
+      resolution: string
+      requested?: string
+      mode: 'priority' | 'smart'
+      inherited: boolean
+      reason: string
+      target_seconds_per_second?: number
+      seconds_per_second?: number
+      score?: number
+      samples?: number
+      scope: {
+        routing_group: string
+        model: string
+        service_type_id?: number
+        user_id?: number
+      }
+    }
     request_policy?: PolicyEvent[]
     early_chunk?: {
       mode: string

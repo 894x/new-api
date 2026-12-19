@@ -26,6 +26,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -349,6 +350,13 @@ func (a *TaskAdaptor) ValidateMappedRequest(c *gin.Context, info *relaycommon.Re
 		// the mapped payload and every billing multiplier before reservation.
 		descriptor.Body = prepared
 		descriptor.BodyText = nil
+	}
+	if err := service.CheckPreparedVideoResolution(c, info.OriginModelName, descriptor.Body); err != nil {
+		if errors.Is(err, service.ErrConflictingVideoResolution) {
+			return service.TaskErrorWrapperLocal(errors.New(i18n.T(c, i18n.MsgVideoResolutionConflict)), "invalid_request", http.StatusBadRequest)
+		}
+		logger.LogWarn(c, common.LogText("prepared video routing validation failed: %s", err.Error()))
+		return service.TaskErrorWrapperLocal(errors.New(i18n.T(c, i18n.MsgVideoRouteUnavailable)), "video_route_unavailable", http.StatusServiceUnavailable)
 	}
 	a.requestPrepared = true
 	return nil

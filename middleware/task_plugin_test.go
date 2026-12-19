@@ -2173,7 +2173,7 @@ func TestRouteTaskPluginEndpointUsesSelectedChannel(t *testing.T) {
 			tables := []any{
 				&model.Ability{}, &model.Channel{}, &model.ChannelModelOverride{}, &model.Task{},
 				&model.UserGroupChannelRoutingOverride{}, &model.UserChannelRoutingOverride{},
-				&model.UserRoutingStrategy{}, &model.UserRoutingServiceType{}, &model.ModelRoutingPool{}, &model.User{},
+				&model.UserRoutingStrategy{}, &model.UserRoutingServiceType{}, &model.ModelRoutingPool{}, &model.User{}, &model.VideoRoutingPool{}, &model.VideoRouteAttempt{},
 			}
 			require.NoError(t, database.AutoMigrate(tables...))
 			t.Cleanup(func() {

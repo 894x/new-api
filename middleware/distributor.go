@@ -52,6 +52,15 @@ func Distribute() func(c *gin.Context) {
 			abortWithOpenAiMessage(c, invalidRequestStatus(err), i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
 			return
 		}
+		// Responses can submit video, image or text work. A video action may
+		// become known only after the shared endpoint has been decoded.
+		needsVideoSelection := shouldSelectChannel && c.Request.Method == http.MethodPost && !service.HasVideoRouting(c) && isVideoSubmission(c, modelRequest.Model)
+		if needsVideoSelection {
+			if err := prepareVideoSelection(c, modelRequest); err != nil {
+				abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
+				return
+			}
+		}
 		if len(modelRequest.RequestBody) > 0 {
 			common.SetContextKey(c, constant.ContextKeySelectionRequestBody, modelRequest.RequestBody)
 		}
@@ -91,7 +100,7 @@ func Distribute() func(c *gin.Context) {
 		if shouldSelectChannel || (pinned && !bound) {
 			usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 			var selectErr *service.ChannelSelectError
-			if value, exists := c.Get(contextKeyTaskPluginEndpointSelection); exists && !pinned {
+			if value, exists := c.Get(contextKeyTaskPluginEndpointSelection); exists && !pinned && !needsVideoSelection {
 				if selected, ok := value.(taskPluginEndpointSelection); ok && selected.Model == modelRequest.Model && selected.Channel != nil && selected.Channel.Status == common.ChannelStatusEnabled {
 					if matches, _ := model.ChannelSatisfiesFilters(selected.Channel, modelRequest.Model, constraints.Filters); matches {
 						channel = selected.Channel
@@ -284,6 +293,54 @@ func pinnedEndpointCandidateForChannel(c *gin.Context, channel *model.Channel, e
 		}
 	}
 	return selected, expectedOwned && selected.Plugin != nil
+}
+
+// Shared plugin middleware also handles images and text. Only video submissions
+// participate in resolution routing, including native vendor video routes.
+func isVideoSubmission(c *gin.Context, name string) bool {
+	path := strings.ToLower(c.Request.URL.Path)
+	if path == "/v1/videos" || path == "/v1/video/generations" || path == "/api/v1/services/aigc/video-generation/video-synthesis" {
+		return true
+	}
+	switch common.GetContextKeyString(c, constant.ContextKeyTaskResponseFormat) {
+	case constant.TaskResponseFormatDoubaoVideo, constant.TaskResponseFormatMiniMaxVideoV2, constant.TaskResponseFormatAliVideo:
+		return true
+	}
+	if c.GetString("resolved_task_model") == "" {
+		return false
+	}
+	action := strings.ToLower(c.GetString("task_action"))
+	if strings.Contains(path, "/responses") {
+		return strings.HasSuffix(action, "_to_video") || action == "video_generation"
+	}
+	if strings.Contains(path, "/images/") {
+		return false
+	}
+	if strings.Contains(action, "image") && !strings.Contains(action, "video") {
+		return false
+	}
+	name = strings.ToLower(name)
+	return strings.Contains(action, "video") || strings.Contains(path, "video") || strings.Contains(path, "contents/generations") ||
+		strings.Contains(name, "seedance") || strings.Contains(name, "video") || strings.HasPrefix(name, "sora-") || strings.HasPrefix(name, "veo") ||
+		strings.HasPrefix(name, "kling") || strings.HasPrefix(name, "hailuo") || strings.Contains(name, "-t2v") || strings.Contains(name, "-i2v")
+}
+
+func prepareVideoSelection(c *gin.Context, request *ModelRequest) error {
+	if len(request.RequestBody) == 0 {
+		var fields map[string]any
+		if err := common.UnmarshalBodyReusable(c, &fields); err != nil {
+			return err
+		}
+		data, err := common.Marshal(fields)
+		if err != nil {
+			return err
+		}
+		request.RequestBody = data
+	}
+	if err := service.PrepareVideoRouting(c, request.Model, request.RequestBody); err != nil {
+		return errors.New(i18n.T(c, i18n.MsgVideoResolutionConflict))
+	}
+	return nil
 }
 
 // getModelFromRequest 从请求中读取模型信息

@@ -178,6 +178,21 @@ func GetUserChannelRouting(c *gin.Context) {
 				response.ConfiguredKeyGroups[strategy.Model] = append(response.ConfiguredKeyGroups[strategy.Model], strategy.RoutingGroup)
 			}
 		}
+		if poolView {
+			var videoPools []model.VideoRoutingPool
+			if err := model.DB.Select("model", "routing_group").Distinct().Where("user_id = ?", userID).Find(&videoPools).Error; err != nil {
+				common.ApiError(c, err)
+				return
+			}
+			for _, row := range videoPools {
+				if _, public := response.KeyGroups[row.RoutingGroup]; !public || !allowedPairs[row.RoutingGroup][ratio_setting.RoutingMatchModelName(row.Model)] {
+					continue
+				}
+				models = append(models, row.Model)
+				response.ConfiguredModels = append(response.ConfiguredModels, row.Model)
+				response.ConfiguredKeyGroups[row.Model] = append(response.ConfiguredKeyGroups[row.Model], row.RoutingGroup)
+			}
+		}
 		for modelName, groups := range response.ConfiguredKeyGroups {
 			slices.Sort(groups)
 			response.ConfiguredKeyGroups[modelName] = slices.Compact(groups)

@@ -56,6 +56,7 @@ import { PoolChannelList } from './pool-channel-list'
 import { PoolMonitorDisplay } from './pool-monitor-display'
 import { UserPoolStrategy } from './user-pool-strategy'
 import { UserServiceTypeSettings } from './user-service-type-settings'
+import { VideoPoolControl } from './video-pool-control'
 
 const schema = z.object({
   early_chunk: earlyChunkPoolSchema,
@@ -75,6 +76,7 @@ type Values = z.infer<typeof schema>
 
 export function UserPoolCard(props: {
   userId: number
+  videoResolutions?: string[]
   username?: string
   readOnly?: boolean
   model: string
@@ -163,6 +165,21 @@ export function UserPoolCard(props: {
               </Button>
             )}
           </div>
+          {canMonitor && query.data && (
+            <VideoPoolControl
+              scope={{
+                model: props.model,
+                routing_group: props.group,
+                user_id: props.userId,
+              }}
+              resolutions={props.videoResolutions}
+              disabled={editorDirty || props.readOnly}
+              canWrite={
+                !props.readOnly &&
+                canAccessUserGroupConfig(actor, query.data.user_role, 'write')
+              }
+            />
+          )}
         </CardHeader>
         {query.isPending && (
           <CardContent className='px-3'>

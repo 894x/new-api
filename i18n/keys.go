@@ -23,6 +23,8 @@ const (
 	MsgRateLimitTotalReached = "rate_limit.total_reached"
 
 	MsgDistributorInvalidRequest               = "distributor.invalid_request"
+	MsgVideoResolutionConflict                 = "distributor.video_resolution_conflict"
+	MsgVideoRouteUnavailable                   = "distributor.video_route_unavailable"
 	MsgDistributorInvalidChannelId             = "distributor.invalid_channel_id"
 	MsgDistributorChannelDisabled              = "distributor.channel_disabled"
 	MsgDistributorTokenNoModelAccess           = "distributor.token_no_model_access"

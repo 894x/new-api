@@ -32,6 +32,7 @@ export function PoolModeSelect(props: {
   value: RoutingMode
   onChange: (mode: RoutingMode) => void
   disabled?: boolean
+  video?: boolean
   inherited?: boolean
   onInherit?: () => void
 }) {
@@ -63,7 +64,11 @@ export function PoolModeSelect(props: {
         )}
         <SelectItem value='priority'>{t('Priority routing')}</SelectItem>
         <SelectItem value='smart'>{t('Smart routing')}</SelectItem>
-        <SelectItem value='discount'>{t('Discount-first routing')}</SelectItem>
+        {!props.video && (
+          <SelectItem value='discount'>
+            {t('Discount-first routing')}
+          </SelectItem>
+        )}
       </SelectContent>
     </Select>
   )

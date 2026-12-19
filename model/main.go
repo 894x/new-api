@@ -371,6 +371,8 @@ func migrateDB() error {
 		&Ability{},
 		&ChannelModelOverride{},
 		&ModelRoutingPool{},
+		&VideoRoutingPool{},
+		&VideoRouteAttempt{},
 		&RoutingServiceType{},
 		&RoutingServiceTypePool{},
 		&UserRoutingServiceType{},

@@ -141,6 +141,8 @@ export interface RoutingPool {
 }
 
 export interface RoutingPoolView extends RoutingPool {
+  video_resolutions?: string[]
+  video_only?: boolean
   user_id?: number
   username?: string
   candidates: PoolCandidate[]

@@ -149,6 +149,43 @@ test('channel create and update payloads preserve the active probe opt-in', () =
   )
 })
 
+test('video probes stay off for mapped video models even with an old opt-in', async () => {
+  const changed = vi.fn()
+  render(
+    <ChannelMonitorConfigEditor
+      value='{"active_probe_enabled":true}'
+      models='studio,viduq2'
+      modelMapping='{"studio":"alias","alias":"doubao-seedance-2-0-260128"}'
+      onChange={changed}
+    />
+  )
+  const probes = screen.getByRole('switch', { name: 'Active probes' })
+  expect(probes).toHaveAttribute('aria-disabled', 'true')
+  await userEvent.click(probes)
+  expect(changed).not.toHaveBeenCalled()
+  expect(probes).toHaveAttribute('aria-checked', 'false')
+  expect(
+    screen.getByRole('switch', { name: 'Enable channel monitoring' })
+  ).toHaveAttribute('aria-checked', 'true')
+})
+
+test('a mixed channel offers only non-video targets for probing', async () => {
+  const changed = vi.fn()
+  render(
+    <ChannelMonitorConfigEditor
+      value='{"active_probe_enabled":true}'
+      models='sora-2,gpt-4o-mini'
+      onChange={changed}
+    />
+  )
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Add monitoring target' })
+  )
+  expect(JSON.parse(changed.mock.lastCall?.[0] ?? '{}').targets).toEqual([
+    { model: 'gpt-4o-mini', endpoint_type: '' },
+  ])
+})
+
 test('a channel without configured models cannot add an empty monitoring target', () => {
   render(
     <ChannelMonitorConfigEditor

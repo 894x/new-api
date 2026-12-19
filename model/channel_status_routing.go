@@ -14,6 +14,7 @@ import (
 // ChannelStatusRoutingPool describes a configured membership, rather than
 // repeating an inherited default pool for every customer using it.
 type ChannelStatusRoutingPool struct {
+	Resolution      string `json:"resolution,omitempty"`
 	ServiceTypeID   int    `json:"service_type_id,omitempty"`
 	ServiceTypeName string `json:"service_type_name,omitempty"`
 	Source          string `json:"source"`
@@ -87,7 +88,8 @@ func LoadChannelStatusRoutingPools(ctx context.Context, ids []int, operatorRole 
 			result = append(result, ChannelStatusRoutingPool{Source: "channel_defaults", ChannelID: ability.ChannelId, Model: ability.Model, RoutingGroup: ability.Group, Priority: common.GetPointer(effectiveAbilityPriority(&ability)), Enabled: ability.Enabled})
 		}
 	}
-	users := db.Model(&User{}).Where("(id IN (?) OR id IN (?))",
+	users := db.Model(&User{}).Where("(id IN (?) OR id IN (?) OR id IN (?))",
+		db.Model(&VideoRoutingPool{}).Select("user_id").Where("user_id > 0"),
 		db.Model(&UserGroupChannelRoutingOverride{}).Select("user_id").Where("channel_id IN ?", ids),
 		db.Model(&UserChannelRoutingOverride{}).Select("user_id").Where("channel_id IN ?", ids))
 	if operatorRole != common.RoleRootUser {
@@ -100,6 +102,29 @@ func LoadChannelStatusRoutingPools(ctx context.Context, ids []int, operatorRole 
 	byID := make(map[int]string, len(visible))
 	for _, user := range visible {
 		byID[user.Id] = user.Username
+	}
+	var videoPools []VideoRoutingPool
+	if err := db.Find(&videoPools).Error; err != nil {
+		return nil, err
+	}
+	for _, pool := range videoPools {
+		source := "default_pool"
+		if pool.UserID > 0 {
+			if _, visible := byID[pool.UserID]; !visible {
+				continue
+			}
+			source = "user"
+		} else if pool.ServiceTypeID > 0 {
+			source = "service_type"
+		}
+		if err := pool.decode(); err != nil {
+			return nil, err
+		}
+		for _, entry := range pool.Channels {
+			if selected[entry.ChannelID] {
+				result = append(result, ChannelStatusRoutingPool{Source: source, ServiceTypeID: pool.ServiceTypeID, ServiceTypeName: names[pool.ServiceTypeID], UserID: pool.UserID, Username: byID[pool.UserID], ChannelID: entry.ChannelID, Model: pool.Model, RoutingGroup: pool.RoutingGroup, Resolution: pool.Resolution, Priority: common.GetPointer(entry.Priority), Enabled: entry.Enabled})
+			}
+		}
 	}
 	// Include inactive customers and customers without keys: their stored pool
 	// memberships must also stay disabled when the channel is enabled later.
@@ -118,7 +143,7 @@ func LoadChannelStatusRoutingPools(ctx context.Context, ids []int, operatorRole 
 		result = append(result, ChannelStatusRoutingPool{Source: "legacy_user", UserID: row.UserId, Username: byID[row.UserId], ChannelID: row.ChannelId, Model: row.Model, Priority: row.Priority, Enabled: !row.Disabled})
 	}
 	slices.SortFunc(result, func(a, b ChannelStatusRoutingPool) int {
-		return cmp.Or(cmp.Compare(a.UserID, b.UserID), cmp.Compare(a.ServiceTypeID, b.ServiceTypeID), cmp.Compare(a.Model, b.Model), cmp.Compare(a.RoutingGroup, b.RoutingGroup), cmp.Compare(a.ChannelID, b.ChannelID), cmp.Compare(a.Source, b.Source))
+		return cmp.Or(cmp.Compare(a.UserID, b.UserID), cmp.Compare(a.ServiceTypeID, b.ServiceTypeID), cmp.Compare(a.Model, b.Model), cmp.Compare(a.RoutingGroup, b.RoutingGroup), cmp.Compare(a.ChannelID, b.ChannelID), cmp.Compare(a.Source, b.Source), cmp.Compare(a.Resolution, b.Resolution))
 	})
 	return result, nil
 }
@@ -150,7 +175,8 @@ func SetChannelsAndRoutingPoolsEnabled(ctx context.Context, ids []int, operatorR
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Share the user lock with pool editors so a stale edit cannot silently
 		// overwrite the disabled memberships after this transaction commits.
-		users := tx.Model(&User{}).Where("(id IN (?) OR id IN (?))",
+		users := tx.Model(&User{}).Where("(id IN (?) OR id IN (?) OR id IN (?))",
+			tx.Model(&VideoRoutingPool{}).Select("user_id").Where("user_id > 0"),
 			tx.Model(&UserGroupChannelRoutingOverride{}).Select("user_id").Where("channel_id IN ?", ids),
 			tx.Model(&UserChannelRoutingOverride{}).Select("user_id").Where("channel_id IN ?", ids))
 		if operatorRole != common.RoleRootUser {
@@ -197,6 +223,37 @@ func SetChannelsAndRoutingPoolsEnabled(ctx context.Context, ids []int, operatorR
 			}
 			if err := tx.Model(&RoutingServiceType{}).Where("id = ?", record.ServiceTypeID).Update("revision", common.GetUUID()).Error; err != nil {
 				return err
+			}
+		}
+		var videoPools []VideoRoutingPool
+		if err := lockForUpdate(tx).Where("user_id = 0 OR user_id IN ?", userIDs).Order("id").Find(&videoPools).Error; err != nil {
+			return err
+		}
+		for _, pool := range videoPools {
+			if err := pool.decode(); err != nil {
+				return err
+			}
+			updated := false
+			for i := range pool.Channels {
+				entry := &pool.Channels[i]
+				if selected[entry.ChannelID] && entry.Enabled != enabled {
+					entry.Enabled, updated = enabled, true
+				}
+			}
+			if !updated {
+				continue
+			}
+			encoded, err := common.Marshal(pool.Channels)
+			if err != nil {
+				return err
+			}
+			if err := tx.Model(&pool).Updates(map[string]any{"channels_json": string(encoded), "revision": common.GetUUID()}).Error; err != nil {
+				return err
+			}
+			if pool.ServiceTypeID > 0 {
+				if err := tx.Model(&RoutingServiceType{}).Where("id = ?", pool.ServiceTypeID).Update("revision", common.GetUUID()).Error; err != nil {
+					return err
+				}
 			}
 		}
 		if err := lockForUpdate(tx).Order("routing_group, model").Find(&pools).Error; err != nil {

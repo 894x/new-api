@@ -59,6 +59,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { RoutingWorkspaceDisplay } from '@/features/model-routing/routing-workspace-display'
+import { VideoPoolControl } from '@/features/model-routing/video-pool-control'
 import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
 
@@ -499,6 +500,18 @@ export default function RoutingMonitorWorkspace(
         </SelectContent>
       </Select>
       {nodePicker}
+      {data.model && data.group && (
+        <VideoPoolControl
+          key={`${props.userId ?? 0}-${data.group}-${data.model}`}
+          scope={{
+            model: data.model,
+            routing_group: data.group,
+            user_id: props.userId,
+          }}
+          canWrite={false}
+          monitorOnly
+        />
+      )}
     </div>
   )
   const actions = (

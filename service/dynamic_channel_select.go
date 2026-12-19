@@ -101,6 +101,11 @@ func getSatisfiedChannelForRoute(param *RetryParam, group string, retry int) (*m
 		return nil, false, filterErr
 	}
 	param = filtered
+	if route, err := param.videoRoute(group); err != nil {
+		return nil, false, err
+	} else if route != nil && route.Pool != nil {
+		return param.selectVideoChannel(group, route)
+	}
 	if mediaSelection {
 		// Attempted channels are already removed; do not skip another priority tier.
 		retry = 0

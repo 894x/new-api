@@ -393,6 +393,7 @@ export function ModelRoutingWorkspace(props: {
                         key={key}
                         userId={pool.user_id}
                         username={pool.username}
+                        videoResolutions={pool.video_resolutions}
                         model={pool.model}
                         group={pool.routing_group}
                         groupLabel={

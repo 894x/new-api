@@ -21,6 +21,8 @@ import (
 )
 
 type modelRoutingPoolView struct {
+	VideoResolutions []string `json:"video_resolutions,omitempty"`
+	VideoOnly        bool     `json:"video_only,omitempty"`
 	model.ModelRoutingPool
 	Candidates     []model.ModelRoutingPoolCandidate             `json:"candidates"`
 	TuningDefaults dynamic_routing_setting.DynamicRoutingSetting `json:"tuning_defaults"`
@@ -130,6 +132,60 @@ func ListModelRoutingPools(c *gin.Context) {
 	rows = slices.DeleteFunc(rows, func(row model.ModelRoutingPool) bool {
 		return !allowedPairs[row.RoutingGroup][ratio_setting.RoutingMatchModelName(row.Model)]
 	})
+	videoColumns := []string{"user_id", "service_type_id", "routing_group", "model", "resolution", "mode"}
+	if filter.ChannelID > 0 {
+		videoColumns = append(videoColumns, "channels_json")
+	}
+	videoQuery := model.DB.Model(&model.VideoRoutingPool{}).Select(videoColumns).Where("service_type_id = ?", filter.ServiceTypeID)
+	if filter.Scope != "all" || filter.ServiceTypeID > 0 {
+		videoQuery = videoQuery.Where("user_id = 0")
+	}
+	if filter.Model != "" {
+		videoQuery = videoQuery.Where("model LIKE ?", "%"+strings.TrimSpace(filter.Model)+"%")
+	}
+	if filter.Group != "" {
+		videoQuery = videoQuery.Where("routing_group = ?", filter.Group)
+	}
+	var videoRows []model.VideoRoutingPool
+	if err := videoQuery.Order("model,routing_group,resolution").Find(&videoRows).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	matches := func(mode string, channels []model.ModelRoutingPoolChannel) bool {
+		if filter.Mode != "" && mode != filter.Mode {
+			return false
+		}
+		if filter.ChannelID == 0 {
+			return true
+		}
+		if !slices.ContainsFunc(channels, func(entry model.ModelRoutingPoolChannel) bool { return entry.ChannelID == filter.ChannelID }) {
+			return false
+		}
+		if filter.ChannelRole == "" {
+			return true
+		}
+		firstEnabled := slices.IndexFunc(channels, func(entry model.ModelRoutingPoolChannel) bool { return entry.Enabled })
+		primary := firstEnabled >= 0 && channels[firstEnabled].ChannelID == filter.ChannelID
+		return primary == (filter.ChannelRole == "primary")
+	}
+	videoMatches := make(map[model.VideoPoolScope]bool)
+	resolutions := make(map[model.VideoPoolScope][]string)
+	for _, row := range videoRows {
+		if !allowedPairs[row.RoutingGroup][ratio_setting.RoutingMatchModelName(row.Model)] {
+			continue
+		}
+		if filter.ChannelID > 0 {
+			if err := common.UnmarshalJsonStr(row.ChannelsJSON, &row.Channels); err != nil {
+				common.ApiError(c, err)
+				return
+			}
+			slices.SortStableFunc(row.Channels, func(a, b model.ModelRoutingPoolChannel) int { return cmp.Compare(b.Priority, a.Priority) })
+		}
+		if matches(row.Mode, row.Channels) {
+			videoMatches[row.VideoPoolScope] = true
+		}
+		resolutions[row.VideoPoolScope] = append(resolutions[row.VideoPoolScope], row.Resolution)
+	}
 	items := make([]modelRoutingPoolView, 0, len(rows))
 	defaults := make(map[string]model.ModelRoutingPool, len(rows))
 	for _, row := range rows {
@@ -144,7 +200,16 @@ func ListModelRoutingPools(c *gin.Context) {
 			}
 		}
 		defaults["0\x00"+row.RoutingGroup+"\x00"+row.Model] = row
-		items = append(items, modelRoutingPoolView{ModelRoutingPool: row, TuningDefaults: dynamic_routing_setting.GetSetting()})
+		scope := model.VideoPoolScope{RoutingGroup: row.RoutingGroup, Model: row.Model, ServiceTypeID: row.ServiceTypeID}
+		items = append(items, modelRoutingPoolView{ModelRoutingPool: row, TuningDefaults: dynamic_routing_setting.GetSetting(), VideoResolutions: resolutions[scope]})
+		delete(resolutions, scope)
+	}
+	for scope, tiers := range resolutions {
+		if scope.UserID != 0 {
+			continue
+		}
+		parent := model.ModelRoutingPool{ServiceTypeID: scope.ServiceTypeID, RoutingGroup: scope.RoutingGroup, Model: scope.Model, Mode: model.RoutingModePriority, Channels: []model.ModelRoutingPoolChannel{}}
+		items = append(items, modelRoutingPoolView{ModelRoutingPool: parent, VideoResolutions: tiers, VideoOnly: true})
 	}
 	if filter.Scope == "all" && filter.ServiceTypeID == 0 {
 		// Query only explicit memberships and strategy overrides. Inherited users
@@ -165,6 +230,11 @@ func ListModelRoutingPools(c *gin.Context) {
 			}
 		}
 		userIDs := make([]int, 0, len(overrides)+len(strategies))
+		for scope := range resolutions {
+			if scope.UserID > 0 {
+				userIDs = append(userIDs, scope.UserID)
+			}
+		}
 		for _, row := range overrides {
 			userIDs = append(userIDs, row.UserId)
 		}
@@ -223,6 +293,16 @@ func ListModelRoutingPools(c *gin.Context) {
 				userPools[key] = pool
 			}
 			pool.Mode = row.Mode
+		}
+		for scope, tiers := range resolutions {
+			if scope.UserID == 0 {
+				continue
+			}
+			key := poolIdentity{scope.UserID, scope.RoutingGroup, scope.Model}
+			if userPools[key] == nil {
+				userPools[key] = &modelRoutingPoolView{ModelRoutingPool: model.ModelRoutingPool{Model: scope.Model, RoutingGroup: scope.RoutingGroup}, VideoOnly: true}
+			}
+			userPools[key].VideoResolutions = tiers
 		}
 		candidateCache := make(map[string][]model.ModelRoutingPoolCandidate)
 		bindings := make(map[int][]model.UserRoutingServiceType)
@@ -320,21 +400,8 @@ func ListModelRoutingPools(c *gin.Context) {
 		}
 	}
 	items = slices.DeleteFunc(items, func(pool modelRoutingPoolView) bool {
-		if filter.Mode != "" && pool.Mode != filter.Mode {
-			return true
-		}
-		if filter.ChannelID == 0 {
-			return false
-		}
-		if !slices.ContainsFunc(pool.Channels, func(channel model.ModelRoutingPoolChannel) bool { return channel.ChannelID == filter.ChannelID }) {
-			return true
-		}
-		if filter.ChannelRole == "" {
-			return false
-		}
-		firstEnabled := slices.IndexFunc(pool.Channels, func(channel model.ModelRoutingPoolChannel) bool { return channel.Enabled })
-		primary := firstEnabled >= 0 && pool.Channels[firstEnabled].ChannelID == filter.ChannelID
-		return primary != (filter.ChannelRole == "primary")
+		scope := model.VideoPoolScope{UserID: pool.UserID, ServiceTypeID: pool.ServiceTypeID, RoutingGroup: pool.RoutingGroup, Model: pool.Model}
+		return !videoMatches[scope] && (pool.VideoOnly || !matches(pool.Mode, pool.Channels))
 	})
 	slices.SortFunc(items, func(a, b modelRoutingPoolView) int {
 		return cmp.Or(cmp.Compare(a.Model, b.Model), cmp.Compare(a.RoutingGroup, b.RoutingGroup), cmp.Compare(a.UserID, b.UserID))

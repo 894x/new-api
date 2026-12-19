@@ -64,6 +64,9 @@ func ExpireTaskSubmission(ctx context.Context, id, cutoff, now int64) (*Task, bo
 		won = result.Error == nil && result.RowsAffected == 1
 		return result.Error
 	})
+	if won && err == nil {
+		task.recordPendingVideoRouting(task.PrivateData.PendingSubmission.Stage == TaskSubmissionUpstream)
+	}
 	return &task, won, err
 }
 
@@ -98,7 +101,7 @@ func ClaimTaskSubmission(ctx context.Context, id int64, now int64) (*Task, bool,
 // UpdateClaimedTaskSubmission rejects a stale executor or a timeout winner.
 // No provider I/O occurs inside the database transaction.
 func UpdateClaimedTaskSubmission(ctx context.Context, task *Task, leaseID string) (bool, error) {
-	won := false
+	won, dispatched := false, false
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current Task
 		if err := lockForUpdate(tx).First(&current, task.ID).Error; err != nil {
@@ -109,9 +112,13 @@ func UpdateClaimedTaskSubmission(ctx context.Context, task *Task, leaseID string
 			current.Status == TaskStatusFailure || current.Status == TaskStatusSuccess {
 			return nil
 		}
+		dispatched = pending.Stage == TaskSubmissionUpstream
 		result := tx.Model(task).Select("status", "progress", "private_data", "data", "start_time", "finish_time", "fail_reason").Updates(task)
 		won = result.Error == nil && result.RowsAffected == 1
 		return result.Error
 	})
+	if won && err == nil && (task.Status == TaskStatusFailure || task.PrivateData.PendingSubmission == nil) {
+		task.recordPendingVideoRouting(dispatched)
+	}
 	return won, err
 }

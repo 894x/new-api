@@ -299,6 +299,7 @@ export type ChannelStatusImpact = {
 }
 
 export type ChannelStatusRoutingPool = {
+  resolution?: string
   source:
     | 'default_pool'
     | 'channel_defaults'
