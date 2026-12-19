@@ -320,6 +320,10 @@ test('pool header places the group below the model with an icon and strategy ali
     .getByText('kimi-k3')
     .closest('[data-slot="card-header"]')
   const group = within(header as HTMLElement).getByTitle('standard')
+  const title = screen.getByText('kimi-k3').closest('[data-slot="card-title"]')
+  expect(
+    title?.querySelector('[aria-hidden="true"] svg title')
+  ).toHaveTextContent('Kimi')
   const strategy = within(header as HTMLElement).getByText('Priority routing')
   expect(group.parentElement).toHaveClass('flex', 'justify-between')
   expect(group.parentElement).toContainElement(strategy)

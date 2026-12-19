@@ -36,6 +36,8 @@ import { GroupModelWorkspace } from './components/group-model-workspace'
 import { MatrixWorkspace } from './components/matrix-workspace'
 
 const route = getRouteApi('/_authenticated/model-channel-matrix/')
+const viewButtonClassName =
+  'max-sm:h-auto max-sm:min-h-9 max-sm:flex-auto max-sm:px-1.5 max-sm:py-1 max-sm:text-xs max-sm:whitespace-normal'
 const MonitorBoard = lazy(() =>
   import('@/features/routing-monitor/monitor-board').then((module) => ({
     default: module.MonitorBoard,
@@ -134,53 +136,59 @@ export function ModelChannelMatrix() {
   }
   return (
     <SectionPageLayout width='full' fixedContent>
-      <SectionPageLayout.Title>{t('Model routing')}</SectionPageLayout.Title>
-      <SectionPageLayout.Content>
-        <div className='flex h-full min-h-0 flex-col gap-3'>
-          {!search.user_id && view !== 'pools' && view !== 'monitor' && (
-            <div className='flex flex-wrap gap-2'>{scopeSelect}</div>
-          )}
-          <div className='flex shrink-0 flex-wrap items-center justify-between gap-2'>
-            {(!search.user_id || view === 'monitor') && (
-              <div
-                className='flex shrink-0 flex-wrap gap-2'
-                role='group'
-                aria-label={t('Routing view')}
+      <SectionPageLayout.Title className='flex-auto'>
+        {t('Model routing')}
+      </SectionPageLayout.Title>
+      <SectionPageLayout.Actions className='max-sm:contents'>
+        {(!search.user_id || view === 'monitor') && (
+          <div
+            className='flex min-w-0 gap-1.5 max-sm:order-last max-sm:basis-full sm:flex-wrap sm:items-center sm:gap-2'
+            role='group'
+            aria-label={t('Routing view')}
+          >
+            <Button
+              variant={view === 'pools' ? 'default' : 'outline'}
+              aria-pressed={view === 'pools'}
+              className={viewButtonClassName}
+              size='sm'
+              disabled={dirty && view !== 'pools'}
+              onClick={() => setView('pools')}
+            >
+              {t('Routing pools')}
+            </Button>
+            {!search.user_id && (
+              <Button
+                variant={view === 'groups' ? 'default' : 'outline'}
+                aria-pressed={view === 'groups'}
+                className={viewButtonClassName}
+                size='sm'
+                disabled={dirty && view !== 'groups'}
+                onClick={() => setView('groups')}
               >
-                <Button
-                  variant={view === 'pools' ? 'default' : 'outline'}
-                  size='sm'
-                  disabled={dirty && view !== 'pools'}
-                  onClick={() => setView('pools')}
-                >
-                  {t('Routing pools')}
-                </Button>
-                {!search.user_id && (
-                  <Button
-                    variant={view === 'groups' ? 'default' : 'outline'}
-                    size='sm'
-                    disabled={dirty && view !== 'groups'}
-                    onClick={() => setView('groups')}
-                  >
-                    {t('Group-model matrix')}
-                  </Button>
-                )}
-                {!search.user_id && (
-                  <Button
-                    variant={view === 'matrix' ? 'default' : 'outline'}
-                    size='sm'
-                    disabled={dirty}
-                    onClick={() => setView('matrix')}
-                  >
-                    {t('Channel defaults matrix')}
-                  </Button>
-                )}
-              </div>
+                {t('Group-model matrix')}
+              </Button>
             )}
-            {view !== 'monitor' && (
-              <div className='ml-auto'>{layoutPicker}</div>
+            {!search.user_id && (
+              <Button
+                variant={view === 'matrix' ? 'default' : 'outline'}
+                aria-pressed={view === 'matrix'}
+                className={viewButtonClassName}
+                size='sm'
+                disabled={dirty}
+                onClick={() => setView('matrix')}
+              >
+                {t('Channel defaults matrix')}
+              </Button>
             )}
           </div>
+        )}
+        {view !== 'monitor' && layoutPicker}
+      </SectionPageLayout.Actions>
+      <SectionPageLayout.Content>
+        <div className='flex h-full min-h-0 flex-col gap-3'>
+          {!search.user_id && view === 'matrix' && (
+            <div className='flex flex-wrap gap-2'>{scopeSelect}</div>
+          )}
           {workspace}
         </div>
       </SectionPageLayout.Content>

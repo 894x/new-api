@@ -131,7 +131,7 @@ export function RoutingScopeSelect(props: {
         setSearch('')
       }}
     >
-      <div ref={anchor} className='h-8 min-w-40 flex-1 sm:max-w-64'>
+      <div ref={anchor} className='h-8 min-w-40 flex-1 sm:max-w-64 sm:min-w-28'>
         <ComboboxInput
           aria-label={t('Select routing user')}
           placeholder={t('Search users by name or ID...')}

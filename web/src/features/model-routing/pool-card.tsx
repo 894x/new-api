@@ -29,13 +29,7 @@ import { Dialog } from '@/components/dialog'
 import { Route, Settings } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
 import { Combobox } from '@/components/ui/combobox'
 import { Form } from '@/components/ui/form'
 import { Label } from '@/components/ui/label'
@@ -75,6 +69,7 @@ import {
 import { DiscountRoutingFields } from './discount-routing-fields'
 import { earlyChunkPoolSchema } from './early-chunk'
 import { EarlyChunkSettings } from './early-chunk-settings'
+import { PoolCardTitle } from './pool-card-title'
 import { PoolChannelList } from './pool-channel-list'
 import { PoolModeSelect } from './pool-mode-select'
 import { PoolMonitorDisplay } from './pool-monitor-display'
@@ -345,14 +340,10 @@ export function PoolCard(props: {
       >
         <CardHeader className='shrink-0 gap-3 px-3'>
           <div className='flex min-w-0 flex-wrap items-start justify-between gap-2'>
-            <CardTitle className='min-w-0 text-base break-all'>
-              {props.pool.model}
-              {props.targetLabel && (
-                <span className='text-muted-foreground block text-xs font-normal'>
-                  {props.targetLabel}
-                </span>
-              )}
-            </CardTitle>
+            <PoolCardTitle
+              model={props.pool.model}
+              targetLabel={props.targetLabel}
+            />
             <div className='flex max-w-full flex-wrap items-center justify-end gap-2'>
               {canMonitor && !props.embedded && (
                 <Button

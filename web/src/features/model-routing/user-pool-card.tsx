@@ -29,13 +29,7 @@ import { ErrorState } from '@/components/error-state'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
 import { Combobox } from '@/components/ui/combobox'
 import { Skeleton } from '@/components/ui/skeleton'
 import { patchUserChannelRouting } from '@/features/users/api'
@@ -57,6 +51,7 @@ import {
   type UserRoutingPoolConfig,
 } from './api'
 import { earlyChunkPoolSchema } from './early-chunk'
+import { PoolCardTitle } from './pool-card-title'
 import { PoolChannelList } from './pool-channel-list'
 import { PoolMonitorDisplay } from './pool-monitor-display'
 import { UserPoolStrategy } from './user-pool-strategy'
@@ -146,14 +141,12 @@ export function UserPoolCard(props: {
         aria-label={`${displayUsername ? `${displayUsername} · ` : ''}${props.model} · ${props.groupLabel}`}
       >
         <CardHeader className='flex shrink-0 flex-wrap items-start justify-between gap-2 px-3'>
-          <CardTitle className='min-w-0 text-base break-all'>
-            {props.model}
-            {displayUsername && (
-              <span className='text-muted-foreground block text-xs font-normal'>
-                {displayUsername} · #{props.userId}
-              </span>
-            )}
-          </CardTitle>
+          <PoolCardTitle
+            model={props.model}
+            targetLabel={
+              displayUsername && `${displayUsername} · #${props.userId}`
+            }
+          />
           <div className='flex max-w-full flex-wrap items-center justify-end gap-2'>
             <Badge variant='secondary' className='max-w-full'>
               <span className='truncate'>{props.groupLabel}</span>

@@ -279,7 +279,14 @@ test('fullscreen contains the filters, routing content and pagination and restor
   await screen.findByText('No configured routing pools')
   const fullscreen = screen.getByRole('button', { name: 'Fullscreen' })
   const refresh = screen.getByRole('button', { name: 'Refresh' })
+  expect(refresh.parentElement).toHaveClass('flex', 'shrink-0')
+  expect(refresh.parentElement).toContainElement(
+    screen.getAllByRole('button', { name: 'Configure routing pool' })[0]
+  )
   expect(refresh.nextElementSibling).toBe(fullscreen)
+  expect(fullscreen).toHaveAttribute('title', 'Fullscreen')
+  expect(fullscreen).toHaveTextContent(/^$/)
+  expect(fullscreen.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
   expect(fullscreen).toHaveAttribute('aria-pressed', 'false')
 
   await userEvent.click(fullscreen)
@@ -299,6 +306,8 @@ test('fullscreen contains the filters, routing content and pagination and restor
     )
   ).not.toBeInTheDocument()
   expect(fullscreen).toHaveAttribute('aria-pressed', 'true')
+  expect(fullscreen).toHaveAttribute('title', 'Exit fullscreen')
+  expect(fullscreen).toHaveTextContent(/^$/)
   expect(fullscreen).toHaveFocus()
 
   await userEvent.click(

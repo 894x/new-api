@@ -165,12 +165,8 @@ export function ModelRoutingWorkspace(props: {
   return (
     <div className='flex h-full min-h-0 min-w-0 flex-col gap-4'>
       <FormNavigationGuard when={dirty} />
-      <p className='text-muted-foreground shrink-0 text-sm'>
-        {t(
-          'Each card overrides channel defaults for one model and public group. Customer-specific routing takes precedence.'
-        )}
-      </p>
       <RoutingWorkspaceDisplay
+        toolbarClassName='sm:max-2xl:gap-1.5 sm:max-2xl:[&_input]:text-xs sm:max-2xl:[&_button]:text-xs'
         toolbar={
           <>
             {props.scopeSelect}
@@ -196,7 +192,7 @@ export function ModelRoutingWorkspace(props: {
               onValueChange={(value) => updateFilters({ model: value ?? '' })}
               placeholder={t('Search models')}
               aria-label={t('Search models')}
-              className='h-8 min-w-40 flex-1 sm:max-w-72'
+              className='h-8 min-w-40 flex-1 sm:max-w-72 sm:min-w-24'
             />
             <Combobox
               options={[
@@ -217,7 +213,7 @@ export function ModelRoutingWorkspace(props: {
                 })
               }}
               aria-label={t('Search channels')}
-              className='h-8 min-w-40 flex-1 sm:max-w-64'
+              className='h-8 min-w-40 flex-1 sm:max-w-64 sm:min-w-24'
             />
             <Select
               value={filters.channel_role || 'all'}
@@ -233,7 +229,7 @@ export function ModelRoutingWorkspace(props: {
             >
               <SelectTrigger
                 aria-label={t('Filter primary channel')}
-                className='w-full sm:w-40'
+                className='w-full sm:max-w-40 sm:min-w-36 sm:flex-1 2xl:min-w-40'
               >
                 <SelectValue>
                   {channelRoleLabels[filters.channel_role || 'all']}
@@ -265,7 +261,7 @@ export function ModelRoutingWorkspace(props: {
               }
               disabled={dirty}
               aria-label={t('Public group')}
-              className='h-8 min-w-40 flex-1 sm:max-w-64'
+              className='h-8 min-w-40 flex-1 sm:max-w-64 sm:min-w-24'
             />
             <Select
               value={filters.mode || 'all'}
@@ -283,7 +279,7 @@ export function ModelRoutingWorkspace(props: {
             >
               <SelectTrigger
                 aria-label={t('Filter scheduling strategy')}
-                className='w-full sm:w-44'
+                className='w-full sm:max-w-44 sm:min-w-24 sm:flex-1'
               >
                 <SelectValue>{strategyLabels[filters.mode]}</SelectValue>
               </SelectTrigger>
@@ -298,15 +294,16 @@ export function ModelRoutingWorkspace(props: {
                 </SelectItem>
               </SelectContent>
             </Select>
-            <Button
-              type='button'
-              className='sm:ml-auto'
-              disabled={!canWrite || dirty}
-              onClick={() => setCreating(true)}
-            >
-              {t('Configure routing pool')}
-            </Button>
           </>
+        }
+        toolbarActions={
+          <Button
+            type='button'
+            disabled={!canWrite || dirty}
+            onClick={() => setCreating(true)}
+          >
+            {t('Configure routing pool')}
+          </Button>
         }
         refreshAction={
           <Button

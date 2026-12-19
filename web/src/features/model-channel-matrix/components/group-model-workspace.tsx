@@ -17,12 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useEffectEvent, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
+import { Link2Off } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -49,6 +50,7 @@ export function GroupModelWorkspace(props: {
   onDirtyChange: (dirty: boolean) => void
 }) {
   const { t } = useTranslation()
+  const noChannelId = useId()
   const user = useAuthStore((state) => state.auth.user)
   const canRead =
     (user?.role ?? 0) >= ROLE.ADMIN &&
@@ -124,16 +126,6 @@ export function GroupModelWorkspace(props: {
   return (
     <div className='flex min-h-0 min-w-0 flex-1 flex-col gap-3'>
       <FormNavigationGuard when={dirty} />
-      <p className='text-muted-foreground text-sm'>
-        {t(
-          'Limit the models each group can use across all channels. Unrestricted groups inherit all channel models; restricted groups only allow selected models, including for future additions.'
-        )}
-      </p>
-      <p className='text-muted-foreground text-xs'>
-        {t(
-          'Channel group membership is still required. Empty selections block all models. Model modifiers follow base model access. Existing routing pool settings are preserved when access is disabled.'
-        )}
-      </p>
       <div className='flex flex-wrap items-center gap-2'>
         <Input
           className='w-full sm:w-56'
@@ -155,6 +147,15 @@ export function GroupModelWorkspace(props: {
             setModelPage(1)
           }}
         />
+        {groups.length > 0 && models.length > 0 && (
+          <span
+            id={noChannelId}
+            className='text-muted-foreground flex items-center gap-1.5 text-xs'
+          >
+            <Link2Off aria-hidden='true' className='size-3.5' />
+            {t('No channel')}
+          </span>
+        )}
         <div className='flex flex-1 justify-end gap-2'>
           <Button
             variant='outline'
@@ -179,6 +180,7 @@ export function GroupModelWorkspace(props: {
       {groups.length > 0 && models.length > 0 ? (
         <GroupModelTable
           data={data}
+          noChannelId={noChannelId}
           groups={groups.slice(
             (currentGroupPage - 1) * 20,
             currentGroupPage * 20

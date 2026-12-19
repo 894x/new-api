@@ -41,6 +41,7 @@ let fullscreenBodyOverflow = ''
 
 export function RoutingWorkspaceDisplay(props: {
   toolbar: ReactNode
+  toolbarClassName?: string
   refreshAction: ReactNode
   children: ReactNode
   fullscreen?: boolean
@@ -53,6 +54,10 @@ export function RoutingWorkspaceDisplay(props: {
   const { t } = useTranslation()
   const [localFullscreen, setLocalFullscreen] = useState(false)
   const fullscreen = props.fullscreen ?? localFullscreen
+  const fullscreenLabel = fullscreen
+    ? (props.exitFullscreenLabel ?? t('Exit fullscreen'))
+    : t('Fullscreen')
+  const showExitLabel = fullscreen && !!props.exitFullscreenLabel
   const minimalInline = props.hideToolbar && !fullscreen
   const [container] = useState(() => document.createElement('div'))
   const portalContainer = useRef(container)
@@ -216,25 +221,31 @@ export function RoutingWorkspaceDisplay(props: {
             )}
           >
             {!props.hideToolbar && (
-              <div className='flex shrink-0 flex-wrap items-center gap-2'>
+              <div
+                className={cn(
+                  'flex shrink-0 flex-wrap items-center gap-2',
+                  props.toolbarClassName
+                )}
+              >
                 {props.toolbar}
-                <div className='flex shrink-0 items-center gap-2'>
+                <div className='ml-auto flex shrink-0 items-center gap-2'>
                   {props.toolbarActions}
                   {props.refreshAction}
                   <Button
                     type='button'
                     variant='outline'
+                    size={showExitLabel ? 'default' : 'icon'}
+                    aria-label={fullscreenLabel}
+                    title={fullscreenLabel}
                     aria-pressed={fullscreen}
                     onClick={() => changeFullscreen(!fullscreen)}
                   >
                     {fullscreen ? (
-                      <Minimize2 data-icon='inline-start' aria-hidden='true' />
+                      <Minimize2 aria-hidden='true' />
                     ) : (
-                      <Maximize2 data-icon='inline-start' aria-hidden='true' />
+                      <Maximize2 aria-hidden='true' />
                     )}
-                    {fullscreen
-                      ? (props.exitFullscreenLabel ?? t('Exit fullscreen'))
-                      : t('Fullscreen')}
+                    {showExitLabel && fullscreenLabel}
                   </Button>
                 </div>
               </div>

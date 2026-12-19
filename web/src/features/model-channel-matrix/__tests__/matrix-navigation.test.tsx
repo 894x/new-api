@@ -16,7 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { renderHook, waitFor } from '@testing-library/react'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
+import { render, renderHook, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { parseSidebarModulesAdmin } from '@/features/system-settings/maintenance/config'
@@ -26,6 +34,7 @@ import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { ModelChannelMatrix } from '..'
 import { matrixSearchSchema } from '../types'
 import { createMatrixQueryFixture } from './fixtures'
 
@@ -34,6 +43,70 @@ afterEach(() => {
   queryFixture?.client.clear()
   useAuthStore.getState().auth.setUser(null)
   localStorage.removeItem('status')
+})
+
+test('routing views share the heading row and the group matrix hides the routing user picker', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+  queryFixture = createMatrixQueryFixture()
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    let data: unknown = { items: [], total: 0, page: 1, page_size: 12 }
+    if (url.endsWith('/catalog')) data = { groups: {}, models: [] }
+    if (url.endsWith('/routing-service-types')) data = []
+    if (url.endsWith('/group-model-matrix')) {
+      data = {
+        groups: [],
+        models: [],
+        available: {},
+        config: {},
+        revision: 'v1',
+      }
+    }
+    return { data: { success: true, data } }
+  })
+  const root = createRootRoute()
+  const auth = createRoute({ getParentRoute: () => root, id: '_authenticated' })
+  const page = createRoute({
+    getParentRoute: () => auth,
+    path: 'model-channel-matrix/',
+    validateSearch: matrixSearchSchema,
+    component: ModelChannelMatrix,
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([auth.addChildren([page])]),
+    history: createMemoryHistory({ initialEntries: ['/model-channel-matrix'] }),
+  })
+  await router.load()
+  render(<RouterProvider router={router} />, { wrapper: queryFixture.wrapper })
+  const user = userEvent.setup()
+  const picker = { name: 'Select routing user' }
+  expect(await screen.findByRole('combobox', picker)).toBeVisible()
+  const title = screen.getByRole('heading', { name: 'Model routing' })
+  expect(title.parentElement).toHaveClass('flex-auto')
+  const header = title.closest('.flex-wrap')
+  const views = screen.getByRole('group', { name: 'Routing view' })
+  const layout = screen.getByRole('button', { name: 'Multi-panel mode' })
+  expect(header).toContainElement(views)
+  expect(header).toContainElement(layout)
+  expect(layout.parentElement).toHaveClass('max-sm:contents')
+  expect(views).toHaveClass('max-sm:order-last', 'max-sm:basis-full')
+  expect(screen.queryByText(/^Each card overrides/)).not.toBeInTheDocument()
+  const groups = screen.getByRole('button', { name: 'Group-model matrix' })
+  await user.click(groups)
+  expect(groups).toHaveAttribute('aria-pressed', 'true')
+  expect(
+    await screen.findByRole('textbox', { name: 'Search groups' })
+  ).toBeVisible()
+  expect(screen.queryByRole('combobox', picker)).not.toBeInTheDocument()
+  expect(
+    screen.queryByText(/^Limit the models each group/)
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByText(/^Channel group membership/)
+  ).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Routing pools' }))
+  expect(await screen.findByRole('combobox', picker)).toBeVisible()
 })
 
 test('shows the standalone menu only to administrators with channel read access', () => {

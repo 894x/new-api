@@ -144,7 +144,19 @@ test('shows groups as rows and models as columns with accessible allow controls'
       name: 'Allow default to use model-a',
     })
   ).toBeChecked()
-  expect(within(region).getByText('No channel')).toBeVisible()
+  expect(within(region).getByRole('table')).toHaveClass('[&_tbody>tr]:h-10')
+  expect(within(region).queryByText('No channel')).not.toBeInTheDocument()
+  expect(screen.getByText('No channel')).toBeVisible()
+  const missing = within(region).getByRole('checkbox', {
+    name: 'Allow vip to use model-b',
+  })
+  expect(missing).toHaveAccessibleDescription('No channel')
+  expect(missing).toBeChecked()
+  expect(
+    within(region).getByRole('checkbox', {
+      name: 'Allow vip to use model-a',
+    })
+  ).not.toHaveAccessibleDescription('No channel')
   const user = userEvent.setup()
   const checkbox = within(region).getByRole('checkbox', {
     name: 'Allow default to use model-b',
@@ -158,6 +170,15 @@ test('shows groups as rows and models as columns with accessible allow controls'
   expect(
     screen.getByRole('switch', { name: 'Restrict models for vip' })
   ).not.toBeChecked()
+  await user.click(missing)
+  expect(missing).not.toBeChecked()
+  const row = within(region).getByRole('rowheader', { name: /vip/ })
+  const controls = within(row).getByTitle('vip').closest('.flex')
+  expect(controls).toHaveClass('max-sm:flex-wrap')
+  expect(controls).toContainElement(within(row).getByRole('switch'))
+  expect(controls).toContainElement(
+    within(row).getByRole('button', { name: 'Clear' })
+  )
 })
 
 test('saves a whitelist while preserving selections outside model filters', async () => {

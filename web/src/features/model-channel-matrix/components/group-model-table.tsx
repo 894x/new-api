@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useTranslation } from 'react-i18next'
 
 import { StaticDataTable } from '@/components/data-table'
+import { Link2Off } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Switch } from '@/components/ui/switch'
@@ -34,6 +35,7 @@ import type { GroupModelAccess, GroupModelMatrixData } from '../group-model-api'
 
 export function GroupModelTable(props: {
   data: GroupModelMatrixData
+  noChannelId: string
   groups: string[]
   models: string[]
   config: GroupModelAccess
@@ -49,19 +51,22 @@ export function GroupModelTable(props: {
         'aria-label': t('Group-model matrix'),
         tabIndex: 0,
       }}
-      tableClassName='table-fixed border-separate border-spacing-0'
+      tableClassName='table-fixed border-separate border-spacing-0 [--group-width:11rem] [--model-width:8rem] sm:[--group-width:16rem] sm:[--model-width:11rem]'
       tableProps={{
+        compact: true,
         withContainer: false,
-        style: { width: `${16 + props.models.length * 11}rem` },
+        style: {
+          width: `calc(var(--group-width) + ${props.models.length} * var(--model-width))`,
+        },
       }}
     >
       <caption className='sr-only'>
         {t('Groups as rows, models as columns.')}
       </caption>
       <colgroup>
-        <col className='w-64' />
+        <col className='w-(--group-width)' />
         {props.models.map((model) => (
-          <col key={model} className='w-44' />
+          <col key={model} className='w-(--model-width)' />
         ))}
       </colgroup>
       <TableHeader>
@@ -70,13 +75,18 @@ export function GroupModelTable(props: {
             scope='col'
             className='sticky top-0 left-0 z-30 border-r border-b'
           >
-            {t('Group')}
+            <div className='flex items-center justify-between gap-2'>
+              {t('Group')}
+              <span className='truncate' title={t('Selected models only')}>
+                {t('Selected models only')}
+              </span>
+            </div>
           </TableHead>
           {props.models.map((model) => (
             <TableHead
               key={model}
               scope='col'
-              className='sticky top-0 z-20 border-r border-b'
+              className='sticky top-0 z-20 border-r border-b text-center'
             >
               <span className='block truncate' title={model}>
                 {model}
@@ -100,12 +110,39 @@ export function GroupModelTable(props: {
             <TableRow key={group}>
               <TableHead
                 scope='row'
-                className='table-sticky-cell sticky left-0 z-10 border-r border-b py-3 [--table-surface-bg:var(--background)]'
+                className='table-sticky-cell sticky left-0 z-10 border-r border-b [--table-surface-bg:var(--background)]'
               >
-                <span className='block truncate' title={group}>
-                  {group}
-                </span>
-                <div className='text-muted-foreground mt-2 flex items-center gap-2 text-xs font-normal'>
+                <div className='flex items-center gap-x-2 max-sm:flex-wrap max-sm:py-1'>
+                  <span
+                    className='text-foreground flex-1 truncate'
+                    title={group}
+                  >
+                    {group}
+                  </span>
+                  {restricted && (
+                    <div className='flex max-sm:order-last max-sm:basis-full sm:mr-1'>
+                      <Button
+                        size='xs'
+                        className='px-1'
+                        variant='ghost'
+                        disabled={props.disabled}
+                        onClick={() =>
+                          props.onChange(group, [...props.data.models])
+                        }
+                      >
+                        {t('Select all')}
+                      </Button>
+                      <Button
+                        size='xs'
+                        className='px-1'
+                        variant='ghost'
+                        disabled={props.disabled}
+                        onClick={() => props.onChange(group, [])}
+                      >
+                        {t('Clear')}
+                      </Button>
+                    </div>
+                  )}
                   <Switch
                     size='sm'
                     checked={restricted}
@@ -118,38 +155,19 @@ export function GroupModelTable(props: {
                       )
                     }
                   />
-                  {t('Selected models only')}
                 </div>
-                {restricted && (
-                  <div className='mt-1 flex gap-1'>
-                    <Button
-                      size='xs'
-                      variant='ghost'
-                      disabled={props.disabled}
-                      onClick={() =>
-                        props.onChange(group, [...props.data.models])
-                      }
-                    >
-                      {t('Select all')}
-                    </Button>
-                    <Button
-                      size='xs'
-                      variant='ghost'
-                      disabled={props.disabled}
-                      onClick={() => props.onChange(group, [])}
-                    >
-                      {t('Clear')}
-                    </Button>
-                  </div>
-                )}
               </TableHead>
               {props.models.map((model) => (
                 <TableCell
                   key={model}
-                  className='border-r border-b text-center'
+                  className='border-r border-b px-0 text-center'
+                  title={available.has(model) ? undefined : t('No channel')}
                 >
-                  <div className='flex flex-col items-center gap-2'>
+                  <div className='relative mx-auto w-fit'>
                     <Checkbox
+                      aria-describedby={
+                        available.has(model) ? undefined : props.noChannelId
+                      }
                       checked={selected.has(model)}
                       disabled={props.disabled}
                       aria-label={t('Allow {{group}} to use {{model}}', {
@@ -164,9 +182,10 @@ export function GroupModelTable(props: {
                       }}
                     />
                     {!available.has(model) && (
-                      <span className='text-muted-foreground text-xs'>
-                        {t('No channel')}
-                      </span>
+                      <Link2Off
+                        aria-hidden='true'
+                        className='text-muted-foreground pointer-events-none absolute top-1/2 left-full ml-2 size-3.5 -translate-y-1/2'
+                      />
                     )}
                   </div>
                 </TableCell>
