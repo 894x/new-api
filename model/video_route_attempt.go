@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -190,6 +191,7 @@ type VideoChannelMetrics struct {
 	AverageSeconds      float64 `json:"average_seconds"`
 	ConsecutiveFailures int     `json:"consecutive_failures"`
 	LastFailureMS       int64   `json:"last_failure_ms"`
+	CooldownUntilMS     int64   `json:"cooldown_until_ms,omitempty"`
 }
 
 const VideoWindowLimit = 5000
@@ -211,12 +213,43 @@ func VideoMetrics(key string, now int64, pool *VideoRoutingPool) (map[int]*Video
 		metrics[a.ChannelID] = &VideoChannelMetrics{ChannelID: a.ChannelID, Active: a.Active}
 		total += a.Active
 	}
+	window := int64(minutes) * time.Minute.Milliseconds()
+	var cooldown int64
+	if pool != nil && pool.FailureThreshold > 0 {
+		cooldown = int64(pool.CooldownSeconds) * 1000
+	}
+	// A failure just inside the cooldown interval may have tripped the
+	// threshold using samples that have since left the scoring window.
 	var rows []VideoRouteAttempt
-	if err := DB.Where("pool_key = ? AND finished_ms > 0 AND finished_ms BETWEEN ? AND ?", key, now-int64(minutes)*time.Minute.Milliseconds(), now).
+	if err := DB.Where("pool_key = ? AND finished_ms > 0 AND finished_ms BETWEEN ? AND ?", key, now-window-cooldown, now).
 		Order("finished_ms DESC, id DESC").Limit(VideoWindowLimit).Find(&rows).Error; err != nil {
 		return nil, 0, err
 	}
-	aggregateMediaMetrics(metrics, rows, pool)
+	end := len(rows)
+	for end > 0 && rows[end-1].FinishedMS < now-window {
+		end--
+	}
+	aggregateMediaMetrics(metrics, rows[:end], pool)
+	if cooldown > 0 {
+		// Replay in completion order. A success ends the streak but cannot
+		// cancel a cooldown already triggered by earlier concurrent jobs.
+		streaks := make(map[int][]int64)
+		for _, row := range slices.Backward(rows) {
+			if row.Success {
+				delete(streaks, row.ChannelID)
+				continue
+			}
+			failures := append(streaks[row.ChannelID], row.FinishedMS)
+			streaks[row.ChannelID] = failures
+			until := row.FinishedMS + cooldown
+			if until <= now || len(failures) < pool.FailureThreshold {
+				continue
+			}
+			if m := metrics[row.ChannelID]; m != nil && failures[len(failures)-pool.FailureThreshold] >= row.FinishedMS-window {
+				m.CooldownUntilMS = until
+			}
+		}
+	}
 	return metrics, total, nil
 }
 

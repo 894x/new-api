@@ -19,12 +19,14 @@ const (
 	RequestTimingUpstreamResponseHeaders
 	RequestTimingFirstResponse
 	RequestTimingCompleted
+	requestTimingLatestRetryStarted
 )
 
 type RequestTimingSnapshot struct {
 	RequestReceivedAtMs         int64 `json:"request_received_at_ms,omitempty"`
 	RequestBodyReadAtMs         int64 `json:"request_body_read_at_ms,omitempty"`
 	UpstreamRequestStartedAtMs  int64 `json:"upstream_request_started_at_ms,omitempty"`
+	UpstreamRetryStartedAtMs    int64 `json:"upstream_retry_started_at_ms,omitempty"`
 	UpstreamRequestWrittenAtMs  int64 `json:"upstream_request_written_at_ms,omitempty"`
 	UpstreamResponseHeadersAtMs int64 `json:"upstream_response_headers_at_ms,omitempty"`
 	FirstResponseAtMs           int64 `json:"first_response_at_ms,omitempty"`
@@ -85,6 +87,11 @@ func (timing *RequestTiming) Mark(milestone RequestTimingMilestone, at time.Time
 	timing.mu.Lock()
 	defer timing.mu.Unlock()
 	if _, exists := timing.milestones[milestone]; exists {
+		// Keep the original request timeline while timing the latest physical
+		// dispatch separately from earlier failed attempts.
+		if milestone == RequestTimingUpstreamRequestStarted {
+			timing.milestones[requestTimingLatestRetryStarted] = at
+		}
 		return
 	}
 	timing.milestones[milestone] = at
@@ -108,6 +115,7 @@ func (timing *RequestTiming) Snapshot() RequestTimingSnapshot {
 		RequestReceivedAtMs:         millis(RequestTimingReceived),
 		RequestBodyReadAtMs:         millis(RequestTimingBodyRead),
 		UpstreamRequestStartedAtMs:  millis(RequestTimingUpstreamRequestStarted),
+		UpstreamRetryStartedAtMs:    millis(requestTimingLatestRetryStarted),
 		UpstreamRequestWrittenAtMs:  millis(RequestTimingUpstreamRequestWritten),
 		UpstreamResponseHeadersAtMs: millis(RequestTimingUpstreamResponseHeaders),
 		FirstResponseAtMs:           millis(RequestTimingFirstResponse),

@@ -118,12 +118,11 @@ func (v *VideoRoute) modelPool() *model.ModelRoutingPool {
 
 type VideoCandidate struct {
 	model.VideoChannelMetrics
-	Priority        int64   `json:"priority"`
-	Weight          uint    `json:"weight"`
-	State           string  `json:"state"`
-	CooldownUntilMS int64   `json:"cooldown_until_ms,omitempty"`
-	Score           float64 `json:"score,omitempty"`
-	Rank            int     `json:"rank"`
+	Priority int64   `json:"priority"`
+	Weight   uint    `json:"weight"`
+	State    string  `json:"state"`
+	Score    float64 `json:"score,omitempty"`
+	Rank     int     `json:"rank"`
 }
 
 type VideoPreview struct {
@@ -189,12 +188,9 @@ func (c *VideoCandidate) classify(pool *model.VideoRoutingPool, now int64) {
 	if pool == nil {
 		return
 	}
-	if pool.FailureThreshold > 0 && c.ConsecutiveFailures >= pool.FailureThreshold {
-		until := c.LastFailureMS + int64(pool.CooldownSeconds)*1000
-		if until > now {
-			c.State, c.CooldownUntilMS = "cooldown", until
-			return
-		}
+	if c.CooldownUntilMS > now {
+		c.State = "cooldown"
+		return
 	}
 	if pool.Mode != model.RoutingModeSmart {
 		return

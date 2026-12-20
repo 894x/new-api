@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/dynamic_routing_setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
@@ -99,7 +100,19 @@ func testRelayChannelCapacitySpillover(t *testing.T, dynamic bool) {
 		require.NoError(t, db.Create(&model.User{Id: 8801 + i, Username: fmt.Sprintf("capacity-user-%d", i), AffCode: fmt.Sprintf("cp%d", i), Group: "default", Quota: 1000000}).Error)
 	}
 	model.InitChannelCache()
-	for i := range 3 {
+	affinity := operation_setting.GetChannelAffinitySetting()
+	original := *affinity
+	t.Cleanup(func() { *affinity = original })
+	affinity.Enabled = true
+	affinity.Rules = []operation_setting.ChannelAffinityRule{{
+		Name: t.Name(), ModelRegex: []string{"^capacity-http-regression$"}, SessionMode: "strict",
+		KeySources: []operation_setting.ChannelAffinityKeySource{{Type: "request_header", Key: "X-Session"}},
+	}}
+	for _, tc := range []struct {
+		userOffset int
+		strict     bool
+	}{{0, false}, {0, true}, {1, false}, {2, false}} {
+		i := tc.userOffset
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
 		c.Request = httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(fmt.Sprintf(`{"model":"capacity-http-regression","messages":[{"role":"user","content":"hi"}],"max_tokens":1,"stream":%t}`, dynamic)))
@@ -110,8 +123,34 @@ func testRelayChannelCapacitySpillover(t *testing.T, dynamic bool) {
 		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 		common.SetContextKey(c, constant.ContextKeyTokenGroup, "default")
 		common.SetContextKey(c, constant.ContextKeyTokenId, 9901+i)
+		if tc.strict {
+			// The process-wide affinity cache outlives this subtest's Redis
+			// client. Keep bindings local and use Redis for capacity only.
+			common.RedisEnabled = false
+			c.Request.Header.Set("X-Session", t.Name())
+			service.GetPreferredChannelByAffinity(c, publicModel, "default")
+			service.RecordChannelAffinity(c, channels[0].Id)
+			t.Cleanup(func() {
+				common.RedisEnabled = false
+				service.ClearCurrentChannelAffinityCache(c)
+			})
+			selected, _, selectErr := service.SelectChannelForRequest(c, publicModel, &service.RetryParam{
+				Ctx: c, TokenGroup: "default", ModelName: publicModel, DynamicRoutingEligible: dynamic,
+			})
+			common.RedisEnabled = true
+			require.Nil(t, selectErr)
+			require.NotNil(t, selected)
+			require.Equal(t, channels[0].Id, selected.Id)
+			require.True(t, service.ShouldSkipRetryAfterChannelAffinityFailure(c))
+		}
 		require.Nil(t, middleware.SetupContextForSelectedChannel(c, channels[0], publicModel))
 		Relay(c, types.RelayFormatOpenAI)
+		if tc.strict {
+			assert.Equal(t, http.StatusTooManyRequests, recorder.Code, recorder.Body.String())
+			assert.NotEmpty(t, recorder.Header().Get("Retry-After"))
+			assert.Zero(t, secondHits.Load(), "a bound session must not spill onto the free channel")
+			continue
+		}
 		skipped := make([]int, 0, 2)
 		for _, event := range service.RequestPolicy(c).Events() {
 			if event.Decision.Action == "skip" {

@@ -408,13 +408,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		service.ReleaseUndispatchedCapacity(c, relayInfo, false)
 		var denied *service.ChannelModelCapacityError
 		if errors.As(newAPIError, &denied) && (!c.Writer.Written() || service.OnlyStreamKeepAlive(c)) {
-			_, pinned, _ := service.GetChannelConstraints(c).ResolvedPin()
-			if _, forced := c.Get("specific_channel_id"); forced || pinned {
+			if !retryParam.RetryAfterCapacityDenial() {
 				newAPIError = channelCapacityAPIError(c, denied)
 				break
 			}
 			delete(retryParam.AttemptedChannelIds, channel.Id)
-			retryParam.RetryAfterCapacityDenial()
 			newAPIError = nil
 			continue
 		}
@@ -941,13 +939,11 @@ func executeTaskSubmissionWith(
 			if errors.As(taskErr.Error, &denied) {
 				service.FinishVideoSubmission(videoAttempt, false)
 				videoAttempt = nil
-				_, pinned, _ := service.GetChannelConstraints(c).ResolvedPin()
-				if _, forced := c.Get("specific_channel_id"); forced || pinned || relayInfo.LockedChannel != nil {
+				if relayInfo.LockedChannel != nil || !retryParam.RetryAfterCapacityDenial() {
 					_ = channelCapacityAPIError(c, denied)
 					break
 				}
 				delete(retryParam.AttemptedChannelIds, channel.Id)
-				retryParam.RetryAfterCapacityDenial()
 				taskErr = nil
 				continue
 			}

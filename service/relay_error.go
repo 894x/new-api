@@ -156,7 +156,15 @@ func RecordRelayErrorLog(c *gin.Context, channelID int, err *types.NewAPIError, 
 	tokenName := c.GetString("token_name")
 	modelName := c.GetString("original_model")
 	tokenId := c.GetInt("token_id")
-	userGroup := c.GetString("group")
+	userGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+	if userGroup == "auto" {
+		// Match the consume log and historical routing scope of this attempt.
+		if selected := common.GetContextKeyString(c, constant.ContextKeyAutoGroup); selected != "" {
+			userGroup = selected
+		} else if relayInfo != nil && relayInfo.UsingGroup != "" {
+			userGroup = relayInfo.UsingGroup
+		}
+	}
 	other := model.NewLogOther()
 	if c.Request != nil && c.Request.URL != nil {
 		other.SetPublic("request_path", c.Request.URL.Path)

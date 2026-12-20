@@ -111,10 +111,16 @@ func (p *RetryParam) RecordCapacitySelection(group string, retry int) {
 
 // A local denial restores the selected group's cursor, including when normal
 // upstream retry bookkeeping has already advanced it to the following group.
-func (p *RetryParam) RetryAfterCapacityDenial() {
+func (p *RetryParam) RetryAfterCapacityDenial() bool {
 	state := p.Capacity
-	if state == nil {
-		return
+	if state == nil || p.Ctx == nil {
+		return false
+	}
+	// Only an actual strict affinity hit binds this request. A new session
+	// can still choose another channel before its first dispatch.
+	_, pinned, _ := GetChannelConstraints(p.Ctx).ResolvedPin()
+	if _, forced := p.Ctx.Get("specific_channel_id"); forced || pinned || p.Ctx.GetBool(ginKeyChannelAffinitySkipRetry) {
+		return false
 	}
 	// Capacity denials are local skips, not another upstream failure.
 	p.channelRetry = channelRetry{}
@@ -132,6 +138,7 @@ func (p *RetryParam) RetryAfterCapacityDenial() {
 	}
 	p.Ctx.Set(ginKeyChannelAffinitySkipRetry, false)
 	p.Ctx.Set(ginKeyChannelAffinityLogInfo, nil)
+	return true
 }
 
 func (p *RetryParam) CapacityError() error {

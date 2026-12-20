@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,8 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -137,6 +140,50 @@ func TestImageRoutingDatabaseMatrix(t *testing.T) {
 			var observations int64
 			require.NoError(t, db.Model(&model.VideoRouteAttempt{}).Count(&observations).Error)
 			assert.Zero(t, observations, "image routing never writes dedicated samples")
+
+			// Attribute each auto-group attempt to its own group and clock.
+			oldErrorLog := constant.ErrorLogEnabled
+			constant.ErrorLogEnabled = true
+			t.Cleanup(func() { constant.ErrorLogEnabled = oldErrorLog })
+			require.NoError(t, db.Create(&model.User{Id: 7, Username: "image-user", Group: "default"}).Error)
+			ctx := request(edit).Ctx
+			ctx.Set("id", 7)
+			ctx.Set("original_model", name)
+			common.SetContextKey(ctx, constant.ContextKeyUsingGroup, "auto")
+			common.SetContextKey(ctx, constant.ContextKeyAutoGroup, "vip")
+			start := time.Unix(now-40, 0)
+			timing := common.StartRequestTiming(ctx, start)
+			timing.Mark(common.RequestTimingUpstreamRequestStarted, start)
+			info := &relaycommon.RelayInfo{TokenGroup: "auto", UsingGroup: "vip", OriginModelName: name,
+				RequestTiming: timing, ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 41}}
+			service.AppendUsedChannel(ctx, 41)
+			failure := relaytypes.NewErrorWithStatusCode(errors.New("upstream failed"), relaytypes.ErrorCodeBadResponseStatusCode, http.StatusBadGateway)
+			service.RecordRelayErrorLog(ctx, 41, failure, info, "relay_attempt")
+			failed, err := model.ImageMetrics(model.ImageHistoryScope{Group: "vip", Model: name, Path: edit})
+			require.NoError(t, err)
+			if assert.NotNil(t, failed[41], "failed attempt must be visible to the selected group") {
+				assert.Equal(t, 1, failed[41].Failures)
+			}
+
+			common.SetContextKey(ctx, constant.ContextKeyAutoGroup, "default")
+			info.UsingGroup, info.ChannelId, info.RetryIndex = "default", 42, 1
+			service.AppendUsedChannel(ctx, 42)
+			timing.Mark(common.RequestTimingUpstreamRequestStarted, start.Add(30*time.Second))
+			timing.Mark(common.RequestTimingCompleted, start.Add(32*time.Second))
+			other := service.GenerateTextOtherInfo(ctx, info, 1, 1, 1, 0, 1, 0, 1)
+			record(42, model.LogTypeConsume, 32, other.JSONString())
+			assert.Equal(t, start.UnixMilli(), timing.Snapshot().UpstreamRequestStartedAtMs, "keep the request timeline intact")
+			record(42, model.LogTypeConsume, 50, `{"request_path":"/v1/images/edits","admin_info":{"use_channel":["41","42"]}}`)
+			record(42, model.LogTypeConsume, 60, `{"request_path":"/v1/images/edits","admin_info":{"upstream_retry_count":1}}`)
+			record(43, model.LogTypeConsume, 4, `{"request_path":"/v1/images/edits","admin_info":{"upstream_retry_count":0,"use_channel":["41","43"]}}`)
+			edited, err := model.ImageMetrics(model.ImageHistoryScope{Group: "default", Model: name, Path: edit})
+			require.NoError(t, err)
+			require.NotNil(t, edited[42])
+			assert.Equal(t, 3, edited[42].Successes)
+			assert.Equal(t, 1, edited[42].TimedSuccesses, "legacy retries without attempt timing count only for reliability")
+			assert.Equal(t, 2.0, edited[42].AverageSeconds)
+			require.NotNil(t, edited[43])
+			assert.Equal(t, 4.0, edited[43].AverageSeconds, "a local capacity skip did not consume upstream time")
 		})
 	}
 }
@@ -236,6 +283,43 @@ func TestVideoRoutingDatabaseMatrix(t *testing.T) {
 			assert.Zero(t, pick(params("720p", 0)), "empty pool denies rather than falling back")
 			assert.Equal(t, 43, pick(params("480p", 0)), "absent pool inherits")
 			assert.Equal(t, 41, pick(params("1080p", 0)), "cold pool uses priority")
+			t.Run("cooldown outlives the triggering samples", func(t *testing.T) {
+				pool := high
+				pool.Resolution, pool.WindowMinutes, pool.CooldownSeconds, pool.FailureThreshold = "480p", 1, 60, 3
+				route := service.VideoRoute{Scope: scope, Resolution: pool.Resolution, Pool: &pool}
+				key := scope.MetricKey(pool.Resolution)
+				for _, finish := range []int64{100000, 110000, 150000} {
+					require.NoError(t, db.Create(&model.VideoRouteAttempt{PoolKey: key, ChannelID: 41, StartedMS: finish - 1000, FinishedMS: finish}).Error)
+				}
+				// The oldest failure for channel 42 was already outside the
+				// one-minute window when its third failure arrived.
+				for _, finish := range []int64{89000, 110000, 150000} {
+					require.NoError(t, db.Create(&model.VideoRouteAttempt{PoolKey: key, ChannelID: 42, StartedMS: finish - 1000, FinishedMS: finish}).Error)
+				}
+				require.NoError(t, db.Create(&model.VideoRouteAttempt{PoolKey: key, ChannelID: 41, StartedMS: 149000, FinishedMS: 170000, Success: true}).Error)
+				candidates := []model.Ability{{ChannelId: 41}, {ChannelId: 42}}
+				for _, at := range []int64{150000, 161000, 209999, 210000} {
+					view, err := route.Preview(candidates, at)
+					require.NoError(t, err)
+					require.Len(t, view.Candidates, 2)
+					byID := map[int]service.VideoCandidate{}
+					for _, candidate := range view.Candidates {
+						byID[candidate.ChannelID] = candidate
+					}
+					assert.Equal(t, 1, byID[42].Rank, "stale failures must not trigger cooldown")
+					candidate := byID[41]
+					if at == 161000 {
+						assert.Equal(t, 2, candidate.Failures, "the scoring window must stay at one minute")
+					}
+					if at < 210000 {
+						assert.Equal(t, "cooldown", candidate.State)
+						assert.EqualValues(t, 210000, candidate.CooldownUntilMS)
+						assert.Zero(t, candidate.Rank)
+					} else {
+						assert.Equal(t, 1, candidate.Rank)
+					}
+				}
+			})
 			now := time.Now().UnixMilli()
 			key := scope.MetricKey("1080p")
 			events := []model.VideoRouteAttempt{

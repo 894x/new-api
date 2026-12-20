@@ -49,8 +49,10 @@ type imageHistoryLog struct {
 		EndReason string `json:"end_reason"`
 	} `json:"stream_status"`
 	Admin struct {
-		Stage  string                       `json:"failure_stage"`
-		Timing common.RequestTimingSnapshot `json:"request_timing"`
+		Channels []string                     `json:"use_channel"`
+		Retries  *int                         `json:"upstream_retry_count"`
+		Stage    string                       `json:"failure_stage"`
+		Timing   common.RequestTimingSnapshot `json:"request_timing"`
 	} `json:"admin_info"`
 }
 
@@ -111,9 +113,22 @@ func (scope ImageHistoryScope) metrics() (imageHistoryMetrics, error) {
 		}
 		success := log.Type == LogTypeConsume && status < 400 && data.Stream.Status != "error"
 		timing := data.Admin.Timing
-		elapsed := int64(log.UseTime) * 1000
-		if timing.UpstreamRequestStartedAtMs > 0 && timing.RequestCompletedAtMs > timing.UpstreamRequestStartedAtMs {
+		// A local capacity skip adds a channel to the trail without a dispatch.
+		retried := len(data.Admin.Channels) > 1
+		if data.Admin.Retries != nil {
+			retried = *data.Admin.Retries > 0
+		}
+		var elapsed int64
+		switch {
+		case timing.UpstreamRetryStartedAtMs > 0 && timing.RequestCompletedAtMs > timing.UpstreamRetryStartedAtMs:
+			elapsed = timing.RequestCompletedAtMs - timing.UpstreamRetryStartedAtMs
+		case retried || timing.UpstreamRetryStartedAtMs > 0:
+			// Older retry logs only time the whole request. Preserve the
+			// outcome without charging earlier failures to the final channel.
+		case timing.UpstreamRequestStartedAtMs > 0 && timing.RequestCompletedAtMs > timing.UpstreamRequestStartedAtMs:
 			elapsed = timing.RequestCompletedAtMs - timing.UpstreamRequestStartedAtMs
+		default:
+			elapsed = int64(log.UseTime) * 1000
 		}
 		end := log.CreatedAt * 1000
 		rows = append(rows, VideoRouteAttempt{ChannelID: log.ChannelId, StartedMS: end - elapsed, FinishedMS: end, Success: success})
