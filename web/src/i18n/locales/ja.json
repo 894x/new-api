@@ -7618,7 +7618,7 @@
     "Smallest amount users can recharge in the configured top-up currency.": "設定されたチャージ通貨での最低チャージ額です。",
     "Smallest USD amount users can recharge (Epay)": "ユーザーがチャージできる最小USD金額 (Epay)",
     "Smart routing": "スマートルーティング",
-    "Smart routing adjusts traffic using recent first-token latency, output speed and failures. Non-streaming and media requests use pool priorities.": "スマートルーティングは直近の初回トークン遅延、出力速度、障害に応じてトラフィックを調整します。非ストリーミングとメディアのリクエストはプールの優先度に従います。",
+    "Smart routing ranks image generation and editing channels separately by recent success rate and completion time. Streaming text uses first-token latency, output speed and failures.": "スマートルーティングは直近の成功率と処理時間をもとに、画像生成と画像編集のチャネルを別々に選びます。テキストのストリーミングでは、最初のトークンまでの時間、出力速度、失敗状況を考慮します。",
     "SMTP encryption": "SMTP 暗号化方式",
     "SMTP Host": "SMTPホスト",
     "SMTP server is not configured": "SMTP サーバーが設定されていません",

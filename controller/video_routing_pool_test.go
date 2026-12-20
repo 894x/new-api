@@ -39,6 +39,108 @@ func TestVideoDefaultTargets(t *testing.T) {
 	}
 }
 
+func TestImageRoutingDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			if dialect != "sqlite" && os.Getenv("TEST_"+strings.ToUpper(dialect)+"_DSN") == "" {
+				t.Skip("isolated database DSN not configured")
+			}
+			t.Setenv("TEST_MANAGE_USER_DIALECT", dialect)
+			db := setupManageUserTestDB(t)
+			oldCache := common.MemoryCacheEnabled
+			t.Cleanup(func() { common.MemoryCacheEnabled = oldCache })
+			common.MemoryCacheEnabled = false
+			require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelModelOverride{}, &model.Ability{}, &model.ModelRoutingPool{}, &model.UserGroupChannelRoutingOverride{}, &model.UserChannelRoutingOverride{}, &model.Task{}))
+			const name = "gpt-image-1"
+			const generate = "/v1/images/generations"
+			const edit = "/v1/images/edits"
+			for _, id := range []int{41, 42, 43} {
+				ch := model.Channel{Id: id, Name: fmt.Sprintf("image-%d", id), Key: "test", Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI, Models: name, Group: "default"}
+				require.NoError(t, db.Create(&ch).Error)
+				require.NoError(t, ch.AddAbilities(nil))
+			}
+			pool := model.ModelRoutingPool{RoutingGroup: "default", Model: name, Mode: model.RoutingModeSmart,
+				Channels: []model.ModelRoutingPoolChannel{{ChannelID: 41, Priority: 10, Enabled: true}, {ChannelID: 42, Enabled: true}}}
+			require.NoError(t, model.SaveModelRoutingPool(&pool, ""))
+			request := func(path string) *service.RetryParam {
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, path, nil)
+				common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+				return &service.RetryParam{Ctx: c, TokenGroup: "default", ModelName: name, RequestPath: path}
+			}
+			pick := func(p *service.RetryParam) int {
+				ch, _, err := service.CacheGetRandomSatisfiedChannel(p)
+				require.NoError(t, err)
+				if ch == nil {
+					return 0
+				}
+				return ch.Id
+			}
+			require.Equal(t, 41, pick(request(generate)), "no history uses priority")
+			now := time.Now().Unix()
+			record := func(channel, kind, seconds int, other string) {
+				t.Helper()
+				log := model.Log{UserId: 7, ModelName: name, Group: "default", ChannelId: channel,
+					CreatedAt: now - 20, Type: kind, UseTime: seconds, Other: other}
+				require.NoError(t, model.LOG_DB.Create(&log).Error)
+			}
+			const direct = `{"request_path":"/v1/images/generations"}`
+			record(41, model.LogTypeConsume, 4, direct)
+			assert.Equal(t, 41, pick(request(generate)), "no exploration to collect missing samples")
+			record(41, model.LogTypeConsume, 4, direct)
+			record(41, model.LogTypeError, 1, direct)
+			// 4 seconds at 2/3 success loses to 5 seconds at 100%.
+			for range 3 {
+				record(42, model.LogTypeConsume, 50, `{"request_path":"/v1/images/generations","admin_info":{"request_timing":{"upstream_request_started_at_ms":1000,"request_completed_at_ms":6000}}}`)
+			}
+			record(42, model.LogTypeError, 0, `{"request_path":"/v1/images/generations","status_code":400}`)
+			record(42, model.LogTypeError, 0, `{"request_path":"/v1/images/generations","admin_info":{"failure_stage":"billing_preparation"}}`)
+			record(41, model.LogTypeConsume, 1, `{"request_path":"/v1/images/edits"}`)
+			record(42, model.LogTypeConsume, 0, `{"request_path":"/v1/images/generations","is_task":true,"task_id":"image-durable"}`)
+			task := model.Task{TaskID: "image-durable", UserId: 7, Group: "default", ChannelId: 42, Status: model.TaskStatusSubmitted, SubmitTime: now - 20}
+			require.NoError(t, task.Insert())
+			for _, cache := range []bool{false, true} {
+				common.MemoryCacheEnabled = cache
+				if cache {
+					model.InitChannelCache()
+				}
+				retry := request(generate)
+				require.Equal(t, 42, pick(retry))
+				retry.MarkAttempted(42)
+				retry.IncreaseRetry()
+				assert.Equal(t, 41, pick(retry))
+				retry.MarkAttempted(41)
+				assert.Zero(t, pick(retry), "cannot escape pool membership")
+				assert.Equal(t, 41, pick(request(edit)), "edits have their own history")
+				assert.Equal(t, 41, pick(request("/v1/chat/completions")))
+			}
+			common.MemoryCacheEnabled = false
+			scope := model.ImageHistoryScope{Group: "default", Model: name, Path: generate}
+			metrics, err := model.ImageMetrics(scope)
+			require.NoError(t, err)
+			require.NotNil(t, metrics[42])
+			assert.Equal(t, 3, metrics[42].Successes, "pending tasks do not count as successes")
+			assert.Equal(t, 5.0, metrics[42].AverageSeconds)
+			assert.Zero(t, metrics[42].Failures)
+			task.Status, task.FinishTime = model.TaskStatusFailure, now-1
+			won, err := task.UpdateWithStatus(model.TaskStatusSubmitted)
+			require.NoError(t, err)
+			require.True(t, won)
+			assert.Equal(t, 41, pick(request(generate)), "terminal failure changes the winner")
+			for range 2 {
+				record(41, model.LogTypeError, 0, direct)
+			}
+			assert.Equal(t, 42, pick(request(generate)), "consecutive failures cool down the channel")
+			pool.Mode = model.RoutingModePriority
+			require.NoError(t, model.SaveModelRoutingPool(&pool, pool.Revision))
+			assert.Equal(t, 41, pick(request(generate)), "priority mode ignores image scores")
+			var observations int64
+			require.NoError(t, db.Model(&model.VideoRouteAttempt{}).Count(&observations).Error)
+			assert.Zero(t, observations, "image routing never writes dedicated samples")
+		})
+	}
+}
+
 func TestVideoRoutingDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {

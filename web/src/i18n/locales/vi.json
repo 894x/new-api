@@ -7618,7 +7618,7 @@
     "Smallest amount users can recharge in the configured top-up currency.": "Số tiền nhỏ nhất người dùng có thể nạp bằng đơn vị tiền đã cấu hình.",
     "Smallest USD amount users can recharge (Epay)": "Số tiền USD tối thiểu người dùng có thể nạp (Epay)",
     "Smart routing": "Định tuyến thông minh",
-    "Smart routing adjusts traffic using recent first-token latency, output speed and failures. Non-streaming and media requests use pool priorities.": "Định tuyến thông minh điều chỉnh lưu lượng theo độ trễ token đầu, tốc độ xuất và lỗi gần đây. Yêu cầu không truyền luồng và đa phương tiện dùng độ ưu tiên của nhóm.",
+    "Smart routing ranks image generation and editing channels separately by recent success rate and completion time. Streaming text uses first-token latency, output speed and failures.": "Định tuyến thông minh xếp hạng riêng các kênh tạo và chỉnh sửa ảnh theo tỷ lệ thành công và thời gian hoàn thành gần đây. Với văn bản truyền luồng, hệ thống xét độ trễ token đầu tiên, tốc độ xuất và các lần thất bại.",
     "SMTP encryption": "Mã hóa SMTP",
     "SMTP Host": "Máy chủ SMTP",
     "SMTP server is not configured": "Máy chủ SMTP chưa được cấu hình",

@@ -216,6 +216,12 @@ func VideoMetrics(key string, now int64, pool *VideoRoutingPool) (map[int]*Video
 		Order("finished_ms DESC, id DESC").Limit(VideoWindowLimit).Find(&rows).Error; err != nil {
 		return nil, 0, err
 	}
+	aggregateMediaMetrics(metrics, rows, pool)
+	return metrics, total, nil
+}
+
+// Rows must be newest first so a success ends the current failure streak.
+func aggregateMediaMetrics(metrics map[int]*VideoChannelMetrics, rows []VideoRouteAttempt, pool *VideoRoutingPool) {
 	for _, row := range rows {
 		m := metrics[row.ChannelID]
 		if m == nil {
@@ -278,7 +284,6 @@ func VideoMetrics(key string, now int64, pool *VideoRoutingPool) (map[int]*Video
 			m.SecondsPerSecond /= float64(m.Samples)
 		}
 	}
-	return metrics, total, nil
 }
 
 // A rolling day is the largest selectable window. Keep an additional day of

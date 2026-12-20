@@ -205,11 +205,15 @@ func (c *VideoCandidate) classify(pool *model.VideoRoutingPool, now int64) {
 	}
 	// Estimated time per successful second: a slower reliable route can beat
 	// a fast but unreliable one. A configured target is a soft preference.
-	c.Score = c.SecondsPerSecond * float64(c.Successes+c.Failures) / float64(c.Successes)
+	c.Score = successAdjustedTime(c.SecondsPerSecond, c.Successes, c.Failures)
 	c.State = "measured"
 	if pool.TargetSecondsPerSecond > 0 && c.SecondsPerSecond > pool.TargetSecondsPerSecond {
 		c.State = "slow"
 	}
+}
+
+func successAdjustedTime(mean float64, successes, failures int) float64 {
+	return mean * float64(successes+failures) / float64(successes)
 }
 
 func compareVideoCandidates(a, b VideoCandidate) int {

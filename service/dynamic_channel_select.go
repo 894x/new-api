@@ -126,8 +126,8 @@ func getSatisfiedChannelForRoute(param *RetryParam, group string, retry int) (*m
 			return channel, allAttempted, err
 		}
 	}
-	// Non-streaming requests use static priority selection, but must honor the
-	// same fault isolation as streaming requests in this smart route.
+	// Apply fault isolation before ranking eligible image channels or falling
+	// back to static priority for other non-streaming requests.
 	if smart || strategy == nil && DynamicRoutingEnabled() {
 		filters, err := param.SelectionFilters(group)
 		if err != nil {
@@ -149,6 +149,9 @@ func getSatisfiedChannelForRoute(param *RetryParam, group string, retry int) (*m
 				continue
 			}
 			allowed[candidate.ChannelId] = struct{}{}
+		}
+		if param.isImageRequest() && strategy != nil && strategy.Mode == model.RoutingModeSmart {
+			return param.selectImageChannel(group, allowed)
 		}
 		if blocked {
 			filtered := *param

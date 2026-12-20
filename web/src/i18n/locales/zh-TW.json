@@ -7618,7 +7618,7 @@
     "Smallest amount users can recharge in the configured top-up currency.": "使用者可充值的最低金額，單位為目前設定的充值貨幣。",
     "Smallest USD amount users can recharge (Epay)": "用戶可以儲值的最小美元金額 (Epay)",
     "Smart routing": "智慧路由",
-    "Smart routing adjusts traffic using recent first-token latency, output speed and failures. Non-streaming and media requests use pool priorities.": "智慧路由依近期首字延遲、輸出速度與故障調整流量，非串流與媒體請求依池內優先順序調度",
+    "Smart routing ranks image generation and editing channels separately by recent success rate and completion time. Streaming text uses first-token latency, output speed and failures.": "智慧路由依近期出圖成功率和耗時，分別為圖片生成和編輯選擇渠道。串流文字則依首字延遲、輸出速度和失敗情況選擇渠道。",
     "SMTP encryption": "SMTP 加密方式",
     "SMTP Host": "SMTP 主機",
     "SMTP server is not configured": "SMTP 伺服器未設定",

@@ -7618,7 +7618,7 @@
     "Smallest amount users can recharge in the configured top-up currency.": "Montant minimal rechargeable dans la devise configurée.",
     "Smallest USD amount users can recharge (Epay)": "Montant minimum en USD que les utilisateurs peuvent recharger (Epay)",
     "Smart routing": "Routage intelligent",
-    "Smart routing adjusts traffic using recent first-token latency, output speed and failures. Non-streaming and media requests use pool priorities.": "Le routage intelligent adapte le trafic selon la latence initiale, la vitesse et les échecs récents. Les requêtes non diffusées et multimédias suivent les priorités du pool.",
+    "Smart routing ranks image generation and editing channels separately by recent success rate and completion time. Streaming text uses first-token latency, output speed and failures.": "Le routage intelligent classe séparément les canaux de génération et de retouche d’images selon le taux de réussite et le délai récents. Pour le texte en continu, il tient compte de la latence du premier token, du débit et des échecs.",
     "SMTP encryption": "Chiffrement SMTP",
     "SMTP Host": "Hôte SMTP",
     "SMTP server is not configured": "Le serveur SMTP n’est pas configuré",

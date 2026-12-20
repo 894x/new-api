@@ -702,7 +702,7 @@ export function PoolCard(props: {
             />
             <p className='text-muted-foreground text-sm'>
               {t(
-                'Smart routing adjusts traffic using recent first-token latency, output speed and failures. Non-streaming and media requests use pool priorities.'
+                'Smart routing ranks image generation and editing channels separately by recent success rate and completion time. Streaming text uses first-token latency, output speed and failures.'
               )}
             </p>
             {values.mode === 'discount' && (

@@ -7618,7 +7618,7 @@
     "Smallest amount users can recharge in the configured top-up currency.": "Минимальная сумма пополнения в настроенной валюте.",
     "Smallest USD amount users can recharge (Epay)": "Минимальная сумма в USD, которую пользователи могут пополнить (Epay)",
     "Smart routing": "Умная маршрутизация",
-    "Smart routing adjusts traffic using recent first-token latency, output speed and failures. Non-streaming and media requests use pool priorities.": "Умная маршрутизация учитывает задержку первого токена, скорость вывода и сбои. Непотоковые и медиазапросы используют приоритеты пула.",
+    "Smart routing ranks image generation and editing channels separately by recent success rate and completion time. Streaming text uses first-token latency, output speed and failures.": "Умная маршрутизация отдельно ранжирует каналы генерации и редактирования изображений по доле успешных запросов и времени выполнения за последнее время. Для потокового текста учитываются задержка первого токена, скорость вывода и сбои.",
     "SMTP encryption": "Шифрование SMTP",
     "SMTP Host": "Хост SMTP",
     "SMTP server is not configured": "SMTP-сервер не настроен",

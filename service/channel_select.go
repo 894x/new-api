@@ -470,7 +470,7 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 	}
 	if retry.AttemptIndex == 0 && retry.GetRetry() == 0 && !hasUserRouting {
 		preferDynamic := false
-		hasVideoPool := false
+		hasMediaPool := false
 		groups := []string{usingGroup}
 		if usingGroup == "auto" {
 			groups = GetRequestAutoGroups(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
@@ -483,7 +483,10 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 			if route, err := retry.videoRoute(group); err != nil {
 				return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "model_routing_pool_unavailable"}
 			} else if route != nil && route.Pool != nil {
-				hasVideoPool = true
+				hasMediaPool = true
+			}
+			if retry.isImageRequest() && strategy != nil && strategy.Mode == model.RoutingModeSmart {
+				hasMediaPool = true
 			}
 			if strategy.UsesDynamicRouting() {
 				preferDynamic = true
@@ -493,10 +496,10 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 			}
 		}
 		// Strict bindings must not be bypassed by dynamic routing. Best-effort
-		// affinity retains dynamic-routing and video-delivery tier precedence.
+		// affinity yields to smart routing and media pools.
 		if preferredChannelID, found := GetPreferredChannelByAffinity(c, modelName, usingGroup); found &&
 			(RequestPolicy(c).SessionMode == "strict" ||
-				(!hasVideoPool && !RequestHasVideoMedia(retry.RequestBody) && (!retry.DynamicRoutingEligible || !preferDynamic))) {
+				(!hasMediaPool && !RequestHasVideoMedia(retry.RequestBody) && (!retry.DynamicRoutingEligible || !preferDynamic))) {
 			affinityUsable := false
 			preferred, err := model.CacheGetChannel(preferredChannelID)
 			affinitySatisfied := false
