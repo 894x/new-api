@@ -25,7 +25,7 @@ import { SectionPageLayout } from '@/components/layout'
 import { FadeIn } from '@/components/page-transition'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsTrigger } from '@/components/ui/tabs'
 import {
   Tooltip,
   TooltipContent,
@@ -352,28 +352,26 @@ export function Dashboard() {
   return (
     <SectionPageLayout>
       <SectionPageLayout.Title>{t(meta.titleKey)}</SectionPageLayout.Title>
+      <SectionPageLayout.Actions className='max-sm:contents'>
+        {showSectionTabs && (
+          <Tabs
+            className='max-w-full max-sm:order-last'
+            value={activeSection}
+            onValueChange={handleSectionChange}
+          >
+            <SectionPageLayout.TabList label={t('Dashboard')}>
+              {visibleSections.map((section) => (
+                <TabsTrigger key={section} value={section}>
+                  {t(SECTION_META[section].titleKey)}
+                </TabsTrigger>
+              ))}
+            </SectionPageLayout.TabList>
+          </Tabs>
+        )}
+        {sectionActions}
+      </SectionPageLayout.Actions>
       <SectionPageLayout.Content>
         <div className='space-y-3'>
-          <div className='flex flex-wrap items-center justify-between gap-1.5 sm:gap-2'>
-            {showSectionTabs ? (
-              <Tabs value={activeSection} onValueChange={handleSectionChange}>
-                <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'>
-                  {visibleSections.map((section) => (
-                    <TabsTrigger key={section} value={section}>
-                      {t(SECTION_META[section].titleKey)}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </Tabs>
-            ) : (
-              <div />
-            )}
-            {sectionActions != null && (
-              <div className='flex shrink-0 flex-wrap items-center gap-1.5 sm:gap-2'>
-                {sectionActions}
-              </div>
-            )}
-          </div>
           {activeSection === 'models' && (
             <>
               <FadeIn>

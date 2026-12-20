@@ -24,7 +24,7 @@ import { useTranslation } from 'react-i18next'
 import { Plus } from '@/components/icons'
 import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsTrigger } from '@/components/ui/tabs'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { listDeployments } from './api'
@@ -123,24 +123,27 @@ function ModelsContent() {
       <SectionPageLayout
         width={activeSection === 'metadata' ? 'full' : 'extra-wide'}
         fixedContent
-        stackActionsOnMobile={activeSection === 'metadata'}
       >
-        <SectionPageLayout.Title>{t(meta.titleKey)}</SectionPageLayout.Title>
-        <SectionPageLayout.Actions>{actions}</SectionPageLayout.Actions>
-        <SectionPageLayout.Content>
-          <div className='flex h-full min-h-0 flex-col gap-4'>
-            <Tabs value={activeSection} onValueChange={handleSectionChange}>
-              <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'>
-                {MODELS_SECTION_IDS.map((section) => (
-                  <TabsTrigger key={section} value={section}>
-                    {t(SECTION_META[section].tabKey)}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
-            <div className='min-h-0 flex-1'>{content}</div>
-          </div>
-        </SectionPageLayout.Content>
+        <SectionPageLayout.Title className='flex-auto'>
+          {t(meta.titleKey)}
+        </SectionPageLayout.Title>
+        <SectionPageLayout.Actions className='max-sm:contents'>
+          <Tabs
+            className='max-w-full'
+            value={activeSection}
+            onValueChange={handleSectionChange}
+          >
+            <SectionPageLayout.TabList label={t('Model management')}>
+              {MODELS_SECTION_IDS.map((section) => (
+                <TabsTrigger key={section} value={section}>
+                  {t(SECTION_META[section].tabKey)}
+                </TabsTrigger>
+              ))}
+            </SectionPageLayout.TabList>
+          </Tabs>
+          {actions}
+        </SectionPageLayout.Actions>
+        <SectionPageLayout.Content>{content}</SectionPageLayout.Content>
       </SectionPageLayout>
 
       <ModelsDialogs />

@@ -24,6 +24,7 @@ import {
   type ReactNode,
 } from 'react'
 
+import { TabsList } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 
 import { Main } from './main'
@@ -42,6 +43,17 @@ function SectionPageLayoutActions(_props: HeaderSlotProps) {
 }
 SectionPageLayoutActions.displayName = 'SectionPageLayout.Actions'
 
+function SectionPageTabList(props: { label: string; children: ReactNode }) {
+  return (
+    <TabsList
+      aria-label={props.label}
+      className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto max-sm:*:px-1.5'
+    >
+      {props.children}
+    </TabsList>
+  )
+}
+
 function SectionPageLayoutContent(_props: SlotProps) {
   return null
 }
@@ -56,7 +68,6 @@ export type SectionPageLayoutProps = {
   children: ReactNode
   width?: 'standard' | 'wide' | 'extra-wide' | 'full'
   fixedContent?: boolean
-  stackActionsOnMobile?: boolean
 }
 
 export function SectionPageLayout(props: SectionPageLayoutProps) {
@@ -106,12 +117,11 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
           {breadcrumb != null && (
             <div className='mb-2 sm:mb-2.5'>{breadcrumb}</div>
           )}
-          <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-2 sm:gap-x-4'>
+          <header className='flex flex-wrap items-center justify-end gap-x-3 gap-y-2 sm:gap-x-4'>
             <div
               className={cn(
                 'min-w-0',
                 centered ? 'flex-auto' : 'flex-1',
-                props.stackActionsOnMobile && 'max-sm:basis-full',
                 titleClassName
               )}
             >
@@ -127,14 +137,14 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
             {actions != null && (
               <div
                 className={cn(
-                  'flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 sm:gap-x-2.5',
+                  'flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 empty:hidden sm:gap-x-2.5',
                   actionsClassName
                 )}
               >
                 {actions}
               </div>
             )}
-          </div>
+          </header>
         </div>
 
         <div
@@ -168,5 +178,6 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
 
 SectionPageLayout.Title = SectionPageLayoutTitle
 SectionPageLayout.Actions = SectionPageLayoutActions
+SectionPageLayout.TabList = SectionPageTabList
 SectionPageLayout.Content = SectionPageLayoutContent
 SectionPageLayout.Breadcrumb = SectionPageLayoutBreadcrumb

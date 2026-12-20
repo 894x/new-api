@@ -22,7 +22,7 @@ import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
 import type { NavGroup } from '@/components/layout/types'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsTrigger } from '@/components/ui/tabs'
 import { CacheStatsDialog } from '@/features/system-settings/general/channel-affinity/cache-stats-dialog'
 import { useSidebarConfig } from '@/hooks/use-sidebar-config'
 
@@ -129,40 +129,44 @@ function UsageLogsContent() {
   return (
     <>
       <SectionPageLayout width='full' fixedContent>
-        <SectionPageLayout.Title>
+        <SectionPageLayout.Title className='flex-auto'>
           {t(pageMeta.titleKey)}
         </SectionPageLayout.Title>
-        <SectionPageLayout.Actions>
+        <SectionPageLayout.Actions className='max-sm:contents'>
+          {showTaskSwitcher && (
+            <Tabs
+              className='max-w-full'
+              value={activeCategory}
+              onValueChange={handleSectionChange}
+            >
+              <SectionPageLayout.TabList label={t('Log Type')}>
+                {visibleSections.map((section) => (
+                  <TabsTrigger key={section} value={section}>
+                    {t(SECTION_META[section].titleKey)}
+                  </TabsTrigger>
+                ))}
+              </SectionPageLayout.TabList>
+            </Tabs>
+          )}
           {canManageScope && activeCategory !== 'user-analytics' && (
-            <Tabs value={viewScope} onValueChange={handleViewScopeChange}>
-              <TabsList>
+            <Tabs
+              className='max-w-full'
+              value={viewScope}
+              onValueChange={handleViewScopeChange}
+            >
+              <SectionPageLayout.TabList label={t('View scope')}>
                 <TabsTrigger value='all'>{t('All')}</TabsTrigger>
                 <TabsTrigger value='self'>{t('Only Mine')}</TabsTrigger>
-              </TabsList>
+              </SectionPageLayout.TabList>
             </Tabs>
           )}
         </SectionPageLayout.Actions>
         <SectionPageLayout.Content>
-          <div className='flex h-full min-h-0 flex-col gap-4'>
-            {showTaskSwitcher && (
-              <Tabs value={activeCategory} onValueChange={handleSectionChange}>
-                <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'>
-                  {visibleSections.map((section) => (
-                    <TabsTrigger key={section} value={section}>
-                      {t(SECTION_META[section].titleKey)}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </Tabs>
-            )}
-            <div className='min-h-0 flex-1'>
-              {activeCategory === 'user-analytics' ? (
-                <UserChannelAnalytics />
-              ) : (
-                <UsageLogsTable logCategory={activeCategory} />
-              )}
-            </div>
-          </div>
+          {activeCategory === 'user-analytics' ? (
+            <UserChannelAnalytics />
+          ) : (
+            <UsageLogsTable logCategory={activeCategory} />
+          )}
         </SectionPageLayout.Content>
       </SectionPageLayout>
 

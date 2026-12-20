@@ -17,12 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CircleHelp, Upload } from '@/components/icons'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { CircleHelp, Upload } from '@/components/icons'
 import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -32,7 +32,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { Switch } from '@/components/ui/switch'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent, TabsTrigger } from '@/components/ui/tabs'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import {
@@ -76,86 +76,84 @@ export function TaskPlugins() {
   }
   return (
     <>
-      <SectionPageLayout fixedContent>
-        <SectionPageLayout.Title>{t('Task Plugins')}</SectionPageLayout.Title>
-        <SectionPageLayout.Actions>
-          <div className='flex items-center gap-2'>
-            <Switch
-              id='task-plugin-enabled-switch'
-              checked={enabledQuery.data ?? false}
-              disabled={enabledQuery.isLoading || enabledMutation.isPending}
-              onCheckedChange={(checked) => {
-                if (checked) enabledMutation.mutate(true)
-                else setConfirmDisable(true)
-              }}
-            />
-            <Label
-              htmlFor='task-plugin-enabled-switch'
-              className='hidden text-sm font-normal sm:inline'
-            >
-              {t('Enable task plugins')}
-            </Label>
-            <Popover>
-              <PopoverTrigger
-                render={
-                  <Button
-                    variant='ghost'
-                    size='icon-sm'
-                    aria-label={t('Factory and custom plugin behavior')}
-                  />
-                }
-              >
-                <CircleHelp className='text-muted-foreground' />
-              </PopoverTrigger>
-              <PopoverContent align='end' className='w-80'>
-                <div className='space-y-2 text-sm'>
-                  <p className='font-medium'>{t('Enable task plugins')}</p>
-                  <p className='text-muted-foreground'>
-                    {t(
-                      'When disabled, the entire task plugin system stops serving, including factory and custom plugins.'
-                    )}
-                  </p>
-                  <p className='font-medium'>
-                    {t('Factory and custom plugin behavior')}
-                  </p>
-                  <p className='text-muted-foreground'>
-                    {t(
-                      'Factory plugins cannot be deleted or disabled individually. A custom version can override them; deleting or disabling that version restores the factory plugin. Third-party-only platforms become unavailable when their plugin is deleted or disabled.'
-                    )}
-                  </p>
-                </div>
-              </PopoverContent>
-            </Popover>
-          </div>
-          {tab === 'installed' && (
-            <Button onClick={() => openUpload()}>
-              <Upload />
-              {t('Upload plugin')}
-            </Button>
-          )}
-        </SectionPageLayout.Actions>
-        <SectionPageLayout.Content>
-          <Tabs
-            value={tab}
-            onValueChange={setTab}
-            className='flex h-full min-h-0 flex-col gap-3'
-          >
-            <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'>
+      <Tabs value={tab} onValueChange={setTab} className='min-h-0 flex-1'>
+        <SectionPageLayout fixedContent>
+          <SectionPageLayout.Title>{t('Task Plugins')}</SectionPageLayout.Title>
+          <SectionPageLayout.Actions className='max-sm:contents'>
+            <SectionPageLayout.TabList label={t('Task Plugins')}>
               <TabsTrigger value='installed'>{t('Installed')}</TabsTrigger>
               <TabsTrigger value='marketplace'>{t('Marketplace')}</TabsTrigger>
-            </TabsList>
-            <TabsContent value='installed' className='min-h-0 flex-1'>
+            </SectionPageLayout.TabList>
+            <div className='flex flex-wrap items-center justify-end gap-2 sm:contents'>
+              <div className='flex items-center gap-2'>
+                <Switch
+                  id='task-plugin-enabled-switch'
+                  checked={enabledQuery.data ?? false}
+                  disabled={enabledQuery.isLoading || enabledMutation.isPending}
+                  onCheckedChange={(checked) => {
+                    if (checked) enabledMutation.mutate(true)
+                    else setConfirmDisable(true)
+                  }}
+                />
+                <Label
+                  htmlFor='task-plugin-enabled-switch'
+                  className='hidden text-sm font-normal sm:inline'
+                >
+                  {t('Enable task plugins')}
+                </Label>
+                <Popover>
+                  <PopoverTrigger
+                    render={
+                      <Button
+                        variant='ghost'
+                        size='icon-sm'
+                        aria-label={t('Factory and custom plugin behavior')}
+                      />
+                    }
+                  >
+                    <CircleHelp className='text-muted-foreground' />
+                  </PopoverTrigger>
+                  <PopoverContent align='end' className='w-80'>
+                    <div className='space-y-2 text-sm'>
+                      <p className='font-medium'>{t('Enable task plugins')}</p>
+                      <p className='text-muted-foreground'>
+                        {t(
+                          'When disabled, the entire task plugin system stops serving, including factory and custom plugins.'
+                        )}
+                      </p>
+                      <p className='font-medium'>
+                        {t('Factory and custom plugin behavior')}
+                      </p>
+                      <p className='text-muted-foreground'>
+                        {t(
+                          'Factory plugins cannot be deleted or disabled individually. A custom version can override them; deleting or disabling that version restores the factory plugin. Third-party-only platforms become unavailable when their plugin is deleted or disabled.'
+                        )}
+                      </p>
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              </div>
+              {tab === 'installed' && (
+                <Button onClick={() => openUpload()}>
+                  <Upload />
+                  {t('Upload plugin')}
+                </Button>
+              )}
+            </div>
+          </SectionPageLayout.Actions>
+          <SectionPageLayout.Content>
+            <TabsContent value='installed' className='h-full'>
               <PluginsTable
                 onDetails={setDetail}
                 onUpload={(key) => openUpload(key)}
               />
             </TabsContent>
-            <TabsContent value='marketplace' className='min-h-0 flex-1'>
+            <TabsContent value='marketplace' className='h-full'>
               <MarketplacePanel />
             </TabsContent>
-          </Tabs>
-        </SectionPageLayout.Content>
-      </SectionPageLayout>
+          </SectionPageLayout.Content>
+        </SectionPageLayout>
+      </Tabs>
       <PluginDetailSheet
         key={detail?.meta.key ?? ''}
         plugin={detail}
