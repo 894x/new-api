@@ -227,6 +227,21 @@ export interface ModelParameterCapabilityRule {
   parameters: Record<string, ParameterCapability>
 }
 
+export interface ParameterCapabilityTemplate {
+  name: string
+  model: string
+  version?: string
+  documentation?: string
+  parameters: Record<string, ParameterCapability>
+}
+
+export interface ParameterCapabilityTemplateSource {
+  name: string
+  channelTypes?: number[]
+  pluginKey?: string
+  templates: ParameterCapabilityTemplate[]
+}
+
 export interface ParameterCapabilityConfig {
   defaults?: Record<string, ParameterCapability>
   rules?: ModelParameterCapabilityRule[]

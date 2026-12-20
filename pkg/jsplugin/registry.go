@@ -24,6 +24,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/types"
 )
 
 const APIVersion1 = 1
@@ -117,6 +118,8 @@ type Meta struct {
 	UsageExamples        []UsageExample              `json:"usageExamples,omitempty"`
 	UsageProfiles        []UsageProfile              `json:"usageProfiles,omitempty"`
 	Auth                 AuthMeta                    `json:"auth"`
+
+	ParameterCapabilityTemplates []types.ParameterCapabilityTemplate `json:"parameterCapabilityTemplates,omitempty"`
 }
 
 // Upstream kinds a plugin driver can address. Every driver speaks to its
@@ -898,6 +901,21 @@ func cloneMeta(meta Meta) Meta {
 	meta.RequiredCapabilities = slices.Clone(meta.RequiredCapabilities)
 	meta.ChannelTypes = append([]int(nil), meta.ChannelTypes...)
 	meta.Models = append([]string(nil), meta.Models...)
+	meta.ParameterCapabilityTemplates = slices.Clone(meta.ParameterCapabilityTemplates)
+	for i := range meta.ParameterCapabilityTemplates {
+		template := &meta.ParameterCapabilityTemplates[i]
+		template.Parameters = maps.Clone(template.Parameters)
+		for path, rule := range template.Parameters {
+			rule.Supported = cloneTemplateValue(rule.Supported)
+			rule.Required = cloneTemplateValue(rule.Required)
+			rule.NonEmpty = cloneTemplateValue(rule.NonEmpty)
+			rule.ParticipateInSelection = cloneTemplateValue(rule.ParticipateInSelection)
+			rule.Min = cloneTemplateValue(rule.Min)
+			rule.Max = cloneTemplateValue(rule.Max)
+			rule.AllowedValues = slices.Clone(rule.AllowedValues)
+			template.Parameters[path] = rule
+		}
+	}
 	meta.AllowedHosts = append([]string(nil), meta.AllowedHosts...)
 	meta.Upstreams = slices.Clone(meta.Upstreams)
 	meta.Routes = append([]Route(nil), meta.Routes...)
@@ -1041,7 +1059,7 @@ func decodeMeta(value any) (Meta, error) {
 	}
 	for field := range object {
 		switch field {
-		case "capabilities", "requiredCapabilities", "submitResponseTypes", "sortPriority", "website", "apiVersion", "key", "name", "icon", "description", "version", "author", "baseUrl", "channelTypes", "channelType", "compatibleChannelTypes", "models", "fetchMode", "allowedHosts", "upstreams", "routes", "protocols", "usageSchema", "usageExamples", "usageProfiles", "auth", "endpoints", "submitPaths", "actions":
+		case "capabilities", "requiredCapabilities", "submitResponseTypes", "sortPriority", "website", "apiVersion", "key", "name", "icon", "description", "version", "author", "baseUrl", "channelTypes", "channelType", "compatibleChannelTypes", "models", "parameterCapabilityTemplates", "fetchMode", "allowedHosts", "upstreams", "routes", "protocols", "usageSchema", "usageExamples", "usageProfiles", "auth", "endpoints", "submitPaths", "actions":
 		default:
 			return Meta{}, &UnknownMetaFieldError{Field: field}
 		}
@@ -1138,6 +1156,12 @@ func decodeMeta(value any) (Meta, error) {
 	meta.Models, err = strictStringSlice(object, "models")
 	if err != nil {
 		return Meta{}, err
+	}
+	if raw, exists := object["parameterCapabilityTemplates"]; exists {
+		meta.ParameterCapabilityTemplates, err = decodeParameterCapabilityTemplates(raw)
+		if err != nil {
+			return Meta{}, fmt.Errorf("plugin meta parameterCapabilityTemplates: %w", err)
+		}
 	}
 	meta.AllowedHosts, err = strictStringSlice(object, "allowedHosts")
 	if err != nil {
@@ -1375,6 +1399,14 @@ func normalizeV1Meta(meta *Meta) error {
 		}
 		seenFold[folded] = struct{}{}
 		models[model] = struct{}{}
+	}
+	if err := types.ValidateParameterCapabilityTemplates(meta.ParameterCapabilityTemplates); err != nil {
+		return fmt.Errorf("plugin meta parameterCapabilityTemplates: %w", err)
+	}
+	for i, template := range meta.ParameterCapabilityTemplates {
+		if _, ok := models[template.Model]; !ok {
+			return fmt.Errorf("plugin meta parameterCapabilityTemplates[%d] model %q is not declared in plugin meta models", i, template.Model)
+		}
 	}
 	hosts := make(map[string]struct{}, len(meta.AllowedHosts))
 	for index, host := range meta.AllowedHosts {

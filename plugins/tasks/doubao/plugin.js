@@ -294,6 +294,29 @@ function capabilityUsageProfiles(models, usageSchema, usageExamples) {
   return profiles.map((profile) => ({ models: profile.models, schema: profile.schema, examples: profile.examples }));
 }
 
+// Suggested exact-model rules for the console. Keep the limits in VIDEO_MODELS
+// so the editor and the driver use the same duration and resolution tiers.
+function seedanceTemplate(name, model) {
+  const profile = VIDEO_MODELS[model];
+  const durations = ["-1"];
+  for (let seconds = 4; seconds <= profile.maxDuration; seconds++) durations.push(String(seconds));
+  const constraint = { supported: true, on_violation: "reject", participate_in_selection: false };
+  return {
+    name,
+    model,
+    version: "2026-09-08",
+    documentation: "https://ark.volcengine.com/region:cn-beijing/docs/82379/2298881?lang=zh",
+    parameters: {
+      duration: { ...constraint, min: -1, max: profile.maxDuration, allowed_values: durations },
+      resolution: { ...constraint, allowed_values: profile.resolutions },
+      ratio: { ...constraint, allowed_values: ["16:9", "4:3", "1:1", "3:4", "9:16", "21:9", "adaptive"] },
+      frames: { ...constraint, supported: false },
+      draft: { ...constraint, allowed_values: ["false"] },
+      service_tier: { ...constraint, allowed_values: ["default"] },
+    },
+  };
+}
+
 export const meta = {
   apiVersion: 1,
   key: "doubao",
@@ -304,10 +327,16 @@ export const meta = {
     en: "Volcengine Doubao Seedance video generation and Seedream image generation",
     zh: "火山引擎豆包 Seedance 视频生成与 Seedream 图片生成",
   },
-  version: "1.3.1",
+  version: "1.4.0",
   author: { name: "QuantumNous" },
   channelTypes: [54, 45], // VolcEngine-type channels serve Ark video models with the same wire format
   models: Object.keys(VIDEO_MODELS).concat(Object.keys(IMAGE_MODELS)),
+  parameterCapabilityTemplates: [
+    seedanceTemplate("Seedance 2.0", "doubao-seedance-2-0-260128"),
+    seedanceTemplate("Seedance 2.0 Fast", "doubao-seedance-2-0-fast-260128"),
+    seedanceTemplate("Seedance 2.0 Mini", "doubao-seedance-2-0-mini-260615"),
+    seedanceTemplate("Seedance 2.5", "doubao-seedance-2-5-260628"),
+  ],
   fetchMode: "per_task",
   upstreams: ["vendor", "new_api"],
   requiredCapabilities: ["duration-auto@1"],
@@ -373,7 +402,6 @@ function validateDuration(req, metadata) {
         throw new Error("frames must be an integer between 1 and 86400");
     }
   }
-
 }
 
 // Another New API gateway serves the Ark wire format only on this plugin's

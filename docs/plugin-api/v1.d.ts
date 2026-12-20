@@ -63,7 +63,23 @@ export type UsageExample = {label: string; facts: Readonly<Record<string, string
 export type UsageProfile = {models: readonly string[]; schema: Readonly<Record<string, UsageFieldSchema>>; examples?: readonly UsageExample[]};
 /** Independently supported task outputs used by the channel capability filter. */
 export type TaskCapability = "text" | "image" | "video" | "audio";
-export interface Meta {capabilities?: readonly TaskCapability[]; requiredCapabilities?: readonly HostCapability[]; submitResponseTypes?: readonly ("json" | "sse")[]; usageProfiles?: readonly UsageProfile[]; sortPriority?: number; website?: string; baseUrl?: string;apiVersion: 1; key: string; name: string; icon?: string; description?: LocalizedText; version: string; author: {name: string; url?: string}; channelTypes?: readonly number[]; models: readonly string[]; fetchMode: "per_task" | "batch"; allowedHosts?: readonly string[]; upstreams?: readonly UpstreamKind[]; routes?: readonly NativeRoute[]; protocols?: readonly ProtocolClaim[]; usageSchema?: Readonly<Record<string, UsageFieldSchema>>; usageExamples?: readonly UsageExample[]; auth?: "none" | "api_key" | "vertex_oauth" | "oauth2_jwt" | {type: "none" | "api_key" | "vertex_oauth" | "oauth2_jwt"}}
+export interface ParameterCapabilityTemplate {
+  name: string
+  model: string
+  version?: string
+  documentation?: string
+  parameters: Readonly<Record<string, {
+    supported?: boolean
+    required?: boolean
+    non_empty?: boolean
+    min?: number
+    max?: number
+    allowed_values?: readonly string[]
+    on_violation?: "reject" | "drop" | "clamp"
+    participate_in_selection?: boolean
+  }>>
+}
+export interface Meta {parameterCapabilityTemplates?: readonly ParameterCapabilityTemplate[]; capabilities?: readonly TaskCapability[]; requiredCapabilities?: readonly HostCapability[]; submitResponseTypes?: readonly ("json" | "sse")[]; usageProfiles?: readonly UsageProfile[]; sortPriority?: number; website?: string; baseUrl?: string;apiVersion: 1; key: string; name: string; icon?: string; description?: LocalizedText; version: string; author: {name: string; url?: string}; channelTypes?: readonly number[]; models: readonly string[]; fetchMode: "per_task" | "batch"; allowedHosts?: readonly string[]; upstreams?: readonly UpstreamKind[]; routes?: readonly NativeRoute[]; protocols?: readonly ProtocolClaim[]; usageSchema?: Readonly<Record<string, UsageFieldSchema>>; usageExamples?: readonly UsageExample[]; auth?: "none" | "api_key" | "vertex_oauth" | "oauth2_jwt" | {type: "none" | "api_key" | "vertex_oauth" | "oauth2_jwt"}}
 export interface TaskView {task_id: string; platform: string; model?: string; result_url?: string; status: string; progress: string; fail_reason: string; created_at: number; updated_at?: number; finished_at?: number; data?: unknown; properties?: Record<string, unknown>}
 export interface TaskChannelSettings {doubao_video_api_mode?: "" | "v3" | "video_generations" | "custom"; doubao_video_submit_path?: string; doubao_video_fetch_path?: string}
 /** Client headers exclude gateway credentials. Content-Type and Accept are always present. Repeated Idempotency-Key values are joined with commas. */

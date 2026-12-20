@@ -1106,6 +1106,47 @@ func TestPluginDisplayMetadata(t *testing.T) {
 	}
 }
 
+func TestParameterCapabilityTemplates(t *testing.T) {
+	const valid = `{name:"Example",model:"m",parameters:{duration:{min:0,max:15,allowed_values:["0","15"],participate_in_selection:false}}}`
+	source := func(templates string) string {
+		return routingTestPluginSource("example", 0, `["m"]`, "parameterCapabilityTemplates:"+templates+",", "")
+	}
+	registry := NewRegistry()
+	_, err := registry.RegisterFactory(source("["+valid+"]"), Options{})
+	require.NoError(t, err)
+	original := registry.Snapshot().Factory[0].ParameterCapabilityTemplates
+	require.Len(t, original, 1)
+	rule := original[0].Parameters["duration"]
+	require.NotNil(t, rule.Min)
+	require.NotNil(t, rule.ParticipateInSelection)
+	*rule.Min = 2
+	*rule.ParticipateInSelection = true
+	rule.AllowedValues[0] = "2"
+	delete(original[0].Parameters, "duration")
+	current := registry.Snapshot().Factory[0].ParameterCapabilityTemplates[0].Parameters["duration"]
+	require.NotNil(t, current.Min)
+	assert.Zero(t, *current.Min)
+	require.NotNil(t, current.ParticipateInSelection)
+	assert.False(t, *current.ParticipateInSelection)
+	assert.Equal(t, []string{"0", "15"}, current.AllowedValues)
+
+	for name, invalid := range map[string]string{
+		"wrong shape":        `{}`,
+		"duplicate":          "[" + valid + "," + valid + "]",
+		"undeclared model":   `[{name:"Example",model:"other",parameters:{n:{min:1}}}]`,
+		"unknown constraint": `[{name:"Example",model:"m",parameters:{n:{minimum:1}}}]`,
+		"empty rules":        `[{name:"Example",model:"m",parameters:{}}]`,
+		"invalid range":      `[{name:"Example",model:"m",parameters:{n:{min:3,max:2}}}]`,
+		"billing clamp":      `[{name:"Example",model:"m",parameters:{duration:{max:10,on_violation:"clamp"}}}]`,
+		"invalid link":       `[{name:"Example",model:"m",documentation:"javascript:alert(1)",parameters:{n:{min:1}}}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := CompilePlugin(source(invalid), Options{})
+			require.ErrorContains(t, err, "parameterCapabilityTemplates")
+		})
+	}
+}
+
 func TestRegistryUsageProfilesReplaceDefaultsAndIsolateSnapshots(t *testing.T) {
 	source := routingTestPluginSource("usage-profiles", 0, `["image", "video", "default", "empty"]`, `
 usageSchema: {seconds: {type: "number", unit: "second"}},

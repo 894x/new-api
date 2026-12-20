@@ -16,13 +16,63 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/plugins"
+	"github.com/QuantumNous/new-api/relay/channel"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+type templateTestAdaptor struct{ channel.Adaptor }
+
+func (templateTestAdaptor) ParameterCapabilityTemplates(channelType int) []types.ParameterCapabilityTemplate {
+	if channelType != constant.ChannelTypeVolcEngine {
+		return nil
+	}
+	return []types.ParameterCapabilityTemplate{{
+		Name: "Native", Model: "native", Parameters: map[string]dto.ParameterCapability{"temperature": {Min: new(0.0)}},
+	}}
+}
+
+func TestParameterCapabilityTemplateCatalog(t *testing.T) {
+	registry := jsplugin.NewRegistry()
+	source, err := plugins.Source("doubao")
+	require.NoError(t, err)
+	_, err = registry.RegisterFactory(source, jsplugin.Options{})
+	require.NoError(t, err)
+	adaptor := func(int) channel.Adaptor { return templateTestAdaptor{} }
+	sources, err := parameterCapabilityTemplateCatalog(adaptor, registry.Generation())
+	require.NoError(t, err)
+	require.Len(t, sources, 2)
+	assert.Equal(t, []int{constant.ChannelTypeVolcEngine}, sources[0].ChannelTypes)
+	assert.Equal(t, "native", sources[0].Templates[0].Model)
+	assert.Equal(t, "doubao", sources[1].PluginKey)
+	assert.ElementsMatch(t, []int{constant.ChannelTypeDoubaoVideo, constant.ChannelTypeVolcEngine}, sources[1].ChannelTypes)
+	require.Len(t, sources[1].Templates, 4)
+	for i, template := range sources[1].Templates {
+		assert.Equal(t, []string{"Seedance 2.0", "Seedance 2.0 Fast", "Seedance 2.0 Mini", "Seedance 2.5"}[i], template.Name)
+		assert.Equal(t, []string{"16:9", "4:3", "1:1", "3:4", "9:16", "21:9", "adaptive"}, template.Parameters["ratio"].AllowedValues)
+		values := template.Parameters["duration"].AllowedValues
+		require.NotEmpty(t, values)
+		assert.Equal(t, []string{"15", "15", "15", "30"}[i], values[len(values)-1])
+	}
+	_, err = registry.Register(taskPluginControllerTestSource("doubao", "2.0.0"), jsplugin.Options{})
+	require.NoError(t, err)
+	sources, err = parameterCapabilityTemplateCatalog(adaptor, registry.Generation())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	assert.Equal(t, "native", sources[0].Templates[0].Model)
+	require.NoError(t, registry.Unregister("doubao"))
+	registry.SetEnabled(false)
+	sources, err = parameterCapabilityTemplateCatalog(adaptor, registry.Generation())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	assert.Equal(t, "native", sources[0].Templates[0].Model)
+}
 
 func setupTaskPluginControllerTest(t *testing.T) {
 	t.Helper()

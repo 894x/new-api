@@ -619,6 +619,12 @@ export function ChannelMutateDrawer({
   const currentBaseUrl = formValues.base_url
   const currentTaskPluginKey = formValues.task_plugin_key
   const currentTaskExtendPluginKeys = formValues.task_extend_plugin_keys
+  let templatePluginKeys: string[] | undefined
+  if (currentType === CHANNEL_TYPE_TASK_PLUGIN && currentTaskPluginKey) {
+    templatePluginKeys = [currentTaskPluginKey]
+  } else if (currentType === CHANNEL_TYPE_NEW_API) {
+    templatePluginKeys = currentTaskExtendPluginKeys
+  }
   const currentKey = formValues.key
   const currentModels = formValues.models
   const currentModelMapping = formValues.model_mapping
@@ -5463,6 +5469,8 @@ export function ChannelMutateDrawer({
           open={parameterCapabilityEditorOpen}
           value={form.watch('parameter_capabilities') || ''}
           models={capabilityModelOptions}
+          channelType={currentType}
+          pluginKeys={templatePluginKeys}
           paramOverrideConfigured={Boolean(currentParamOverride?.trim())}
           onOpenChange={setParameterCapabilityEditorOpen}
           onSave={(nextValue) => {

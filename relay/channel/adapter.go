@@ -15,6 +15,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// ParameterCapabilityTemplateProvider is optional. Shared adaptors can use
+// channelType to distinguish providers without initializing a relay request.
+type ParameterCapabilityTemplateProvider interface {
+	ParameterCapabilityTemplates(channelType int) []hosttypes.ParameterCapabilityTemplate
+}
+
 type Adaptor interface {
 	// Init IsStream bool
 	Init(info *relaycommon.RelayInfo)

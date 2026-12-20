@@ -37,6 +37,7 @@ func TestChannelStatusRoutesUseExpectedPermissions(t *testing.T) {
 }
 
 func TestChannelModelRoutingOverrideRoutesUseChannelPermissions(t *testing.T) {
+	assertChannelRoutePermission(t, http.MethodGet, "/parameter-capability-templates", authz.ChannelRead, controller.GetParameterCapabilityTemplates)
 	assertChannelRoutePermission(t, http.MethodGet, "/early-chunk-grid", authz.ChannelRead, controller.GetChatEarlyChunkGrid)
 	assertChannelRoutePermission(t, http.MethodGet, "/routing-monitor", authz.ChannelRead, controller.GetRoutingMonitor)
 	assertChannelRoutePermission(t, http.MethodGet, "/group-model-matrix", authz.ChannelRead, controller.GetGroupModelMatrix)

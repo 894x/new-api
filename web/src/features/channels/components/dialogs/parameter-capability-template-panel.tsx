@@ -16,33 +16,71 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
+import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
+import { getParameterCapabilityTemplates } from '../../api'
 import { stringifyParameterCapabilityConfig } from '../../lib/parameter-capabilities'
 import {
   applyParameterCapabilityTemplate,
-  PARAMETER_CAPABILITY_TEMPLATES,
-  PARAMETER_CAPABILITY_TEMPLATE_SOURCE,
-  PARAMETER_CAPABILITY_TEMPLATE_VERSION,
-  type ParameterCapabilityTemplate,
+  rankParameterCapabilityTemplates,
+  type TemplateContext,
 } from '../../lib/parameter-capability-templates'
 import type { ParameterCapabilityConfig } from '../../types'
 
-export function ParameterCapabilityTemplatePanel(props: {
+type TemplatePanelProps = TemplateContext & {
   config: ParameterCapabilityConfig
   onApply: (config: ParameterCapabilityConfig) => void
-}) {
+}
+
+export function ParameterCapabilityTemplatePanel(props: TemplatePanelProps) {
   const { t } = useTranslation()
-  const [template, setTemplate] = useState<ParameterCapabilityTemplate>(
-    PARAMETER_CAPABILITY_TEMPLATES[0]
-  )
-  const [model, setModel] = useState<string>(template.model)
+  const query = useQuery({
+    queryKey: ['parameter-capability-templates'],
+    queryFn: getParameterCapabilityTemplates,
+    refetchOnWindowFocus: false,
+    gcTime: 0,
+    meta: { errorToast: false },
+  })
+  if (query.isPending) return <LoadingState />
+  if (query.isError) {
+    return (
+      <ErrorState
+        title={t('Failed to load')}
+        onRetry={() => void query.refetch()}
+      />
+    )
+  }
+  const templates = rankParameterCapabilityTemplates(query.data, props)
+  if (!templates.length) return <EmptyState title={t('No data available')} />
+  return <TemplatePreview {...props} templates={templates} />
+}
+
+function TemplatePreview(
+  props: TemplatePanelProps & {
+    templates: ReturnType<typeof rankParameterCapabilityTemplates>
+  }
+) {
+  const { t } = useTranslation()
+  const [selected, setSelected] = useState(props.templates[0].id)
+  const template =
+    props.templates.find((item) => item.id === selected) ?? props.templates[0]
+  const [alias, setAlias] = useState<string | null>(null)
+  const model =
+    template.id === selected ? (alias ?? template.model) : template.model
   const [replace, setReplace] = useState(false)
+  const modelId = useId()
+  const replaceId = useId()
   const preview = applyParameterCapabilityTemplate(
     props.config,
     template,
@@ -50,83 +88,75 @@ export function ParameterCapabilityTemplatePanel(props: {
     replace
   )
   return (
-    <div className='flex h-full flex-col gap-4 overflow-auto p-5'>
-      <p className='text-muted-foreground text-sm'>
-        {t(
-          'Copy a template into this channel, then edit it as needed. Future template updates do not change saved channels.'
-        )}
-      </p>
-      <div className='flex flex-wrap gap-2'>
-        {PARAMETER_CAPABILITY_TEMPLATES.map((item) => (
-          <Button
-            key={item.id}
-            type='button'
-            variant={template.id === item.id ? 'default' : 'outline'}
-            aria-pressed={template.id === item.id}
-            onClick={() => {
-              setTemplate(item)
-              setModel(item.model)
-            }}
-          >
-            {item.name}
-          </Button>
-        ))}
-      </div>
-      <div className='space-y-2'>
-        <Label htmlFor='capability-template-model'>
-          {t('Upstream model name')}
-        </Label>
-        <Input
-          id='capability-template-model'
-          value={model}
-          onChange={(event) => setModel(event.target.value)}
-        />
-        <p className='text-muted-foreground text-xs'>
-          {t(
-            'Use the exact model name after channel model mapping. Apply separately for each alias.'
-          )}
-        </p>
-      </div>
-      <Label className='flex items-center gap-2'>
-        <input
-          type='checkbox'
-          checked={replace}
-          onChange={(event) => setReplace(event.target.checked)}
-        />
-        {t('Replace existing constraints for template parameters')}
-      </Label>
-      <p className='text-muted-foreground text-xs'>
-        {t(
-          'Existing effective constraints are kept by default. Review the resulting configuration below.'
-        )}
-      </p>
-      <a
-        href={PARAMETER_CAPABILITY_TEMPLATE_SOURCE}
-        target='_blank'
-        rel='noreferrer'
-        className='text-primary text-sm underline'
+    <div className='flex h-full flex-col gap-3 overflow-auto p-5'>
+      <div
+        role='group'
+        aria-label={t('Built-in templates')}
+        className='flex shrink-0 flex-wrap items-center gap-3'
       >
-        {t('Documentation')} · {PARAMETER_CAPABILITY_TEMPLATE_VERSION}
-      </a>
-      <p className='text-muted-foreground text-xs'>
-        {t(
-          'These templates cover basic parameters only. Media limits and mode-specific combinations require separate validation.'
+        <Combobox
+          aria-label={t('Built-in templates')}
+          options={props.templates.map((item) => ({
+            value: item.id,
+            label: `${item.name} · ${item.sourceName}`,
+            description: [item.model, item.pluginKey, item.version]
+              .filter(Boolean)
+              .join(' · '),
+          }))}
+          value={template.id}
+          onValueChange={(id) => {
+            if (!id || id === template.id) return
+            setSelected(id)
+            setAlias(null)
+          }}
+          className='w-full sm:w-64'
+        />
+        <div className='flex min-w-0 flex-1 basis-80 items-center gap-2'>
+          <Label className='shrink-0' htmlFor={modelId}>
+            {t('Upstream model name')}
+          </Label>
+          <Input
+            id={modelId}
+            className='min-w-0 flex-1'
+            value={model}
+            onChange={(event) => setAlias(event.target.value)}
+          />
+        </div>
+        <div className='flex items-center gap-2'>
+          <Checkbox
+            id={replaceId}
+            checked={replace}
+            onCheckedChange={setReplace}
+          />
+          <Label htmlFor={replaceId}>
+            {t('Replace existing constraints for template parameters')}
+          </Label>
+        </div>
+        {template.documentation?.startsWith('https://') && (
+          <a
+            href={template.documentation}
+            target='_blank'
+            rel='noreferrer'
+            className='text-primary text-xs underline'
+          >
+            {t('API Documentation')}
+          </a>
         )}
-      </p>
+        <Button
+          className='ml-auto'
+          type='button'
+          disabled={!model.trim()}
+          onClick={() => props.onApply(preview)}
+        >
+          {t('Apply template')}
+        </Button>
+      </div>
       <pre
         aria-label={t('Template configuration preview')}
         className='bg-muted min-h-32 flex-1 overflow-auto rounded-md p-3 text-xs'
       >
         {stringifyParameterCapabilityConfig(preview)}
       </pre>
-      <Button
-        className='self-start'
-        type='button'
-        disabled={!model.trim()}
-        onClick={() => props.onApply(preview)}
-      >
-        {t('Apply template')}
-      </Button>
     </div>
   )
 }

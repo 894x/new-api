@@ -52,6 +52,9 @@ Object.defineProperty(domWindow.Element.prototype, 'getAnimations', {
   value: () => [],
 })
 
+const { QueryClient, QueryClientProvider } =
+  await import('@tanstack/react-query')
+const { doubao } = await import('../../../lib/__tests__/doubao-templates')
 const { act } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const i18next = (await import('i18next')).default
@@ -87,17 +90,23 @@ async function renderDialog(
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity } },
+  })
+  client.setQueryData(['parameter-capability-templates'], [doubao])
 
   await act(async () => {
     root.render(
-      <ParameterCapabilityEditorDialog
-        open
-        value=''
-        models={['kimi-k3']}
-        paramOverrideConfigured={false}
-        onOpenChange={() => undefined}
-        onSave={onSave}
-      />
+      <QueryClientProvider client={client}>
+        <ParameterCapabilityEditorDialog
+          open
+          value=''
+          models={['kimi-k3']}
+          paramOverrideConfigured={false}
+          onOpenChange={() => undefined}
+          onSave={onSave}
+        />
+      </QueryClientProvider>
     )
   })
 

@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { ParameterCapabilityTemplate } from '@/features/channels/types'
 import type {
   BillingUsageSchema,
   BillingUsageExample,
@@ -58,6 +59,7 @@ export type TaskPluginMeta = {
   }
   baseUrl?: string
   channelTypes?: number[] | null
+  parameterCapabilityTemplates?: ParameterCapabilityTemplate[]
   capabilities?: TaskPluginCapability[]
   models: string[] | null
   fetchMode: string

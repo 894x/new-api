@@ -16,46 +16,50 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { ParameterCapabilityConfig, ParameterCapability } from '../types'
+import type {
+  ParameterCapabilityConfig,
+  ParameterCapabilityTemplate,
+  ParameterCapabilityTemplateSource,
+} from '../types'
 import { resolveParameterCapabilities } from './parameter-capabilities'
 
-export const PARAMETER_CAPABILITY_TEMPLATES = [
-  {
-    id: 'seedance-2.0',
-    name: 'Seedance 2.0',
-    model: 'doubao-seedance-2-0-260128',
-    maxDuration: 15,
-    resolutions: ['480p', '720p', '1080p', '4k'],
-  },
-  {
-    id: 'seedance-2.0-fast',
-    name: 'Seedance 2.0 Fast',
-    model: 'doubao-seedance-2-0-fast-260128',
-    maxDuration: 15,
-    resolutions: ['480p', '720p'],
-  },
-  {
-    id: 'seedance-2.0-mini',
-    name: 'Seedance 2.0 Mini',
-    model: 'doubao-seedance-2-0-mini-260615',
-    maxDuration: 15,
-    resolutions: ['480p', '720p'],
-  },
-  {
-    id: 'seedance-2.5',
-    name: 'Seedance 2.5',
-    model: 'doubao-seedance-2-5-260628',
-    maxDuration: 30,
-    resolutions: ['480p', '720p', '1080p'],
-  },
-] as const
+export type TemplateContext = {
+  models: string[]
+  channelType?: number
+  pluginKeys?: string[]
+}
 
-export type ParameterCapabilityTemplate =
-  (typeof PARAMETER_CAPABILITY_TEMPLATES)[number]
-
-export const PARAMETER_CAPABILITY_TEMPLATE_SOURCE =
-  'https://ark.volcengine.com/region:cn-beijing/docs/82379/2298881?lang=zh'
-export const PARAMETER_CAPABILITY_TEMPLATE_VERSION = '2026-09-08'
+// Keep other providers available for upstream aliases and compatible gateways.
+export function rankParameterCapabilityTemplates(
+  sources: ParameterCapabilityTemplateSource[],
+  context: TemplateContext
+) {
+  const models = new Set(context.models)
+  const keys = new Set(context.pluginKeys)
+  return sources
+    .flatMap((source) => {
+      const bound = source.pluginKey && keys.has(source.pluginKey)
+      const channelMatch =
+        context.channelType !== undefined &&
+        source.channelTypes?.includes(context.channelType)
+      let priority = 0
+      if (bound) priority = 4
+      else if (channelMatch) priority = 2
+      return source.templates.map((template) => ({
+        ...template,
+        id: JSON.stringify([
+          source.pluginKey,
+          source.channelTypes,
+          template.model,
+          template.name,
+        ]),
+        sourceName: source.name,
+        pluginKey: source.pluginKey,
+        priority: priority + Number(models.has(template.model)),
+      }))
+    })
+    .sort((a, b) => b.priority - a.priority)
+}
 
 export function applyParameterCapabilityTemplate(
   config: ParameterCapabilityConfig,
@@ -63,55 +67,14 @@ export function applyParameterCapabilityTemplate(
   model: string,
   replace: boolean
 ): ParameterCapabilityConfig {
-  const parameters: Record<string, ParameterCapability> = {
-    duration: {
-      supported: true,
-      min: -1,
-      max: template.maxDuration,
-      allowed_values: [
-        '-1',
-        ...Array.from({ length: template.maxDuration - 3 }, (_, index) =>
-          String(index + 4)
-        ),
-      ],
-      on_violation: 'reject',
-      participate_in_selection: false,
-    },
-    resolution: {
-      supported: true,
-      allowed_values: [...template.resolutions],
-      on_violation: 'reject',
-      participate_in_selection: false,
-    },
-    ratio: {
-      supported: true,
-      allowed_values: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', 'adaptive'],
-      on_violation: 'reject',
-      participate_in_selection: false,
-    },
-    frames: {
-      supported: false,
-      on_violation: 'reject',
-      participate_in_selection: false,
-    },
-    draft: {
-      supported: true,
-      allowed_values: ['false'],
-      on_violation: 'reject',
-      participate_in_selection: false,
-    },
-    service_tier: {
-      supported: true,
-      allowed_values: ['default'],
-      on_violation: 'reject',
-      participate_in_selection: false,
-    },
-  }
+  const parameters = { ...template.parameters }
   const targetModel = model.trim()
   const effective = resolveParameterCapabilities(config, targetModel)
   if (!replace) {
     for (const path of Object.keys(parameters)) {
-      if (effective[path]) parameters[path] = { ...effective[path].capability }
+      if (Object.hasOwn(effective, path)) {
+        parameters[path] = { ...effective[path].capability }
+      }
     }
   }
   const rules = [...(config.rules || [])]
@@ -124,7 +87,9 @@ export function applyParameterCapabilityTemplate(
     }
   }
   const rule = {
-    name: `${template.name} (${PARAMETER_CAPABILITY_TEMPLATE_VERSION})`,
+    name: template.version
+      ? `${template.name} (${template.version})`
+      : template.name,
     selector: { type: 'exact' as const, value: targetModel },
     parameters: {
       ...(index >= 0 ? rules[index].parameters : {}),

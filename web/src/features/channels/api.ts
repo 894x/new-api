@@ -43,6 +43,7 @@ import type {
   GetChannelResponse,
   GetChannelsParams,
   GetChannelsResponse,
+  ParameterCapabilityTemplateSource,
   MultiKeyManageParams,
   MultiKeyStatusResponse,
   ModelRoutingOverridePatch,
@@ -87,6 +88,16 @@ export async function getInferenceStatus(
     `/api/channel/${channelId}/${provider}/status`,
     { signal, disableDuplicate: true }
   )
+  return requireServerSuccess(response.data).data
+}
+
+export async function getParameterCapabilityTemplates(): Promise<
+  ParameterCapabilityTemplateSource[]
+> {
+  const response = await api.get<{
+    success: boolean
+    data: ParameterCapabilityTemplateSource[]
+  }>('/api/channel/parameter-capability-templates')
   return requireServerSuccess(response.data).data
 }
 

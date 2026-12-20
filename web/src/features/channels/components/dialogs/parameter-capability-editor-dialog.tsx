@@ -76,6 +76,7 @@ import {
   type CapabilityEvaluation,
   type ParameterCapabilityConfigError,
 } from '../../lib/parameter-capabilities'
+import type { TemplateContext } from '../../lib/parameter-capability-templates'
 import type {
   ModelParameterCapabilityRule,
   ParameterCapability,
@@ -85,10 +86,9 @@ import type {
 import { ParameterCapabilityTemplatePanel } from './parameter-capability-template-panel'
 import { VideoMediaCapabilityFields } from './video-media-capability-fields'
 
-export interface ParameterCapabilityEditorDialogProps {
+export interface ParameterCapabilityEditorDialogProps extends TemplateContext {
   open: boolean
   value: string
-  models: string[]
   paramOverrideConfigured: boolean
   modelScope?: boolean
   onOpenChange: (open: boolean) => void
@@ -149,6 +149,8 @@ export function ParameterCapabilityEditorDialog(
       key={props.value}
       value={props.value}
       models={props.models}
+      channelType={props.channelType}
+      pluginKeys={props.pluginKeys}
       paramOverrideConfigured={props.paramOverrideConfigured}
       modelScope={props.modelScope}
       onOpenChange={props.onOpenChange}
@@ -423,6 +425,9 @@ function ParameterCapabilityEditorSession(
 
         <TabsContent value='templates' className='min-h-0 overflow-hidden'>
           <ParameterCapabilityTemplatePanel
+            models={props.models}
+            channelType={props.channelType}
+            pluginKeys={props.pluginKeys}
             config={config}
             onApply={(nextConfig) => {
               setConfig(nextConfig)

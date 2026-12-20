@@ -68,6 +68,7 @@ var channelPermissionRoutes = []permissionRoute{
 	{method: http.MethodGet, path: "/ops", permission: authz.ChannelRead, handler: controller.GetChannelOps},
 	{method: http.MethodGet, path: "/monitoring", permission: authz.ChannelRead, handler: controller.GetChannelMonitoring},
 	{method: http.MethodGet, path: "/model-capabilities", permission: authz.ChannelRead, handler: controller.GetModelChannelCapabilities},
+	{method: http.MethodGet, path: "/parameter-capability-templates", permission: authz.ChannelRead, handler: controller.GetParameterCapabilityTemplates},
 	{method: http.MethodGet, path: "/model-matrix", permission: authz.ChannelRead, handler: controller.GetChannelModelMatrix},
 	{method: http.MethodGet, path: "/group-model-matrix", permission: authz.ChannelRead, handler: controller.GetGroupModelMatrix},
 	{method: http.MethodPut, path: "/group-model-matrix", permission: authz.ChannelWrite, handler: controller.SaveGroupModelMatrix},

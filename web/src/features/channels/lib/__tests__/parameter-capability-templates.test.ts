@@ -18,18 +18,57 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, it } from 'vitest'
 
+import type { ParameterCapabilityTemplate } from '../../types'
 import {
   evaluateParameterCapabilities,
   resolveParameterCapabilities,
 } from '../parameter-capabilities'
 import {
   applyParameterCapabilityTemplate,
-  PARAMETER_CAPABILITY_TEMPLATES,
+  rankParameterCapabilityTemplates,
 } from '../parameter-capability-templates'
+import { doubao } from './doubao-templates'
+
+const templates: ParameterCapabilityTemplate[] = doubao.templates
 
 describe('Seedance capability templates', () => {
+  it('prioritizes the bound plugin, native channel and matching model without hiding compatible alternatives', () => {
+    const native = {
+      name: 'Native',
+      channelTypes: [7],
+      templates: [
+        {
+          name: 'Example',
+          model: 'native',
+          parameters: { temperature: { min: 0 } },
+        },
+      ],
+    }
+    const sources = [native, doubao]
+    const models = ['doubao-seedance-2-5-260628']
+    expect(
+      rankParameterCapabilityTemplates(sources, { models, channelType: 7 })[0]
+        .model
+    ).toBe('native')
+    expect(rankParameterCapabilityTemplates(sources, { models })[0].name).toBe(
+      'Seedance 2.5'
+    )
+    for (const context of [
+      { channelType: 54 },
+      { channelType: 105, pluginKeys: ['doubao'] },
+      { channelType: 60, pluginKeys: ['other', 'doubao'] },
+    ]) {
+      const items = rankParameterCapabilityTemplates(sources, {
+        ...context,
+        models: ['native', ...models],
+      })
+      expect(items).toHaveLength(5)
+      expect(items[0].name).toBe('Seedance 2.5')
+    }
+  })
+
   it('accepts automatic duration and integer limits while rejecting gaps, fractions and strings', () => {
-    const template = PARAMETER_CAPABILITY_TEMPLATES[0]
+    const template = templates[0]
     const config = applyParameterCapabilityTemplate(
       {},
       template,
@@ -58,7 +97,17 @@ describe('Seedance capability templates', () => {
   })
 
   it('uses each model resolution and duration limits', () => {
-    for (const template of PARAMETER_CAPABILITY_TEMPLATES) {
+    const limits: Record<string, [number, string[]]> = {
+      'doubao-seedance-2-0-260128': [15, ['480p', '720p', '1080p', '4k']],
+      'doubao-seedance-2-0-fast-260128': [15, ['480p', '720p']],
+      'doubao-seedance-2-0-mini-260615': [15, ['480p', '720p']],
+      'doubao-seedance-2-5-260628': [30, ['480p', '720p', '1080p']],
+    }
+    expect(templates.map((template) => template.model)).toEqual(
+      Object.keys(limits)
+    )
+    for (const template of templates) {
+      const [maxDuration, resolutions] = limits[template.model]
       const config = applyParameterCapabilityTemplate(
         {},
         template,
@@ -67,19 +116,19 @@ describe('Seedance capability templates', () => {
       )
       expect(
         evaluateParameterCapabilities(config, template.model, {
-          duration: template.maxDuration,
+          duration: maxDuration,
         }).compatible
       ).toBe(true)
       expect(
         evaluateParameterCapabilities(config, template.model, {
-          duration: template.maxDuration + 1,
+          duration: maxDuration + 1,
         }).compatible
       ).toBe(false)
       for (const resolution of ['480p', '720p', '1080p', '4k']) {
         expect(
           evaluateParameterCapabilities(config, template.model, { resolution })
             .compatible
-        ).toBe(template.resolutions.some((value) => value === resolution))
+        ).toBe(resolutions.some((value) => value === resolution))
       }
       expect(
         evaluateParameterCapabilities(config, template.model, {
@@ -89,7 +138,7 @@ describe('Seedance capability templates', () => {
     }
   })
 
-  it.each(PARAMETER_CAPABILITY_TEMPLATES)(
+  it.each(templates)(
     'rejects frames and enabled draft for $name while accepting omitted parameters and disabled draft',
     (template) => {
       const config = applyParameterCapabilityTemplate(
@@ -114,7 +163,7 @@ describe('Seedance capability templates', () => {
   )
 
   it('preserves existing effective constraints unless replacement is requested and does not duplicate rules', () => {
-    const template = PARAMETER_CAPABILITY_TEMPLATES[0]
+    const template = templates[0]
     const source = { defaults: { duration: { min: 5, max: 10 } } }
     const kept = applyParameterCapabilityTemplate(
       source,
