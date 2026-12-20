@@ -54,7 +54,6 @@ import {
 } from '@/lib/admin-permissions'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
-import { isVideoGenerationModel } from '@/lib/video-model'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
@@ -301,9 +300,6 @@ export function PoolCard(props: {
     save.mutate(data)
   }
 
-  const videoShortcut =
-    !!props.pool.video_resolutions?.length ||
-    isVideoGenerationModel(props.pool.model)
   const videoControl = (
     <VideoPoolControl
       scope={{
@@ -377,12 +373,12 @@ export function PoolCard(props: {
         )}
       >
         <CardHeader className='shrink-0 gap-3 px-3'>
-          <div className='flex min-w-0 flex-wrap items-start justify-between gap-2'>
+          <div className='flex min-w-0 flex-nowrap items-center justify-between gap-2'>
             <PoolCardTitle
               model={props.pool.model}
               targetLabel={props.targetLabel}
             />
-            <div className='flex max-w-full flex-wrap items-center justify-end gap-2'>
+            <div className='flex shrink-0 items-center gap-2'>
               {canMonitor && !props.embedded && (
                 <Button
                   type='button'
@@ -415,7 +411,7 @@ export function PoolCard(props: {
                   role='dialog'
                   className='max-h-[min(40rem,calc(100dvh-2rem))] w-[min(26rem,calc(100vw-1.5rem))] gap-4 overflow-y-auto overscroll-contain p-4'
                 >
-                  <PopoverTitle>{`${t('Settings')}: ${props.pool.model}`}</PopoverTitle>
+                  <PopoverTitle className='wrap-anywhere'>{`${t('Settings')}: ${props.pool.model}`}</PopoverTitle>
                   <div className='flex flex-wrap items-center justify-between gap-2'>
                     <Button
                       type='button'
@@ -462,7 +458,7 @@ export function PoolCard(props: {
                       )}
                     </p>
                   </div>
-                  {!videoShortcut && videoControl}
+                  {videoControl}
                   <EarlyChunkSettings
                     value={values.tuning.chat_early_chunk}
                     disabled={disabled}
@@ -494,7 +490,6 @@ export function PoolCard(props: {
               {t(ROUTING_MODE_LABELS[values.mode])}
             </span>
           </div>
-          {videoShortcut && videoControl}
         </CardHeader>
         <form
           className='contents'

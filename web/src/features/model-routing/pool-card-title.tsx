@@ -16,13 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { TruncatedText } from '@/components/truncated-text'
 import { CardTitle } from '@/components/ui/card'
 import { getModelIcon } from '@/lib/lobe-icon'
 
 export function PoolCardTitle(props: { model: string; targetLabel?: string }) {
   const icon = getModelIcon({ model_name: props.model }, 20)
   return (
-    <CardTitle className='flex min-w-0 items-start gap-1.5 text-base break-all'>
+    <CardTitle className='flex min-w-0 items-start gap-1.5 text-base'>
       {icon && (
         <span
           aria-hidden='true'
@@ -31,14 +32,14 @@ export function PoolCardTitle(props: { model: string; targetLabel?: string }) {
           {icon}
         </span>
       )}
-      <span className='min-w-0'>
-        {props.model}
+      <div className='min-w-0'>
+        <TruncatedText text={props.model} maxWidth='max-w-full' />
         {props.targetLabel && (
-          <span className='text-muted-foreground block text-xs font-normal'>
+          <span className='text-muted-foreground block text-xs font-normal wrap-anywhere'>
             {props.targetLabel}
           </span>
         )}
-      </span>
+      </div>
     </CardTitle>
   )
 }

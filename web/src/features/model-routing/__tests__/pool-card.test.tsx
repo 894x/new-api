@@ -360,6 +360,58 @@ test('pool header places the group below the model with an icon and strategy ali
   expect(strategy.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
 })
 
+test('long model names truncate beside monitoring and settings and reveal the full name on hover', async () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+  const model = 'doubao-seedance-2-5-260628'
+  mountCard({ ...fixture(), model })
+  const name = screen.getByText(model)
+  const monitor = screen.getByRole('button', { name: 'Monitoring view' })
+  const settings = screen.getByRole('button', { name: `Settings: ${model}` })
+  const row = name.closest('[data-slot="card-title"]')?.parentElement
+  expect(row).toHaveClass('flex', 'flex-nowrap')
+  expect(row).toContainElement(monitor)
+  expect(monitor.parentElement).toHaveClass('shrink-0')
+  expect(monitor.parentElement).toContainElement(settings)
+  expect(name).toHaveClass('truncate')
+  await userEvent.hover(name)
+  await waitFor(() => {
+    const labels = screen.getAllByText(model)
+    expect(labels).toHaveLength(2)
+    expect(labels[1]).toBeVisible()
+  })
+})
+
+test('video pool shortcuts open from settings and keep the selected resolution', async () => {
+  const model = 'doubao-seedance-2-5-260628'
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: false, message: 'Unavailable' },
+  })
+  mountCard({ ...fixture(), model, video_resolutions: ['720p', '1080p'] })
+  const user = userEvent.setup()
+  const settings = screen.getByRole('button', { name: `Settings: ${model}` })
+  const header = settings.closest('[data-slot="card-header"]')
+  expect(header).not.toHaveTextContent('Resolution pools')
+  expect(header).not.toHaveTextContent('1080P')
+  await user.click(settings)
+  const panel = within(
+    screen.getByRole('dialog', { name: `Settings: ${model}` })
+  )
+  expect(panel.getByRole('button', { name: 'Resolution pools' })).toBeEnabled()
+  await user.click(panel.getByRole('button', { name: '1080P' }))
+  expect(
+    await screen.findByRole('dialog', { name: 'Resolution pools' })
+  ).toBeVisible()
+  expect(get).toHaveBeenCalledWith('/api/channel/video-routing-pools', {
+    params: { model, routing_group: 'standard', resolution: '1080p' },
+  })
+})
+
+test('video-only cards keep resolution controls available without a pool settings button', () => {
+  mountCard({ ...fixture(), video_only: true, video_resolutions: ['720p'] })
+  expect(screen.getByRole('button', { name: 'Resolution pools' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: '720P' })).toBeEnabled()
+})
+
 test('compact priority controls stay in one row and channel weights use a narrow input', () => {
   mountCard()
   const up = screen.getByRole('button', { name: 'Move Priority 100 up' })
