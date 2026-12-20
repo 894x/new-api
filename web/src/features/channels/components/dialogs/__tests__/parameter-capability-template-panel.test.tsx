@@ -22,6 +22,15 @@ import { describe, expect, it, vi } from 'vitest'
 import { ParameterCapabilityTemplatePanel } from '../parameter-capability-template-panel'
 
 describe('parameter capability templates', () => {
+  it('fills the remaining height with a scrollable preview above the apply button', () => {
+    render(<ParameterCapabilityTemplatePanel config={{}} onApply={vi.fn()} />)
+    const preview = screen.getByLabelText('Template configuration preview')
+    expect(preview).toHaveClass('flex-1', 'min-h-32', 'overflow-auto')
+    expect(preview).not.toContainElement(
+      screen.getByRole('button', { name: 'Apply template' })
+    )
+  })
+
   it('previews a selected template and copies it for an editable upstream alias', () => {
     const onApply = vi.fn()
     render(<ParameterCapabilityTemplatePanel config={{}} onApply={onApply} />)

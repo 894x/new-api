@@ -155,6 +155,20 @@ describe('ParameterCapabilityEditorDialog JSON editing', () => {
     expect(config.rules[0].parameters.duration.allowed_values).toContain('-1')
   })
 
+  test('the JSON editor fills the tab above the help and validation messages', async () => {
+    rendered = await renderDialog(() => undefined)
+    const textarea = await enterJsonDraft('{"defaults":')
+    const panel = textarea.closest('[role="tabpanel"]')
+    const editor = textarea.closest('[data-slot="json-code-editor"]')
+    const body = textarea.closest('[data-slot="json-code-editor-body"]')
+
+    expect(panel).toHaveClass('flex', 'flex-col', 'min-h-0', 'overflow-auto')
+    expect(editor).toHaveClass('flex', 'flex-col', 'flex-1', 'min-h-40')
+    expect(body).toHaveClass('min-h-0', 'flex-1')
+    expect(panel).toHaveTextContent('Invalid JSON')
+    expect(textarea).toHaveAttribute('aria-invalid', 'true')
+  })
+
   test('saves a valid JSON draft through the JSON editor tab', async () => {
     const saved: string[] = []
     rendered = await renderDialog((value) => saved.push(value))

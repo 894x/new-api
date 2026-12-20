@@ -16,6 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+
+import { Dialog } from '@/components/dialog'
 import {
   Braces,
   CircleAlert,
@@ -25,11 +30,6 @@ import {
   Settings2,
   Trash2,
 } from '@/components/icons'
-import { useState } from 'react'
-import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
-
-import { Dialog } from '@/components/dialog'
 import { JsonCodeEditor } from '@/components/json-code-editor'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -558,12 +558,16 @@ function ParameterCapabilityEditorSession(
           </div>
         </TabsContent>
 
-        <TabsContent value='json' className='min-h-0 overflow-auto p-5'>
+        <TabsContent
+          value='json'
+          className='flex min-h-0 flex-col overflow-auto p-5'
+        >
           <JsonCodeEditor
             value={jsonDraft}
             onChange={setJsonDraft}
             placeholder={PARAMETER_CAPABILITY_JSON_PLACEHOLDER}
-            heightClassName='h-[520px] min-h-[360px] max-h-[calc(78vh-210px)]'
+            className='flex min-h-40 flex-1 flex-col'
+            heightClassName='min-h-0 flex-1'
             aria-invalid={
               Boolean(jsonErrorMessage) || jsonConfigErrors.length > 0
             }

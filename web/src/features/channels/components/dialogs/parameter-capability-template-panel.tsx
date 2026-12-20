@@ -115,7 +115,7 @@ export function ParameterCapabilityTemplatePanel(props: {
       </p>
       <pre
         aria-label={t('Template configuration preview')}
-        className='bg-muted max-h-72 shrink-0 overflow-auto rounded-md p-3 text-xs'
+        className='bg-muted min-h-32 flex-1 overflow-auto rounded-md p-3 text-xs'
       >
         {stringifyParameterCapabilityConfig(preview)}
       </pre>
