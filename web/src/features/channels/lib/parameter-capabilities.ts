@@ -16,13 +16,47 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type {
-  ParameterCapability,
-  ParameterCapabilityConfig,
-  VideoMediaCapability,
+import type { TFunction } from 'i18next'
+
+import {
+  IMAGE_TRANSFORMS,
+  type ParameterCapability,
+  type ParameterCapabilityConfig,
+  type VideoMediaCapability,
 } from '../types'
 
 export const REQUEST_BODY_SIZE_CAPABILITY = '$request.body_size_bytes'
+
+export const IMAGE_FORMAT_OPTIONS = Object.values(IMAGE_TRANSFORMS).map(
+  (label) => ({
+    label,
+    value: `image/${label.toLowerCase()}`,
+  })
+)
+
+export function imageFormatLabels(formats: string[]): string {
+  return formats
+    .map(
+      (format) =>
+        IMAGE_FORMAT_OPTIONS.find((option) => option.value === format)?.label ??
+        format
+    )
+    .join(', ')
+}
+
+function validAcceptedFormats(formats: unknown, transform: unknown): boolean {
+  if (formats === undefined) return true
+  if (!Array.isArray(formats)) return false
+  return (
+    formats.length === 0 ||
+    (isImageTransform(transform) &&
+      formats.length <= IMAGE_FORMAT_OPTIONS.length &&
+      new Set(formats).size === formats.length &&
+      formats.every((format) =>
+        IMAGE_FORMAT_OPTIONS.some((item) => item.value === format)
+      ))
+  )
+}
 
 export const PARAMETER_CAPABILITY_CATALOG = [
   { path: REQUEST_BODY_SIZE_CAPABILITY, category: 'Request', kind: 'number' },
@@ -81,6 +115,11 @@ export const PARAMETER_CAPABILITY_CATALOG = [
     kind: 'presence',
   },
   {
+    path: 'contents.*.parts.*.inlineData',
+    category: 'Multimodal',
+    kind: 'presence',
+  },
+  {
     path: 'input.*.content.*.input_audio',
     category: 'Multimodal',
     kind: 'presence',
@@ -114,6 +153,7 @@ export interface CapabilityEvaluation {
     | 'maximum'
     | 'allowed_values'
     | 'media_download_required'
+    | 'image_conversion_required'
     | 'media_validation_required'
   constraint?: number | string
   from?: unknown
@@ -134,6 +174,7 @@ export interface ParameterCapabilityConfigError {
     | 'clamp_without_boundary'
     | 'unsafe_billing_action'
     | 'invalid_media_constraints'
+    | 'invalid_accepted_formats'
     | 'invalid_request_body_size'
     | 'invalid_presence_constraints'
   scope: string
@@ -165,6 +206,30 @@ export function isBillingSensitiveParameter(path: string): boolean {
 
 export function isVideoMediaParameterPath(path: string): boolean {
   return /\.(?:video_url(?:\.url)?|source)$/.test(path)
+}
+
+export function isImageTransform(
+  value: unknown
+): value is keyof typeof IMAGE_TRANSFORMS {
+  return typeof value === 'string' && Object.hasOwn(IMAGE_TRANSFORMS, value)
+}
+
+export function inputConversionLabel(
+  transform: NonNullable<ParameterCapability['transform']>,
+  t: TFunction
+): string {
+  if (isImageTransform(transform)) {
+    return t('Convert image to {{format}}', {
+      format: IMAGE_TRANSFORMS[transform],
+    })
+  }
+  const labels = {
+    none: t('No conversion'),
+    image_url_to_base64: t('Image URL to Base64'),
+    audio_url_to_base64: t('Audio URL to Base64'),
+    video_url_to_base64: t('Video URL to Base64'),
+  }
+  return labels[transform]
 }
 
 export function createEmptyParameterCapabilityConfig(): ParameterCapabilityConfig {
@@ -250,6 +315,7 @@ function isParameterCapability(value: unknown): value is ParameterCapability {
       'on_violation',
       'participate_in_selection',
       'transform',
+      'accepted_formats',
       'media',
     ])
   ) {
@@ -257,14 +323,17 @@ function isParameterCapability(value: unknown): value is ParameterCapability {
   }
 
   return (
+    validAcceptedFormats(value.accepted_formats, value.transform) &&
     (value.media === undefined || isVideoMediaCapability(value.media)) &&
     (value.transform === undefined ||
-      [
-        'none',
-        'image_url_to_base64',
-        'audio_url_to_base64',
-        'video_url_to_base64',
-      ].includes(String(value.transform))) &&
+      isImageTransform(value.transform) ||
+      (typeof value.transform === 'string' &&
+        [
+          'none',
+          'image_url_to_base64',
+          'audio_url_to_base64',
+          'video_url_to_base64',
+        ].includes(value.transform))) &&
     (value.supported === undefined || typeof value.supported === 'boolean') &&
     (value.required === undefined || typeof value.required === 'boolean') &&
     (value.non_empty === undefined || typeof value.non_empty === 'boolean') &&
@@ -503,8 +572,23 @@ export function evaluateParameterCapabilities(
         ? [{ path: parameter, value: requestBodySize }]
         : getPathValues(request, parameter, capability.required === true)
     if (action === 'drop') currentValues.reverse()
+    const imageConversion = isImageTransform(capability.transform)
     for (const current of currentValues) {
-      if (capability.media && current.path.endsWith('.source')) {
+      if (imageConversion && /\.(inlineData|inline_data)$/.test(current.path)) {
+        if (
+          !isPlainRecord(current.value) ||
+          ![current.value.mimeType, current.value.mime_type].some(
+            (mime) => typeof mime === 'string' && mime.startsWith('image/')
+          )
+        ) {
+          continue
+        }
+      }
+      if (
+        (capability.media || imageConversion) &&
+        current.path.endsWith('.source')
+      ) {
+        const kind = imageConversion ? 'image' : 'video'
         const blockType = getPathValues(
           request,
           `${current.path.slice(0, -7)}.type`
@@ -513,8 +597,8 @@ export function evaluateParameterCapabilities(
           ? current.value.media_type
           : undefined
         if (
-          blockType !== 'video' &&
-          !(typeof mimeType === 'string' && mimeType.startsWith('video/'))
+          blockType !== kind &&
+          !(typeof mimeType === 'string' && mimeType.startsWith(`${kind}/`))
         ) {
           continue
         }
@@ -558,6 +642,14 @@ export function evaluateParameterCapabilities(
         capability.transform !== 'none' &&
         capability.supported !== false
       ) {
+        if (imageConversion) {
+          evaluations.push({
+            parameter: current.path,
+            status: 'pending',
+            reason: 'image_conversion_required',
+          })
+          continue
+        }
         let source: unknown = current.value
         if (isPlainRecord(current.value)) {
           source = current.value.url ?? current.value.data
@@ -671,6 +763,9 @@ function mergeCapabilities(
         ...current,
         ...definedOverride,
         transform: override.transform ?? current.transform,
+        accepted_formats: override.transform
+          ? override.accepted_formats
+          : current.accepted_formats,
         media: mergeVideoMediaCapability(current.media, override.media),
         allowed_values: override.allowed_values?.length
           ? override.allowed_values
@@ -700,6 +795,11 @@ function validateCapabilityMap(
   errors: ParameterCapabilityConfigError[]
 ): void {
   for (const [path, capability] of Object.entries(parameters)) {
+    if (
+      !validAcceptedFormats(capability.accepted_formats, capability.transform)
+    ) {
+      errors.push({ code: 'invalid_accepted_formats', scope, path })
+    }
     if (path === REQUEST_BODY_SIZE_CAPABILITY) {
       const invalidByteRange = [capability.min, capability.max].some(
         (value) =>
@@ -735,7 +835,8 @@ function validateCapabilityMap(
     }
     if (
       capability.media &&
-      (!isVideoMediaCapability(capability.media) ||
+      (isImageTransform(capability.transform) ||
+        !isVideoMediaCapability(capability.media) ||
         !isVideoMediaParameterPath(path) ||
         (capability.on_violation !== undefined &&
           capability.on_violation !== 'reject'))

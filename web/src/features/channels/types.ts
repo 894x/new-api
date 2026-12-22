@@ -193,9 +193,21 @@ export interface ChannelOtherSettings {
 
 export type ParameterCapabilityAction = 'reject' | 'drop' | 'clamp'
 
+export const IMAGE_TRANSFORMS = {
+  image_to_jpeg: 'JPEG',
+  image_to_png: 'PNG',
+  image_to_gif: 'GIF',
+  image_to_webp: 'WebP',
+  image_to_bmp: 'BMP',
+  image_to_heic: 'HEIC',
+  image_to_heif: 'HEIF',
+} as const
+
 export interface ParameterCapability {
   media?: VideoMediaCapability
+  accepted_formats?: string[]
   transform?:
+    | keyof typeof IMAGE_TRANSFORMS
     | 'none'
     | 'image_url_to_base64'
     | 'audio_url_to_base64'

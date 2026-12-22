@@ -37,6 +37,10 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { ChannelStatusFilter } from '@/features/channels/components/channel-status-filter'
 import { getChannelTypeLabel } from '@/features/channels/lib/channel-utils'
+import {
+  imageFormatLabels,
+  inputConversionLabel,
+} from '@/features/channels/lib/parameter-capabilities'
 
 import { getModelChannelCapabilities } from '../../api'
 import { modelsQueryKeys } from '../../lib'
@@ -106,13 +110,14 @@ function CapabilityValue(props: {
       parts.push(t('Video Base64 to URL'))
     }
   } else if (props.capability.transform) {
-    const labels = {
-      none: t('No conversion'),
-      image_url_to_base64: t('Image URL to Base64'),
-      audio_url_to_base64: t('Audio URL to Base64'),
-      video_url_to_base64: t('Video URL to Base64'),
+    parts.push(inputConversionLabel(props.capability.transform, t))
+    if (props.capability.accepted_formats?.length) {
+      parts.push(
+        t('Keep {{formats}}', {
+          formats: imageFormatLabels(props.capability.accepted_formats),
+        })
+      )
     }
-    parts.push(labels[props.capability.transform])
   }
   if (props.capability.supported === true) parts.push(t('Supported'))
   if (props.capability.supported === false) parts.push(t('Unsupported'))

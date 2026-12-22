@@ -18,7 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
-import type { VideoMediaCapability } from '@/features/channels/types'
+import type {
+  ParameterCapability,
+  VideoMediaCapability,
+} from '@/features/channels/types'
 
 // ============================================================================
 // Model Types
@@ -31,11 +34,8 @@ export interface ModelChannelCapabilityGroup {
 
 export interface ModelParameterCapability {
   media?: VideoMediaCapability
-  transform?:
-    | 'none'
-    | 'image_url_to_base64'
-    | 'audio_url_to_base64'
-    | 'video_url_to_base64'
+  accepted_formats?: ParameterCapability['accepted_formats']
+  transform?: ParameterCapability['transform']
   supported?: boolean
   min?: number
   max?: number

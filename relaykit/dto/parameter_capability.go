@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -70,6 +71,7 @@ type ParameterCapabilitySelector struct {
 type ParameterCapability struct {
 	Media                  *MediaCapability `json:"media,omitempty"`
 	Transform              string           `json:"transform,omitempty"`
+	AcceptedFormats        []string         `json:"accepted_formats,omitempty"`
 	Supported              *bool            `json:"supported,omitempty"`
 	Min                    *float64         `json:"min,omitempty"`
 	Max                    *float64         `json:"max,omitempty"`
@@ -175,6 +177,17 @@ func validateParameterCapabilityMap(parameters map[string]ParameterCapability) e
 		return fmt.Errorf("too many parameters in one scope: %d", len(parameters))
 	}
 	for path, capability := range parameters {
+		if len(capability.AcceptedFormats) > 0 {
+			if capability.ImageTargetMIME() == "" {
+				return fmt.Errorf("parameter %s requires an image conversion for accepted_formats", path)
+			}
+			for i, format := range capability.AcceptedFormats {
+				name, ok := strings.CutPrefix(format, "image/")
+				if !ok || !isImageFormat(name) || slices.Contains(capability.AcceptedFormats[:i], format) {
+					return fmt.Errorf("parameter %s has an invalid or duplicate accepted image format", path)
+				}
+			}
+		}
 		if path == ParameterCapabilityRequestBodySizeBytes {
 			if capability.Media != nil || capability.Transform != "" || capability.Supported != nil || capability.Required != nil || capability.NonEmpty != nil || len(capability.AllowedValues) > 0 {
 				return fmt.Errorf("parameter %s only supports min, max, reject, and channel selection", path)
@@ -219,7 +232,12 @@ func validateParameterCapabilityMap(parameters map[string]ParameterCapability) e
 		switch capability.Transform {
 		case "", ParameterTransformNone, ParameterTransformImage, ParameterTransformAudio, ParameterTransformVideo:
 		default:
-			return fmt.Errorf("parameter %s has unsupported input transform %q", path, capability.Transform)
+			if capability.ImageTargetMIME() == "" {
+				return fmt.Errorf("parameter %s has unsupported input transform %q", path, capability.Transform)
+			}
+			if capability.Media != nil {
+				return fmt.Errorf("parameter %s cannot combine image conversion with video delivery", path)
+			}
 		}
 		if capability.HasMediaTransform() {
 			if _, sensitive := billingSensitiveParameterPaths[path]; sensitive {
@@ -257,6 +275,9 @@ func mergeParameterCapabilityMap(target map[string]ParameterCapability, source m
 		base.Media = MergeMediaCapability(base.Media, override.Media)
 		if override.Transform != "" {
 			base.Transform = override.Transform
+			// Keep the format list with its fallback. An explicit new transform
+			// replaces both, including when an exact model disables conversion.
+			base.AcceptedFormats = slices.Clone(override.AcceptedFormats)
 		}
 		if override.Supported != nil {
 			base.Supported = override.Supported
@@ -284,6 +305,22 @@ func mergeParameterCapabilityMap(target map[string]ParameterCapability, source m
 		}
 		target[path] = base
 	}
+}
+
+// ImageTargetMIME is empty for URL embedding, which preserves the source bytes.
+func (c ParameterCapability) ImageTargetMIME() string {
+	if format, ok := strings.CutPrefix(c.Transform, "image_to_"); ok && isImageFormat(format) {
+		return "image/" + format
+	}
+	return ""
+}
+
+func isImageFormat(format string) bool {
+	switch format {
+	case "jpeg", "png", "gif", "webp", "bmp", "heic", "heif":
+		return true
+	}
+	return false
 }
 
 func (c ParameterCapability) HasMediaTransform() bool {

@@ -31,6 +31,7 @@ import {
   Trash2,
 } from '@/components/icons'
 import { JsonCodeEditor } from '@/components/json-code-editor'
+import { MultiSelect } from '@/components/multi-select'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -64,7 +65,11 @@ import { cn } from '@/lib/utils'
 
 import {
   evaluateParameterCapabilities,
+  IMAGE_FORMAT_OPTIONS,
+  imageFormatLabels,
+  inputConversionLabel,
   isBillingSensitiveParameter,
+  isImageTransform,
   isVideoMediaParameterPath,
   PARAMETER_CAPABILITY_CATALOG,
   REQUEST_BODY_SIZE_CAPABILITY,
@@ -77,11 +82,12 @@ import {
   type ParameterCapabilityConfigError,
 } from '../../lib/parameter-capabilities'
 import type { TemplateContext } from '../../lib/parameter-capability-templates'
-import type {
-  ModelParameterCapabilityRule,
-  ParameterCapability,
-  ParameterCapabilityAction,
-  ParameterCapabilityConfig,
+import {
+  IMAGE_TRANSFORMS,
+  type ModelParameterCapabilityRule,
+  type ParameterCapability,
+  type ParameterCapabilityAction,
+  type ParameterCapabilityConfig,
 } from '../../types'
 import { ParameterCapabilityTemplatePanel } from './parameter-capability-template-panel'
 import { VideoMediaCapabilityFields } from './video-media-capability-fields'
@@ -899,9 +905,31 @@ function ParameterCapabilityRow(props: {
     { value: 'inherit', label: t('Inherit') },
     { value: 'none', label: t('No conversion') },
     { value: 'image_url_to_base64', label: t('Image URL to Base64') },
+    ...Object.entries(IMAGE_TRANSFORMS).map(([value, format]) => ({
+      value,
+      label: t('Convert image to {{format}}', { format }),
+    })),
     { value: 'audio_url_to_base64', label: t('Audio URL to Base64') },
     { value: 'video_url_to_base64', label: t('Video URL to Base64') },
   ]
+  const imageConversion = isImageTransform(
+    capability.transform ?? props.effective?.capability.transform
+  )
+  const effectiveFormats = capability.transform
+    ? capability.accepted_formats
+    : props.effective?.capability.accepted_formats
+  let conversionHelp = t(
+    'Downloads HTTP(S) media locally before validation. Requires body pass-through off. URL fields use data URLs; input_audio uses MP3/WAV Base64.'
+  )
+  if (imageConversion) {
+    conversionHelp = effectiveFormats?.length
+      ? t(
+          'The server checks image URLs and Base64 data. Conversion uses only the first animation frame. Disable request body pass-through.'
+        )
+      : t(
+          'Converts image URLs and Base64 images on the server. Only the first animation frame is used. Disable request body pass-through.'
+        )
+  }
   let selectionValue = 'inherit'
   if (capability.participate_in_selection !== undefined) {
     selectionValue = capability.participate_in_selection
@@ -950,6 +978,9 @@ function ParameterCapabilityRow(props: {
                     value === 'inherit'
                       ? undefined
                       : (value as ParameterCapability['transform']),
+                  accepted_formats: isImageTransform(value)
+                    ? capability.accepted_formats
+                    : undefined,
                 })
               }
             >
@@ -963,9 +994,14 @@ function ParameterCapabilityRow(props: {
                       key={item.value}
                       value={item.value}
                       disabled={
-                        isBillingSensitiveParameter(props.path) &&
-                        item.value !== 'inherit' &&
-                        item.value !== 'none'
+                        (isImageTransform(item.value) &&
+                          Boolean(
+                            capability.media ??
+                            props.effective?.capability.media
+                          )) ||
+                        (isBillingSensitiveParameter(props.path) &&
+                          item.value !== 'inherit' &&
+                          item.value !== 'none')
                       }
                     >
                       {item.label}
@@ -974,9 +1010,30 @@ function ParameterCapabilityRow(props: {
                 </SelectGroup>
               </SelectContent>
             </Select>
+            <FieldDescription>{conversionHelp}</FieldDescription>
+          </Field>
+        )}
+        {isImageTransform(capability.transform) && (
+          <Field className='col-span-2 lg:col-span-3'>
+            <FieldLabel htmlFor={`${props.path}-accepted-formats`}>
+              {t('Accepted image formats')}
+            </FieldLabel>
+            <MultiSelect
+              id={`${props.path}-accepted-formats`}
+              options={IMAGE_FORMAT_OPTIONS}
+              selected={capability.accepted_formats ?? []}
+              placeholder={t('Accepted image formats')}
+              onChange={(formats) =>
+                props.onChange({
+                  ...capability,
+                  accepted_formats: formats.length ? formats : undefined,
+                })
+              }
+            />
             <FieldDescription>
               {t(
-                'Downloads HTTP(S) media locally before validation. Requires body pass-through off. URL fields use data URLs; input_audio uses MP3/WAV Base64.'
+                'Keep selected formats unchanged, including animations. Convert other images to {{format}}. Leave empty to convert all images.',
+                { format: IMAGE_TRANSFORMS[capability.transform] }
               )}
             </FieldDescription>
           </Field>
@@ -1192,21 +1249,22 @@ function ParameterCapabilityRow(props: {
           </Select>
         </Field>
       </FieldGroup>
-      {isVideoMediaParameterPath(props.path) && (
-        <VideoMediaCapabilityFields
-          path={props.path}
-          value={capability.media}
-          effective={props.effective?.capability.media}
-          onChange={(media) =>
-            props.onChange({
-              ...capability,
-              media,
-              participate_in_selection:
-                capability.participate_in_selection ?? true,
-            })
-          }
-        />
-      )}
+      {isVideoMediaParameterPath(props.path) &&
+        (capability.media || !imageConversion) && (
+          <VideoMediaCapabilityFields
+            path={props.path}
+            value={capability.media}
+            effective={props.effective?.capability.media}
+            onChange={(media) =>
+              props.onChange({
+                ...capability,
+                media,
+                participate_in_selection:
+                  capability.participate_in_selection ?? true,
+              })
+            }
+          />
+        )}
     </div>
   )
 }
@@ -1217,12 +1275,13 @@ function CapabilitySummary(props: { capability: ParameterCapability }) {
     return <Badge variant='outline'>{t('Video delivery')}</Badge>
   }
   if (props.capability.transform && props.capability.transform !== 'none') {
-    const labels = {
-      image_url_to_base64: t('Image URL to Base64'),
-      audio_url_to_base64: t('Audio URL to Base64'),
-      video_url_to_base64: t('Video URL to Base64'),
-    }
-    return <Badge variant='outline'>{labels[props.capability.transform]}</Badge>
+    return (
+      <Badge variant='outline'>
+        {inputConversionLabel(props.capability.transform, t)}
+        {Boolean(props.capability.accepted_formats?.length) &&
+          ` · ${t('Keep {{formats}}', { formats: imageFormatLabels(props.capability.accepted_formats ?? []) })}`}
+      </Badge>
+    )
   }
   if (props.capability.supported === false) {
     return <Badge variant='outline'>{t('Unsupported')}</Badge>
@@ -1284,7 +1343,13 @@ function CapabilityValidationPanel(props: {
   )
   let evaluationLabel = t('Compatible')
   if (!evaluation.compatible) evaluationLabel = t('Rejected')
-  else if (evaluation.evaluations.some((item) => item.status === 'pending')) {
+  else if (
+    evaluation.evaluations.some(
+      (item) => item.reason === 'image_conversion_required'
+    )
+  ) {
+    evaluationLabel = t('Pending')
+  } else if (evaluation.evaluations.some((item) => item.status === 'pending')) {
     evaluationLabel = t('Download required')
   }
 
@@ -1408,7 +1473,7 @@ function CapabilityValidationPanel(props: {
                       item.status === 'rejected' ? 'destructive' : 'outline'
                     }
                   >
-                    <CapabilityStatusLabel status={item.status} />
+                    <CapabilityStatusLabel evaluation={item} />
                   </Badge>
                   <div className='min-w-0 flex-1'>
                     <div className='font-mono text-sm'>{item.parameter}</div>
@@ -1444,13 +1509,13 @@ function CapabilityValidationPanel(props: {
   )
 }
 
-function CapabilityStatusLabel(props: {
-  status: CapabilityEvaluation['status']
-}) {
+function CapabilityStatusLabel(props: { evaluation: CapabilityEvaluation }) {
   const { t } = useTranslation()
-  switch (props.status) {
+  switch (props.evaluation.status) {
     case 'pending':
-      return t('Download required')
+      return props.evaluation.reason === 'image_conversion_required'
+        ? t('Pending')
+        : t('Download required')
     case 'compatible':
       return t('Compatible')
     case 'rejected':
@@ -1467,6 +1532,10 @@ function CapabilityEvaluationMessage(props: {
 }) {
   const { t } = useTranslation()
   switch (props.evaluation.reason) {
+    case 'image_conversion_required':
+      return t(
+        'Images are converted on the server. The preview keeps the original input.'
+      )
     case 'media_download_required':
       return t(
         'Media downloads run on the server; this preview does not fetch URLs.'
@@ -1527,6 +1596,10 @@ function CapabilityConfigErrorMessage(props: {
     case 'invalid_media_constraints':
       return t(
         'Media conversion cannot use numeric, allowed-value, or billing constraints.'
+      )
+    case 'invalid_accepted_formats':
+      return t(
+        'Choose an image conversion and list each accepted image format only once.'
       )
     case 'invalid_presence_constraints':
       return t('Presence checks require Reject on violation.')

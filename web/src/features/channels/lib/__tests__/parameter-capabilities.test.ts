@@ -244,6 +244,108 @@ describe('parameter capability resolution', () => {
     ])
   })
 
+  it('previews URL and inline image conversion without fetching or changing the input', () => {
+    const config: ParameterCapabilityConfig = {
+      defaults: {
+        'content.*.image_url': { transform: 'image_to_heic' },
+        'content.*.source': { transform: 'image_to_png' },
+        'parts.*.inlineData': { transform: 'image_to_webp', required: true },
+      },
+      rules: [],
+    }
+    expect(
+      parseParameterCapabilityConfigStrict(
+        stringifyParameterCapabilityConfig(config)
+      )
+    ).toEqual({ success: true, config })
+    const input = {
+      parts: [
+        { inlineData: { mimeType: 'video/mp4', data: 'AAAA' } },
+        { inlineData: { mimeType: 'image/png', data: 'AAAA' } },
+        { text: 'hello' },
+      ],
+      content: [
+        { image_url: 'data:image/gif;base64,AAAA' },
+        { image_url: { url: 'https://media.test/a' } },
+        {
+          type: 'document',
+          source: { type: 'url', url: 'https://media.test/b' },
+        },
+        {
+          type: 'image',
+          source: { type: 'base64', media_type: 'image/webp', data: 'AAAA' },
+        },
+      ],
+    }
+    const result = evaluateParameterCapabilities(config, 'model', input)
+    expect(result.request).toEqual(input)
+    expect(result.evaluations).toEqual(
+      [
+        'content.0.image_url',
+        'content.1.image_url',
+        'content.3.source',
+        'parts.1.inlineData',
+      ].map((parameter) => ({
+        parameter,
+        status: 'pending',
+        reason: 'image_conversion_required',
+      }))
+    )
+    expect(
+      parseParameterCapabilityConfigStrict(
+        '{"defaults":{"image_url":{"transform":"image_to_svg"}}}'
+      ).success
+    ).toBe(false)
+  })
+
+  it('keeps accepted formats with their fallback and clears them for a replacement transform', () => {
+    const formats = ['image/jpeg', 'image/png', 'image/webp']
+    const config: ParameterCapabilityConfig = {
+      defaults: {
+        image_url: { transform: 'image_to_jpeg', accepted_formats: formats },
+      },
+      rules: [
+        {
+          selector: { type: 'pattern', value: 'model-*' },
+          parameters: { image_url: { required: true } },
+        },
+        {
+          selector: { type: 'exact', value: 'model-png' },
+          parameters: { image_url: { transform: 'image_to_png' } },
+        },
+      ],
+    }
+    expect(
+      parseParameterCapabilityConfigStrict(
+        stringifyParameterCapabilityConfig(config)
+      )
+    ).toEqual({ success: true, config })
+    expect(
+      resolveParameterCapabilities(config, 'model-a').image_url.capability
+        .accepted_formats
+    ).toEqual(formats)
+    expect(
+      resolveParameterCapabilities(config, 'model-png').image_url.capability
+        .accepted_formats
+    ).toBeUndefined()
+    for (const invalid of [
+      { transform: 'none', accepted_formats: formats },
+      { transform: 'image_url_to_base64', accepted_formats: formats },
+      { transform: 'image_to_png', accepted_formats: ['image/svg+xml'] },
+      {
+        transform: 'image_to_png',
+        accepted_formats: ['image/gif', 'image/gif'],
+      },
+      { transform: 'image_to_jpeg', accepted_formats: 'image/png' },
+    ]) {
+      expect(
+        parseParameterCapabilityConfigStrict(
+          JSON.stringify({ defaults: { image_url: invalid } })
+        ).success
+      ).toBe(false)
+    }
+  })
+
   it('rejects unknown transforms and conflicting numeric constraints', () => {
     expect(
       parseParameterCapabilityConfigStrict(

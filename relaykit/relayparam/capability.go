@@ -35,6 +35,24 @@ type CapabilityChange struct {
 	To        string `json:"to,omitempty"`
 }
 
+// Shared multimodal paths can also contain documents, video, and audio.
+// Filter them consistently during selection, conversion and final validation.
+func (r *jsonPathResolver) matchesMediaField(path string, capability dto.ParameterCapability) bool {
+	if capability.Media != nil && strings.HasSuffix(path, ".source") {
+		return r.isMessagesVideoSource(path)
+	}
+	if capability.ImageTargetMIME() == "" {
+		return true
+	}
+	if block, ok := strings.CutSuffix(path, ".source"); ok {
+		return r.get(block+".type").String() == "image" || strings.HasPrefix(r.get(path+".media_type").String(), "image/")
+	}
+	if strings.HasSuffix(path, ".inlineData") || strings.HasSuffix(path, ".inline_data") {
+		return strings.HasPrefix(r.get(path+".mimeType").String(), "image/") || strings.HasPrefix(r.get(path+".mime_type").String(), "image/")
+	}
+	return true
+}
+
 // CheckSelectionCapabilities checks only constraints explicitly enabled for
 // channel selection. It never applies drop or clamp actions and therefore does
 // not mutate the client request used by later routing candidates.
@@ -122,7 +140,7 @@ func (checker *SelectionCapabilityChecker) Check(config *dto.ParameterCapability
 			return err
 		}
 		for _, resolvedPath := range resolvedPaths {
-			if capability.Media != nil && strings.HasSuffix(resolvedPath, ".source") && !checker.resolver.isMessagesVideoSource(resolvedPath) {
+			if !checker.resolver.matchesMediaField(resolvedPath, capability) {
 				continue
 			}
 			value := checker.resolver.get(resolvedPath)
@@ -195,7 +213,7 @@ func ApplyCapabilities(data []byte, config *dto.ParameterCapabilityConfig, model
 			slices.Reverse(resolvedPaths)
 		}
 		for _, resolvedPath := range resolvedPaths {
-			if capability.Media != nil && strings.HasSuffix(resolvedPath, ".source") && !resolver.isMessagesVideoSource(resolvedPath) {
+			if !resolver.matchesMediaField(resolvedPath, capability) {
 				continue
 			}
 			value := resolver.get(resolvedPath)

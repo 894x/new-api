@@ -242,6 +242,118 @@ describe('ParameterCapabilityEditorDialog JSON editing', () => {
     ).toBe('image_url_to_base64')
   })
 
+  test('selects an image format and explains first-frame conversion before saving', async () => {
+    const saved: string[] = []
+    rendered = await renderDialog((value) => saved.push(value))
+    await enterJsonDraft('{"defaults":{"messages.*.content.*.image_url":{}}}')
+    await act(async () => findButton('Capabilities')?.click())
+    const { getByRole, getByLabelText, getByText } =
+      await import('@testing-library/dom')
+    const trigger = getByLabelText(document.body, 'Input conversion')
+    await act(async () => trigger.click())
+    for (const format of [
+      'JPEG',
+      'PNG',
+      'GIF',
+      'WebP',
+      'BMP',
+      'HEIC',
+      'HEIF',
+    ]) {
+      expect(
+        getByRole(document.body, 'option', {
+          name: `Convert image to ${format}`,
+        })
+      ).toBeDefined()
+    }
+    await act(async () =>
+      getByRole(document.body, 'option', {
+        name: 'Convert image to WebP',
+      }).click()
+    )
+    expect(trigger.textContent).toContain('Convert image to WebP')
+    expect(getByText(document.body, /first animation frame/)).toBeDefined()
+    await act(async () => findButton('Save')?.click())
+    expect(
+      JSON.parse(saved[0]).defaults['messages.*.content.*.image_url'].transform
+    ).toBe('image_to_webp')
+  })
+
+  test('saves selected image formats as MIME types alongside the fallback', async () => {
+    const saved: string[] = []
+    rendered = await renderDialog((value) => saved.push(value))
+    await enterJsonDraft(
+      '{"defaults":{"image_url":{"transform":"image_to_jpeg","accepted_formats":["image/jpeg"]}}}'
+    )
+    await act(async () => findButton('Capabilities')?.click())
+    const { getByRole, queryByRole } = await import('@testing-library/dom')
+    const { default: userEvent } = await import('@testing-library/user-event')
+    const user = userEvent.setup({ document })
+    const input = getByRole(document.body, 'combobox', {
+      name: 'Accepted image formats',
+    })
+    for (const format of ['PNG', 'WebP']) {
+      if (!queryByRole(document.body, 'option', { name: format })) {
+        await act(async () => user.click(input))
+      }
+      await act(async () =>
+        user.click(getByRole(document.body, 'option', { name: format }))
+      )
+    }
+    await act(async () => user.keyboard('{Escape}'))
+    await act(async () => findButton('Save')?.click())
+    expect(JSON.parse(saved[0]).defaults.image_url).toEqual({
+      transform: 'image_to_jpeg',
+      accepted_formats: ['image/jpeg', 'image/png', 'image/webp'],
+    })
+  })
+
+  test('removes accepted formats when switching off image conversion', async () => {
+    const saved: string[] = []
+    rendered = await renderDialog((value) => saved.push(value))
+    await enterJsonDraft(
+      '{"defaults":{"messages.*.content.*.image_url":{"transform":"image_to_jpeg","accepted_formats":["image/png"]}}}'
+    )
+    await act(async () => findButton('Capabilities')?.click())
+    const { getByRole, getByLabelText, queryByLabelText } =
+      await import('@testing-library/dom')
+    await act(async () =>
+      getByLabelText(document.body, 'Input conversion').click()
+    )
+    await act(async () =>
+      getByRole(document.body, 'option', { name: 'No conversion' }).click()
+    )
+    expect(queryByLabelText(document.body, 'Accepted image formats')).toBeNull()
+    await act(async () => findButton('Save')?.click())
+    expect(
+      JSON.parse(saved[0]).defaults['messages.*.content.*.image_url']
+    ).toEqual({ transform: 'none' })
+  })
+
+  test('prevents conflicting video delivery and image conversion on a shared source field', async () => {
+    rendered = await renderDialog(() => {})
+    await enterJsonDraft(
+      '{"defaults":{"messages.*.content.*.source":{"transform":"image_to_png"}}}'
+    )
+    await act(async () => findButton('Capabilities')?.click())
+    expect(findButton('Configure video delivery')).toBeUndefined()
+    const { getByRole, getByLabelText } = await import('@testing-library/dom')
+    const trigger = getByLabelText(document.body, 'Input conversion')
+    await act(async () => trigger.click())
+    await act(async () =>
+      getByRole(document.body, 'option', { name: 'No conversion' }).click()
+    )
+    const configure = findButton('Configure video delivery')
+    assert.ok(configure)
+    await act(async () => configure.click())
+    await act(async () => trigger.click())
+    expect(
+      getByRole(document.body, 'option', {
+        name: 'Convert image to PNG',
+      }).getAttribute('aria-disabled')
+    ).toBe('true')
+  })
+
   test('configures required and non-empty fields and saves them through the form', async () => {
     const saved: string[] = []
     rendered = await renderDialog((value) => saved.push(value))

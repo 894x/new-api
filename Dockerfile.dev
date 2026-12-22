@@ -27,8 +27,12 @@ RUN go build -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$
 
 FROM debian:bookworm-slim
 
+COPY service/image-requirements.txt /opt/image-requirements.txt
+ENV IMAGE_TRANSCODE_PYTHON=/opt/image-codecs/bin/python
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates tzdata wget \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata wget python3-venv \
+    && python3 -m venv /opt/image-codecs \
+    && "$IMAGE_TRANSCODE_PYTHON" -m pip install --no-cache-dir --only-binary=:all: -r /opt/image-requirements.txt \
     && rm -rf /var/lib/apt/lists/* \
     && update-ca-certificates
 

@@ -17,7 +17,7 @@ func TestRequestPoliciesTransformFinalOverrideUsingMappedModel(t *testing.T) {
 			Parameters: map[string]dto.ParameterCapability{"image_url": {Transform: dto.ParameterTransformImage}},
 		}}}},
 	}}
-	result, err := ApplyRequestPoliciesWithRelayInfo([]byte(`{"image_url":"https://media.test/original"}`), info, func(source, kind string) (string, error) {
+	result, err := ApplyRequestPoliciesWithRelayInfo([]byte(`{"image_url":"https://media.test/original"}`), info, func(source, kind string, _ ...string) (string, error) {
 		assert.Equal(t, "https://media.test/replaced", source)
 		assert.Equal(t, "image", kind)
 		return "data:image/png;base64,YQ==", nil

@@ -98,6 +98,10 @@ function installCapabilityFixture(): void {
                   on_violation: 'clamp',
                 },
                 top_p: { supported: false, on_violation: 'drop' },
+                'messages.*.content.*.image_url': {
+                  transform: 'image_to_heif',
+                  accepted_formats: ['image/webp', 'image/jpeg'],
+                },
               },
               parameter_override_configured: true,
               parameter_override_mode: 'mixed',
@@ -231,6 +235,9 @@ describe('model channel capabilities drawer', () => {
     expect(screen.getByText('openai-response')).toBeInTheDocument()
     expect(screen.getAllByText('temperature')).toHaveLength(2)
     expect(screen.getByText('top_p')).toBeInTheDocument()
+    expect(
+      screen.getByText('Convert image to HEIF · Keep WebP, JPEG')
+    ).toBeInTheDocument()
     expect(screen.getAllByText('Not configured')).toHaveLength(2)
     expect(screen.getAllByText('Parameter override rules')).toHaveLength(2)
     expect(screen.getByText('Mixed')).toBeInTheDocument()
