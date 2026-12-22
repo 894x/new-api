@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/setting/dynamic_routing_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -23,7 +24,8 @@ type VideoPoolScope struct {
 }
 
 type VideoRoutingPool struct {
-	ID                     int64 `json:"-" gorm:"primaryKey"`
+	MediaRetry             *dynamic_routing_setting.MediaRetry `json:"media_retry,omitempty" gorm:"serializer:json;type:text"`
+	ID                     int64                               `json:"-" gorm:"primaryKey"`
 	VideoPoolScope         `gorm:"embedded"`
 	Resolution             string                    `json:"resolution" gorm:"type:varchar(16);not null;uniqueIndex:uidx_video_pool,priority:5"`
 	Revision               string                    `json:"revision" gorm:"type:varchar(64);not null"`
@@ -134,7 +136,7 @@ func VideoPoolsForRoute(group, name, resolution string, userID, typeID int) (map
 }
 
 func (row *VideoRoutingPool) normalize() error {
-	if row == nil || !row.Valid() || !ValidVideoResolution(row.Resolution) || (row.Mode != RoutingModePriority && row.Mode != RoutingModeSmart) ||
+	if row == nil || row.MediaRetry.Validate() != nil || !row.Valid() || !ValidVideoResolution(row.Resolution) || (row.Mode != RoutingModePriority && row.Mode != RoutingModeSmart) ||
 		row.MaxConcurrent < 0 || row.MaxConcurrent > 100000 || row.WindowMinutes < 1 || row.WindowMinutes > 1440 ||
 		row.MinSamples < 1 || row.MinSamples > 100 || !(row.TargetSecondsPerSecond >= 0 && row.TargetSecondsPerSecond <= 86400) ||
 		row.FailureThreshold < 0 || row.FailureThreshold > 100 || row.CooldownSeconds < 0 || row.CooldownSeconds > 86400 ||

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
@@ -88,7 +87,7 @@ func serveTaskPluginImageProtocol(c *gin.Context, pinned pluginruntime.PinnedEnd
 		respondTaskPluginImageError(c, taskErr)
 		return
 	}
-	if outcome == nil || outcome.Task == nil || outcome.Task.Platform != constant.TaskPlatform(pinned.Plugin.Meta.Key) {
+	if outcome == nil || outcome.Task == nil || !bindMediaPresenter(&pinned, outcome.Task) {
 		logger.LogError(c, common.LogText("task protocol submission returned an invalid durable outcome"))
 		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task protocol request failed")
 		return
@@ -111,6 +110,10 @@ func serveTaskPluginImageProtocol(c *gin.Context, pinned pluginruntime.PinnedEnd
 		taskErr = service.TaskErrorWrapper(errors.New(reason), "image_generation_failed", http.StatusBadRequest, common.UpstreamAddresses(c)...)
 		taskErr.LocalError = true
 		respondTaskPluginImageError(c, taskErr)
+		return
+	}
+	if !bindMediaPresenter(&pinned, task) {
+		respondPluginProtocolError(c, http.StatusBadGateway, "task_protocol_error", "Task protocol request failed")
 		return
 	}
 	view, err := service.BuildTaskPluginView(task)
@@ -201,6 +204,20 @@ func waitTaskPluginImageTask(c *gin.Context, task *model.Task, deps pluginProtoc
 // same code path as the scheduled task poller, including status CAS and
 // completion settlement.
 func pollTaskPluginImageTask(ctx context.Context, task *model.Task) error {
+	if task.PrivateData.MediaRetry != nil {
+		// The scheduler may have replaced this attempt since the last tick.
+		current, ok, err := model.GetByTaskId(task.UserId, task.TaskID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("image task unavailable")
+		}
+		*task = *current
+		if task.Status == model.TaskStatusRetrying || task.Status == model.TaskStatusSuccess || task.Status == model.TaskStatusFailure {
+			return nil
+		}
+	}
 	upstreamID := task.GetUpstreamTaskID()
 	if upstreamID == "" {
 		return errors.New("task has no upstream id")

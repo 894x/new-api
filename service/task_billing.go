@@ -85,17 +85,21 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 	}
 	appendTaskLogInfo(task, other)
 	attachQuotaSaturation(c, info, other)
-	model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
-		Task:      task,
-		ChannelId: info.ChannelId,
-		ModelName: info.OriginModelName,
-		TokenName: tokenName,
-		Quota:     info.PriceData.Quota,
-		Content:   logContent,
-		TokenId:   info.TokenId,
-		Group:     info.UsingGroup,
-		Other:     other,
-	})
+	// A retryable async task has no winning channel until terminal settlement.
+	// Preserve reservation accounting here and emit its usage row there.
+	if task == nil || task.PrivateData.MediaRetry == nil {
+		model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
+			Task:      task,
+			ChannelId: info.ChannelId,
+			ModelName: info.OriginModelName,
+			TokenName: tokenName,
+			Quota:     info.PriceData.Quota,
+			Content:   logContent,
+			TokenId:   info.TokenId,
+			Group:     info.UsingGroup,
+			Other:     other,
+		})
+	}
 	if len(decisions) == 0 || !decisions[0].Applied {
 		model.UpdateUserUsedQuotaAndRequestCount(info.UserId, info.PriceData.Quota)
 		model.UpdateChannelUsedQuota(info.ChannelId, info.PriceData.Quota)
@@ -480,6 +484,9 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 		}
 	}
 
+	if task.PrivateData.MediaRetry != nil {
+		return true
+	} // No provisional consumption row was emitted.
 	other := taskBillingOther(task)
 	other.SetPublic("task_id", task.TaskID)
 	other.SetPublic("reason", reason)
@@ -626,7 +633,7 @@ func applyTaskQuotaDelta(ctx context.Context, task *model.Task, actualQuota int,
 
 func recordTaskQuotaDeltaLog(task *model.Task, preConsumedQuota int, actualQuota int, reason *common.Message, clamps ...*common.QuotaClamp) {
 	quotaDelta := actualQuota - preConsumedQuota
-	if quotaDelta == 0 {
+	if task.PrivateData.MediaRetry != nil || quotaDelta == 0 {
 		return
 	}
 	logType := model.LogTypeConsume

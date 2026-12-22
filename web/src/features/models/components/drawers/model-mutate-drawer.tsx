@@ -51,6 +51,7 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
   Sheet,
@@ -76,6 +77,7 @@ import { getNameRuleOptions, ENDPOINT_TEMPLATES } from '../../constants'
 import { modelsQueryKeys, vendorsQueryKeys } from '../../lib'
 import {
   modelFormSchema,
+  modelCategoryLabels,
   MODEL_FORM_DEFAULT_VALUES,
   transformModelToFormDefaults,
   transformFormDataToModelPayload,
@@ -406,6 +408,32 @@ export function ModelMutateDrawer(props: {
                         )}
                       />
 
+                      <FormField
+                        control={form.control}
+                        name='model_category'
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t('Model category')}</FormLabel>
+                            <FormControl>
+                              <NativeSelect {...field} className='w-full'>
+                                {Object.entries(modelCategoryLabels).map(
+                                  ([key, label]) => (
+                                    <NativeSelectOption key={key} value={key}>
+                                      {t(label)}
+                                    </NativeSelectOption>
+                                  )
+                                )}
+                              </NativeSelect>
+                            </FormControl>
+                            <FormDescription>
+                              {t(
+                                'Auto detection uses the requested output to choose a retry policy.'
+                              )}
+                            </FormDescription>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
                       <FormField
                         control={form.control}
                         name='vendor_id'

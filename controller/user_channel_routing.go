@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/chat_early_chunk_setting"
+	"github.com/QuantumNous/new-api/setting/dynamic_routing_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -36,30 +37,31 @@ type userChannelRoutingRow struct {
 }
 
 type userChannelRoutingResponse struct {
-	ServiceTypeID        int                             `json:"service_type_id,omitempty"`
-	ServiceTypeName      string                          `json:"service_type_name,omitempty"`
-	Models               []string                        `json:"models"`
-	ConfiguredModels     []string                        `json:"configured_models"`
-	ConfiguredKeyGroups  map[string][]string             `json:"configured_key_groups"`
-	KeyGroups            map[string]string               `json:"key_groups"`
-	Model                string                          `json:"model"`
-	RoutingGroup         string                          `json:"routing_group,omitempty"`
-	Revision             string                          `json:"revision"`
-	Channels             []userChannelRoutingRow         `json:"channels"`
-	UserID               int                             `json:"user_id"`
-	Username             string                          `json:"username"`
-	UserRole             int                             `json:"user_role"`
-	ModelGroups          map[string][]string             `json:"model_groups,omitempty"`
-	Source               string                          `json:"source,omitempty"`
-	Mode                 string                          `json:"mode,omitempty"`
-	StrategyMode         string                          `json:"strategy_mode"`
-	StrategyRevision     string                          `json:"strategy_revision"`
-	StrategyUserOverride bool                            `json:"strategy_user_override"`
-	EarlyChunk           *chat_early_chunk_setting.Pool  `json:"early_chunk,omitempty"`
-	MaxTTFTMS            int64                           `json:"max_ttft_ms"`
-	MaxTPOTMS            int64                           `json:"max_tpot_ms"`
-	Configured           bool                            `json:"configured"`
-	PoolChannels         []model.ModelRoutingPoolChannel `json:"pool_channels,omitempty"`
+	ServiceTypeID        int                                 `json:"service_type_id,omitempty"`
+	ServiceTypeName      string                              `json:"service_type_name,omitempty"`
+	Models               []string                            `json:"models"`
+	ConfiguredModels     []string                            `json:"configured_models"`
+	ConfiguredKeyGroups  map[string][]string                 `json:"configured_key_groups"`
+	KeyGroups            map[string]string                   `json:"key_groups"`
+	Model                string                              `json:"model"`
+	RoutingGroup         string                              `json:"routing_group,omitempty"`
+	Revision             string                              `json:"revision"`
+	Channels             []userChannelRoutingRow             `json:"channels"`
+	UserID               int                                 `json:"user_id"`
+	Username             string                              `json:"username"`
+	UserRole             int                                 `json:"user_role"`
+	ModelGroups          map[string][]string                 `json:"model_groups,omitempty"`
+	Source               string                              `json:"source,omitempty"`
+	Mode                 string                              `json:"mode,omitempty"`
+	StrategyMode         string                              `json:"strategy_mode"`
+	StrategyRevision     string                              `json:"strategy_revision"`
+	StrategyUserOverride bool                                `json:"strategy_user_override"`
+	MediaRetry           *dynamic_routing_setting.MediaRetry `json:"media_retry,omitempty"`
+	EarlyChunk           *chat_early_chunk_setting.Pool      `json:"early_chunk,omitempty"`
+	MaxTTFTMS            int64                               `json:"max_ttft_ms"`
+	MaxTPOTMS            int64                               `json:"max_tpot_ms"`
+	Configured           bool                                `json:"configured"`
+	PoolChannels         []model.ModelRoutingPoolChannel     `json:"pool_channels,omitempty"`
 }
 
 // GET without model lists selectable and previously configured public models.
@@ -339,6 +341,7 @@ func GetUserChannelRouting(c *gin.Context) {
 			if strategy.RoutingGroup == routingGroup {
 				response.StrategyMode, response.StrategyRevision = strategy.Mode, strategy.Revision
 				response.EarlyChunk = strategy.EarlyChunk
+				response.MediaRetry = strategy.MediaRetry
 			}
 		}
 		strategy, err := param.RoutingStrategy(routingGroup)

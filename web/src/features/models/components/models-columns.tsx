@@ -41,6 +41,7 @@ import { getModelIcon } from '@/lib/lobe-icon'
 
 import { getNameRuleConfig } from '../constants'
 import { parseModelTags, formatEndpointsDisplay } from '../lib'
+import { modelCategoryLabels } from '../lib/model-form'
 import { getModelChannelState } from '../lib/model-utils'
 import type { Model, Vendor } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
@@ -302,6 +303,13 @@ export function useModelsColumns(
         enableHiding: false,
         size: canPrice ? 170 : 105,
         cell: ({ row }) => <DataTableRowActions row={row} />,
+      },
+      {
+        accessorKey: 'model_category',
+        header: t('Model category'),
+        enableSorting: false,
+        cell: ({ row }) =>
+          t(modelCategoryLabels[row.original.model_category || 'auto']),
       },
       {
         accessorKey: 'status',

@@ -1,10 +1,32 @@
 package dynamic_routing_setting
 
-import "github.com/QuantumNous/new-api/setting/chat_early_chunk_setting"
+import (
+	"errors"
+	"github.com/QuantumNous/new-api/setting/chat_early_chunk_setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+)
+
+type MediaRetry struct {
+	MaxRetries  *int   `json:"max_retries,omitempty"`
+	StatusCodes string `json:"status_codes,omitempty"`
+	OnFailure   *bool  `json:"on_failure,omitempty"`
+}
+
+func (r *MediaRetry) Validate() error {
+	if r == nil {
+		return nil
+	}
+	if r.MaxRetries != nil && (*r.MaxRetries < 0 || *r.MaxRetries > 99) {
+		return errors.New("invalid media retry limit")
+	}
+	_, err := operation_setting.ParseHTTPStatusCodeRanges(r.StatusCodes)
+	return err
+}
 
 // Overrides contains only pool-adjustable tuning. Nil fields inherit the
 // current system default; explicit zero remains a value and is validated.
 type Overrides struct {
+	MediaRetry     *MediaRetry                    `json:"media_retry,omitempty"`
 	ChatEarlyChunk *chat_early_chunk_setting.Pool `json:"chat_early_chunk,omitempty"`
 	// ChatPrefixEnabled is resolved by the gateway, independently of scheduling mode.
 	ChatPrefixEnabled             *bool    `json:"chat_prefix_enabled,omitempty"`
@@ -30,6 +52,9 @@ type Overrides struct {
 func (overrides *Overrides) Resolve(base DynamicRoutingSetting) (DynamicRoutingSetting, error) {
 	base.Enabled = true
 	if overrides != nil {
+		if err := overrides.MediaRetry.Validate(); err != nil {
+			return base, err
+		}
 		if err := overrides.ChatEarlyChunk.Validate(); err != nil {
 			return base, err
 		}

@@ -141,9 +141,14 @@ func TestGroupModelMatrixDatabaseMatrix(t *testing.T) {
 				internalChannel := model.Channel{Id: 9902, Type: 1, Name: "Internal", Models: "upstream-only", Group: "internal", Status: common.ChannelStatusEnabled}
 				require.NoError(t, db.Create(&internalChannel).Error)
 				require.NoError(t, internalChannel.AddAbilities(nil))
+				sameName := model.Channel{Id: 9903, Type: 1, Name: channel.Name, Models: "model-a,model-a@effort:high", Group: "vip,internal", Status: common.ChannelStatusEnabled}
+				require.NoError(t, db.Create(&sameName).Error)
+				require.NoError(t, sameName.AddAbilities(nil))
 				mapping := `{"model-a":"upstream-only","model-b":"model-a"}`
 				require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", channel.Id).Update("model_mapping", mapping).Error)
 				t.Cleanup(func() {
+					require.NoError(t, db.Where("channel_id = ?", sameName.Id).Delete(&model.Ability{}).Error)
+					require.NoError(t, db.Delete(&sameName).Error)
 					require.NoError(t, db.Where("channel_id = ?", internalChannel.Id).Delete(&model.Ability{}).Error)
 					require.NoError(t, db.Delete(&internalChannel).Error)
 					require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", channel.Id).Update("model_mapping", channel.ModelMapping).Error)
@@ -175,8 +180,14 @@ func TestGroupModelMatrixDatabaseMatrix(t *testing.T) {
 					var response struct {
 						Success bool
 						Data    struct {
-							Groups    []string
-							Models    []string
+							Groups   []string
+							Models   []string
+							Channels []struct {
+								ID     int
+								Name   string
+								Groups []string
+								Models []string
+							}
 							Available map[string][]string
 							Config    model.GroupModelAccess
 						}
@@ -188,10 +199,23 @@ func TestGroupModelMatrixDatabaseMatrix(t *testing.T) {
 						assert.Equal(t, []string{"model-a", "model-b"}, response.Data.Models, "public aliases remain visible, including IDs also used as mapping targets")
 						assert.ElementsMatch(t, []string{"model-a", "model-b"}, response.Data.Available["vip"])
 						assert.Len(t, response.Data.Available, 1, "internal groups must not expose converted model IDs")
+						require.Len(t, response.Data.Channels, 2)
+						option := response.Data.Channels[0]
+						assert.Equal(t, channel.Id, option.ID)
+						assert.Equal(t, channel.Name, option.Name)
+						assert.Equal(t, []string{"vip"}, option.Groups)
+						assert.Equal(t, response.Data.Models, option.Models)
+						other := response.Data.Channels[1]
+						assert.Equal(t, sameName.Id, other.ID)
+						assert.Equal(t, sameName.Name, other.Name)
+						assert.Equal(t, []string{"vip"}, other.Groups)
+						assert.Equal(t, []string{"model-a"}, other.Models)
 					} else {
-						assert.Empty(t, response.Data.Groups, "no public groups must not fall back to internal groups")
-						assert.Empty(t, response.Data.Models, "internal abilities and saved policies must not restore model columns")
+						assert.Equal(t, []string{}, response.Data.Groups, "no public groups must not fall back to internal groups")
+						assert.Equal(t, []string{}, response.Data.Models, "internal abilities and saved policies must not restore model columns")
 						assert.Empty(t, response.Data.Available)
+						assert.NotNil(t, response.Data.Channels)
+						assert.Empty(t, response.Data.Channels)
 					}
 					assert.Equal(t, hiddenConfig, response.Data.Config, "hidden policies must survive matrix saves")
 				}

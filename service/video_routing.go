@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/dynamic_routing_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 )
@@ -113,7 +114,7 @@ func (v *VideoRoute) modelPool() *model.ModelRoutingPool {
 		return v.Default
 	}
 	// Text TTFT/TPOT scheduling never runs for a video subpool.
-	return &model.ModelRoutingPool{ServiceTypeID: v.Pool.ServiceTypeID, RoutingGroup: v.Scope.RoutingGroup, Model: v.Scope.Model, Mode: model.RoutingModePriority, Channels: v.Pool.Channels, Revision: v.Pool.Revision}
+	return &model.ModelRoutingPool{Tuning: &dynamic_routing_setting.Overrides{MediaRetry: v.Pool.MediaRetry}, ServiceTypeID: v.Pool.ServiceTypeID, RoutingGroup: v.Scope.RoutingGroup, Model: v.Scope.Model, Mode: model.RoutingModePriority, Channels: v.Pool.Channels, Revision: v.Pool.Revision}
 }
 
 type VideoCandidate struct {

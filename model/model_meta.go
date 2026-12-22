@@ -33,6 +33,7 @@ type BoundChannel struct {
 }
 
 type Model struct {
+	ModelCategory      string         `json:"model_category,omitempty" gorm:"size:16" binding:"omitempty,oneof=auto text image video other"`
 	Id                 int            `json:"id"`
 	ModelName          string         `json:"model_name" gorm:"size:128;not null;uniqueIndex:uk_model_name_delete_at,priority:1"`
 	Description        string         `json:"description,omitempty" gorm:"type:text"`
@@ -273,7 +274,7 @@ func (mi *Model) Update() error {
 		}
 		mi.UpdatedTime = common.GetTimestamp()
 		return tx.Model(&Model{}).Where("id = ?", mi.Id).
-			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "doc_enabled", "sync_official", "name_rule", "updated_time").Updates(mi).Error
+			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "model_category", "status", "doc_enabled", "sync_official", "name_rule", "updated_time").Updates(mi).Error
 	})
 }
 

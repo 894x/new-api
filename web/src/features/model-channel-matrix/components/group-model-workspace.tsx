@@ -25,7 +25,7 @@ import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { Link2Off } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { Combobox } from '@/components/ui/combobox'
 import { Skeleton } from '@/components/ui/skeleton'
 import { routingPoolKeys } from '@/features/model-routing/api'
 import { FormNavigationGuard } from '@/features/system-settings/components/form-navigation-guard'
@@ -76,6 +76,7 @@ export function GroupModelWorkspace(props: {
   } | null>(null)
   const [groupFilter, setGroupFilter] = useState('')
   const [modelFilter, setModelFilter] = useState('')
+  const [channelId, setChannelId] = useState('')
   const [modelPage, setModelPage] = useState(1)
   const dirty = draft !== null
   const notifyDirty = useEffectEvent(props.onDirtyChange)
@@ -111,11 +112,17 @@ export function GroupModelWorkspace(props: {
   if (query.isError) return <ErrorState onRetry={() => void query.refetch()} />
   const data = query.data
   const config = draft?.config ?? data.config
-  const groups = data.groups.filter((group) =>
-    group.toLowerCase().includes(groupFilter.toLowerCase())
+  const channels = data.channels ?? []
+  const channel = channels.find((item) => String(item.id) === channelId)
+  const groupOptions = channel?.groups ?? data.groups
+  const modelOptions = channel?.models ?? data.models
+  const groupTerm = groupFilter.trim().toLowerCase()
+  const modelTerm = modelFilter.trim().toLowerCase()
+  const groups = groupOptions.filter((group) =>
+    group.toLowerCase().includes(groupTerm)
   )
-  const models = data.models.filter((model) =>
-    model.toLowerCase().includes(modelFilter.toLowerCase())
+  const models = modelOptions.filter((model) =>
+    model.toLowerCase().includes(modelTerm)
   )
   const currentModelPage = Math.min(
     modelPage,
@@ -125,23 +132,49 @@ export function GroupModelWorkspace(props: {
     <div className='flex min-h-0 min-w-0 flex-1 flex-col gap-3'>
       <FormNavigationGuard when={dirty} />
       <div className='flex flex-wrap items-center gap-2'>
-        <Input
-          className='w-full sm:w-56'
-          aria-label={t('Search groups')}
-          placeholder={t('Search groups')}
-          value={groupFilter}
-          onChange={(event) => setGroupFilter(event.target.value)}
-        />
-        <Input
-          className='w-full sm:w-64'
-          aria-label={t('Search models')}
-          placeholder={t('Search models')}
-          value={modelFilter}
-          onChange={(event) => {
-            setModelFilter(event.target.value)
-            setModelPage(1)
-          }}
-        />
+        <div
+          role='group'
+          aria-label={t('Filters')}
+          className='grid w-full min-w-0 grid-cols-1 gap-2 sm:max-w-3xl sm:grow sm:basis-[32rem] sm:grid-cols-3'
+        >
+          <Combobox
+            allowCustomValue
+            aria-label={t('Search groups')}
+            placeholder={t('Search groups')}
+            emptyText={t('No results found')}
+            options={groupOptions.map((value) => ({ value, label: value }))}
+            value={groupFilter}
+            onValueChange={(value) => setGroupFilter(value ?? '')}
+          />
+          <Combobox
+            allowCustomValue
+            aria-label={t('Search models')}
+            placeholder={t('Search models')}
+            emptyText={t('No results found')}
+            options={modelOptions.map((value) => ({ value, label: value }))}
+            value={modelFilter}
+            onValueChange={(value) => {
+              setModelFilter(value ?? '')
+              setModelPage(1)
+            }}
+          />
+          <Combobox
+            aria-label={t('Search channels')}
+            placeholder={t('Channel name or ID')}
+            options={[
+              { value: '', label: t('All channels') },
+              ...channels.map((item) => ({
+                value: String(item.id),
+                label: `${item.name} #${item.id}`,
+              })),
+            ]}
+            value={channel ? channelId : ''}
+            onValueChange={(value) => {
+              setChannelId(value ?? '')
+              setModelPage(1)
+            }}
+          />
+        </div>
         {groups.length > 0 && models.length > 0 && (
           <span
             id={noChannelId}
@@ -151,7 +184,7 @@ export function GroupModelWorkspace(props: {
             {t('No channel')}
           </span>
         )}
-        <div className='flex flex-1 justify-end gap-2'>
+        <div className='ms-auto flex shrink-0 gap-2'>
           <Button
             variant='outline'
             disabled={save.isPending || (!dirty && query.isFetching)}

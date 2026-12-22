@@ -44,7 +44,7 @@ func ExpireTaskSubmission(ctx context.Context, id, cutoff, now int64) (*Task, bo
 			return err
 		}
 		pending := task.PrivateData.PendingSubmission
-		if pending == nil || task.SubmitTime >= cutoff || task.Progress == "100%" || task.Status == TaskStatusSuccess || task.Status == TaskStatusFailure ||
+		if pending == nil || task.Status == TaskStatusRetrying || task.SubmitTime >= cutoff || task.Progress == "100%" || task.Status == TaskStatusSuccess || task.Status == TaskStatusFailure ||
 			(task.BillingReady != nil && !*task.BillingReady) {
 			return nil
 		}
@@ -60,6 +60,9 @@ func ExpireTaskSubmission(ctx context.Context, id, cutoff, now int64) (*Task, bo
 		}
 		task.SetData(map[string]any{"error": map[string]any{"code": code, "stage": pending.Stage, "message": task.FailReason}})
 		pending.Body, pending.MediaPolicy = nil, nil
+		if state := task.PrivateData.MediaRetry; state != nil {
+			state.Body = nil
+		}
 		result := tx.Model(&task).Select("status", "progress", "finish_time", "fail_reason", "private_data", "data").Updates(&task)
 		won = result.Error == nil && result.RowsAffected == 1
 		return result.Error
@@ -81,7 +84,7 @@ func ClaimTaskSubmission(ctx context.Context, id int64, now int64) (*Task, bool,
 			return err
 		}
 		pending := task.PrivateData.PendingSubmission
-		if pending == nil || task.Status == TaskStatusFailure || task.Status == TaskStatusSuccess ||
+		if pending == nil || task.Status == TaskStatusRetrying || task.Status == TaskStatusFailure || task.Status == TaskStatusSuccess ||
 			(task.BillingReady != nil && !*task.BillingReady) || pending.LeaseUntil > now {
 			return nil
 		}
@@ -108,7 +111,7 @@ func UpdateClaimedTaskSubmission(ctx context.Context, task *Task, leaseID string
 			return err
 		}
 		pending := current.PrivateData.PendingSubmission
-		if pending == nil || pending.LeaseID != leaseID ||
+		if pending == nil || current.Status == TaskStatusRetrying || pending.LeaseID != leaseID ||
 			current.Status == TaskStatusFailure || current.Status == TaskStatusSuccess {
 			return nil
 		}

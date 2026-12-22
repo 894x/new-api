@@ -16,11 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Check, ChevronsUpDown } from '@/components/icons'
 import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
+import { Check, ChevronsUpDown } from '@/components/icons'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
@@ -299,6 +299,7 @@ export function ComboboxInput({
           setSearchValue('')
         }}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return
           handleKeyDown(event)
           if (!event.defaultPrevented) onKeyDown?.(event)
         }}

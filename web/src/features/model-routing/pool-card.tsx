@@ -61,6 +61,8 @@ import {
 import { DiscountRoutingFields } from './discount-routing-fields'
 import { earlyChunkPoolSchema } from './early-chunk'
 import { EarlyChunkSettings } from './early-chunk-settings'
+import { mediaRetrySchema } from './media-retry'
+import { MediaRetryFields } from './media-retry-fields'
 import { PoolCardHeader } from './pool-card-title'
 import { PoolChannelList } from './pool-channel-list'
 import { PoolModeSelect } from './pool-mode-select'
@@ -77,6 +79,7 @@ const poolFormSchema = z.object({
     .extend({
       chat_prefix_enabled: z.boolean().optional(),
       chat_early_chunk: earlyChunkPoolSchema.optional(),
+      media_retry: mediaRetrySchema.optional(),
     }),
   max_ttft_ms: z.number().int().min(1).max(3600000),
   max_tpot_ms: z.number().int().min(1).max(60000),
@@ -257,7 +260,8 @@ export function PoolCard(props: {
     setTuningOpen(true)
   }
   const handleInvalid = (errors: FieldErrors<PoolFormValues>) => {
-    if (errors.tuning) revealTuning()
+    if (errors.tuning?.media_retry) setSettingsOpen(true)
+    else if (errors.tuning) revealTuning()
   }
   const validateAndSave = (data: PoolFormValues) => {
     form.clearErrors()
@@ -265,6 +269,7 @@ export function PoolCard(props: {
       ([key, value]) =>
         key !== 'chat_prefix_enabled' &&
         key !== 'chat_early_chunk' &&
+        key !== 'media_retry' &&
         value !== undefined
     )
     if (numericTuning.length > 0) {
@@ -421,6 +426,13 @@ export function PoolCard(props: {
             </p>
           </div>
           {videoControl}
+          <MediaRetryFields
+            value={values.tuning.media_retry}
+            disabled={disabled}
+            onChange={(value) =>
+              form.setValue('tuning.media_retry', value, { shouldDirty: true })
+            }
+          />
           <EarlyChunkSettings
             value={values.tuning.chat_early_chunk}
             disabled={disabled}

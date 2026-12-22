@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	hostdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/groupdiscount"
 	commonRelay "github.com/QuantumNous/new-api/relay/common"
@@ -25,7 +26,7 @@ func (t TaskStatus) ToVideoStatus() string {
 	switch t {
 	case TaskStatusNotStart, TaskStatusQueued, TaskStatusSubmitted:
 		status = dto.VideoStatusQueued
-	case TaskStatusInProgress:
+	case TaskStatusInProgress, TaskStatusRetrying:
 		status = dto.VideoStatusInProgress
 	case TaskStatusSuccess:
 		status = dto.VideoStatusCompleted
@@ -45,6 +46,7 @@ const (
 	TaskStatusFailure               = "FAILURE"
 	TaskStatusSuccess               = "SUCCESS"
 	TaskStatusUnknown               = "UNKNOWN"
+	TaskStatusRetrying   TaskStatus = "RETRYING"
 )
 
 // TaskRefundLegacyCutoff separates tasks created before timeout refunds were
@@ -125,7 +127,33 @@ func (m Properties) Value() (driver.Value, error) {
 	return string(b), nil
 }
 
+type MediaRetryPolicy struct {
+	Kind        string `json:"kind"`
+	MaxRetries  int    `json:"max_retries"`
+	StatusCodes string `json:"status_codes"`
+	Inherited   bool   `json:"inherited,omitempty"`
+	OnFailure   bool   `json:"on_failure"`
+}
+
+// TaskMediaRetry is private to the scheduler. Never persist a client token,
+// cookie or the selected provider's request headers in the replay envelope.
+type TaskMediaRetry struct {
+	Policy          MediaRetryPolicy        `json:"policy"`
+	Channels        []int                   `json:"channels"`
+	Body            []byte                  `json:"body,omitempty"`
+	ContentType     string                  `json:"content_type,omitempty"`
+	IdempotencyKey  string                  `json:"idempotency_key,omitempty"`
+	ResponseFormat  string                  `json:"response_format,omitempty"`
+	Model           string                  `json:"model"`
+	Protocol        string                  `json:"protocol,omitempty"`
+	NativeRoute     string                  `json:"native_route,omitempty"`
+	Plugin          string                  `json:"plugin,omitempty"`
+	InitialPlatform constant.TaskPlatform   `json:"initial_platform"`
+	Filters         []hostdto.ChannelFilter `json:"filters,omitempty"`
+}
+
 type TaskPrivateData struct {
+	MediaRetry          *TaskMediaRetry        `json:"media_retry,omitempty"`
 	GrossProfit         *TaskCostSnapshot      `json:"gross_profit,omitempty"`
 	VideoRouting        *VideoRouteSnapshot    `json:"video_routing,omitempty"`
 	PendingSubmission   *TaskPendingSubmission `json:"pending_submission,omitempty"`
@@ -270,7 +298,7 @@ func (p TaskPrivateData) Value() (driver.Value, error) {
 		p.VideoRouting == nil && p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
 		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil && p.GrossProfit == nil &&
 		!p.ResponsesBackground && p.Usage == nil && p.AssetReferences == nil &&
-		len(p.PluginState) == 0 && p.PollFailures == 0 && !p.ResultDiscarded && p.PendingSubmission == nil {
+		len(p.PluginState) == 0 && p.PollFailures == 0 && !p.ResultDiscarded && p.PendingSubmission == nil && p.MediaRetry == nil {
 		return nil, nil
 	}
 	// 同 Properties.Value:string 避免 PG simple protocol 的 bytea 编码。
@@ -540,11 +568,14 @@ func GetTaskForProtocolObservation(ctx context.Context, userID int, platform con
 	}
 	var task Task
 	err := DB.WithContext(ctx).
-		Where("user_id = ? AND platform = ? AND task_id = ?", userID, platform, taskID).
+		Where("user_id = ? AND task_id = ?", userID, taskID).
 		First(&task).Error
 	exists, err := RecordExist(err)
 	if err != nil || !exists {
 		return nil, exists, err
+	}
+	if task.Platform != platform && (task.PrivateData.MediaRetry == nil || task.PrivateData.MediaRetry.InitialPlatform != platform) {
+		return nil, false, nil
 	}
 	return &task, true, nil
 }
@@ -763,7 +794,22 @@ func GetTaskBillingState(id int64) (*Task, error) {
 // falls back to INSERT ON CONFLICT when the WHERE-guarded UPDATE matches
 // zero rows, which silently bypasses the CAS guard.
 func (t *Task) UpdateWithStatus(fromStatus TaskStatus) (bool, error) {
-	result := DB.Model(t).Where("status = ?", fromStatus).Select("*").Updates(t)
+	return t.UpdateFromAttempt(fromStatus, t.ChannelId)
+}
+
+// Fence stale pollers even if the replacement later has the same status.
+func (t *Task) UpdateFromAttempt(fromStatus TaskStatus, fromChannel int) (bool, error) {
+	if t.PrivateData.MediaRetry != nil && (t.Status == TaskStatusSuccess || t.Status == TaskStatusFailure) {
+		t.PrivateData.MediaRetry.Body = nil
+	}
+	if fromStatus == TaskStatusRetrying && t.ChannelId != fromChannel {
+		return t.commitMediaFailover(fromChannel)
+	}
+	query := DB.Model(t).Where("status = ?", fromStatus)
+	if t.PrivateData.MediaRetry != nil {
+		query = query.Where("channel_id = ?", fromChannel)
+	}
+	result := query.Select("*").Updates(t)
 	if result.Error != nil {
 		return false, result.Error
 	}
@@ -771,6 +817,14 @@ func (t *Task) UpdateWithStatus(fromStatus TaskStatus) (bool, error) {
 		t.RecordVideoRouting(time.Now().UnixMilli())
 	}
 	return result.RowsAffected > 0, nil
+}
+
+// ClaimMediaRetry moves exactly one attempt out of polling before any I/O.
+// A late poll from an older channel cannot win a subsequent generation.
+func (t *Task) ClaimMediaRetry(from TaskStatus) (bool, error) {
+	result := DB.Model(&Task{}).Where("id = ? AND status = ? AND channel_id = ?", t.ID, from, t.ChannelId).
+		Updates(map[string]any{"status": TaskStatusRetrying, "updated_at": time.Now().Unix()})
+	return result.RowsAffected == 1, result.Error
 }
 
 // TaskBulkUpdateByID performs an unconditional bulk UPDATE by primary key IDs.
@@ -867,4 +921,65 @@ func (t *Task) ToOpenAIVideo() *dto.OpenAIVideo {
 		}
 	}
 	return openAIVideo
+}
+
+// Publish a replacement and reassign the single existing accounting entry in
+// the same transaction. The monthly ledger validates the channel on both the
+// completion adjustment and the refund, so both must see the same owner.
+func (t *Task) commitMediaFailover(fromChannel int) (bool, error) {
+	won := false
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(t).Where("status = ? AND channel_id = ?", TaskStatusRetrying, fromChannel).Select("*").Updates(t)
+		if result.Error != nil || result.RowsAffected != 1 {
+			return result.Error
+		}
+		bc := t.PrivateData.BillingContext
+		if bc == nil || bc.ChargeState != TaskChargeStateCharged || bc.RefundState != "" || t.Quota < 0 {
+			return ErrGroupModelDiscountAccountingConflict
+		}
+		if bc.DiscountSettlementID != "" {
+			var settlement GroupModelDiscountSettlement
+			if err := lockForUpdate(tx).Where("request_id = ?", bc.DiscountSettlementID).First(&settlement).Error; err != nil {
+				return err
+			}
+			if settlement.Status != GroupModelDiscountStatusSettled || settlement.AdjustmentRevision != 0 || settlement.ReverseAccountingApplied || settlement.CurrentChargedQuota != int64(t.Quota) || settlement.UserID != t.UserId {
+				return ErrGroupModelDiscountAccountingConflict
+			}
+			if err := validateGroupModelDiscountSettlementAccountingEvidence(settlement, BillingUsageDelta{UserID: t.UserId, ChannelID: fromChannel, QuotaDelta: t.Quota, RequestCountDelta: 1}); err != nil {
+				return err
+			}
+			result = tx.Model(&settlement).Where("accounting_channel_id = ?", fromChannel).Update("accounting_channel_id", t.ChannelId)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return ErrGroupModelDiscountAccountingConflict
+			}
+		}
+		if t.Quota > 0 {
+			// Lock the two counters in a stable order, even for opposite routes.
+			for _, id := range []int{min(fromChannel, t.ChannelId), max(fromChannel, t.ChannelId)} {
+				delta := t.Quota
+				if id == fromChannel {
+					delta = -delta
+				}
+				result = tx.Model(&Channel{}).Where("id = ?", id).Update("used_quota", gorm.Expr("used_quota + ?", delta))
+				if result.Error != nil {
+					return result.Error
+				}
+				if result.RowsAffected != 1 {
+					return ErrBillingUsageTargetNotFound
+				}
+			}
+		}
+		won = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	if won {
+		t.RecordVideoRouting(time.Now().UnixMilli())
+	}
+	return won, nil
 }

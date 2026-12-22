@@ -23,7 +23,14 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -89,6 +96,10 @@ function fixture(): GroupModelMatrixData {
   return {
     groups: ['default', 'vip'],
     models: ['model-a', 'model-b'],
+    channels: [
+      { id: 8, name: 'Alpha', groups: ['default', 'vip'], models: ['model-a'] },
+      { id: 42, name: 'Beta', groups: ['default'], models: ['model-b'] },
+    ],
     available: { default: ['model-a', 'model-b'], vip: ['model-a'] },
     config: {},
     revision: 'original',
@@ -130,6 +141,13 @@ test('shows groups as rows and models as columns with accessible allow controls'
   const region = await screen.findByRole('region', {
     name: 'Group-model matrix',
   })
+  const filters = screen.getByRole('group', { name: 'Filters' })
+  expect(filters).toHaveClass(
+    'grid-cols-1',
+    'sm:grid-cols-3',
+    'sm:basis-[32rem]'
+  )
+  expect(within(filters).getAllByRole('combobox')).toHaveLength(3)
   expect(
     within(region).getByRole('columnheader', { name: 'model-a' })
   ).toBeVisible()
@@ -200,8 +218,11 @@ test('shows all groups without paging and keeps edits when filtering past the fo
   expect(
     screen.queryByRole('navigation', { name: 'Groups' })
   ).not.toBeInTheDocument()
-  const filter = screen.getByRole('textbox', { name: 'Search groups' })
+  const filter = screen.getByRole('combobox', { name: 'Search groups' })
   await user.type(filter, '21')
+  expect(screen.getByRole('option', { name: 'group-21' })).toBeVisible()
+  await user.keyboard('{ArrowDown}{Enter}')
+  expect(filter).toHaveValue('group-21')
   expect(screen.getAllByRole('rowheader')).toHaveLength(1)
   expect(screen.getByText('Groups · 1')).toBeVisible()
   await user.click(screen.getByRole('checkbox'))
@@ -209,6 +230,52 @@ test('shows all groups without paging and keeps edits when filtering past the fo
   expect(
     screen.getByRole('checkbox', { name: 'Allow group-21 to use model-a' })
   ).not.toBeChecked()
+})
+
+test('input method navigation does not accept a suggested group before composition ends', async () => {
+  mountWorkspace()
+  const user = userEvent.setup()
+  const group = await screen.findByRole('combobox', { name: 'Search groups' })
+  await user.type(group, 'vi')
+  fireEvent.compositionStart(group)
+  fireEvent.keyDown(group, { key: 'ArrowDown', isComposing: true })
+  expect(group).not.toHaveAttribute('aria-activedescendant')
+  fireEvent.keyDown(group, { key: 'Enter', isComposing: true })
+  expect(group).toHaveValue('vi')
+  expect(group).toHaveAttribute('aria-expanded', 'true')
+  fireEvent.compositionEnd(group)
+  await user.keyboard('{ArrowDown}{Enter}')
+  expect(group).toHaveValue('vip')
+})
+
+test('channel suggestions match names and IDs and limit both matrix axes without dropping edits', async () => {
+  mountWorkspace()
+  const user = userEvent.setup()
+  const vipCell = { name: 'Allow vip to use model-a' }
+  await user.click(await screen.findByRole('checkbox', vipCell))
+  const channel = screen.getByRole('combobox', { name: 'Search channels' })
+  await user.click(channel)
+  await user.keyboard('beTA')
+  expect(screen.getByRole('option', { name: 'Beta #42' })).toBeVisible()
+  expect(screen.queryByRole('option', { name: 'Alpha #8' })).toBeNull()
+  await user.clear(channel)
+  await user.keyboard('42{ArrowDown}{Enter}')
+  expect(channel).toHaveValue('Beta #42')
+  expect(screen.getAllByRole('rowheader')).toHaveLength(1)
+  expect(screen.getAllByRole('checkbox')).toHaveLength(1)
+  expect(
+    screen.getByRole('checkbox', { name: 'Allow default to use model-b' })
+  ).toBeChecked()
+  const model = screen.getByRole('combobox', { name: 'Search models' })
+  await user.click(model)
+  expect(screen.queryByRole('option', { name: 'model-a' })).toBeNull()
+  await user.type(model, 'missing')
+  expect(screen.getByText('No results found')).toBeVisible()
+  expect(screen.queryByRole('table')).toBeNull()
+  await user.clear(model)
+  await user.click(channel)
+  await user.click(screen.getByRole('option', { name: 'All channels' }))
+  expect(screen.getByRole('checkbox', vipCell)).not.toBeChecked()
 })
 
 test('saves a whitelist while preserving selections outside model filters', async () => {
@@ -225,10 +292,10 @@ test('saves a whitelist while preserving selections outside model filters', asyn
       name: 'Allow default to use model-b',
     })
   )
-  await user.type(
-    screen.getByRole('textbox', { name: 'Search models' }),
-    'model-b'
-  )
+  const model = screen.getByRole('combobox', { name: 'Search models' })
+  await user.type(model, 'DEL-B')
+  await user.click(screen.getByRole('option', { name: 'model-b' }))
+  expect(model).toHaveValue('model-b')
   expect(
     screen.queryByRole('columnheader', { name: 'model-a' })
   ).not.toBeInTheDocument()

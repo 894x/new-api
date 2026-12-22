@@ -24,6 +24,12 @@ export type GroupModelAccess = Record<string, string[]>
 export interface GroupModelMatrixData {
   groups: string[]
   models: string[]
+  channels: {
+    id: number
+    name: string
+    groups: string[]
+    models: string[]
+  }[]
   available: Record<string, string[]>
   config: GroupModelAccess
   revision: string

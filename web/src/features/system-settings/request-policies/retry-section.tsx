@@ -28,6 +28,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 
 import { SettingsCard } from '../components/settings-card'
 import { safeNumberFieldProps } from '../utils/numeric-field'
@@ -80,6 +81,56 @@ export function RetrySection() {
             </FormItem>
           )}
         />
+        {(['Image', 'Video'] as const).map((kind) => (
+          <div key={kind} className='space-y-3 border-t pt-4'>
+            <FormField
+              control={form.control}
+              name={`${kind}RetryStatusCodes` as const}
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>
+                    {kind === 'Image'
+                      ? t('Image retry status codes')
+                      : t('Video retry status codes')}
+                  </FormLabel>
+                  <FormControl>
+                    <Input {...field} placeholder={t('Inherit global')} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name={`${kind}RetryOnFailure` as const}
+              render={({ field }) => (
+                <FormItem className='flex items-center justify-between gap-3'>
+                  <FormLabel>
+                    {kind === 'Image'
+                      ? t('Retry failed image generation')
+                      : t('Retry failed video generation')}
+                  </FormLabel>
+                  <FormControl>
+                    <Switch
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
+                  </FormControl>
+                </FormItem>
+              )}
+            />
+          </div>
+        ))}
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Leave codes blank to inherit. Custom lists replace the default and may include 400, 408, 504 and 524. Retrying timeouts can incur additional provider charges.'
+          )}
+        </p>
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Submission and generation failures share one retry limit. Each channel is tried once. Enabling generation retries retains the request until completion.'
+          )}
+        </p>
       </div>
     </SettingsCard>
   )

@@ -121,6 +121,7 @@ export interface Model {
   configured_channel_count?: number
   id: number
   model_name: string
+  model_category?: 'auto' | 'text' | 'image' | 'video' | 'other'
   description?: string
   icon?: string
   tags?: string
@@ -391,6 +392,9 @@ export interface PrefillGroupsResponse {
 export const modelFormSchema = z.object({
   id: z.number().optional(),
   model_name: z.string().min(1, 'Model name is required'),
+  model_category: z
+    .enum(['auto', 'text', 'image', 'video', 'other'])
+    .default('auto'),
   description: z.string().default(''),
   icon: z.string().default(''),
   tags: z.array(z.string()).default([]),

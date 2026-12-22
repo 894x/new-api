@@ -383,6 +383,10 @@ test('user pool early chunk overrides save with the user, model and group while 
     getSettingsField('combobox', { name: 'Early empty chunk' })
   )
   await userEvent.click(screen.getByRole('option', { name: 'Observe only' }))
+  await userEvent.type(
+    within(dialog).getByRole('spinbutton', { name: 'Maximum retries' }),
+    '2'
+  )
   await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
   await waitFor(() =>
     expect(patch).toHaveBeenCalledWith(
@@ -393,6 +397,7 @@ test('user pool early chunk overrides save with the user, model and group while 
         strategy: expect.objectContaining({
           mode: 'inherit',
           early_chunk: { mode: 'observe' },
+          media_retry: { max_retries: 2 },
         }),
       })
     )

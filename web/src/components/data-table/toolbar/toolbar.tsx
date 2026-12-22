@@ -17,12 +17,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { Table } from '@tanstack/react-table'
-import { ChevronDown, Loader2, X as Cross2Icon } from '@/components/icons'
 import * as React from 'react'
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ChevronDown, Loader2, X as Cross2Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import { useDebounce, useMediaQuery } from '@/hooks'
 import { cn } from '@/lib/utils'
@@ -49,6 +57,12 @@ type SearchDraft = {
   value: string
 }
 
+type SearchSuggestion = {
+  value: string
+  label: string
+  description?: string
+}
+
 export type DataTableToolbarProps<TData> = {
   table: Table<TData>
   /**
@@ -59,6 +73,12 @@ export type DataTableToolbarProps<TData> = {
    * Delay committing the default search input. Defaults to immediate updates.
    */
   searchDebounceMs?: number
+  /** Server-filtered suggestions for the committed search, with free text still allowed. */
+  searchSuggestions?: {
+    items: SearchSuggestion[]
+    loading: boolean
+    error?: string
+  }
   /**
    * Column id to filter on. When provided, the search input filters
    * a specific column. When omitted, the search input updates the
@@ -227,8 +247,7 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
     }
   }
 
-  const handleSearchChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const value = event.target.value
+  const handleSearchChange = (value: string) => {
     setSearchDraft({ baseValue: currentSearchValue, value })
 
     if (!isSearchComposing) {
@@ -249,11 +268,63 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
     queueSearchValue(value)
   }
 
-  const searchInput = (
+  const suggestions = props.searchSuggestions
+  const suggestionsPending =
+    suggestions &&
+    (suggestions.loading ||
+      isSearchComposing ||
+      searchValue.trim() !== currentSearchValue.trim())
+  const searchInput = suggestions ? (
+    <Combobox<SearchSuggestion>
+      items={suggestionsPending || suggestions.error ? [] : suggestions.items}
+      filter={null}
+      value={null}
+      inputValue={searchValue}
+      itemToStringLabel={(item) => item.label}
+      onInputValueChange={(value, details) => {
+        if (details.reason === 'input-change') handleSearchChange(value)
+      }}
+      onValueChange={(item) => {
+        if (!item) return
+        setSearchDraft(null)
+        commitSearchValue(item.value)
+      }}
+    >
+      <ComboboxInput
+        aria-label={placeholder}
+        triggerAriaLabel={placeholder}
+        placeholder={placeholder}
+        onCompositionStart={handleSearchCompositionStart}
+        onCompositionEnd={handleSearchCompositionEnd}
+        className='w-full sm:w-[200px] lg:w-[240px]'
+      />
+      <ComboboxContent>
+        <ComboboxEmpty>
+          {suggestionsPending
+            ? t('Loading...')
+            : (suggestions.error ?? t('No results found'))}
+        </ComboboxEmpty>
+        <ComboboxList>
+          {(item: SearchSuggestion) => (
+            <ComboboxItem key={item.value} value={item}>
+              <span className='min-w-0 break-all'>
+                {item.label}
+                {item.description && (
+                  <span className='text-muted-foreground block text-xs'>
+                    {item.description}
+                  </span>
+                )}
+              </span>
+            </ComboboxItem>
+          )}
+        </ComboboxList>
+      </ComboboxContent>
+    </Combobox>
+  ) : (
     <Input
       placeholder={placeholder}
       value={searchValue}
-      onChange={handleSearchChange}
+      onChange={(event) => handleSearchChange(event.target.value)}
       onCompositionStart={handleSearchCompositionStart}
       onCompositionEnd={handleSearchCompositionEnd}
       className='w-full sm:w-[200px] lg:w-[240px]'

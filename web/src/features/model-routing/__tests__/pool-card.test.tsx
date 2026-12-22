@@ -630,7 +630,9 @@ test.each([
       name: 'Prefix cache routing',
     })
     await userEvent.click(selector)
-    await userEvent.click(screen.getByRole('option', { name: label }))
+    await userEvent.click(
+      within(screen.getByRole('listbox')).getByRole('option', { name: label })
+    )
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(put).toHaveBeenLastCalledWith(
@@ -1636,4 +1638,47 @@ test('cache metrics display only numbers with partial-data details in the toolti
   await userEvent.click(screen.getByRole('button', { name: 'Settings: Alpha' }))
   const settings = screen.getByRole('dialog', { name: 'Settings: Alpha' })
   expect(within(settings).getByText('Monitoring unavailable')).toBeVisible()
+})
+
+test('the media retry override preserves zero and disabled instead of inheriting global values', async () => {
+  const pool = fixture()
+  const user = userEvent.setup()
+  const put = vi.spyOn(api, 'put').mockImplementation(async (_url, body) => ({
+    data: { success: true, data: { ...(body as object), revision: 'saved' } },
+  }))
+  mountCard(pool)
+  const settings = screen.getByRole('button', {
+    name: `Settings: ${pool.model}`,
+  })
+  await user.click(settings)
+  const panel = within(
+    screen.getByRole('dialog', { name: `Settings: ${pool.model}` })
+  )
+  fireEvent.change(panel.getByRole('spinbutton', { name: 'Maximum retries' }), {
+    target: { value: '0' },
+  })
+  await user.selectOptions(
+    panel.getByRole('combobox', { name: 'Retry failed generation' }),
+    'false'
+  )
+  fireEvent.change(
+    panel.getByRole('textbox', { name: 'Auto-retry status codes' }),
+    { target: { value: '408,504' } }
+  )
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith(
+      '/api/channel/routing-pool',
+      expect.objectContaining({
+        tuning: expect.objectContaining({
+          media_retry: {
+            max_retries: 0,
+            on_failure: false,
+            status_codes: '408,504',
+          },
+        }),
+      })
+    )
+  )
 })

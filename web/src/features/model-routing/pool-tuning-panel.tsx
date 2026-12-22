@@ -1,3 +1,7 @@
+import { useState } from 'react'
+import { useFormContext } from 'react-hook-form'
+import { useTranslation } from 'react-i18next'
+
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,10 +21,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { SlidersHorizontal } from '@/components/icons'
-import { useState } from 'react'
-import { useFormContext } from 'react-hook-form'
-import { useTranslation } from 'react-i18next'
-
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -82,7 +82,7 @@ function PoolTuningField(props: {
     'dynamic_routing_setting.'.length
   ) as Exclude<
     keyof PoolFormValues['tuning'],
-    'chat_prefix_enabled' | 'chat_early_chunk'
+    'chat_prefix_enabled' | 'chat_early_chunk' | 'media_retry'
   >
   // The shared display formatter rounds to two places; probe fractions and
   // recovery steps require three to preserve the actual inherited value.
@@ -166,6 +166,7 @@ export function PoolTuningPanel(props: {
     ([key, value]) =>
       key !== 'chat_prefix_enabled' &&
       key !== 'chat_early_chunk' &&
+      key !== 'media_retry' &&
       value !== undefined
   )
   return (
@@ -293,6 +294,7 @@ export function PoolTuningPanel(props: {
                 {
                   chat_prefix_enabled: tuning.chat_prefix_enabled,
                   chat_early_chunk: tuning.chat_early_chunk,
+                  media_retry: tuning.media_retry,
                 },
                 { shouldDirty: true }
               )

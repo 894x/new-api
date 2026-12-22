@@ -17,6 +17,10 @@ type channelRetry struct {
 
 // Reapplying the policy during channel setup must not refill the same budget.
 func (p *RetryParam) ApplyChannelRetryPolicy(group string, channelID int) error {
+	if p.MediaRetry != nil {
+		p.channelRetry = channelRetry{group: group, id: channelID}
+		return nil
+	}
 	if p.Ctx != nil && common.GetContextKeyInt(p.Ctx, constant.ContextKeyTokenBoundChannelId) > 0 {
 		// The binding already enforces a single attempt independently of pool settings.
 		return nil
@@ -50,6 +54,9 @@ func (p *RetryParam) ApplyChannelRetryPolicy(group string, channelID int) error 
 }
 
 func (p *RetryParam) MaxRetries() int {
+	if p.MediaRetry != nil {
+		return p.MediaRetry.MaxRetries
+	}
 	if p.channelRetry.limit != nil {
 		return *p.channelRetry.limit
 	}
@@ -59,6 +66,9 @@ func (p *RetryParam) MaxRetries() int {
 // RemainingRetries keeps the current channel's retries independent of the
 // group's fallback budget. Zero explicitly disables retries, including failover.
 func (p *RetryParam) RemainingRetries() int {
+	if p.MediaRetry != nil {
+		return p.MediaRetry.MaxRetries - p.AttemptIndex
+	}
 	if limit := p.channelRetry.limit; limit != nil {
 		remaining := *limit - p.channelRetry.used
 		if remaining > 0 || *limit == 0 {

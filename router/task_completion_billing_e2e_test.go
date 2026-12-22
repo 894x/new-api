@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/dynamic_routing_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -76,6 +77,7 @@ func TestGroupModelImageRequestPrice(t *testing.T) {
 }
 
 func TestPluginTerminalBillingEndToEnd(t *testing.T) {
+	require.NoError(t, i18n.Init())
 	for _, tc := range []struct {
 		name                                    string
 		immediate, expression, monthly, failure bool
@@ -84,6 +86,14 @@ func TestPluginTerminalBillingEndToEnd(t *testing.T) {
 		modelDiscount                           *float64
 		groupPriceUnit                          string
 	}{
+		{"media failover shared protocol", false, true, false, false, "mediaProtocol", false, nil, ""},
+		{"media failover after polling", false, true, false, false, "media", false, nil, ""},
+		{"media failover monthly exhausted", false, true, true, true, "media", false, nil, ""},
+		{"media failover monthly", false, true, true, false, "media", false, nil, ""},
+		{"media failover exhausted", false, true, false, true, "media", false, nil, ""},
+		{"media failover immediate", true, true, false, false, "media", false, nil, ""},
+		{"media failover shared budget", false, true, false, true, "media504", false, nil, ""},
+		{"media failover custom status", false, true, false, false, "media504", false, nil, ""},
 		{"immediate expression", true, true, false, false, "", false, nil, ""},
 		{"immediate expression failure", true, true, false, true, "", false, nil, ""},
 		{"immediate monthly expression", true, true, true, false, "", false, nil, ""},
@@ -117,6 +127,7 @@ func TestPluginTerminalBillingEndToEnd(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			setupRelayRouterTestDB(t)
 			require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.ChannelModelOverride{}, &model.Task{}, &model.Log{}, &model.Option{}, &model.UserSubscription{}, &model.UserGroupModelMonthlyUsage{}, &model.GroupModelDiscountSettlement{}, &model.GroupModelDiscountAdjustment{}))
+			require.NoError(t, model.MigrateGrossProfit(model.DB))
 			saved := map[string]string{}
 			require.NoError(t, config.GlobalConfig.SaveToDB(func(k, v string) error { saved[k] = v; return nil }))
 			prices, ratios := ratio_setting.ModelPrice2JSONString(), ratio_setting.ModelRatio2JSONString()
@@ -196,7 +207,10 @@ func TestPluginTerminalBillingEndToEnd(t *testing.T) {
 			}
 			pluginruntime.DefaultRegistry = pluginruntime.NewRegistry()
 			_, err := pluginruntime.DefaultRegistry.RegisterFactory(`
-export const meta = {apiVersion:1,key:"billing-fixture",name:"Billing fixture",version:"1.0.0",author:{name:"Test"},models:["billing-fixture","billing-target"],fetchMode:"per_task",usageSchema:{seconds:{type:"number",unit:"second",description:{en:"Video generation unit price",zh:"视频生成单价"}},resolution:{enum:["720p","1080p"]},audio:{type:"boolean"}},routes:[{method:"POST",path:"/billing-fixture/jobs",type:"submit",decode:"decode",render:"created"}]};
+export const meta = {apiVersion:1,key:"billing-fixture",name:"Billing fixture",version:"1.0.0",author:{name:"Test"},models:["billing-fixture","billing-target"],fetchMode:"per_task",protocols:["openai_video"],usageSchema:{seconds:{type:"number",unit:"second",description:{en:"Video generation unit price",zh:"视频生成单价"}},resolution:{enum:["720p","1080p"]},audio:{type:"boolean"}},routes:[{method:"POST",path:"/billing-fixture/jobs",type:"submit",decode:"decode",render:"created"}]};
+export function listArtifacts(){return [];}
+export function buildContentRequest(){throw new Error("no content");}
+export const protocols = {openai_video:{render(ctx,task){return {id:task.task_id,status:task.status};},decodeRequest(ctx){return {kind:"submit",model:ctx.body.value.model,action:"text_to_video",requestBody:ctx.body.value};}}};
 export const native = {decode(ctx){return {kind:"submit",model:ctx.body.value.model,action:"text_to_video",requestBody:ctx.body.value};},created(ctx,task){return {id:task.task_id,status:task.status};}};
 export function buildSubmitRequest(ctx){return {url:ctx.baseUrl+"/submit",method:"POST",body:ctx.requestBody};}
 export function extractUsage(ctx){return {seconds:ctx.requestBody.seconds,resolution:ctx.requestBody.resolution,audio:true};}
@@ -209,6 +223,7 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 			service.GetTaskAdaptorFunc = func(p constant.TaskPlatform) service.TaskPollingAdaptor { return relay.GetTaskAdaptor(p) }
 			service.InitHttpClient()
 			t.Setenv("ASSET_STORAGE_ENABLED", "false")
+			media := strings.HasPrefix(tc.retryChange, "media")
 			status := "SUCCESS"
 			if tc.failure {
 				status = "FAILURE"
@@ -217,7 +232,12 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 			var retryBalance atomic.Int64
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodPost {
-					if submits.Add(1) == 1 && tc.retryChange != "" {
+					if submits.Add(1) == 1 && tc.retryChange == "media504" {
+						w.WriteHeader(http.StatusGatewayTimeout)
+						_, _ = w.Write([]byte(`{"error":"timeout"}`))
+						return
+					}
+					if submits.Load() == 1 && tc.retryChange != "" && !media {
 						changed := map[string]string{}
 						switch tc.retryChange {
 						case "expression":
@@ -244,7 +264,11 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 					polls.Add(1)
 				}
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = fmt.Fprintf(w, `{"immediate":%t,"status":%q,"seconds":8,"tokens":800}`, tc.immediate, status)
+				outcome := status
+				if media && submits.Load() == 1 {
+					outcome = "FAILURE"
+				}
+				_, _ = fmt.Fprintf(w, `{"immediate":%t,"status":%q,"seconds":8,"tokens":800}`, tc.immediate, outcome)
 			}))
 			t.Cleanup(upstream.Close)
 			user := model.User{Username: "terminal-billing", Group: "default", Status: common.UserStatusEnabled, Quota: 100000}
@@ -265,9 +289,33 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 				require.NoError(t, model.DB.Create(&retryChannel).Error)
 				require.NoError(t, retryChannel.AddAbilities(nil))
 			}
+			if media {
+				common.RetryTimes = 0
+				rule := &dynamic_routing_setting.MediaRetry{MaxRetries: common.GetPointer(1), StatusCodes: "400,408,504,524", OnFailure: common.GetPointer(true)}
+				pool := model.ModelRoutingPool{Model: ch.Models, RoutingGroup: usingGroup, Mode: model.RoutingModePriority, Tuning: &dynamic_routing_setting.Overrides{MediaRetry: rule},
+					Channels: []model.ModelRoutingPoolChannel{{ChannelID: ch.Id, Enabled: true, Priority: 10, RetryTimes: common.GetPointer(4)}, {ChannelID: retryChannel.Id, Enabled: true, Priority: 1}}}
+				if tc.failure && tc.retryChange == "media504" {
+					// A third channel is still eligible when the accepted second
+					// attempt fails. The earlier 504 already spent the retry.
+					spare := ch
+					spare.Id, spare.Name, spare.Priority = 0, "spare", common.GetPointer(int64(0))
+					require.NoError(t, model.DB.Create(&spare).Error)
+					require.NoError(t, spare.AddAbilities(nil))
+					pool.Channels = append(pool.Channels, model.ModelRoutingPoolChannel{ChannelID: spare.Id, Enabled: true})
+				} else if tc.failure {
+					// No channel can be revisited, even with spare budget.
+					rule.MaxRetries = common.GetPointer(3)
+				}
+				require.NoError(t, model.SaveModelRoutingPool(&pool, ""))
+			}
 			model.InitChannelCache()
 			engine := gin.New()
+			engine.Use(func(c *gin.Context) { c.Set(common.RequestIdKey, "media-request"); c.Next() })
 			engine.NoRoute(SetPluginRouter(engine))
+			if tc.retryChange == "mediaProtocol" {
+				SetVideoRouter(engine)
+				SetTaskPluginProtocolRouter(engine)
+			}
 			if tc.mapped || tc.groupPriceUnit != "" {
 				model.InvalidatePricingCache()
 				engine.GET("/catalog-prices", func(c *gin.Context) {
@@ -304,7 +352,11 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 					assert.InDelta(t, wantPrice, response.Prices[1].Price, 1e-10)
 				}
 			}
-			req := httptest.NewRequest(http.MethodPost, "/billing-fixture/jobs", strings.NewReader(`{"model":"billing-fixture","prompt":"test","seconds":5,"quality":"high","resolution":"1080p"}`))
+			path := "/billing-fixture/jobs"
+			if tc.retryChange == "mediaProtocol" {
+				path = "/v1/videos"
+			}
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"model":"billing-fixture","prompt":"test","seconds":5,"quality":"high","resolution":"1080p"}`))
 			req.Header.Set("Content-Type", gin.MIMEJSON)
 			req.Header.Set("Authorization", "Bearer terminalbilling")
 			recorder := httptest.NewRecorder()
@@ -322,7 +374,11 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 				require.NotNil(t, task.PrivateData.BillingContext.TieredSnapshot)
 				assert.Equal(t, "billing-fixture", task.PrivateData.BillingContext.TieredSnapshot.ModelName)
 			}
-			if tc.retryChange != "" {
+			firstChannel := ch.Id
+			if media && (tc.immediate || tc.retryChange == "media504") {
+				ch = retryChannel
+			}
+			if tc.retryChange != "" && !media {
 				wantReserve := 2500
 				if tc.monthly {
 					wantReserve = 10000
@@ -351,6 +407,22 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 				}
 				if tc.modelDiscount != nil {
 					require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"group_ratio_setting.group_group_model_ratio": `{"default":{"task-pool":{"billing-fixture":0.9,"billing-target":9}}}`}))
+				}
+				if tc.retryChange == "media" || tc.retryChange == "mediaProtocol" {
+					require.NotNil(t, task.PrivateData.MediaRetry)
+					stale := task
+					originalID := task.TaskID
+					before := task.Quota
+					require.NoError(t, service.UpdateVideoTasks(context.Background(), task.Platform, map[int][]string{ch.Id: {task.GetUpstreamTaskID()}}, map[string]*model.Task{task.GetUpstreamTaskID(): &task}))
+					require.NoError(t, model.DB.First(&task, task.ID).Error)
+					require.Equal(t, retryChannel.Id, task.ChannelId)
+					assert.Equal(t, originalID, task.TaskID)
+					assert.Equal(t, before, task.Quota)
+					assert.EqualValues(t, 100000-before, retryBalance.Load())
+					won, err := stale.ClaimMediaRetry(stale.Status)
+					require.NoError(t, err)
+					assert.False(t, won)
+					ch = retryChannel
 				}
 				require.NoError(t, service.UpdateVideoTasks(context.Background(), task.Platform, map[int][]string{ch.Id: {task.GetUpstreamTaskID()}}, map[string]*model.Task{task.GetUpstreamTaskID(): &task}))
 				require.NoError(t, model.DB.First(&task, task.ID).Error)
@@ -399,7 +471,30 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 			assert.Equal(t, 1, user.RequestCount)
 			var logs []model.Log
 			require.NoError(t, model.LOG_DB.Where("token_id = ? AND type IN ?", token.Id, []int{model.LogTypeConsume, model.LogTypeRefund}).Find(&logs).Error)
-			require.NotEmpty(t, logs)
+			if media {
+				var attempts []model.Log
+				require.NoError(t, model.LOG_DB.Where("token_id = ? AND type IN ?", token.Id, []int{model.LogTypeError, model.LogTypeConsume, model.LogTypeRefund}).Order("id").Find(&attempts).Error)
+				require.Len(t, attempts, 2)
+				var finalTask model.Task
+				require.NoError(t, model.DB.First(&finalTask, task.ID).Error)
+				if finalTask.PrivateData.MediaRetry != nil {
+					assert.Empty(t, finalTask.PrivateData.MediaRetry.Body)
+					assert.Equal(t, []int{firstChannel, retryChannel.Id}, finalTask.PrivateData.MediaRetry.Channels)
+				}
+				assert.Equal(t, firstChannel, attempts[0].ChannelId)
+				assert.Equal(t, model.LogTypeError, attempts[0].Type)
+				assert.Zero(t, attempts[0].Quota)
+				assert.Equal(t, retryChannel.Id, attempts[1].ChannelId)
+				assert.Equal(t, wantCharge, attempts[1].Quota)
+				for _, row := range attempts {
+					assert.Equal(t, "media-request", row.RequestId)
+				}
+				if tc.failure {
+					assert.Equal(t, model.LogTypeError, attempts[1].Type)
+				}
+			} else {
+				require.NotEmpty(t, logs)
+			}
 			loggedCharge := 0
 			for _, log := range logs {
 				assert.Equal(t, "billing-fixture", log.ModelName)
@@ -439,11 +534,88 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 				assert.Zero(t, polls.Load())
 			} else {
 				wantPolls := int32(1)
-				if tc.modelDiscount != nil {
+				if tc.modelDiscount != nil || tc.retryChange == "media" || tc.retryChange == "mediaProtocol" {
 					wantPolls = 2
 				}
 				assert.Equal(t, wantPolls, polls.Load())
 			}
+		})
+	}
+}
+
+func TestMediaRetryImagePolicy(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	wait := setupModelSpecialRatioE2E(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Model{}, &model.Vendor{}))
+	require.NoError(t, model.MigrateGrossProfit(model.DB))
+	common.RetryTimes = 1
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"gpt-image-1":0.05}`))
+	require.NoError(t, model.DB.Create(&model.Model{ModelName: "gpt-image-1", ModelCategory: "auto"}).Error)
+	savedMap := common.OptionMap
+	common.OptionMap = make(map[string]string)
+	t.Cleanup(func() { common.OptionMap = savedMap })
+	oldOptions := model.CurrentRequestPolicy().Options
+	t.Cleanup(func() {
+		require.NoError(t, model.UpdateRequestPolicyOptions(map[string]string{"ImageRetryStatusCodes": oldOptions["ImageRetryStatusCodes"]}))
+		model.InvalidatePricingCache()
+	})
+	require.NoError(t, model.UpdateRequestPolicyOptions(map[string]string{"ImageRetryStatusCodes": "400,408,504,524"}))
+	var attempts atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", gin.MIMEJSON)
+		if attempts.Add(1) == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"unsupported by this channel","type":"invalid_request_error"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"created":1,"data":[{"b64_json":"YQ=="}]}`))
+	}))
+	t.Cleanup(upstream.Close)
+	for _, name := range []string{"image-a", "image-b"} {
+		ch := model.Channel{Type: constant.ChannelTypeOpenAI, Name: name, Key: "provider", BaseURL: &upstream.URL, Models: "gpt-image-1", Group: "pool-a", Status: common.ChannelStatusEnabled}
+		require.NoError(t, model.DB.Create(&ch).Error)
+		require.NoError(t, ch.AddAbilities(nil))
+	}
+	model.InitChannelCache()
+	model.RefreshPricing()
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) { c.Set(common.RequestIdKey, "image-attempt"); c.Next() })
+	SetRelayRouter(engine)
+	SetTaskPluginProtocolRouter(engine)
+	for _, category := range []string{"auto", "text", "image", "other"} {
+		t.Run(category, func(t *testing.T) {
+			attempts.Store(0)
+			require.NoError(t, model.DB.Model(&model.Model{}).Where("model_name = ?", "gpt-image-1").Update("model_category", category).Error)
+			model.RefreshPricing()
+			user := model.User{Username: "image-" + category, AffCode: category, Group: "pool-a", Status: common.UserStatusEnabled, Quota: 1000}
+			require.NoError(t, model.DB.Create(&user).Error)
+			token := model.Token{UserId: user.Id, Key: "image" + category, Group: "pool-a", Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 1000}
+			require.NoError(t, model.DB.Create(&token).Error)
+			req := httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(`{"model":"gpt-image-1","prompt":"tree","n":1}`))
+			req.Header.Set("Authorization", "Bearer "+token.Key)
+			req.Header.Set("Content-Type", gin.MIMEJSON)
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, req)
+			if category == "text" || category == "other" {
+				assert.Equal(t, http.StatusBadRequest, recorder.Code)
+				assert.EqualValues(t, 1, attempts.Load())
+				wait(t)
+				return
+			}
+			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+			assert.EqualValues(t, 2, attempts.Load())
+			var logs []model.Log
+			require.NoError(t, model.LOG_DB.Where("token_id = ?", token.Id).Order("id").Find(&logs).Error)
+			require.Len(t, logs, 2)
+			assert.NotEqual(t, logs[0].ChannelId, logs[1].ChannelId)
+			assert.Equal(t, model.LogTypeError, logs[0].Type)
+			assert.Zero(t, logs[0].Quota)
+			assert.Equal(t, model.LogTypeConsume, logs[1].Type)
+			assert.Equal(t, logs[0].RequestId, logs[1].RequestId)
+			require.NoError(t, model.DB.First(&user, user.Id).Error)
+			require.NoError(t, model.DB.First(&token, token.Id).Error)
+			assert.Equal(t, 1000-logs[1].Quota, user.Quota)
+			assert.Equal(t, user.Quota, token.RemainQuota)
 		})
 	}
 }

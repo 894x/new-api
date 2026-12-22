@@ -96,6 +96,31 @@ func getSatisfiedChannelForRoute(param *RetryParam, group string, retry int) (*m
 	if err != nil {
 		return nil, false, err
 	}
+	// Exclude every dispatched channel before ranking, including equal-priority
+	// members, user overrides, resolution pools and the implicit default pool.
+	if param.MediaRetry != nil && len(param.AttemptedChannelIds) > 0 {
+		filters, err := param.SelectionFilters(group)
+		if err != nil {
+			return nil, false, err
+		}
+		candidates, err := model.ListChannelSelectionCandidates(group, param.ModelName, filters)
+		if err != nil {
+			return nil, false, err
+		}
+		remaining := make(map[int]struct{}, len(candidates))
+		for _, candidate := range candidates {
+			if !param.HasAttempted(candidate.ChannelId) {
+				remaining[candidate.ChannelId] = struct{}{}
+			}
+		}
+		if len(remaining) == 0 {
+			return nil, true, nil
+		}
+		next := *param
+		next.AllowedChannelIds = remaining
+		param = &next
+		retry = 0
+	}
 	filtered, mediaSelection, filterErr := filterVideoMediaChannels(param, group)
 	if filterErr != nil {
 		return nil, false, filterErr

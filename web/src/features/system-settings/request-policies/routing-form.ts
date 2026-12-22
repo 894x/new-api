@@ -5,6 +5,20 @@ import { parseHttpStatusCodeRules } from '@/lib/http-status-code-rules'
 
 export function createRoutingPolicySchema(t: TFunction) {
   return z.object({
+    ImageRetryStatusCodes: z
+      .string()
+      .refine(
+        (v) => parseHttpStatusCodeRules(v).ok,
+        t('Invalid status code rules')
+      ),
+    VideoRetryStatusCodes: z
+      .string()
+      .refine(
+        (v) => parseHttpStatusCodeRules(v).ok,
+        t('Invalid status code rules')
+      ),
+    ImageRetryOnFailure: z.boolean(),
+    VideoRetryOnFailure: z.boolean(),
     RetryTimes: z.number().int().min(0).max(99),
     chat_early_chunk_setting: z
       .object({
@@ -68,6 +82,10 @@ export function routingPolicyFormValues(
 ): RoutingPolicyFormValues {
   return {
     RetryTimes: Number(options.RetryTimes),
+    ImageRetryStatusCodes: options.ImageRetryStatusCodes ?? '',
+    VideoRetryStatusCodes: options.VideoRetryStatusCodes ?? '',
+    ImageRetryOnFailure: options.ImageRetryOnFailure === 'true',
+    VideoRetryOnFailure: options.VideoRetryOnFailure === 'true',
     chat_early_chunk_setting: {
       mode: (options['chat_early_chunk_setting.mode'] ?? 'off') as
         | 'off'
@@ -126,6 +144,14 @@ export function routingPolicyOptions(
 ): Record<string, string> {
   return {
     RetryTimes: String(values.RetryTimes),
+    ImageRetryStatusCodes: parseHttpStatusCodeRules(
+      values.ImageRetryStatusCodes
+    ).normalized,
+    VideoRetryStatusCodes: parseHttpStatusCodeRules(
+      values.VideoRetryStatusCodes
+    ).normalized,
+    ImageRetryOnFailure: String(values.ImageRetryOnFailure),
+    VideoRetryOnFailure: String(values.VideoRetryOnFailure),
     ...Object.fromEntries(
       Object.entries(values.chat_early_chunk_setting).map(([key, value]) => [
         `chat_early_chunk_setting.${key}`,

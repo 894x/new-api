@@ -24,6 +24,7 @@ import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type { EarlyChunkPool } from './early-chunk'
+import type { MediaRetry } from './media-retry'
 
 export type RoutingMode = 'priority' | 'smart' | 'discount'
 
@@ -55,6 +56,7 @@ export interface UserRoutingPoolConfig extends UserChannelRoutingConfig {
   max_tpot_ms?: number
   pool_channels?: PoolChannel[]
   early_chunk?: EarlyChunkPool | null
+  media_retry?: MediaRetry | null
 }
 
 export async function saveUserRoutingStrategy(
@@ -67,6 +69,7 @@ export async function saveUserRoutingStrategy(
     max_ttft_ms: number
     max_tpot_ms: number
     early_chunk?: EarlyChunkPool
+    media_retry?: MediaRetry
   }
 ) {
   const response = await api.patch<{ success: boolean; message?: string }>(
@@ -138,6 +141,7 @@ export interface RoutingPool {
     | (Partial<Omit<DynamicRoutingSettings, 'enabled'>> & {
         chat_prefix_enabled?: boolean
         chat_early_chunk?: EarlyChunkPool
+        media_retry?: MediaRetry
       })
     | null
 }

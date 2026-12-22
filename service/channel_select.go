@@ -55,6 +55,7 @@ func AppendTaskPluginIdentityFilter(c *gin.Context, pluginKey string) {
 }
 
 type RetryParam struct {
+	MediaRetry             *model.MediaRetryPolicy
 	userRoutingLoaded      bool
 	userGroupRouting       []model.UserGroupChannelRoutingOverride
 	serviceTypesLoaded     bool

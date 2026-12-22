@@ -459,6 +459,8 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 }
 
 type RecordTaskBillingLogParams struct {
+	RequestID string
+	Failure   string
 	UserId    int
 	LogType   int
 	Content   []*common.Message
@@ -498,6 +500,7 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		CreatedAt: createdAt,
 		Type:      params.LogType,
 		Content:   other.setContent(params.Content),
+		RequestId: params.RequestID,
 		TokenName: tokenName,
 		ModelName: params.ModelName,
 		Quota:     params.Quota,
@@ -505,6 +508,9 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		TokenId:   params.TokenId,
 		Group:     params.Group,
 		Other:     other.JSONString(),
+	}
+	if params.LogType == LogTypeError && params.Failure != "" {
+		log.Content = params.Failure
 	}
 	err := createLog(log)
 	if err != nil {

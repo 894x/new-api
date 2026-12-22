@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/chat_early_chunk_setting"
+	"github.com/QuantumNous/new-api/setting/dynamic_routing_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -35,15 +36,16 @@ type UserGroupChannelRoutingOverride struct {
 // Strategy overrides are independent of channel membership. Removing one
 // restores the model/public-group strategy without changing the user's pool.
 type UserRoutingStrategy struct {
-	UserId         int                            `json:"-" gorm:"primaryKey;autoIncrement:false"`
-	Model          string                         `json:"model" gorm:"type:varchar(255);primaryKey;autoIncrement:false"`
-	RoutingGroup   string                         `json:"routing_group" gorm:"type:varchar(64);primaryKey;autoIncrement:false"`
-	Mode           string                         `json:"mode" gorm:"type:varchar(16);not null"`
-	Revision       string                         `json:"revision" gorm:"type:varchar(64);not null"`
-	MaxTTFTMS      int64                          `json:"max_ttft_ms" gorm:"column:max_ttft_ms"`
-	MaxTPOTMS      int64                          `json:"max_tpot_ms" gorm:"column:max_tpot_ms"`
-	EarlyChunkJSON string                         `json:"-" gorm:"type:text"`
-	EarlyChunk     *chat_early_chunk_setting.Pool `json:"early_chunk,omitempty" gorm:"-"`
+	MediaRetry     *dynamic_routing_setting.MediaRetry `json:"media_retry,omitempty" gorm:"serializer:json;type:text"`
+	UserId         int                                 `json:"-" gorm:"primaryKey;autoIncrement:false"`
+	Model          string                              `json:"model" gorm:"type:varchar(255);primaryKey;autoIncrement:false"`
+	RoutingGroup   string                              `json:"routing_group" gorm:"type:varchar(64);primaryKey;autoIncrement:false"`
+	Mode           string                              `json:"mode" gorm:"type:varchar(16);not null"`
+	Revision       string                              `json:"revision" gorm:"type:varchar(64);not null"`
+	MaxTTFTMS      int64                               `json:"max_ttft_ms" gorm:"column:max_ttft_ms"`
+	MaxTPOTMS      int64                               `json:"max_tpot_ms" gorm:"column:max_tpot_ms"`
+	EarlyChunkJSON string                              `json:"-" gorm:"type:text"`
+	EarlyChunk     *chat_early_chunk_setting.Pool      `json:"early_chunk,omitempty" gorm:"-"`
 }
 
 func (strategy *UserRoutingStrategy) UsesDynamicRouting() bool {
@@ -73,7 +75,7 @@ func ListUserRoutingStrategies(userID int, modelName string) ([]UserRoutingStrat
 }
 
 func SaveUserRoutingStrategy(strategy *UserRoutingStrategy, expectedRevision string) error {
-	if strategy == nil || strategy.UserId <= 0 || strategy.Model == "" || len(strategy.Model) > 255 || strings.TrimSpace(strategy.Model) != strategy.Model || strings.ContainsAny(strategy.Model, "\x00\r\n") || strategy.RoutingGroup == "" || strategy.RoutingGroup == "auto" || len(strategy.RoutingGroup) > 64 || strings.TrimSpace(strategy.RoutingGroup) != strategy.RoutingGroup || strings.ContainsAny(strategy.RoutingGroup, ",\x00\r\n") || !slices.Contains([]string{"inherit", RoutingModePriority, RoutingModeSmart, RoutingModeDiscount}, strategy.Mode) || strategy.MaxTTFTMS < 0 || strategy.MaxTTFTMS > 3600000 || strategy.MaxTPOTMS < 0 || strategy.MaxTPOTMS > 60000 {
+	if strategy == nil || strategy.MediaRetry.Validate() != nil || strategy.UserId <= 0 || strategy.Model == "" || len(strategy.Model) > 255 || strings.TrimSpace(strategy.Model) != strategy.Model || strings.ContainsAny(strategy.Model, "\x00\r\n") || strategy.RoutingGroup == "" || strategy.RoutingGroup == "auto" || len(strategy.RoutingGroup) > 64 || strings.TrimSpace(strategy.RoutingGroup) != strategy.RoutingGroup || strings.ContainsAny(strategy.RoutingGroup, ",\x00\r\n") || !slices.Contains([]string{"inherit", RoutingModePriority, RoutingModeSmart, RoutingModeDiscount}, strategy.Mode) || strategy.MaxTTFTMS < 0 || strategy.MaxTTFTMS > 3600000 || strategy.MaxTPOTMS < 0 || strategy.MaxTPOTMS > 60000 {
 		return ErrInvalidUserChannelRouting
 	}
 	if strategy.Mode == RoutingModeDiscount {
@@ -115,13 +117,18 @@ func SaveUserRoutingStrategy(strategy *UserRoutingStrategy, expectedRevision str
 				strategy.EarlyChunkJSON = ""
 			}
 		}
-		if strategy.Mode == "inherit" && strategy.EarlyChunkJSON == "" {
+		if strategy.MediaRetry == nil {
+			strategy.MediaRetry = current.MediaRetry
+		} else if *strategy.MediaRetry == (dynamic_routing_setting.MediaRetry{}) {
+			strategy.MediaRetry = nil
+		}
+		if strategy.Mode == "inherit" && strategy.EarlyChunkJSON == "" && strategy.MediaRetry == nil {
 			return query.Delete(&UserRoutingStrategy{}).Error
 		}
 		strategy.Revision = common.GetUUID()
 		return tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "user_id"}, {Name: "model"}, {Name: "routing_group"}},
-			DoUpdates: clause.AssignmentColumns([]string{"mode", "revision", "max_ttft_ms", "max_tpot_ms", "early_chunk_json"}),
+			DoUpdates: clause.AssignmentColumns([]string{"mode", "revision", "max_ttft_ms", "max_tpot_ms", "early_chunk_json", "media_retry"}),
 		}).Create(strategy).Error
 	})
 }
@@ -244,7 +251,7 @@ func PatchUserChannelRoutingForGroup(userID int, modelName, routingGroup, revisi
 			if strategy.Mode == "" {
 				strategy = UserRoutingStrategy{UserId: userID, Model: modelName, RoutingGroup: routingGroup, Mode: "inherit"}
 			}
-			if strategy.Mode == "inherit" && string(encoded) == "{}" {
+			if strategy.Mode == "inherit" && string(encoded) == "{}" && strategy.MediaRetry == nil {
 				if err := strategyQuery.Delete(&UserRoutingStrategy{}).Error; err != nil {
 					return err
 				}

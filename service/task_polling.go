@@ -94,6 +94,9 @@ func sweepTimedOutTasks(ctx context.Context) {
 	timedOutCount := 0
 
 	for _, task := range tasks {
+		if task.Status == model.TaskStatusRetrying {
+			continue
+		}
 		isLegacy := task.SubmitTime > 0 && task.SubmitTime < model.TaskRefundLegacyCutoff
 		if task.PrivateData.PendingSubmission != nil {
 			expired, won, err := model.ExpireTaskSubmission(ctx, task.ID, cutoff, now)
@@ -102,6 +105,7 @@ func sweepTimedOutTasks(ctx context.Context) {
 				continue
 			}
 			if won {
+				recordMediaAttempt(expired)
 				timedOutCount++
 				if !isLegacy && expired.PrivateData.PendingSubmission.Stage != model.TaskSubmissionUpstream && taskNeedsBillingRefund(expired) {
 					RefundTaskQuota(ctx, expired, expired.FailReason)
@@ -133,6 +137,7 @@ func sweepTimedOutTasks(ctx context.Context) {
 			continue
 		}
 		timedOutCount++
+		recordMediaAttempt(task)
 		if !isLegacy && taskNeedsBillingRefund(task) {
 			RefundTaskQuota(ctx, task, reason)
 		}
@@ -171,6 +176,14 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 	summary.UnfinishedTasks = len(allTasks)
 	platformTask := make(map[constant.TaskPlatform][]*model.Task)
 	for _, t := range allTasks {
+		if t.Status == model.TaskStatusRetrying {
+			if t.UpdatedAt+int64(model.TaskSubmissionTimeout/time.Second)+60 < time.Now().Unix() {
+				if err := failTaskFromPoll(ctx, nil, t, t.Status, "Task retry outcome unknown"); err != nil {
+					logger.LogError(ctx, err.Error())
+				}
+			}
+			continue
+		}
 		platformTask[t.Platform] = append(platformTask[t.Platform], t)
 	}
 
@@ -275,6 +288,12 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 		var failedIDs []int64
 		for _, upstreamID := range taskIds {
 			if t, ok := taskM[upstreamID]; ok {
+				if t.PrivateData.MediaRetry != nil {
+					if pollErr := recordPollFailure(ctx, nil, t, t.Status, pollClassTransport, 0, "channel unavailable"); pollErr != nil {
+						logger.LogError(ctx, pollErr.Error())
+					}
+					continue
+				}
 				failedIDs = append(failedIDs, t.ID)
 			}
 		}
@@ -405,6 +424,14 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 
 		isDone := task.Status == model.TaskStatusSuccess || task.Status == model.TaskStatusFailure
 		terminalTransition := isDone && snap.Status != task.Status
+		if terminalTransition && task.Status == model.TaskStatusFailure {
+			if handled, retryErr := retryFailedGeneration(ctx, task, snap.Status, 0); handled {
+				if retryErr != nil {
+					return retryErr
+				}
+				continue
+			}
+		}
 		if terminalTransition && task.Status == model.TaskStatusSuccess {
 			if task.FinishTime == 0 {
 				task.FinishTime = common.GetTimestamp()
@@ -478,6 +505,12 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 					}
 					continue
 				}
+				if t.PrivateData.MediaRetry != nil {
+					if pollErr := recordPollFailure(ctx, nil, t, t.Status, pollClassTransport, 0, "channel unavailable"); pollErr != nil {
+						logger.LogError(ctx, pollErr.Error())
+					}
+					continue
+				}
 				failedIDs = append(failedIDs, t.ID)
 			}
 		}
@@ -543,6 +576,9 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	if task == nil {
 		logger.LogError(ctx, common.LogText("Task %s not found in taskM", taskId))
 		return fmt.Errorf("task %s not found", taskId)
+	}
+	if task.Status == model.TaskStatusRetrying || (task.PrivateData.MediaRetry != nil && (task.Status == model.TaskStatusSuccess || task.Status == model.TaskStatusFailure)) {
+		return nil
 	}
 	if task.PrivateData.PendingSubmission != nil {
 		var admissionErr error
@@ -676,6 +712,9 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		task.FailReason = taskResult.Reason
 		logger.LogInfo(ctx, common.LogText("Task %s failed: %s", task.TaskID, task.FailReason))
 		taskResult.Progress = taskcommon.ProgressComplete
+		if handled, retryErr := retryFailedGeneration(ctx, task, snap.Status, 0); handled {
+			return retryErr
+		}
 		shouldFinalizeBilling = true
 	}
 	if taskResult.Progress != "" {
@@ -713,6 +752,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 func finalizeTerminalTask(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, taskResult *relaycommon.TaskInfo) {
 	perfmetrics.RecordTaskResult(task, taskResult)
 	billingSettled := settleTaskBillingOnComplete(ctx, adaptor, task, taskResult)
+	recordMediaAttempt(task)
 	if task.Status == model.TaskStatusSuccess && task.PrivateData.GrossProfit != nil {
 		profitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()

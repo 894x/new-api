@@ -3,6 +3,7 @@ package jsplugin
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -146,7 +147,7 @@ func (a *TaskAdaptor) SubmitPendingTask(ctx context.Context, task *model.Task) (
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		failure := a.ParseSubmitError(c, resp, info)
-		return nil, fmt.Errorf("%s", failure.Message)
+		return nil, &service.PendingTaskSubmitError{Err: errors.New(failure.Message), StatusCode: resp.StatusCode}
 	}
 	parsed, taskErr := a.ParseResponse(c, resp, info)
 	if taskErr != nil {

@@ -22,6 +22,7 @@ import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { retryTimesOverrideSchema, type PoolCandidate } from './api'
+import { mediaRetrySchema } from './media-retry'
 
 export type VideoScope = {
   model: string
@@ -49,6 +50,7 @@ export const videoPoolSchema = z
     failure_threshold: z.number().int().min(0).max(100),
     cooldown_seconds: z.number().int().min(0).max(86400),
     allow_estimates: z.boolean(),
+    media_retry: mediaRetrySchema.optional(),
     exclude_queue: z.boolean(),
     channels: z
       .array(

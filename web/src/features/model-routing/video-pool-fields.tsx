@@ -33,6 +33,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 
+import { MediaRetryFields } from './media-retry-fields'
 import { PoolChannelList } from './pool-channel-list'
 import { PoolModeSelect } from './pool-mode-select'
 import {
@@ -129,6 +130,13 @@ export function VideoPoolFields(props: {
           {t('Copy settings')}
         </Button>
       </div>
+      <MediaRetryFields
+        value={values.media_retry}
+        disabled={disabled}
+        onChange={(value) =>
+          form.setValue('media_retry', value, { shouldDirty: true })
+        }
+      />
       {values.mode === 'smart' && (
         <Alert>
           <AlertDescription>

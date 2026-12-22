@@ -59,6 +59,7 @@ test('routing views share the heading row and both matrices hide the routing use
       data = {
         groups: [],
         models: [],
+        channels: [],
         available: {},
         config: {},
         revision: 'v1',
@@ -97,7 +98,7 @@ test('routing views share the heading row and both matrices hide the routing use
   await user.click(groups)
   expect(groups).toHaveAttribute('aria-pressed', 'true')
   expect(
-    await screen.findByRole('textbox', { name: 'Search groups' })
+    await screen.findByRole('combobox', { name: 'Search groups' })
   ).toBeVisible()
   expect(screen.queryByRole('combobox', picker)).not.toBeInTheDocument()
   expect(

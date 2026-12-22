@@ -56,6 +56,10 @@ func requestPolicyDefaultOptions() map[string]string {
 			defaults[prefix+field] = value
 		}
 	}
+	for _, kind := range []string{"Image", "Video"} {
+		defaults[kind+"RetryStatusCodes"] = ""
+		defaults[kind+"RetryOnFailure"] = "false"
+	}
 	defaults["RetryTimes"] = strconv.Itoa(common.RetryTimes)
 	defaults["chat_prefix_routing_setting.max_entries"] = "40960"
 	defaults["chat_prefix_routing_setting.enabled"] = "true"
@@ -96,7 +100,7 @@ func IsRequestPolicyOption(key string) bool {
 	switch key {
 	case "chat_prefix_routing_setting.enabled", "chat_prefix_routing_setting.max_entries", "chat_prefix_routing_setting.ttl_seconds":
 		return true
-	case "CheckSensitiveEnabled", "CheckSensitiveOnPromptEnabled", "SensitiveWords", "AutomaticEnableChannelEnabled", "ChannelDisableThreshold", "monitor_setting.auto_test_channel_enabled", "monitor_setting.auto_test_channel_minutes", "monitor_setting.channel_test_concurrency", "monitor_setting.channel_test_mode", "RetryTimes", "AutomaticRetryStatusCodes", "AutomaticDisableChannelEnabled", "AutomaticDisableStatusCodes", "AutomaticDisableKeywords":
+	case "ImageRetryStatusCodes", "VideoRetryStatusCodes", "ImageRetryOnFailure", "VideoRetryOnFailure", "CheckSensitiveEnabled", "CheckSensitiveOnPromptEnabled", "SensitiveWords", "AutomaticEnableChannelEnabled", "ChannelDisableThreshold", "monitor_setting.auto_test_channel_enabled", "monitor_setting.auto_test_channel_minutes", "monitor_setting.channel_test_concurrency", "monitor_setting.channel_test_mode", "RetryTimes", "AutomaticRetryStatusCodes", "AutomaticDisableChannelEnabled", "AutomaticDisableStatusCodes", "AutomaticDisableKeywords":
 		return true
 	}
 	return false
@@ -192,6 +196,14 @@ func BuildRequestPolicy(options map[string]string) (*RequestPolicySnapshot, erro
 	}
 	if err := common.Unmarshal(encoded, &snapshot.Affinity); err != nil {
 		return nil, err
+	}
+	for _, kind := range []string{"Image", "Video"} {
+		if _, err := operation_setting.ParseHTTPStatusCodeRanges(raw[kind+"RetryStatusCodes"]); err != nil {
+			return nil, err
+		}
+		if _, err := strconv.ParseBool(raw[kind+"RetryOnFailure"]); err != nil {
+			return nil, err
+		}
 	}
 	snapshot.RetryTimes, err = strconv.Atoi(raw["RetryTimes"])
 	if err != nil || snapshot.RetryTimes < 0 || snapshot.RetryTimes == math.MaxInt {

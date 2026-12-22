@@ -951,3 +951,24 @@ it('persists every dynamic control and round-trips the displayed percentage with
   )
   expect(screen.getByLabelText('Advance ratio (%)')).toHaveValue(20)
 })
+
+it('allows custom video timeout codes and generation retries without changing image or text retries', async () => {
+  show()
+  const codes = await screen.findByRole('textbox', {
+    name: 'Video retry status codes',
+  })
+  expect(codes).toHaveValue('')
+  fireEvent.change(codes, { target: { value: '524,400,504,408' } })
+  await userEvent.click(
+    screen.getByRole('switch', { name: 'Retry failed video generation' })
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(api.patch).toHaveBeenCalledWith('/api/option/request_policy', {
+      options: {
+        VideoRetryStatusCodes: '400,408,504,524',
+        VideoRetryOnFailure: 'true',
+      },
+    })
+  )
+})

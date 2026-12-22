@@ -28,8 +28,19 @@ import { parseModelTags as parseTagsFromUtils } from './model-utils'
 /**
  * Model form validation schema
  */
+export const modelCategoryLabels = {
+  auto: 'Auto detect (default)',
+  text: 'Text',
+  image: 'Image',
+  video: 'Video',
+  other: 'Other',
+} as const
+
 export const modelFormSchema = z.object({
   id: z.number().optional(),
+  model_category: z
+    .enum(['auto', 'text', 'image', 'video', 'other'])
+    .default('auto'),
   model_name: z.string().min(1, 'Model name is required'),
   description: z.string().default(''),
   icon: z.string().default(''),
@@ -48,6 +59,7 @@ export type ModelFormValues = z.infer<typeof modelFormSchema>
 
 export const MODEL_FORM_DEFAULT_VALUES: ModelFormValues = {
   model_name: '',
+  model_category: 'auto',
   description: '',
   icon: '',
   tags: [],
@@ -89,6 +101,7 @@ export function transformModelToFormDefaults(model: Model): ModelFormValues {
   return {
     id: model.id,
     model_name: model.model_name,
+    model_category: model.model_category || 'auto',
     description: model.description || '',
     icon: model.icon || '',
     tags: parseTagsFromUtils(model.tags),
@@ -112,6 +125,7 @@ export function transformFormDataToModelPayload(
   return {
     id: formData.id,
     model_name: formData.model_name,
+    model_category: formData.model_category,
     description: formData.description || '',
     icon: formData.icon || '',
     tags: formatTagsArray(formData.tags),

@@ -598,6 +598,9 @@ describe('metadata editing', () => {
     expect(vendorInput).toHaveValue('Another vendor')
     await user.clear(description)
     await user.type(description, 'Updated metadata')
+    const category = screen.getByRole('combobox', { name: 'Model category' })
+    expect(category).toHaveValue('auto')
+    await user.selectOptions(category, 'video')
     await user.click(screen.getByRole('switch', { name: 'Model document' }))
     await user.click(
       screen.getByRole('button', { name: /Update Model|Save metadata/ })
@@ -609,6 +612,7 @@ describe('metadata editing', () => {
     expect(put.mock.calls.every(([url]) => url === '/api/models/')).toBe(true)
     expect(put.mock.calls[0][1]).toMatchObject({
       description: 'Updated metadata',
+      model_category: 'video',
       doc_enabled: 1,
       icon: '',
       model_name: 'example-model',

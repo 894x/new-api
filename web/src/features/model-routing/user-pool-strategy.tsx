@@ -40,12 +40,15 @@ import {
 import { DiscountRoutingFields } from './discount-routing-fields'
 import { earlyChunkPoolSchema } from './early-chunk'
 import { EarlyChunkSettings } from './early-chunk-settings'
+import { mediaRetrySchema } from './media-retry'
+import { MediaRetryFields } from './media-retry-fields'
 import { PoolModeSelect } from './pool-mode-select'
 
 const schema = z.object({
   mode: z.enum(['inherit', 'priority', 'smart', 'discount']),
   max_ttft_ms: z.number().int().min(1).max(3600000),
   max_tpot_ms: z.number().int().min(1).max(60000),
+  media_retry: mediaRetrySchema.optional(),
   early_chunk: earlyChunkPoolSchema,
 })
 type Values = z.infer<typeof schema>
@@ -63,6 +66,7 @@ export function UserStrategyEditor(props: {
     defaultValues: {
       mode: base.strategy_mode ?? 'inherit',
       early_chunk: base.early_chunk ?? {},
+      media_retry: base.media_retry ?? undefined,
       max_ttft_ms: base.max_ttft_ms || DEFAULT_DISCOUNT_LIMITS.max_ttft_ms,
       max_tpot_ms: base.max_tpot_ms || DEFAULT_DISCOUNT_LIMITS.max_tpot_ms,
     },
@@ -148,6 +152,13 @@ export function UserStrategyEditor(props: {
       }
     >
       <div className='space-y-4'>
+        <MediaRetryFields
+          value={values.media_retry}
+          disabled={disabled}
+          onChange={(value) =>
+            form.setValue('media_retry', value ?? {}, { shouldDirty: true })
+          }
+        />
         <EarlyChunkSettings
           value={values.early_chunk}
           disabled={disabled}

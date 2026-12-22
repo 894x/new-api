@@ -239,6 +239,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		RequestBodySize:        selectionRequestBodySizePointer,
 		Retry:                  common.GetPointer(0),
 	}
+	if err := retryParam.ConfigureMediaRetry(); err != nil {
+		newAPIError = types.NewError(err, types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
+		return
+	}
 	failureStage = "channel_capacity"
 	capacityNeedsTokens, capacityErr := service.ConfigureChannelModelCapacity(retryParam, relayInfo)
 	if capacityErr != nil {
@@ -294,7 +298,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
 
-	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+	for ; retryParam.WithinRetryLimit(); retryParam.IncreaseRetry() {
 		retryIndex := retryParam.AttemptIndex
 		channel, channelErr := getChannel(c, relayInfo, retryParam)
 		if channel == nil && channelErr == nil {
@@ -851,13 +855,16 @@ func executeTaskSubmissionWith(
 		Retry:           common.GetPointer(0),
 	}
 
+	if err := retryParam.ConfigureMediaRetry(); err != nil {
+		return nil, service.TaskErrorWrapperLocal(err, "get_channel_failed", http.StatusServiceUnavailable)
+	}
 	if service.HasVideoRouting(c) {
 		if _, err := service.ConfigureChannelModelCapacity(retryParam, relayInfo); err != nil {
 			logger.LogWarn(c, common.LogText("video capacity lookup failed: %s", err.Error()))
 			return nil, service.TaskErrorWrapperLocal(errors.New(i18n.T(c, i18n.MsgVideoRouteUnavailable)), "video_capacity_unavailable", http.StatusServiceUnavailable)
 		}
 	}
-	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+	for ; retryParam.WithinRetryLimit(); retryParam.IncreaseRetry() {
 		stage = "select_channel"
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
 			diagnostics.cancelled("before_attempt", retryParam.AttemptIndex+1)
@@ -927,6 +934,19 @@ func executeTaskSubmissionWith(
 			diagnostics.cancelled("after_submit", retryParam.AttemptIndex+1)
 			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
 			break
+		}
+		if taskErr == nil && result != nil && result.Immediate != nil && result.Immediate.Status == model.TaskStatusFailure && retryParam.MediaRetry != nil && retryParam.MediaRetry.OnFailure && retryParam.MediaRetry.MaxRetries > 0 {
+			failure := service.TaskErrorWrapper(errors.New(result.Immediate.Reason), "generation_failed", http.StatusBadGateway, common.UpstreamAddresses(c)...)
+			apiErr := taskSubmissionAPIError(failure)
+			service.RecordRelayErrorLog(c, channel.Id, apiErr, relayInfo, "generation")
+			if retryParam.RemainingRetries() > 0 && relayInfo.LockedChannel == nil {
+				service.FinishVideoSubmission(videoAttempt, true)
+				videoAttempt = nil
+				taskErr = failure
+				relayInfo.LastError = apiErr
+				service.RecordPolicyFailure(c, channel.Id, apiErr, service.PolicyDecision{Action: "retry", Source: "media", Reason: "task_failed"})
+				continue
+			}
 		}
 		if taskErr == nil {
 			diagnostics.attemptSucceeded(retryParam.AttemptIndex+1, result)
@@ -1026,9 +1046,12 @@ func executeTaskSubmissionWith(
 		task.Properties.RequestParameters = taskRequestParametersFromRequest(request)
 	}
 	task.PrivateData.Execution = service.TaskExecutionSnapshotFromContext(c)
+	task.PrivateData.PendingSubmission = result.PendingSubmission
+	if rule := retryParam.MediaRetry; rule != nil && (rule.OnFailure || result.PendingSubmission != nil || retryParam.AttemptIndex > 0) && !immediateTaskTerminal(result) && relayInfo.LockedChannel == nil && rule.MaxRetries > 0 {
+		task.PrivateData.MediaRetry = mediaRetrySnapshot(c, retryParam, task)
+	}
 	task.PrivateData.UpstreamTaskID = result.UpstreamTaskID
 	if result.PendingSubmission != nil {
-		task.PrivateData.PendingSubmission = result.PendingSubmission
 		task.PrivateData.Key = relayInfo.ApiKey
 	}
 	task.PrivateData.BillingSource = relayInfo.BillingSource
@@ -1083,7 +1106,7 @@ func executeTaskSubmissionWith(
 	// immediate results follow the same rule; an asynchronous image task is
 	// expected there and is polled inside the request.
 	var insertOmits []string
-	immediateTerminal := result.Immediate != nil && (result.Immediate.Status == model.TaskStatusSuccess || result.Immediate.Status == model.TaskStatusFailure)
+	immediateTerminal := immediateTaskTerminal(result)
 	if pinnedValue, exists := c.Get(pluginruntime.ContextKeyPinnedRoute); exists {
 		pinned, ok := pinnedValue.(pluginruntime.PinnedRoute)
 		if ok && pinned.Route.RetainResult != nil && !*pinned.Route.RetainResult {
@@ -1132,7 +1155,7 @@ func executeTaskSubmissionWith(
 		policy.AddEvent(service.PolicyEvent{Decision: service.PolicyDecision{Action: "stop", Reason: "task_failed", Source: "upstream"}})
 	}
 	relayInfo.PriceData.Quota = task.Quota
-	if task.PrivateData.BillingContext.ChargeState == model.TaskChargeStateCharged {
+	if task.PrivateData.BillingContext.ChargeState == model.TaskChargeStateCharged && !(retryParam.MediaRetry != nil && retryParam.MediaRetry.OnFailure && retryParam.MediaRetry.MaxRetries > 0 && task.Status == model.TaskStatusFailure) {
 		service.LogTaskConsumption(c, relayInfo, task, decision)
 	}
 	diagnostics.complete(task, task.Quota)
@@ -1414,6 +1437,12 @@ func decideTaskRetry(c *gin.Context, taskErr *taskdto.TaskError, retryTimes int)
 		stop.Reason, stop.Source = "attempt_budget_exhausted", budgetSource
 	case service.GetChannelConstraints(c).SuppressesRetry():
 		stop.Reason, stop.Source = "pinned_channel", "channel_constraint"
+	case service.MediaRetryPolicy(c) != nil:
+		if taskErr.LocalError {
+			stop.Reason = "local_rejection"
+			return stop
+		}
+		return service.MediaRetryDecision(service.MediaRetryPolicy(c), taskErr.StatusCode, retryTimes)
 	case taskErr.StatusCode == http.StatusTooManyRequests, taskErr.StatusCode == 307:
 		return retry
 	case taskErr.StatusCode/100 == 5:

@@ -24,7 +24,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -57,15 +57,23 @@ async function renderUsers(initialEntry = '/users/') {
     if (url === '/api/group/') {
       return { data: { success: true, data: ['default', 'premium'] } }
     }
+    const keyword = new URL(url, 'http://localhost').searchParams.get('keyword')
+    if (keyword === 'missing') {
+      return { data: { success: true, data: { items: [], total: 0 } } }
+    }
+    if (keyword === 'failed') {
+      return { data: { success: false, message: 'Search unavailable' } }
+    }
+    const matchedById = keyword === '3100000001' || keyword === 'other-user'
     return {
       data: {
         success: true,
         data: {
           items: [
             {
-              id: 2,
-              username: 'premium-user',
-              display_name: '',
+              id: matchedById ? 3100000001 : 2,
+              username: matchedById ? 'other-user' : 'premium-user',
+              display_name: matchedById ? 'Other Name' : '',
               role: 1,
               status: 1,
               quota: 0,
@@ -151,4 +159,61 @@ it('restores the user group filter from the page URL on load', async () => {
   expect(get).toHaveBeenCalledWith(premiumSearchUrl)
   expect(get).not.toHaveBeenCalledWith('/api/user/', expect.anything())
   expect(getGroupFilterTrigger()).toHaveTextContent('premium')
+})
+
+it('suggests users from the filtered results and accepts a numeric lookup with the keyboard', async () => {
+  const user = userEvent.setup()
+  const { get, router } = await renderUsers('/users/?group=%5B%22premium%22%5D')
+  const search = screen.getByRole('combobox', { name: /Filter by username/ })
+  await user.click(search)
+  expect(screen.getByRole('option', { name: /premium-user.*#2/ })).toBeVisible()
+  await user.keyboard('3100000001')
+  expect(screen.queryByRole('option', { name: /premium-user/ })).toBeNull()
+  expect(
+    await screen.findByRole('option', {
+      name: /other-user.*#3100000001.*Other Name/,
+    })
+  ).toBeVisible()
+  expect(get).toHaveBeenCalledWith(
+    '/api/user/search?keyword=3100000001&group=premium&p=1&page_size=20'
+  )
+  await user.keyboard('{ArrowDown}{Enter}')
+  expect(search).toHaveValue('other-user')
+  expect(search).toHaveAttribute('aria-expanded', 'false')
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({
+      filter: 'other-user',
+      group: ['premium'],
+    })
+  )
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(search).toHaveValue('')
+})
+
+it('keeps free text when there is no suggested user and closes the list on Escape', async () => {
+  const user = userEvent.setup()
+  await renderUsers()
+  const search = screen.getByRole('combobox', { name: /Filter by username/ })
+  await user.click(search)
+  fireEvent.compositionStart(search)
+  fireEvent.change(search, { target: { value: 'missing' } })
+  fireEvent.compositionEnd(search, { data: 'missing' })
+  expect(await screen.findByText('No results found')).toBeVisible()
+  expect(screen.queryByRole('option')).toBeNull()
+  await user.keyboard('{Escape}')
+  expect(search).toHaveValue('missing')
+  expect(search).toHaveAttribute('aria-expanded', 'false')
+})
+
+it('shows a failed user search separately from empty results and recovers when cleared', async () => {
+  const user = userEvent.setup()
+  await renderUsers()
+  const search = screen.getByRole('combobox', { name: /Filter by username/ })
+  await user.type(search, 'failed')
+  expect(await screen.findByText('Failed to search users')).toBeVisible()
+  expect(screen.queryByText('No results found')).toBeNull()
+  expect(screen.queryByRole('option')).toBeNull()
+  await user.clear(search)
+  await user.click(await screen.findByRole('option', { name: /premium-user/ }))
+  expect(search).toHaveValue('premium-user')
 })

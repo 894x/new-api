@@ -49,6 +49,12 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 	if GetChannelConstraints(c).SuppressesRetry() {
 		return PolicyDecision{Action: "stop", Reason: "pinned_channel", Source: "channel_constraint"}
 	}
+	if rule := MediaRetryPolicy(c); rule != nil {
+		if types.IsSkipRetryError(err) || operation_setting.IsAlwaysSkipRetryCode(err.GetErrorCode()) {
+			return PolicyDecision{Action: "stop", Reason: "non_retryable_error", Source: "system"}
+		}
+		return MediaRetryDecision(rule, err.StatusCode, retryTimes)
+	}
 	budgetSource := "global"
 	if limit, overridden := ChannelRetryOverride(c); overridden {
 		budgetSource = "user_channel"
@@ -140,7 +146,11 @@ type relayErrorLogEvent struct {
 // applying channel-health side effects. Deduplication is request-local and
 // attempt-specific; a failed insert never marks the event as persisted.
 func RecordRelayErrorLog(c *gin.Context, channelID int, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo, stage string) {
-	if c == nil || err == nil || !constant.ErrorLogEnabled || !types.IsRecordErrorLog(err) {
+	if c == nil || err == nil || !types.IsRecordErrorLog(err) {
+		return
+	}
+	rule := MediaRetryPolicy(c)
+	if !constant.ErrorLogEnabled && (channelID <= 0 || rule == nil || rule.MaxRetries == 0 || model.LOG_DB == nil) {
 		return
 	}
 	const recordedErrorsKey = "relay_recorded_error_logs"
@@ -182,6 +192,12 @@ func RecordRelayErrorLog(c *gin.Context, channelID int, err *types.NewAPIError, 
 		}
 	}
 	other.SetAdmin("failure_stage", stage)
+	if relayInfo != nil && MediaRetryPolicy(c) != nil {
+		other.SetAdmin("attempt", relayInfo.RetryIndex+1)
+		if relayInfo.TaskRelayInfo != nil && relayInfo.PublicTaskID != "" {
+			other.SetPublic("task_id", relayInfo.PublicTaskID)
+		}
+	}
 	appendStreamStatus(relayInfo, other)
 	if c.Writer != nil && c.Writer.Written() {
 		other.SetPublic("client_status_code", c.Writer.Status())

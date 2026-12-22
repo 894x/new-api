@@ -130,7 +130,7 @@ export function UsersTable() {
   }
 
   // Fetch data with React Query
-  const { data, isLoading, isFetching } = useQuery({
+  const { data, isLoading, isFetching, isError } = useQuery({
     queryKey: [
       'users',
       pagination.pageIndex + 1,
@@ -229,6 +229,18 @@ export function UsersTable() {
       toolbarProps={{
         searchPlaceholder: t('Filter by username, name or email...'),
         searchDebounceMs: 500,
+        searchSuggestions: {
+          loading: isFetching,
+          error: isError ? t('Failed to search users') : undefined,
+          items: users.map((user) => ({
+            value: user.username,
+            label: `${user.username} · #${user.id}`,
+            description:
+              user.display_name !== user.username
+                ? user.display_name
+                : undefined,
+          })),
+        },
         filters: [
           {
             columnId: 'status',

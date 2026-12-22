@@ -160,6 +160,25 @@ func resolveTaskPluginForProtocolRetrieve(platform constant.TaskPlatform) (*plug
 	return plugin, generation, ok
 }
 
+// A shared endpoint can change providers between attempts. Render with
+// the candidate that owns the stored result, never the failing decoder.
+func bindMediaPresenter(pinned *pluginruntime.PinnedEndpoint, task *model.Task) bool {
+	if task == nil || pinned.Plugin == nil {
+		return false
+	}
+	if task.Platform == constant.TaskPlatform(pinned.Plugin.Meta.Key) {
+		return true
+	}
+	for _, candidate := range pinned.Candidates {
+		if candidate.Plugin != nil && candidate.Protocol == pinned.Protocol && task.Platform == constant.TaskPlatform(candidate.Plugin.Meta.Key) {
+			pinned.Plugin = candidate.Plugin
+			pinned.Operation = candidate.Operation
+			return true
+		}
+	}
+	return false
+}
+
 func serveTaskPluginProtocol(
 	c *gin.Context,
 	pinned pluginruntime.PinnedEndpoint,
@@ -326,7 +345,7 @@ func serveTaskPluginProtocol(
 	}
 	if outcome == nil || outcome.Task == nil || outcome.RelayInfo == nil ||
 		outcome.Task.UserId != relayInfo.UserId ||
-		outcome.Task.Platform != constant.TaskPlatform(pinned.Plugin.Meta.Key) {
+		!bindMediaPresenter(&pinned, outcome.Task) {
 		logger.LogError(c, common.LogText("task protocol submission returned an invalid durable outcome"))
 		logger.LogDebug(c, "task_plugin subsystem=protocol event=submission_failed generation=%d plugin=%q reason=invalid_durable_outcome", generation, pluginKey)
 		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task protocol request failed")
@@ -438,7 +457,7 @@ func streamTaskPluginProtocol(
 		task, exists, loadErr := deps.loadTask(
 			loadContext,
 			common.GetContextKeyInt(c, constant.ContextKeyUserId),
-			constant.TaskPlatform(pinned.Plugin.Meta.Key),
+			constant.TaskPlatform(pluginKey),
 			taskID,
 		)
 		loadContextErr := loadContext.Err()
@@ -491,6 +510,13 @@ func streamTaskPluginProtocol(
 				logger.LogDebug(c, "task_plugin subsystem=protocol event=client_disconnected generation=%d plugin=%q mode=stream stage=load", generation, pluginKey)
 			}
 			return
+		}
+		if task.PrivateData.MediaRetry != nil && task.Platform != constant.TaskPlatform(pinned.Plugin.Meta.Key) {
+			if !bindMediaPresenter(&pinned, task) {
+				writeTaskPluginProtocolFailure(c, machine, lastStatus)
+				return
+			}
+			previous = relay.ProtocolState{}
 		}
 		previousStatus := lastStatus
 		lastStatus = string(task.Status)
@@ -681,7 +707,7 @@ func waitTaskPluginProtocol(
 		task, exists, err := deps.loadTask(
 			loadContext,
 			common.GetContextKeyInt(c, constant.ContextKeyUserId),
-			constant.TaskPlatform(pinned.Plugin.Meta.Key),
+			constant.TaskPlatform(pluginKey),
 			taskID,
 		)
 		loadContextErr := loadContext.Err()
@@ -750,6 +776,10 @@ func waitTaskPluginProtocol(
 		if !loadOverloaded && (task.Status == model.TaskStatusSuccess || task.Status == model.TaskStatusFailure) {
 			if task.Status == model.TaskStatusFailure {
 				writeTaskPluginProtocolFailureResponse(c, machine, string(task.Status))
+				return
+			}
+			if task.PrivateData.MediaRetry != nil && !bindMediaPresenter(&pinned, task) {
+				writeTaskPluginProtocolFailureResponse(c, machine, lastStatus)
 				return
 			}
 			response, hookElapsed, callErr := renderTaskPluginProtocolFinalResponse(

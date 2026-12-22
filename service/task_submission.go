@@ -19,8 +19,9 @@ type PendingTaskSubmitResult struct {
 }
 
 type PendingTaskSubmitError struct {
-	Err     error
-	Unknown bool
+	StatusCode int
+	Err        error
+	Unknown    bool
 }
 
 func (e *PendingTaskSubmitError) Error() string { return e.Err.Error() }
@@ -42,6 +43,7 @@ func submitPendingTask(ctx context.Context, adaptor TaskPollingAdaptor, task *mo
 	pending := task.PrivateData.PendingSubmission
 	leaseID := pending.LeaseID
 	unknown := pending.Stage == model.TaskSubmissionUpstream
+	statusCode := 0
 	var result *PendingTaskSubmitResult
 	if unknown {
 		err = errors.New(model.TaskSubmissionUnknownReason)
@@ -54,6 +56,7 @@ func submitPendingTask(ctx context.Context, adaptor TaskPollingAdaptor, task *mo
 		var failure *PendingTaskSubmitError
 		if errors.As(err, &failure) {
 			unknown = failure.Unknown
+			statusCode = failure.StatusCode
 		}
 	} else {
 		err = errors.New("task adaptor does not support pending submissions")
@@ -87,6 +90,7 @@ func submitPendingTask(ctx context.Context, adaptor TaskPollingAdaptor, task *mo
 		if len([]rune(reason)) > 1024 {
 			reason = string([]rune(reason)[:1024])
 		}
+		from := task.Status
 		task.Status, task.Progress = model.TaskStatusFailure, taskcommon.ProgressComplete
 		task.FailReason, task.FinishTime = reason, time.Now().Unix()
 		task.SetData(map[string]any{"error": map[string]any{"code": code, "stage": stage, "message": reason}})
@@ -95,14 +99,26 @@ func submitPendingTask(ctx context.Context, adaptor TaskPollingAdaptor, task *mo
 		if !unknown {
 			task.PrivateData.PendingSubmission = nil
 		}
+		if !unknown && statusCode != 0 {
+			if handled, retryErr := retryFailedGeneration(ctx, task, from, statusCode); handled {
+				return retryErr
+			}
+		}
+		if state := task.PrivateData.MediaRetry; state != nil {
+			state.Body = nil
+		}
 		won, updateErr := model.UpdateClaimedTaskSubmission(context.WithoutCancel(ctx), task, leaseID)
 		if updateErr != nil || !won {
 			return updateErr
 		}
+		recordMediaAttempt(task)
 		if !unknown && taskNeedsBillingRefund(task) {
 			RefundTaskQuota(context.WithoutCancel(ctx), task, reason)
 		}
 		return nil
+	}
+	if state := task.PrivateData.MediaRetry; state != nil && !state.Policy.OnFailure {
+		state.Body = nil
 	}
 	task.PrivateData.UpstreamTaskID = result.UpstreamTaskID
 	task.PrivateData.PluginState = result.PluginState

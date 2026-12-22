@@ -75,6 +75,7 @@ var (
 var (
 	modelSupportEndpointTypes = make(map[string][]constant.EndpointType)
 	modelSupportEndpointsLock = sync.RWMutex{}
+	modelCategories           = make(map[string]string)
 )
 
 func GetPricing() []Pricing {
@@ -107,6 +108,13 @@ func GetVendors() []PricingVendor {
 		GetPricing()
 	}
 	return vendorsList
+}
+
+// ModelCategoryFor uses the same alias and metadata precedence as the catalog.
+func ModelCategoryFor(name string) string {
+	modelSupportEndpointsLock.RLock()
+	defer modelSupportEndpointsLock.RUnlock()
+	return modelCategories[name]
 }
 
 func GetModelSupportEndpointTypes(model string) []constant.EndpointType {
@@ -206,6 +214,12 @@ func updatePricing() {
 		names = append(names, ability.Model)
 	}
 	metaMap := resolveModelMetadata(allMeta, names)
+	modelCategories = make(map[string]string)
+	for name, meta := range metaMap {
+		if meta != nil && meta.ModelCategory != "" && meta.ModelCategory != "auto" {
+			modelCategories[name] = meta.ModelCategory
+		}
+	}
 
 	// 预加载供应商
 	var vendors []Vendor

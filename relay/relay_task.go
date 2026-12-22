@@ -804,6 +804,14 @@ func reserveTaskSubmitQuota(c *gin.Context, info *relaycommon.RelayInfo) *dto.Ta
 	if info == nil {
 		return service.TaskErrorWrapperLocal(errors.New("relay info is nil"), "pre_consume_quota_failed", http.StatusInternalServerError)
 	}
+	if info.TaskRelayInfo != nil && info.FundedTaskQuota != nil {
+		// A replacement reuses the original reservation. Never start a second
+		// billing session or dispatch work beyond the authorized amount.
+		if taskQuotaToPreConsume(info) > *info.FundedTaskQuota {
+			return service.TaskErrorWrapperLocal(errors.New("retry exceeds funded task quota"), "pre_consume_quota_failed", http.StatusForbidden)
+		}
+		return nil
+	}
 	retry := info.Billing != nil
 	if !retry && info.PriceData.FreeModel && info.GroupModelDiscountSnapshot == nil {
 		return nil
