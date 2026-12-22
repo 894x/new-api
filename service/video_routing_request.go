@@ -2,12 +2,15 @@ package service
 
 import (
 	"errors"
+	"maps"
 	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -325,6 +328,49 @@ func PrepareVideoRouting(c *gin.Context, name string, body []byte) error {
 	}
 	c.Set(videoRequestKey, request)
 	return nil
+}
+
+// VideoRetailDimensions reads the client contract before channel rewrites.
+func VideoRetailDimensions(c *gin.Context) (string, float64) {
+	if request := videoRequestFor(c); request != nil {
+		return request.resolution, request.seconds
+	}
+	return "", 0
+}
+
+// ApplyVideoRetailUsage supplies common video dimensions even when the
+// selected vendor measures its own costs in credits or completed clips.
+func ApplyVideoRetailUsage(c *gin.Context, schema, retailSchema map[string]jsplugin.UsageFieldSchema, facts map[string]any, expr string) (map[string]jsplugin.UsageFieldSchema, string) {
+	resolution, seconds := VideoRetailDimensions(c)
+	var frozenResolution string
+	fields := maps.Clone(schema)
+	if fields == nil {
+		fields = make(map[string]jsplugin.UsageFieldSchema)
+	}
+	for key := range billingexpr.UsedUsageKeys(expr) {
+		switch key {
+		case "seconds":
+			if ValidGroupPriceVideoSeconds(seconds) {
+				facts[key] = seconds
+				fields[key] = jsplugin.UsageFieldSchema{Type: "number", Unit: "second"}
+			}
+		case "resolution":
+			if resolution != "" && resolution != "unspecified" {
+				// The router normalizes to 720p, but retail tiers may compare
+				// against 720P. Use the same spelling as the model editor.
+				for _, option := range retailSchema[key].Enum {
+					if strings.EqualFold(resolution, option) {
+						resolution = option
+						break
+					}
+				}
+				frozenResolution = resolution
+				facts[key] = resolution
+				fields[key] = jsplugin.UsageFieldSchema{Enum: []string{resolution}}
+			}
+		}
+	}
+	return fields, frozenResolution
 }
 
 // Reject channel rewrites that would send a different tier after selection.

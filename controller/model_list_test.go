@@ -322,6 +322,148 @@ func TestListModelsIncludesTieredBillingModel(t *testing.T) {
 	require.Empty(t, missingExprPricing.BillingExpr)
 }
 
+func TestCatalogPricingOnlyShowsPublishedKeyGroups(t *testing.T) {
+	withSelfUseModeDisabled(t)
+	db := setupModelListControllerTestDB(t)
+	previousGroups := setting.UserUsableGroups2JSONString()
+	previousRatios := ratio_setting.GroupRatio2JSONString()
+	special := ratio_setting.GetGroupRatioSetting().GroupSpecialUsableGroup
+	previousSpecial := special.ReadAll()
+	previousDiscounts := ratio_setting.GroupGroupRatio2JSONString()
+	previousOverrides := ratio_setting.GroupGroupModelRatio2JSONString()
+	previousFixedPrices, err := common.Marshal(ratio_setting.CustomerModelPricesCopy())
+	require.NoError(t, err)
+	previousPrices, err := common.Marshal(append([]ratio_setting.GroupModelPrice{}, ratio_setting.ListGroupModelPrices()...))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		model.InvalidatePricingCache()
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(previousGroups))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousRatios))
+		special.Clear()
+		special.AddAll(previousSpecial)
+		require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(previousDiscounts))
+		require.NoError(t, ratio_setting.UpdateGroupGroupModelRatioByJSONString(previousOverrides))
+		require.NoError(t, ratio_setting.UpdateCustomerModelPrices(string(previousFixedPrices)))
+		require.NoError(t, ratio_setting.UpdateGroupModelPrices(string(previousPrices)))
+	})
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"standard":"Standard","vip":"VIP","blocked":"Blocked","stale":"Stale","auto":"Auto"}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"standard":1,"vip":0,"blocked":2,"pool":3,"customer":4}`))
+	special.Clear()
+	special.AddAll(map[string]map[string]string{
+		"default":  {"-:blocked": "", "+:pool": "Internal"},
+		"customer": {"-:vip": "", "+:pool": "Internal"},
+	})
+	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"default":{"standard":0.8},"customer":{"standard":0.7}}`))
+	require.NoError(t, ratio_setting.UpdateGroupGroupModelRatioByJSONString(`{
+		"default":{"standard":{"shared":0.5,"internal-only":0.2},"pool":{"shared":0.3}},
+		"customer":{"standard":{"universal":0.25}}
+	}`))
+	require.NoError(t, ratio_setting.UpdateCustomerModelPrices(`{
+		"default":{
+			"vip":{"shared":{"unit":"second","price":0.2,"tiers":[{"when":{"resolution":"1080P"},"price":0.6}]}},
+			"pool":{"internal-only":{"unit":"request","price":0.4}}
+		},
+		"customer":{"standard":{"shared":{"unit":"second","price":0.12}}}
+	}`))
+	require.NoError(t, ratio_setting.UpdateGroupModelPrices(`[
+		{"group":"standard","model":"shared","price":0.35,"unit":"second"},
+		{"group":"pool","model":"shared","price":0.1,"unit":"second"},
+		{"group":"vip","model":"shared","price":9,"unit":"request"}
+	]`))
+	user := model.User{Username: "catalog-user", Group: "customer", Status: common.UserStatusEnabled}
+	require.NoError(t, db.Create(&user).Error)
+	for group, models := range map[string]string{
+		"standard,vip,customer,pool,blocked,stale": "shared",
+		"pool": "internal-only",
+		"all":  "universal",
+	} {
+		channel := model.Channel{Name: group, Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Group: group, Models: models}
+		require.NoError(t, db.Create(&channel).Error)
+		require.NoError(t, channel.AddAbilities(nil))
+	}
+	model.InvalidatePricingCache()
+	type pricingResponse struct {
+		Models       []model.Pricing                 `json:"data"`
+		Usable       map[string]string               `json:"usable_group"`
+		Ratios       map[string]float64              `json:"group_ratio"`
+		Overrides    map[string]map[string]float64   `json:"group_model_ratio"`
+		CurrentGroup string                          `json:"current_group"`
+		AutoGroups   []string                        `json:"auto_groups"`
+		Prices       []ratio_setting.GroupModelPrice `json:"group_model_prices"`
+	}
+	fetch := func(path string, loggedIn bool, handler gin.HandlerFunc) pricingResponse {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodGet, path, nil)
+		if loggedIn {
+			ctx.Set("id", user.Id)
+		}
+		handler(ctx)
+		require.Equal(t, http.StatusOK, recorder.Code)
+		var result pricingResponse
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
+		return result
+	}
+	result := fetch("/api/pricing", false, GetCatalogPricing)
+	assert.Equal(t, result, fetch("/api/pricing", true, GetCatalogPricing), "signing in must not change public quotes or published groups")
+	assert.Equal(t, map[string]string{"standard": "Standard", "vip": "VIP"}, result.Usable)
+	assert.Equal(t, map[string]float64{"standard": 0.8, "vip": 0}, result.Ratios)
+	assert.Equal(t, map[string]map[string]float64{"standard": {"shared": 0.5}}, result.Overrides)
+	assert.Empty(t, result.CurrentGroup)
+	assert.Empty(t, result.AutoGroups)
+	assert.ElementsMatch(t, []ratio_setting.GroupModelPrice{
+		{Group: "standard", Model: "shared", Unit: "second", Price: 0.175},
+		{Group: "vip", Model: "shared", Unit: "second", Price: 0.2, CustomerFixed: true,
+			Tiers: []ratio_setting.CustomerPriceTier{{When: map[string]string{"resolution": "1080P"}, Price: common.GetPointer(0.6)}}},
+	}, result.Prices)
+	visible := pricingByModelName(result.Models)
+	assert.NotContains(t, visible, "internal-only")
+	for _, name := range []string{"shared", "universal"} {
+		assert.ElementsMatch(t, []string{"standard", "vip"}, visible[name].EnableGroup)
+		assert.True(t, visible[name].ModelPriceUnset, "an unconfigured model must not advertise the relay fallback ratio")
+	}
+
+	account := fetch("/api/user/self/pricing", true, GetPricing)
+	assert.Equal(t, 0.7, account.Ratios["standard"])
+	assert.Equal(t, 0.25, account.Overrides["standard"]["universal"])
+	assert.NotContains(t, account.Usable, "vip")
+	assert.Contains(t, account.Prices, ratio_setting.GroupModelPrice{Group: "standard", Model: "shared", Unit: "second", Price: 0.12, CustomerFixed: true})
+	assert.Equal(t, "customer", account.CurrentGroup)
+	assert.Contains(t, pricingByModelName(account.Models)["shared"].EnableGroup, "pool")
+}
+
+func TestCatalogPricingUsesOnlyModelListRates(t *testing.T) {
+	item := model.Pricing{
+		ModelName:   "catalog-shared-model",
+		EnableGroup: []string{"pool", "standard"},
+		BillingMode: "tiered_expr", BillingExpr: `tier("public", u("seconds") * 0.22)`,
+		BillingPluginVariants: []model.PricingPluginVariant{{
+			PluginKey: "private-supplier", PluginName: "Private Supplier", Icon: "private.svg",
+			BillingMode: "tiered_expr", BillingExpr: `tier("base", u("seconds") * 0.4)`,
+		}},
+	}
+	catalog := catalogModelPricing(item, map[string]string{"standard": "Standard"})
+	assert.Empty(t, catalog.BillingPluginVariants)
+	assert.False(t, catalog.ModelPriceUnset)
+	assert.Equal(t, "tiered_expr", catalog.BillingMode)
+	assert.Equal(t, `tier("public", u("seconds") * 0.22)`, catalog.BillingExpr)
+	assert.Equal(t, "private-supplier", item.BillingPluginVariants[0].PluginKey)
+	assert.Equal(t, []string{"pool", "standard"}, item.EnableGroup)
+
+	// A channel mapping can supply an expression even when the public name
+	// has its own per-request price, including an explicit zero.
+	item.QuotaType = 1
+	item.ModelPrice = 0
+	item.BillingExprFromAlias = true
+	catalog = catalogModelPricing(item, map[string]string{"standard": "Standard"})
+	assert.Empty(t, catalog.BillingExpr)
+	assert.Empty(t, catalog.BillingMode)
+	assert.False(t, catalog.ModelPriceUnset)
+	assert.Equal(t, 1, catalog.QuotaType)
+	assert.Zero(t, catalog.ModelPrice)
+}
+
 func TestListModelsUsesAdvancedCustomEndpointTypesFromPricingCache(t *testing.T) {
 	withSelfUseModeEnabled(t)
 	db := setupModelListControllerTestDB(t)

@@ -14,6 +14,8 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -295,6 +297,29 @@ func testUpstreamCost(t *testing.T, db *gorm.DB, channelID int) {
 		require.NoError(t, db.Migrator().DropTable(&GrossProfitBucket{}, &GrossProfitEvent{}, &GrossProfitRollupState{}))
 	})
 	require.NoError(t, db.Model(&Channel{}).Where("id = ?", channelID).Update("invoice_vat_rate", 0.06).Error)
+	t.Run("provider cost is private and frozen separately from customer quota", func(t *testing.T) {
+		previous := config.GlobalConfig.ExportAllConfigs()
+		t.Cleanup(func() { require.NoError(t, config.GlobalConfig.LoadFromDB(previous)) })
+		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+			billing_setting.PluginBillingExprOption: `{"video::public":"u(\"seconds\") * 0.15","video::mapped":"u(\"seconds\") * 0.4"}`,
+		}))
+		provider := Channel{Name: "cost-provider", Models: "public", Key: "test"}
+		require.NoError(t, db.Create(&provider).Error)
+		task := Task{ChannelId: provider.Id, Status: TaskStatusSuccess, Quota: 1234}
+		frozen := CaptureTaskCost(provider.Id, "public")
+		require.NotNil(t, frozen)
+		frozen.ApplyPluginCost("video", "public", "mapped")
+		frozen.Request = &billingexpr.RequestInput{}
+		frozen.SetUsage(map[string]any{"seconds": float64(5)})
+		task.PrivateData.GrossProfit = frozen
+		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{billing_setting.PluginBillingExprOption: `{}`}))
+		task.CaptureCostQuantity(map[string]any{"seconds": float64(8)})
+		other := NewLogOther()
+		recordConsumeGrossProfit(RecordConsumeLogParams{Task: &task, Quota: task.Quota, Other: other})
+		assert.Equal(t, common.GetPointer("1.2"), other.rootInfo["gross_profit"].(consumeGrossProfit).CostUSD)
+		assert.NotContains(t, formatLogOtherJSON(other.JSONString(), logOtherVisibilityUser), "cost_expr")
+		assert.Equal(t, 1234, task.Quota)
+	})
 	patch := ChannelModelOverridePatch{ChannelId: channelID, Model: "model-a", CostUnit: CostPerSecond, CostPrice: common.GetPointer(0.15)}
 	for _, invalid := range []ChannelModelOverridePatch{
 		{CostUnit: CostPerSecond}, {CostUnit: "bad", CostPrice: common.GetPointer(1.0)},

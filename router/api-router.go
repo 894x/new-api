@@ -36,7 +36,7 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/friend-icons/:hash", controller.GetFriendIcon)
 		//apiRouter.GET("/midjourney", controller.GetMidjourney)
 		apiRouter.GET("/home_page_content", controller.GetHomePageContent)
-		apiRouter.GET("/pricing", middleware.HeaderNavModuleAuth("pricing"), controller.GetPricing)
+		apiRouter.GET("/pricing", middleware.HeaderNavModuleAuth("pricing"), controller.GetCatalogPricing)
 		apiRouter.GET("/model-docs", middleware.HeaderNavModuleAuth("model_docs"), controller.GetModelDocsCatalog)
 		apiRouter.GET("/model-docs/:slug", middleware.HeaderNavModuleAuth("model_docs"), controller.GetModelDoc)
 		apiRouter.GET("/token-cost-pricing", middleware.HeaderNavModuleAuth("token_cost"), controller.GetPricing)
@@ -202,6 +202,7 @@ func SetApiRouter(router *gin.Engine) {
 			{
 				groupConfigRoute.GET("/rate-limit-usage", middleware.DisableCache(), controller.GetUserRateLimitUsage)
 				groupConfigRoute.GET("/group-config", middleware.DisableCache(), controller.GetUserGroupConfig)
+				groupConfigRoute.GET("/group-config/price-schema", middleware.DisableCache(), controller.GetCustomerPriceSchema)
 				groupConfigRoute.GET("/channel-routing-overrides", middleware.DisableCache(), controller.GetUserChannelRouting)
 				groupConfigRoute.GET("/routing-service-types", middleware.DisableCache(), controller.GetUserRoutingServiceTypes)
 				groupConfigRoute.PUT("/routing-service-types", middleware.RequirePermission(authz.UserGroupConfigWrite), middleware.DisableCache(), controller.SaveUserRoutingServiceType)

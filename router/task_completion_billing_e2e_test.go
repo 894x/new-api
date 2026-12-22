@@ -32,10 +32,14 @@ func TestGroupModelImageRequestPrice(t *testing.T) {
 		{"group":"pool-b","model":"gpt-image-1","unit":"request","price":0.08}
 	]`))
 	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupModelPrices(`[]`)) })
+	previous, err := common.Marshal(ratio_setting.CustomerModelPricesCopy())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateCustomerModelPrices(string(previous))) })
+	require.NoError(t, ratio_setting.UpdateCustomerModelPrices(`{"pool-a":{"pool-a":{"gpt-image-1":{"unit":"image","price":0.15,"tiers":[{"when":{"size":"1024x1024","quality":"high"},"price":0.21}]}}}}`))
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/v1/images/generations", r.URL.Path)
 		w.Header().Set("Content-Type", gin.MIMEJSON)
-		_, _ = w.Write([]byte(`{"created":1,"data":[{"b64_json":"YQ=="}]}`))
+		_, _ = w.Write([]byte(`{"created":1,"data":[{"b64_json":"YQ=="},{"b64_json":"Yg=="}]}`))
 	}))
 	t.Cleanup(upstream.Close)
 	ch := model.Channel{Type: constant.ChannelTypeOpenAI, Name: "direct-image-price", Key: "provider", BaseURL: &upstream.URL, Models: "gpt-image-1", Group: "pool-a,pool-b", Status: common.ChannelStatusEnabled}
@@ -49,7 +53,7 @@ func TestGroupModelImageRequestPrice(t *testing.T) {
 		group string
 		quota int
 	}{
-		{"pool-a", 120},
+		{"pool-a", 420}, // Two delivered images, overriding the group rate and reserved n=3.
 		{"pool-b", 80},
 	} {
 		t.Run(scenario.group, func(t *testing.T) {
@@ -57,7 +61,7 @@ func TestGroupModelImageRequestPrice(t *testing.T) {
 			require.NoError(t, model.DB.Create(&user).Error)
 			token := model.Token{UserId: user.Id, Key: "image" + strings.ReplaceAll(scenario.group, "-", ""), Group: scenario.group, Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 1000}
 			require.NoError(t, model.DB.Create(&token).Error)
-			request := httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(`{"model":"gpt-image-1","prompt":"A tree"}`))
+			request := httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(`{"model":"gpt-image-1","prompt":"A tree","size":"1024x1024","quality":"high","n":3}`))
 			request.Header.Set("Authorization", "Bearer "+token.Key)
 			request.Header.Set("Content-Type", gin.MIMEJSON)
 			response := httptest.NewRecorder()
@@ -76,7 +80,7 @@ func TestPluginTerminalBillingEndToEnd(t *testing.T) {
 		name                                    string
 		immediate, expression, monthly, failure bool
 		retryChange                             string
-		inherited                               bool
+		mapped                                  bool
 		modelDiscount                           *float64
 		groupPriceUnit                          string
 	}{
@@ -93,10 +97,10 @@ func TestPluginTerminalBillingEndToEnd(t *testing.T) {
 		{"retry retains expression and quota unit", true, true, false, false, "expression", false, nil, ""},
 		{"retry retains expression mode", false, true, false, false, "mode", false, nil, ""},
 		{"retry retains deleted expression through monthly polling", false, true, true, false, "deleted", false, nil, ""},
-		{"mapped expression overrides existing alias per-call price", true, true, false, false, "", true, nil, ""},
-		{"retry freezes inherited expression and quota unit", true, true, false, false, "expression", true, nil, ""},
-		{"retry retains inherited expression mode", false, true, false, false, "mode", true, nil, ""},
-		{"retry retains deleted inherited expression through monthly polling", false, true, true, false, "deleted", true, nil, ""},
+		{"mapped target cannot override the public model price", true, true, false, false, "", true, nil, ""},
+		{"retry freezes mapped expression and quota unit", true, true, false, false, "expression", true, nil, ""},
+		{"retry retains mapped expression mode", false, true, false, false, "mode", true, nil, ""},
+		{"retry retains deleted mapped expression through monthly polling", false, true, true, false, "deleted", true, nil, ""},
 		{"immediate public model contract expression", true, true, true, false, "", true, common.GetPointer(0.6), ""},
 		{"immediate public model contract expression failure", true, true, true, true, "", true, common.GetPointer(0.6), ""},
 		{"polled public model contract freezes expression discount", false, true, true, false, "", true, common.GetPointer(0.6), ""},
@@ -105,6 +109,8 @@ func TestPluginTerminalBillingEndToEnd(t *testing.T) {
 		{"polled model contract freezes ratio discount", false, false, true, false, "", false, common.GetPointer(0.6), ""},
 		{"polled model contract ratio failure", false, false, true, true, "", false, common.GetPointer(0.6), ""},
 		{"polled zero model contract", false, true, true, false, "", true, common.GetPointer(0.0), ""},
+		{"customer tier replaces discounts and stays frozen for measured seconds", false, true, false, false, "", false, common.GetPointer(0.6), "customer"},
+		{"customer per-request price ignores duration", true, true, false, false, "", false, nil, "flat"},
 		{"group price per request with customer discount", true, false, false, false, "", false, common.GetPointer(0.6), "request"},
 		{"group price per second at selected resolution is frozen through polling", false, false, false, false, "", false, nil, "second"},
 	} {
@@ -137,23 +143,34 @@ func TestPluginTerminalBillingEndToEnd(t *testing.T) {
 				settings["group_ratio_setting.group_group_ratio"] = `{"default":{"task-pool":0.8}}`
 				settings["group_ratio_setting.group_group_model_ratio"] = fmt.Sprintf(`{"default":{"task-pool":{"billing-fixture":%g,"billing-target":9}}}`, *tc.modelDiscount)
 			}
-			expressionModel := "billing-fixture"
-			if tc.inherited {
-				expressionModel = "billing-target"
+			const expressionModel = "billing-fixture"
+			if tc.mapped {
+				settings["billing_setting.plugin_billing_expr"] = `{"billing-fixture::billing-target":"tier(\"cost\", u(\"seconds\") * 5)"}`
 				require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"billing-fixture":0.003}`))
 			}
 			if tc.expression {
 				settings["billing_setting.billing_mode"] = fmt.Sprintf(`{%q:"tiered_expr"}`, expressionModel)
 				settings["billing_setting.billing_expr"] = fmt.Sprintf(`{%q:%q}`, expressionModel, `tier("base", u("seconds") * (param("quality") == "high" ? 2 : 1))`)
-				if tc.inherited {
-					settings["billing_setting.billing_mode"] = `{"billing-fixture":"ratio","billing-target":"tiered_expr"}`
+				if tc.mapped {
+					settings["billing_setting.billing_mode"] = `{"billing-fixture":"tiered_expr","billing-target":"tiered_expr"}`
+					settings["billing_setting.billing_expr"] = `{"billing-fixture":"tier(\"base\", u(\"seconds\") * (param(\"quality\") == \"high\" ? 2 : 1))","billing-target":"u(\"seconds\") * 9"}`
 				}
 			}
 			if tc.monthly {
 				settings["group_ratio_setting.model_tiered_ratios"] = fmt.Sprintf(`{%q:{"billing-fixture":{"enabled":true,"effective_from":0,"effective_until":null,"timezone":"UTC","tiers":[{"min_monthly_original_quota":0,"ratio":1},{"min_monthly_original_quota":10000,"ratio":0.5}]}}}`, usingGroup)
 			}
 			require.NoError(t, config.GlobalConfig.LoadFromDB(settings))
-			if tc.groupPriceUnit != "" {
+			customerPrice := tc.groupPriceUnit == "customer" || tc.groupPriceUnit == "flat"
+			if customerPrice {
+				oldPrices, err := common.Marshal(ratio_setting.CustomerModelPricesCopy())
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateCustomerModelPrices(string(oldPrices))) })
+				raw := fmt.Sprintf(`{"default":{%q:{"billing-fixture":{"unit":"second","price":0.2,"tiers":[{"when":{"resolution":"1080p","audio":"true"},"price":0.6}]}}}}`, usingGroup)
+				if tc.groupPriceUnit == "flat" {
+					raw = `{"default":{"default":{"billing-fixture":{"unit":"request","price":4.3}}}}`
+				}
+				require.NoError(t, ratio_setting.UpdateCustomerModelPrices(raw))
+			} else if tc.groupPriceUnit != "" {
 				common.OptionMapRWMutex.Lock()
 				previousOptionMap := common.OptionMap
 				common.OptionMap = map[string]string{}
@@ -179,10 +196,10 @@ func TestPluginTerminalBillingEndToEnd(t *testing.T) {
 			}
 			pluginruntime.DefaultRegistry = pluginruntime.NewRegistry()
 			_, err := pluginruntime.DefaultRegistry.RegisterFactory(`
-export const meta = {apiVersion:1,key:"billing-fixture",name:"Billing fixture",version:"1.0.0",author:{name:"Test"},models:["billing-fixture","billing-target"],fetchMode:"per_task",usageSchema:{seconds:{type:"number",unit:"second",description:{en:"Video generation unit price",zh:"视频生成单价"}}},routes:[{method:"POST",path:"/billing-fixture/jobs",type:"submit",decode:"decode",render:"created"}]};
+export const meta = {apiVersion:1,key:"billing-fixture",name:"Billing fixture",version:"1.0.0",author:{name:"Test"},models:["billing-fixture","billing-target"],fetchMode:"per_task",usageSchema:{seconds:{type:"number",unit:"second",description:{en:"Video generation unit price",zh:"视频生成单价"}},resolution:{enum:["720p","1080p"]},audio:{type:"boolean"}},routes:[{method:"POST",path:"/billing-fixture/jobs",type:"submit",decode:"decode",render:"created"}]};
 export const native = {decode(ctx){return {kind:"submit",model:ctx.body.value.model,action:"text_to_video",requestBody:ctx.body.value};},created(ctx,task){return {id:task.task_id,status:task.status};}};
 export function buildSubmitRequest(ctx){return {url:ctx.baseUrl+"/submit",method:"POST",body:ctx.requestBody};}
-export function extractUsage(ctx){return {seconds:ctx.requestBody.seconds};}
+export function extractUsage(ctx){return {seconds:ctx.requestBody.seconds,resolution:ctx.requestBody.resolution,audio:true};}
 export function parseSubmitResponse(ctx,response){const b=response.body;return {taskId:"provider-job",taskData:b,immediate:b.immediate?{taskId:"provider-job",status:b.status,progress:"100%",reason:"provider failure",totalTokens:b.tokens}:undefined};}
 export function buildQueryRequest(ctx){return {url:ctx.baseUrl+"/query",method:"GET"};}
 export function parseTaskResult(ctx,b){return {taskId:"provider-job",status:b.status,progress:"100%",reason:"provider failure",totalTokens:b.tokens};}
@@ -236,7 +253,7 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 			require.NoError(t, model.DB.Create(&token).Error)
 			channelSettings := `{"task_plugin_key":"billing-fixture"}`
 			ch := model.Channel{Type: constant.ChannelTypeTaskPlugin, Name: "billing-fixture", Key: "provider-key", Models: "billing-fixture", Group: usingGroup, Status: common.ChannelStatusEnabled, BaseURL: &upstream.URL, Setting: &channelSettings, AutoBan: common.GetPointer(0), Priority: common.GetPointer(int64(10))}
-			if tc.inherited {
+			if tc.mapped {
 				ch.ModelMapping = common.GetPointer(`{"billing-fixture":"billing-target"}`)
 			}
 			require.NoError(t, model.DB.Create(&ch).Error)
@@ -251,7 +268,7 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 			model.InitChannelCache()
 			engine := gin.New()
 			engine.NoRoute(SetPluginRouter(engine))
-			if tc.groupPriceUnit != "" {
+			if tc.mapped || tc.groupPriceUnit != "" {
 				model.InvalidatePricingCache()
 				engine.GET("/catalog-prices", func(c *gin.Context) {
 					c.Set("id", user.Id)
@@ -264,14 +281,28 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 					Prices []ratio_setting.GroupModelPrice `json:"group_model_prices"`
 				}
 				require.NoError(t, common.Unmarshal(catalog.Body.Bytes(), &response))
-				require.Len(t, response.Prices, 2)
-				assert.Equal(t, "1080p", response.Prices[1].Resolution)
-				assert.Equal(t, tc.groupPriceUnit, response.Prices[1].Unit)
-				wantPrice := 0.35
-				if tc.modelDiscount != nil {
-					wantPrice *= *tc.modelDiscount
+				assert.NotContains(t, catalog.Body.String(), "billing_plugin_variants")
+				assert.NotContains(t, catalog.Body.String(), `\"cost\"`)
+				if customerPrice {
+					require.Len(t, response.Prices, 1)
+					assert.True(t, response.Prices[0].CustomerFixed)
+					if tc.groupPriceUnit == "customer" {
+						assert.Equal(t, 0.2, response.Prices[0].Price)
+						require.Len(t, response.Prices[0].Tiers, 1)
+						assert.Equal(t, 0.6, *response.Prices[0].Tiers[0].Price)
+					} else {
+						assert.Equal(t, 4.3, response.Prices[0].Price)
+					}
+				} else if tc.groupPriceUnit != "" {
+					require.Len(t, response.Prices, 2)
+					assert.Equal(t, "1080p", response.Prices[1].Resolution)
+					assert.Equal(t, tc.groupPriceUnit, response.Prices[1].Unit)
+					wantPrice := 0.35
+					if tc.modelDiscount != nil {
+						wantPrice *= *tc.modelDiscount
+					}
+					assert.InDelta(t, wantPrice, response.Prices[1].Price, 1e-10)
 				}
-				assert.InDelta(t, wantPrice, response.Prices[1].Price, 1e-10)
 			}
 			req := httptest.NewRequest(http.MethodPost, "/billing-fixture/jobs", strings.NewReader(`{"model":"billing-fixture","prompt":"test","seconds":5,"quality":"high","resolution":"1080p"}`))
 			req.Header.Set("Content-Type", gin.MIMEJSON)
@@ -281,9 +312,12 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 			var task model.Task
 			require.NoError(t, model.DB.First(&task).Error)
-			if tc.inherited {
+			if tc.mapped {
 				assert.Equal(t, "billing-fixture", task.Properties.OriginModelName)
 				assert.Equal(t, "billing-target", task.Properties.UpstreamModelName)
+				require.NotNil(t, task.PrivateData.GrossProfit)
+				assert.Equal(t, model.CostTaskExpression, task.PrivateData.GrossProfit.CostUnit)
+				assert.Equal(t, `tier("cost", u("seconds") * 5)`, task.PrivateData.GrossProfit.Expression)
 				require.NotNil(t, task.PrivateData.BillingContext)
 				require.NotNil(t, task.PrivateData.BillingContext.TieredSnapshot)
 				assert.Equal(t, "billing-fixture", task.PrivateData.BillingContext.TieredSnapshot.ModelName)
@@ -308,7 +342,10 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 				}
 			}
 			if !tc.immediate {
-				if tc.groupPriceUnit != "" {
+				if customerPrice {
+					assert.Equal(t, 3000, task.Quota)
+					require.NoError(t, ratio_setting.UpdateCustomerModelPrices("{}"))
+				} else if tc.groupPriceUnit != "" {
 					assert.Equal(t, 1750, task.Quota, "reserve five seconds at the published 1080p rate")
 					require.NoError(t, ratio_setting.UpdateGroupModelPrices(`[]`))
 				}
@@ -340,6 +377,10 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 				wantOriginal, wantCharge = 0, 0
 			}
 			switch tc.groupPriceUnit {
+			case "customer":
+				wantCharge = 4800
+			case "flat":
+				wantCharge = 4300
 			case "request":
 				wantCharge = 210
 			case "second":

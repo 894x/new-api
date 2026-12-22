@@ -1561,9 +1561,9 @@ func TestSharedModelPluginPricingDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, before.Entries, 1)
 			require.Len(t, before.Entries[0].PluginVariants, 2)
-			assert.True(t, before.Entries[0].PluginVariants[0].Compatible)
+			assert.Empty(t, before.Entries[0].PluginVariants[0].Effective)
 			assert.False(t, before.Entries[0].PluginVariants[1].Compatible)
-			assert.Equal(t, base, before.Entries[0].PluginVariants[1].Effective)
+			assert.Empty(t, before.Entries[0].PluginVariants[1].Effective)
 			change := model.ModelPricingChange{ModelName: name, ExpectedVersion: before.Entries[0].Version, Pricing: model.PricingValues{
 				"billing_setting.billing_mode": "tiered_expr", "billing_setting.billing_expr": base,
 				billing_setting.PluginBillingExprOption: map[string]any{"matrix-beta": variant},
@@ -1573,8 +1573,8 @@ func TestSharedModelPluginPricingDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, change.Pricing, loaded.Entries[0].Configured)
 			require.Len(t, loaded.Entries[0].PluginVariants, 2)
-			assert.True(t, loaded.Entries[0].PluginVariants[0].Compatible)
-			assert.Equal(t, base, loaded.Entries[0].PluginVariants[0].Effective)
+			assert.False(t, loaded.Entries[0].PluginVariants[0].Compatible)
+			assert.Empty(t, loaded.Entries[0].PluginVariants[0].Effective)
 			assert.True(t, loaded.Entries[0].PluginVariants[1].Compatible)
 			assert.Equal(t, variant, loaded.Entries[0].PluginVariants[1].Configured)
 			// Ordinary relay pricing and the existing plugin expressions are
@@ -1619,14 +1619,13 @@ func TestSharedModelPluginPricingDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 			assert.NotEqual(t, loaded.Entries[0].Version, updated.Entries[0].Version)
 			assert.ErrorIs(t, model.UpdateModelPricing([]model.ModelPricingChange{change}), model.ErrModelPricingConflict)
-			// The legacy option API validates the full draft and cannot drop a required override.
+			// Removing costs through the legacy API preserves the model's list price.
 			response := modelManagementRequest(t, UpdateOption, http.MethodPut, "/api/option/", OptionUpdateRequest{Key: billing_setting.PluginBillingExprOption, Value: `{}`}, nil)
-			assert.Contains(t, response.Body.String(), `"success":false`)
-			assert.Contains(t, response.Body.String(), "matrix-beta")
-			afterFailure, err := model.GetModelPricingSnapshot([]string{name})
+			assert.Contains(t, response.Body.String(), `"success":true`)
+			afterRemoval, err := model.GetModelPricingSnapshot([]string{name})
 			require.NoError(t, err)
-			assert.Equal(t, updated.Entries[0].Version, afterFailure.Entries[0].Version)
-			// Model-level legacy saves also skip providers with a stored override.
+			assert.Equal(t, base, afterRemoval.Entries[0].Effective["billing_setting.billing_expr"])
+			assert.Empty(t, afterRemoval.Entries[0].PluginVariants[1].Configured)
 			response = modelManagementRequest(t, UpdateOption, http.MethodPut, "/api/option/", OptionUpdateRequest{Key: "billing_setting.billing_expr", Value: string(baseJSON)}, nil)
 			assert.Contains(t, response.Body.String(), `"success":true`)
 			flat["matrix-beta::"+name] = variant

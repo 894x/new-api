@@ -291,47 +291,41 @@ The usage-log UI treats `request_rules` as the authoritative rule list and rende
 
 ## Task Usage Expressions
 
-Task plugins can expose validated, provider-specific billing facts through
-`meta.usageSchema`. Expressions read those facts with `u("key")`. A literal key
-must be declared by the plugin schema before the expression can be saved. A
-single-plugin model's unchanged stored expression, and its unchanged provider
-override, stay saveable after the plugin narrows the model's profile; any edit
-must follow the current profile.
+Task plugins expose validated quantities through `meta.usageSchema`. Expressions
+read those quantities with `u("key")`. Customer prices and upstream costs use
+separate expressions and snapshots.
 
-Multiple plugins may serve the same model with different usage schemas. The
-executing channel identifies the plugin; clients do not select a billing
-provider. Task expression resolution uses this order:
+1. A fixed customer price in `customer_model_prices` is scoped to the customer
+   group, billing group and public model ID. It replaces discounts and group
+   multipliers. The base amount applies per request, video second or delivered
+   image. Task models use the enum and boolean fields declared in their
+   usage profile or default usage schema. Each override identifies a complete
+   combination of these fields. An omitted combination inherits the base price and
+   an explicit zero is free. Submission locks the rate for settlement.
+2. Otherwise resolve the direct price for the public model and selected billing group.
+   A matching resolution takes precedence over the group's default row. If
+   that group has prices but no matching or default row, reject the request.
+3. With no direct price, use the public model's own expression or legacy
+   pricing and apply the existing group multiplier and discount rules.
+   A channel mapping can supply usage metadata but never a retail price.
+4. For cost reporting, explicit channel costs and discounts take precedence.
+   Otherwise look up `billing_setting.plugin_billing_expr` by
+   `<pluginKey>::<publicModel>`, then by `<pluginKey>::<mappedModel>`.
+   Missing cost data stays unknown. No provider expressions are included
+   in customer quotes or model-price synchronization.
 
-1. `billing_setting.plugin_billing_expr["<pluginKey>::<clientModel>"]`
-2. The same plugin's override for the final mapped model, when present
-3. The client model's expression when its billing mode is `tiered_expr`
-4. The final mapped model's expression when the client model has no expression
-   billing mode
+The model editor uses a compatible usage profile for the public expression.
+Provider costs are validated against the individual plugin's profile. A cost
+entry can be removed independently of the retail expression. A disappeared
+plugin's saved cost is marked `stale` and can be retained or removed.
 
-Plugin overrides always use task-usage semantics, independently of the model's
-billing mode. The flat override map is a separate option and never contributes
-composite keys to model names or model-price synchronization exports. Existing
-prices are not rewritten. The billing snapshot freezes the selected expression;
-completion uses that snapshot even if provider pricing later changes.
-
-A model-level expression save smoke-tests each candidate's selected schema,
-skipping candidates with their own override in the same complete draft.
-Provider expression saves validate the plugin/model binding and that plugin's
-schema; errors identify both model and plugin. For a shared model, an effective
-expression referencing an undeclared literal `u()` key is unconfigured for that
-provider, including references in branches skipped by the current request.
-Submission rejects it with 400 `model_price_error`; administration and public
-pricing expose the unconfigured state. Public model-level metadata remains the
-first plugin's view in ascending key order, with provider variants added
-separately.
-
-Saved provider overrides remain visible when only one provider remains.
-Administration exposes unavailable plugin/model bindings as `stale` and permits
-preserving or removing their existing expressions. Changes to those expressions
-still require a valid binding; writes compare against the locked database
-snapshot rather than the process cache. No overrides are silently pruned.
-Public provider variants include their effective `billing_mode` so inherited
-ratio/per-call pricing is distinct from an unconfigured usage expression.
+A retry keeps the public expression and refreshes the selected group's rates,
+meter and procurement data. For shared video models, the original validated
+request can supply seconds and resolution even when the vendor meters credits.
+Settlement keeps the customer's resolution tier and uses measured quantities
+where available. The cost snapshot retains the vendor's original facts.
+A shared provider lacking a required retail field fails before submission with
+`model_price_error`. Previously submitted tasks retain their frozen rates.
 
 Plugins serving different model families can optionally declare
 `meta.usageProfiles: [{models: ["image-model"], schema: {...}, examples: [...]}]`.
@@ -343,7 +337,7 @@ An empty profile schema is allowed; a missing or null schema is not. Token-unit
 profiles require their own examples, using the same validation as the defaults.
 
 The host resolves model aliases before selecting usage metadata. Model-level
-pricing and expression-save APIs use the declared target; an ambiguous alias
+pricing and expression-save APIs use the declared target for metadata. An ambiguous alias
 with multiple targets in the same plugin retains the plugin defaults. Usage
 validation uses the executing plugin and final upstream model. Polling
 selects metadata from each saved task's model, including in mixed-model batches.

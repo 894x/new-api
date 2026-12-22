@@ -334,7 +334,9 @@ func TestScenoraVideoRoutes(t *testing.T) {
 	require.NoError(t, config.GlobalConfig.SaveToDB(func(k, v string) error { saved[k] = v; return nil }))
 	t.Cleanup(func() { require.NoError(t, config.GlobalConfig.LoadFromDB(saved)) })
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
-		"billing_setting.plugin_billing_expr": `{"scenora::seedance-2.5-max":"tier(\"base\", u(\"credits\") * 0.001)"}`,
+		"billing_setting.plugin_billing_expr": `{"scenora::seedance-2.5-max":"tier(\"cost\", u(\"credits\") * 0.002)"}`,
+		"billing_setting.billing_mode":        `{"seedance-2.5-max":"tiered_expr"}`,
+		"billing_setting.billing_expr":        `{"seedance-2.5-max":"tier(\"base\", u(\"credits\") * 0.001)"}`,
 	}))
 
 	var quotes, submitted, polls atomic.Int32

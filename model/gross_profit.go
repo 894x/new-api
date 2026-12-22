@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/shopspring/decimal"
@@ -100,6 +101,19 @@ func CaptureTaskCost(channelID int, modelName string) *TaskCostSnapshot {
 	snapshot := captureGrossProfit(channelID, modelName)
 	snapshot.QuotaPerUnit = common.QuotaPerUnit
 	return &TaskCostSnapshot{consumeGrossProfit: snapshot}
+}
+
+// ApplyPluginCost fills only a missing channel cost. An explicit zero or a
+// channel discount is a real configuration. A failed channel lookup stays
+// unknown rather than being reported as a known cost.
+func (snapshot *TaskCostSnapshot) ApplyPluginCost(pluginKey, modelName, upstreamModel string) {
+	if snapshot == nil || snapshot.Reason != "discount_unconfigured" || snapshot.CostUnit != "" || snapshot.UnitPrice != nil || snapshot.ChannelDiscount != nil {
+		return
+	}
+	if expression, ok := billing_setting.ResolvePluginCostExpr(pluginKey, modelName, upstreamModel); ok {
+		snapshot.CostUnit = CostTaskExpression
+		snapshot.Expression = expression
+	}
 }
 
 // SetUsage retains only scalar facts used by this procurement rule.

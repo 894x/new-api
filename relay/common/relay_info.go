@@ -358,7 +358,7 @@ func (info *RelayInfo) CaptureGroupModelPrices() ratio_setting.GroupModelPrices 
 		if model == "" {
 			return nil
 		}
-		info.groupModelPrices = ratio_setting.CaptureGroupModelPrices(model)
+		info.groupModelPrices = ratio_setting.CaptureCustomerModelPrices(info.UserGroup, model)
 		info.groupPricesCaptured = true
 	}
 	return info.groupModelPrices
@@ -1024,6 +1024,9 @@ func (info *RelayInfo) GetOriginModelName() string {
 func (info *RelayInfo) ResolveModelGroupSpecialRatio() (float64, bool) {
 	if info == nil {
 		return 0, false
+	}
+	if info.CaptureGroupModelPrices()[info.UsingGroup][""].CustomerFixed {
+		return 1, true
 	}
 	if !info.modelSpecialRatiosCaptured {
 		if info.PublicModelName == "" {

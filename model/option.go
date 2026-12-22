@@ -53,6 +53,7 @@ func AllOption() ([]*Option, error) {
 func InitOptionMap() {
 	_ = applyGroupModelAccess("{}")
 	_ = ratio_setting.UpdateGroupModelPrices("[]")
+	_ = ratio_setting.UpdateCustomerModelPrices("{}")
 	common.OptionMapRWMutex.Lock()
 	common.OptionMap = make(map[string]string)
 	common.OptionMap[GroupModelAccessOptionKey] = "{}"
@@ -420,6 +421,18 @@ func validateOptionValue(key string, value string) error {
 	if key == ratio_setting.ModelTieredRatiosOptionKey {
 		return ratio_setting.CheckModelTieredRatios(value)
 	}
+	if key == ratio_setting.CustomerPricesOptionKey {
+		prices, err := ratio_setting.ParseCustomerModelPrices(value)
+		if err != nil {
+			return err
+		}
+		for customer, groups := range prices {
+			if err := ValidateCustomerPriceTiers(groups, ratio_setting.GetCustomerGroupPrices(customer)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if key == ratio_setting.GroupGroupModelRatioOptionKey {
 		_, err := ratio_setting.ParseGroupGroupModelRatios(value)
 		return err
@@ -693,6 +706,13 @@ func updateOptionMap(key string, value string) (err error) {
 	}
 	common.OptionMapRWMutex.Lock()
 	defer common.OptionMapRWMutex.Unlock()
+	if key == ratio_setting.CustomerPricesOptionKey {
+		if err := ratio_setting.UpdateCustomerModelPrices(value); err != nil {
+			return err
+		}
+		common.OptionMap[key] = value
+		return nil
+	}
 	if key == ratio_setting.GroupModelPricesOptionKey {
 		if err := ratio_setting.UpdateGroupModelPrices(value); err != nil {
 			return err

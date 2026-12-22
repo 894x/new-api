@@ -236,6 +236,87 @@ func PreviewModelPricing(name string, draft PricingValues) (PricingValues, error
 	return effectiveModelPricing(values, name), nil
 }
 
+// ModelRetailUsage returns the usage metadata for the public expression.
+// It is independent of all procurement rates.
+// An alias can borrow usage metadata, never the mapped model's price.
+func ModelRetailUsage(generation *jsplugin.RoutingGeneration, name, expression string) (map[string]jsplugin.UsageFieldSchema, []jsplugin.UsageExample) {
+	plugins := generation.PluginsByModel(name)
+	if len(plugins) == 0 {
+		target, ok := ResolveTaskModelAlias(generation, name)
+		if !ok {
+			return nil, nil
+		}
+		plugin, ok := generation.Get(target.PluginKey)
+		if !ok {
+			return nil, nil
+		}
+		return plugin.Meta.UsageForModel(target.Declared)
+	}
+	for _, plugin := range plugins {
+		schema, examples := plugin.Meta.UsageForModel(name)
+		if expression == "" || billing_setting.TaskExprCompatible(expression, schema) {
+			return schema, examples
+		}
+	}
+	return plugins[0].Meta.UsageForModel(name)
+}
+
+// CustomerPriceSchema uses the public model's categories. Only categorical fields
+// participate in tier selection. Numeric fields describe measured quantities.
+func CustomerPriceSchema(name string) map[string]jsplugin.UsageFieldSchema {
+	expression, _ := billing_setting.GetBillingExpr(name)
+	schema, _ := ModelRetailUsage(jsplugin.DefaultRegistry.Generation(), name, expression)
+	fields := make(map[string]jsplugin.UsageFieldSchema)
+	for key, field := range schema {
+		if field.Type == "boolean" {
+			field.Enum = []string{"false", "true"}
+		}
+		if len(field.Enum) > 0 {
+			fields[key] = field
+		}
+	}
+	if len(schema) == 0 {
+		switch name {
+		case "dall-e-2":
+			fields["size"] = jsplugin.UsageFieldSchema{Enum: []string{"256x256", "512x512", "1024x1024"}}
+		case "dall-e-3":
+			fields["size"] = jsplugin.UsageFieldSchema{Enum: []string{"1024x1024", "1024x1792", "1792x1024"}}
+			fields["quality"] = jsplugin.UsageFieldSchema{Enum: []string{"standard", "hd"}}
+		case "gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5":
+			fields["size"] = jsplugin.UsageFieldSchema{Enum: []string{"auto", "1024x1024", "1024x1536", "1536x1024"}}
+			fields["quality"] = jsplugin.UsageFieldSchema{Enum: []string{"auto", "low", "medium", "high"}}
+		}
+	}
+	return fields
+}
+
+// ValidateCustomerPriceTiers keeps existing overrides editable even when
+// a plugin was disabled after configuration. New combinations must match
+// every categorical field, so separate entries can never overlap.
+func ValidateCustomerPriceTiers(prices, previous ratio_setting.CustomerGroupPrices) error {
+	for group, models := range prices {
+		for name, price := range models {
+			if len(price.Tiers) == 0 || slices.EqualFunc(price.Tiers, previous[group][name].Tiers, func(a, b ratio_setting.CustomerPriceTier) bool {
+				return maps.Equal(a.When, b.When) && *a.Price == *b.Price
+			}) {
+				continue
+			}
+			schema := CustomerPriceSchema(name)
+			for _, tier := range price.Tiers {
+				if len(tier.When) != len(schema) {
+					return errors.New("Invalid pricing conditions for the selected model")
+				}
+				for key, value := range tier.When {
+					if !slices.Contains(schema[key].Enum, value) {
+						return errors.New("Invalid pricing conditions for the selected model")
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
 	values, _, _, err := readModelPricingMaps(DB)
 	if err != nil {
@@ -271,13 +352,8 @@ func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
 			ModelPricingDescription: ModelPricingDescription{Effective: effectiveModelPricing(values, name)}}
 		entry.CacheWriteMode = ResolveCacheWriteMode(name, configured)
 		entry.BillingDetails = ResolveLegacyBillingDetails(name, entry.Effective, configured)
-		if plugin, ok := generation.GetByModel(name); ok {
-			entry.UsageSchema, _ = plugin.Meta.UsageForModel(name)
-		} else if target, ok := ResolveTaskModelAlias(generation, name); ok {
-			if plugin, ok := generation.Get(target.PluginKey); ok {
-				entry.UsageSchema, _ = plugin.Meta.UsageForModel(target.Declared)
-			}
-		}
+		expression, _ := entry.Effective["billing_setting.billing_expr"].(string)
+		entry.UsageSchema, _ = ModelRetailUsage(generation, name, expression)
 		plugins := generation.PluginsByModel(name)
 		configuredVariants, _ := configured[billing_setting.PluginBillingExprOption].(map[string]any)
 		if len(plugins) > 0 || len(configuredVariants) > 0 {
@@ -289,8 +365,7 @@ func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
 				keys[key] = true
 			}
 			for _, key := range slices.Sorted(maps.Keys(keys)) {
-				configuredValue, overridden := configuredVariants[key]
-				configuredExpr, _ := configuredValue.(string)
+				configuredExpr, _ := configuredVariants[key].(string)
 				plugin, exists := generation.Get(key)
 				if !exists || !slices.Contains(plugin.Meta.Models, name) {
 					variant := ModelPricingPluginVariant{
@@ -307,14 +382,10 @@ func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
 				if schema == nil {
 					schema = map[string]jsplugin.UsageFieldSchema{}
 				}
-				expression := configuredExpr
-				if !overridden && entry.Effective["billing_setting.billing_mode"] == billing_setting.BillingModeTieredExpr {
-					expression, _ = entry.Effective["billing_setting.billing_expr"].(string)
-				}
 				entry.PluginVariants = append(entry.PluginVariants, ModelPricingPluginVariant{
 					PluginKey: plugin.Meta.Key, PluginName: plugin.Meta.Name, Icon: plugin.Meta.Icon,
-					UsageSchema: schema, UsageExamples: examples, Configured: configuredExpr, Effective: expression,
-					Compatible: billing_setting.TaskExprCompatible(expression, schema),
+					UsageSchema: schema, UsageExamples: examples, Configured: configuredExpr, Effective: configuredExpr,
+					Compatible: billing_setting.TaskExprCompatible(configuredExpr, schema),
 				})
 			}
 		}
@@ -414,43 +485,21 @@ func validateModelPricing(name string, values, previous PricingValues) error {
 			if !ok || strings.TrimSpace(expression) == "" {
 				return errors.New("billing expression is required")
 			}
-			// Even a model expression currently shadowed by every provider must
-			// compile; only its schema-specific smoke tests can be skipped.
 			if _, err := billingexpr.CompileFromCache(expression); err != nil {
 				return fmt.Errorf("model %s: %w", name, err)
 			}
-			// An unchanged expression a sole provider has been charging with keeps
-			// its price after the plugin narrows its usage profile; relay checks
-			// shared models against each profile, so their prices must follow it.
-			unchanged := previous[key] == expression
+			// A cost rule must neither bypass validation nor make a valid
+			// retail rule invalid when the cost is removed. Preserve historical
+			// usage expressions after a plugin's schema has narrowed.
 			var err error
-			if plugins := generation.PluginsByModel(name); len(plugins) > 0 {
-				for _, plugin := range plugins {
-					_, overridden := variants[plugin.Meta.Key]
-					_, wasOverridden := previousVariants[plugin.Meta.Key]
-					if overridden || (unchanged && !wasOverridden && len(plugins) == 1) {
-						continue
-					}
-					schema, _ := plugin.Meta.UsageForModel(name)
-					if err = billing_setting.SmokeTestTaskExpr(expression, schema); err != nil {
-						return fmt.Errorf("model %s: plugin %s: %w", name, plugin.Meta.Key, err)
-					}
-				}
-			} else if target, resolved := ResolveTaskModelAlias(generation, name); resolved {
-				if plugin, ok := generation.Get(target.PluginKey); ok {
-					if !unchanged || generation.SharedModel(target.Declared) {
-						schema, _ := plugin.Meta.UsageForModel(target.Declared)
-						err = billing_setting.SmokeTestTaskExpr(expression, schema)
-					}
+			if previous[key] != expression || len(billingexpr.UsedUsageKeys(expression)) == 0 {
+				schema, _ := ModelRetailUsage(generation, name, expression)
+				if schema != nil && !billingexpr.UsesFixedPricing(expression) && !billing_setting.UsesTokenMeter(expression) {
+					err = billing_setting.SmokeTestTaskExpr(expression, schema)
 				} else {
 					err = billing_setting.SmokeTestExpr(expression)
 				}
-			} else if !unchanged || len(billingexpr.UsedUsageKeys(expression)) == 0 {
-				err = billing_setting.SmokeTestExpr(expression)
 			}
-			// With no remaining plugin, an unchanged stored usage expression has
-			// no schema to test. Preserve it so removing stale overrides or saving
-			// other model prices does not become impossible.
 			if err != nil {
 				return fmt.Errorf("model %s: %w", name, err)
 			}

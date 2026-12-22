@@ -17,6 +17,9 @@ func ComputeTaskUsageQuota(snap *BillingSnapshot, measured map[string]any) (Tier
 	for key, value := range measured {
 		facts[key] = value
 	}
+	if snap.RetailVideoResolution != "" {
+		facts["resolution"] = snap.RetailVideoResolution
+	}
 	result, err := ComputeTieredQuotaWithRequest(snap, TokenParams{}, RequestInput{Usage: facts})
 	if err != nil {
 		return TieredResult{}, err

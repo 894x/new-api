@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -287,6 +289,101 @@ func TestUserGroupModelDiscountConfigurationContracts(t *testing.T) {
 			if step.name == "replace" {
 				assert.NotEqual(t, current.Revision, response.Data.Revision, "model policy must participate in optimistic concurrency")
 			}
+		})
+	}
+}
+
+func TestCustomerFixedPriceDatabaseMatrix(t *testing.T) {
+	const source = `
+export const meta = {apiVersion:1,key:"fixed-price-test",name:"Fixed price test",version:"1.0.0",author:{name:"Test"},models:["movie","photo"],fetchMode:"per_task",usageSchema:{
+  seconds:{type:"number",unit:"second",description:"Video generation unit price"},
+  resolution:{enum:["720P","1080P"]},audio:{type:"boolean"}
+},usageProfiles:[{models:["photo"],schema:{
+  image_count:{type:"number",unit:"count",description:"Image generation unit price"},
+  output_image_type:{enum:["qima_output_1k","qima_output_2k"]}
+}}]};
+export function buildSubmitRequest(){return {}}
+export function parseSubmitResponse(){return {}}
+export function buildQueryRequest(){return {}}
+export function parseTaskResult(){return {}}
+`
+	_, err := jsplugin.DefaultRegistry.Register(source, jsplugin.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, jsplugin.DefaultRegistry.Unregister("fixed-price-test")) })
+	movie := model.CustomerPriceSchema("movie")
+	require.Len(t, movie, 2)
+	assert.Equal(t, []string{"false", "true"}, movie["audio"].Enum)
+	assert.Equal(t, []string{"720P", "1080P"}, movie["resolution"].Enum)
+	photo := model.CustomerPriceSchema("photo")
+	require.Len(t, photo, 1)
+	assert.Equal(t, []string{"qima_output_1k", "qima_output_2k"}, photo["output_image_type"].Enum)
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			prev, err := common.Marshal(ratio_setting.CustomerModelPricesCopy())
+			require.NoError(t, err)
+			rates := setting.ModelRequestRateLimitGroup2JSONString()
+			t.Cleanup(func() {
+				require.NoError(t, ratio_setting.UpdateCustomerModelPrices(string(prev)))
+				require.NoError(t, setting.UpdateModelRequestRateLimitGroupByJSONString(rates))
+			})
+			require.NoError(t, model.UpdateOption(ratio_setting.CustomerPricesOptionKey, `{"other":{"default":{"movie":{"price":8,"unit":"second"}}}}`))
+			user := model.User{Username: "fixed-price-test", Group: "customer", Status: common.UserStatusEnabled}
+			require.NoError(t, db.Create(&user).Error)
+			initial, err := buildUserGroupConfig(user.Id)
+			require.NoError(t, err)
+			save := func(revision, ratioModel, prices string) *httptest.ResponseRecorder {
+				rec := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(rec)
+				ctx.Params = gin.Params{{Key: "id", Value: strconv.Itoa(user.Id)}}
+				payload := fmt.Sprintf(`{"group":"customer","revision":%q,"discounts":{"default":0.8},"model_discounts":{"default":{%q:0.3}}%s}`, revision, ratioModel, prices)
+				ctx.Request = httptest.NewRequest(http.MethodPut, "/api/user/group-config", strings.NewReader(payload))
+				UpdateUserGroupConfig(ctx)
+				return rec
+			}
+			for _, invalid := range []string{
+				`{"default":{"movie":{"unit":"second","price":0.2,"tiers":[{"when":{"resolution":"1080P","audio":"true","mode":"pro"},"price":1}]}}}`,
+				`null`, `{"default":{"movie":{"unit":"second"}}}`,
+				`{"default":{"movie":{"unit":"second","price":-1}}}`,
+				`{"default":{"movie":{"unit":"token","price":0.2}}}`,
+				`{"default":{"text":{"unit":"request","price":0.1}}}`,
+				`{"default":{"movie":{"unit":"second","price":0.2,"tiers":[{"when":{"resolution":"720P"},"price":0}]}}}`,
+				`{"default":{"movie":{"unit":"second","price":0.2,"tiers":[{"when":{"resolution":"360P","audio":"true"},"price":1}]}}}`,
+				`{"default":{"movie":{"unit":"second","price":0.2,"tiers":[{"when":{"resolution":"720P","audio":"true"},"price":1},{"when":{"audio":"true","resolution":"720P"},"price":0}]}}}`,
+			} {
+				rec := save(initial.Revision, "text", `,"model_prices":`+invalid)
+				require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			}
+			const valid = `,"model_prices":{"default":{"movie":{"price":0.2,"unit":"second","tiers":[{"when":{"resolution":"1080P","audio":"true"},"price":0.6},{"when":{"resolution":"720P","audio":"false"},"price":0}]},"photo":{"price":1.25,"unit":"image","tiers":[{"when":{"output_image_type":"qima_output_2k"},"price":2}]}}}`
+			rec := save(initial.Revision, "text", valid)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var response struct {
+				Success bool                    `json:"success"`
+				Data    userGroupConfigResponse `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
+			require.True(t, response.Success, rec.Body.String())
+			assert.NotEqual(t, initial.Revision, response.Data.Revision)
+			require.Len(t, response.Data.ModelPrices["default"]["movie"].Tiers, 2)
+			var stored model.Option
+			require.NoError(t, db.Where(&model.Option{Key: ratio_setting.CustomerPricesOptionKey}).First(&stored).Error)
+			require.NoError(t, ratio_setting.UpdateCustomerModelPrices(stored.Value))
+			quote := ratio_setting.CaptureCustomerModelPrices("customer", "movie")["default"][""]
+			assert.Equal(t, 0.6, quote.UnitPrice(map[string]any{"resolution": "1080p", "audio": true}))
+			image := ratio_setting.CaptureCustomerModelPrices("customer", "photo")["default"][""]
+			assert.Equal(t, 2.0, image.UnitPrice(map[string]any{"output_image_type": "qima_output_2k", "image_count": 3.0}))
+			assert.Equal(t, 0.2, quote.UnitPrice(map[string]any{"resolution": "1080p", "audio": false}))
+			assert.Zero(t, quote.UnitPrice(map[string]any{"resolution": "720p", "audio": false}))
+			assert.Equal(t, http.StatusConflict, save(initial.Revision, "text", `,"model_prices":{}`).Code)
+			assert.Equal(t, http.StatusBadRequest, save(response.Data.Revision, "movie", "").Code)
+			assert.Equal(t, http.StatusOK, save(response.Data.Revision, "text", "").Code)
+			assert.Equal(t, quote, ratio_setting.CaptureCustomerModelPrices("customer", "movie")["default"][""])
+			assert.Equal(t, http.StatusOK, save(response.Data.Revision, "text", `,"model_prices":{}`).Code)
+			assert.Empty(t, ratio_setting.GetCustomerGroupPrices("customer"))
+			assert.Equal(t, 8.0, ratio_setting.CaptureCustomerModelPrices("other", "movie")["default"][""].Price)
 		})
 	}
 }

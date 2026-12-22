@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -104,27 +105,59 @@ func GetPluginBillingExpr(pluginKey, model string) (string, bool) {
 	return expression, ok
 }
 
-// ResolveTaskBillingExpr selects the executing plugin's override before the
-// model expression, retaining the model alias fallback and explicit modes.
-func ResolveTaskBillingExpr(pluginKey, model, mappedModel string) (string, bool) {
-	if pluginKey != "" {
-		if expr, ok := GetPluginBillingExpr(pluginKey, model); ok {
-			return expr, true
-		}
-		if mappedModel != "" && mappedModel != model {
-			if expr, ok := GetPluginBillingExpr(pluginKey, mappedModel); ok {
-				return expr, true
-			}
-		}
+// ResolvePluginCostExpr only selects an explicitly configured procurement
+// rate. The model list price is never a substitute for missing cost data.
+func ResolvePluginCostExpr(pluginKey, model, mappedModel string) (string, bool) {
+	if pluginKey == "" {
+		return "", false
 	}
-	if GetBillingMode(model) == BillingModeTieredExpr {
-		return GetBillingExpr(model)
+	if expr, ok := GetPluginBillingExpr(pluginKey, model); ok {
+		return expr, true
 	}
-	if mappedModel != "" && mappedModel != model && GetBillingMode(mappedModel) == BillingModeTieredExpr {
-		expression, ok := GetBillingExpr(mappedModel)
-		return expression, ok && strings.TrimSpace(expression) != ""
+	if mappedModel != "" && mappedModel != model {
+		return GetPluginBillingExpr(pluginKey, mappedModel)
 	}
 	return "", false
+}
+
+// The two engines have different units. Only translate the exact fixed-price
+// shapes emitted by the visual editors, never an arbitrary expression.
+var fixedTaskPrice = regexp.MustCompile(`^tier\("([^"\\]+)",\s*fixed\(([0-9.eE+\-]+)\)\)(\s*\*\s*image_count)?$`)
+var taskImagePrice = regexp.MustCompile(`^tier\("([^"\\]+)",\s*u\("image_count"\)\s*\*\s*([0-9.eE+\-]+)\)$`)
+
+func TaskRetailExpression(expr string) (string, bool) {
+	if billingexpr.UsesFixedPricing(expr) {
+		match := fixedTaskPrice.FindStringSubmatch(strings.TrimSpace(expr))
+		if match == nil {
+			return "", false
+		}
+		if match[3] != "" {
+			return fmt.Sprintf(`tier("%s", u("image_count") * %s)`, match[1], match[2]), true
+		}
+		return fmt.Sprintf(`tier("%s", %s)`, match[1], match[2]), true
+	}
+	if UsesTokenMeter(expr) || billingexpr.UsedVars(expr)["image_count"] {
+		return "", false
+	}
+	return expr, true
+}
+
+func ImageRelayExpression(expr string) (string, bool) {
+	match := taskImagePrice.FindStringSubmatch(strings.TrimSpace(expr))
+	if match == nil {
+		return "", false
+	}
+	return fmt.Sprintf(`tier("%s", fixed(%s)) * image_count`, match[1], match[2]), true
+}
+
+func UsesTokenMeter(expr string) bool {
+	for key := range billingexpr.UsedVars(expr) {
+		switch key {
+		case "p", "c", "len", "cr", "cc", "cc1h", "cc12h", "img", "img_cr", "img_o", "ai", "ao":
+			return true
+		}
+	}
+	return false
 }
 
 // TaskExprCompatible checks the schema contract even for usage references in

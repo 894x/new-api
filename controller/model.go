@@ -3,6 +3,7 @@ package controller
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -267,6 +268,7 @@ func ListModels(c *gin.Context, modelType int) {
 		common.ApiError(c, err)
 		return
 	}
+	fixedPrices := ratio_setting.GetCustomerGroupPrices(groups.userGroup)
 	for _, modelName := range models {
 		if modelLimitEnable {
 			matchingName := ratio_setting.RoutingMatchModelName(modelName)
@@ -274,7 +276,10 @@ func ListModels(c *gin.Context, modelType int) {
 				continue
 			}
 		}
-		if !acceptUnsetRatioModel && !helper.HasModelBillingConfig(modelName, ownerGroups...) {
+		if !acceptUnsetRatioModel && !helper.HasModelBillingConfig(modelName, ownerGroups...) && !slices.ContainsFunc(ownerGroups, func(group string) bool {
+			_, ok := fixedPrices[group][modelName]
+			return ok
+		}) {
 			continue
 		}
 		if id := common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId); id > 0 && service.ValidateSelectedChannelGroupPolicy(c, id, modelName) != nil {

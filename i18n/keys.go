@@ -44,6 +44,7 @@ const (
 	MsgRelayModelPriceNotConfigured      = "relay.model_price_not_configured"
 	MsgRelayModelPriceNotConfiguredAdmin = "relay.model_price_not_configured_admin"
 	MsgRelayTaskUsagePriceUnsupported    = "relay.task_usage_price_unsupported"
+	MsgRelayGroupPriceImageRequired      = "relay.group_price_image_required"
 	MsgRelayGroupPriceVideoRequired      = "relay.group_price_video_required"
 	MsgRelayGroupPriceResolutionMissing  = "relay.group_price_resolution_missing"
 	MsgRelayGroupPriceDurationRequired   = "relay.group_price_duration_required"

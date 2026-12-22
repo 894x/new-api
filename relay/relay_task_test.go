@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -904,7 +905,7 @@ func saveBillingConfig(t *testing.T) {
 	})
 }
 
-func TestRelayTaskSubmitAliasBillingIdentityAndExprFallback(t *testing.T) {
+func TestRelayTaskSubmitUsesPublicModelWithoutMappedPriceFallback(t *testing.T) {
 	const mapping = `{"alias-model":"declared-model"}`
 	const aliasExpr = `tier("alias", 2)`
 	const tailExpr = `tier("tail", 3)`
@@ -926,23 +927,21 @@ func TestRelayTaskSubmitAliasBillingIdentityAndExprFallback(t *testing.T) {
 			wantExpr:   aliasExpr,
 		},
 		{
-			name:       "fallback uses tail expr",
+			name:       "unpriced public model ignores target price",
 			modes:      map[string]string{"declared-model": "tiered_expr"},
 			exprs:      map[string]string{"declared-model": tailExpr},
-			wantTiered: true,
-			wantExpr:   tailExpr,
+			wantTiered: false,
 		},
 		{
-			name:       "explicit alias ratio mode still inherits tail expr",
+			name:       "explicit public ratio never inherits target price",
 			modes:      map[string]string{"alias-model": "ratio", "declared-model": "tiered_expr"},
 			exprs:      map[string]string{"declared-model": tailExpr},
-			wantTiered: true,
-			wantExpr:   tailExpr,
+			wantTiered: false,
 		},
 		{
 			name:       "stored expression keeps running after schema narrows",
-			modes:      map[string]string{"declared-model": "tiered_expr"},
-			exprs:      map[string]string{"declared-model": legacyExpr},
+			modes:      map[string]string{"alias-model": "tiered_expr"},
+			exprs:      map[string]string{"alias-model": legacyExpr},
 			wantTiered: true,
 			wantExpr:   legacyExpr,
 			source: strings.Replace(billingFallbackPlugin, `fetchMode:"per_task"`, `fetchMode:"per_task", usageSchema:{old_units:{type:"number",unit:"count"}}, usageProfiles:[{models:["declared-model"],schema:{seconds:{type:"number",unit:"second"}}}]`, 1) + `
@@ -966,7 +965,7 @@ export function extractUsage(){return {old_units:2};}
 					"billing_setting.billing_mode": string(modeJSON),
 					"billing_setting.billing_expr": string(exprJSON),
 				}))
-				if testCase.wantExpr == aliasExpr {
+				if testCase.wantTiered {
 					require.Equal(t, billing_setting.BillingModeTieredExpr, billing_setting.GetBillingMode("alias-model"))
 				} else {
 					require.Equal(t, billing_setting.BillingModeRatio, billing_setting.GetBillingMode("alias-model"))
@@ -1017,24 +1016,24 @@ func TestSharedTaskBillingExpressionSelectionAndFrozenSettlement(t *testing.T) {
 	const alphaExpr = `tier("alpha", u("seconds") * 3)`
 	const betaExpr = `tier("beta", u("credits") * 5)`
 	const aliasExpr = `tier("alias", u("credits") * 7)`
+	const videoExpr = `u("resolution") == "720P" ? tier("720P", u("seconds") * 0.6) : tier("1080P", u("seconds") * 1.2)`
 	for _, tc := range []struct {
 		name, plugin, model, mapping, modelExpr, mode, wantExpr string
-		frozenPlugin, frozenExpr, frozenUpstream                string
+		frozenPlugin, frozenExpr                                string
 		variants                                                map[string]string
 		wantPriceError, profiled                                bool
 	}{
-		{name: "executing plugin override", plugin: "billing-beta", model: "declared-model", modelExpr: baseExpr, mode: "tiered_expr", variants: map[string]string{"billing-alpha::declared-model": alphaExpr, "billing-beta::declared-model": betaExpr}, wantExpr: betaExpr},
-		{name: "override ignores model mode", plugin: "billing-beta", model: "declared-model", modelExpr: baseExpr, mode: "ratio", variants: map[string]string{"billing-beta::declared-model": betaExpr}, wantExpr: betaExpr},
+		{name: "credit-based provider uses the public video rate", plugin: "billing-beta", model: "declared-model", modelExpr: videoExpr, mode: "tiered_expr", variants: map[string]string{"billing-beta::declared-model": betaExpr}, wantExpr: videoExpr},
+		{name: "cost expression never replaces model price", plugin: "billing-alpha", model: "declared-model", modelExpr: baseExpr, mode: "tiered_expr", variants: map[string]string{"billing-alpha::declared-model": alphaExpr}, wantExpr: baseExpr},
+		{name: "cost alone cannot configure customer pricing", plugin: "billing-beta", model: "declared-model", mode: "ratio", variants: map[string]string{"billing-beta::declared-model": betaExpr}, wantPriceError: true},
 		{name: "model expression fallback", plugin: "billing-alpha", model: "declared-model", modelExpr: baseExpr, mode: "tiered_expr", wantExpr: baseExpr},
-		{name: "alias override precedes mapped override", plugin: "billing-beta", model: "alias-model", mapping: `{"alias-model":"declared-model"}`, modelExpr: baseExpr, mode: "tiered_expr", variants: map[string]string{"billing-beta::declared-model": betaExpr, "billing-beta::alias-model": aliasExpr}, wantExpr: aliasExpr},
-		{name: "mapped override precedes model fallback", plugin: "billing-beta", model: "alias-model", mapping: `{"alias-model":"declared-model"}`, modelExpr: baseExpr, mode: "tiered_expr", variants: map[string]string{"billing-beta::declared-model": betaExpr}, wantExpr: betaExpr},
+		{name: "mapped costs cannot price an unconfigured alias", plugin: "billing-beta", model: "alias-model", mapping: `{"alias-model":"declared-model"}`, modelExpr: baseExpr, mode: "tiered_expr", variants: map[string]string{"billing-beta::declared-model": betaExpr, "billing-beta::alias-model": aliasExpr}, wantPriceError: true},
 		{name: "unconfigured plugin cannot use another schema", plugin: "billing-beta", model: "declared-model", modelExpr: baseExpr, mode: "tiered_expr", wantPriceError: true},
 		{name: "missing usage in skipped branch remains incompatible", plugin: "billing-beta", model: "declared-model", modelExpr: `true ? tier("free", 0) : tier("missing", u("seconds"))`, mode: "tiered_expr", wantPriceError: true},
-		{name: "fixed pricing is still rejected", plugin: "billing-beta", model: "declared-model", variants: map[string]string{"billing-beta::declared-model": `tier("fixed", fixed(1))`}, wantPriceError: true},
 		{name: "same plugin retry keeps frozen expression", plugin: "billing-alpha", model: "declared-model", modelExpr: baseExpr, mode: "tiered_expr", variants: map[string]string{"billing-alpha::declared-model": alphaExpr}, frozenPlugin: "billing-alpha", frozenExpr: baseExpr, wantExpr: baseExpr},
-		{name: "same plugin with changed mapping reprices the new target", plugin: "billing-alpha", model: "alias-model", mapping: `{"alias-model":"declared-model"}`, variants: map[string]string{"billing-alpha::declared-model": alphaExpr}, frozenPlugin: "billing-alpha", frozenUpstream: "previous-model", frozenExpr: baseExpr, wantExpr: alphaExpr},
-		{name: "different plugin retry selects its own schema and price", plugin: "billing-beta", model: "declared-model", modelExpr: baseExpr, mode: "tiered_expr", variants: map[string]string{"billing-beta::declared-model": betaExpr}, frozenPlugin: "billing-alpha", frozenExpr: alphaExpr, wantExpr: betaExpr},
-		{name: "endpoint mapping keeps the declared profile", plugin: "billing-beta", model: "declared-model", mapping: `{"declared-model":"ep-endpoint"}`, modelExpr: baseExpr, mode: "tiered_expr", variants: map[string]string{"billing-beta::declared-model": betaExpr}, wantExpr: betaExpr, profiled: true},
+		{name: "same plugin with changed mapping retains the model price", plugin: "billing-alpha", model: "declared-model", mapping: `{"declared-model":"ep-endpoint"}`, modelExpr: alphaExpr, mode: "tiered_expr", frozenPlugin: "billing-alpha", frozenExpr: baseExpr, wantExpr: baseExpr},
+		{name: "different plugin retry keeps the same customer expression", plugin: "billing-alpha", model: "declared-model", modelExpr: alphaExpr, mode: "tiered_expr", frozenPlugin: "billing-beta", frozenExpr: baseExpr, variants: map[string]string{"billing-alpha::declared-model": alphaExpr}, wantExpr: baseExpr},
+		{name: "endpoint mapping keeps the declared profile", plugin: "billing-beta", model: "declared-model", mapping: `{"declared-model":"ep-endpoint"}`, modelExpr: betaExpr, mode: "tiered_expr", variants: map[string]string{"billing-beta::declared-model": aliasExpr}, wantExpr: betaExpr, profiled: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			saveBillingConfig(t)
@@ -1042,6 +1041,9 @@ func TestSharedTaskBillingExpressionSelectionAndFrozenSettlement(t *testing.T) {
 			for _, spec := range []struct{ key, field, unit string }{{"billing-alpha", "seconds", "second"}, {"billing-beta", "credits", "credit"}} {
 				source := strings.ReplaceAll(billingFallbackPlugin, "bill-fallback", spec.key)
 				schema := `usageSchema:{` + spec.field + `:{type:"number",unit:"` + spec.unit + `"}}`
+				if tc.modelExpr == videoExpr && spec.key == "billing-alpha" {
+					schema = `usageSchema:{seconds:{type:"number",unit:"second"},resolution:{enum:["720P","1080P"]}}`
+				}
 				if tc.profiled && spec.key == "billing-beta" {
 					// The endpoint ID is undeclared, so only the declared model's profile carries this schema.
 					schema = `usageSchema:{seconds:{type:"number",unit:"second"}},usageProfiles:[{models:["declared-model"],schema:{` + spec.field + `:{type:"number",unit:"` + spec.unit + `"}}}]`
@@ -1073,10 +1075,13 @@ func TestSharedTaskBillingExpressionSelectionAndFrozenSettlement(t *testing.T) {
 			plugin, ok := registry.Generation().Get(tc.plugin)
 			require.True(t, ok)
 			c.Set(pluginruntime.ContextKeyPinnedPlugin, pluginruntime.PinnedPlugin{Generation: registry.Generation(), Plugin: plugin})
+			if tc.modelExpr == videoExpr {
+				require.NoError(t, service.PrepareVideoRouting(c, tc.model, []byte(`{"seconds":5,"resolution":"720p"}`)))
+			}
 			if tc.frozenPlugin != "" {
 				info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
 					BillingMode: "tiered_expr", TaskUsageBilling: true, ModelName: tc.model,
-					TaskPluginKey: tc.frozenPlugin, TaskUpstreamModel: tc.frozenUpstream, ExprString: tc.frozenExpr, QuotaPerUnit: common.QuotaPerUnit,
+					TaskPluginKey: tc.frozenPlugin, ExprString: tc.frozenExpr, QuotaPerUnit: common.QuotaPerUnit,
 				}
 			}
 			_, taskErr := RelayTaskSubmit(c, info)
@@ -1090,6 +1095,16 @@ func TestSharedTaskBillingExpressionSelectionAndFrozenSettlement(t *testing.T) {
 			assert.Equal(t, tc.wantExpr, info.TieredBillingSnapshot.ExprString)
 			assert.NotEqual(t, "model_price_error", taskErr.Code)
 			require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{billing_setting.PluginBillingExprOption: `{}`, "billing_setting.billing_expr": `{}`}))
+			if tc.modelExpr == videoExpr {
+				snapshot := info.TieredBillingSnapshot
+				assert.Equal(t, "720P", snapshot.EstimatedTier)
+				assert.Equal(t, common.QuotaRound(3*common.QuotaPerUnit), snapshot.EstimatedQuotaAfterGroup)
+				final, err := service.ComputeTaskUsagePrice(snapshot, &relaycommon.TaskInfo{UsageFacts: map[string]any{"credits": float64(30), "seconds": float64(6), "resolution": "1080p"}})
+				require.NoError(t, err)
+				assert.Equal(t, "720P", final.MatchedTier)
+				assert.Equal(t, common.QuotaRound(3.6*common.QuotaPerUnit), final.ActualQuotaAfterGroup)
+				return
+			}
 			field := "seconds"
 			if tc.plugin == "billing-beta" {
 				field = "credits"
@@ -1104,7 +1119,7 @@ func TestSharedTaskBillingExpressionSelectionAndFrozenSettlement(t *testing.T) {
 	}
 }
 
-func TestSharedEndpointBillingKeepsOrdinaryAndPluginPricesSeparate(t *testing.T) {
+func TestSharedEndpointBillingIgnoresPluginCosts(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	const taskExpr = `tier("images", u("image_count") * 0.05)`
 	const ordinaryExpr = `tier("images", fixed(0.04)) * image_count`
@@ -1114,19 +1129,18 @@ func TestSharedEndpointBillingKeepsOrdinaryAndPluginPricesSeparate(t *testing.T)
 		name, expression, override          string
 		ordinaryQuota, taskQuota, taskFinal int
 		wantError                           string
-		alias, shared, legacy               bool
+		alias, shared, legacy, rejectTask   bool
 	}{
-		{name: "task usage price is rejected by ordinary relay", expression: taskExpr, taskQuota: 50000, taskFinal: 75000, wantError: "task usage expression"},
+		{name: "shared visual image price uses the same unit on either route", expression: taskExpr, ordinaryQuota: 50000, taskQuota: 50000, taskFinal: 75000},
 		{name: "enum fallback cannot silently bill zero", expression: `u("output_image_type") == "2k" ? tier("2k", u("image_count") * 0.08) : tier("1k", 0.04)`, taskQuota: 20000, taskFinal: 20000, wantError: "task usage expression"},
 		{name: "unselected usage branch is rejected", expression: `true ? tier("flat", 0.04) : tier("images", u("image_count"))`, taskQuota: 20000, taskFinal: 20000, wantError: "task usage expression"},
 		{name: "dynamic usage key is rejected", expression: `tier("images", u(u("unit")) * 0.05)`, taskQuota: 50000, taskFinal: 75000, wantError: "task usage expression"},
-		{name: "plain task USD price is ambiguous", expression: `tier("flat", 0.04)`, taskQuota: 20000, taskFinal: 20000, wantError: "shares its billing expression"},
-		{name: "alias retains task USD price", expression: `tier("flat", 0.04)`, taskQuota: 20000, taskFinal: 20000, wantError: "shares its billing expression", alias: true},
-		{name: "per image relay and plugin overrides", expression: ordinaryExpr, override: taskExpr, ordinaryQuota: 40000, taskQuota: 50000, taskFinal: 75000},
-		{name: "mapped plugin override", expression: ordinaryExpr, override: taskExpr, ordinaryQuota: 40000, taskQuota: 50000, taskFinal: 75000, alias: true},
-		{name: "token relay and plugin overrides", expression: `tier("tokens", p * 2)`, override: taskExpr, ordinaryQuota: 1000, taskQuota: 50000, taskFinal: 75000},
-		{name: "ordinary constant has ordinary units with plugin override", expression: `tier("flat", 80000)`, override: taskExpr, ordinaryQuota: 40000, taskQuota: 50000, taskFinal: 75000},
-		{name: "another plugin still inherits task USD units", expression: `tier("flat", 0.04)`, override: taskExpr, taskQuota: 50000, taskFinal: 75000, wantError: "shares its billing expression", shared: true},
+		{name: "plain task USD price is ambiguous", expression: `tier("flat", 0.04)`, taskQuota: 20000, taskFinal: 20000, wantError: "ambiguous"},
+		{name: "alias retains task USD price", expression: `tier("flat", 0.04)`, taskQuota: 20000, taskFinal: 20000, wantError: "ambiguous", alias: true},
+		{name: "per image relay and plugin overrides", expression: ordinaryExpr, override: taskExpr, ordinaryQuota: 40000, taskQuota: 40000, taskFinal: 60000},
+		{name: "mapped plugin override", expression: ordinaryExpr, override: taskExpr, ordinaryQuota: 40000, taskQuota: 40000, taskFinal: 60000, alias: true},
+		{name: "token relay and plugin overrides", expression: `tier("tokens", p * 2)`, override: taskExpr, ordinaryQuota: 1000, rejectTask: true},
+		{name: "no provider cost can alter the shared USD rate", expression: `tier("flat", 0.04)`, override: taskExpr, taskQuota: 20000, taskFinal: 20000, wantError: "ambiguous", shared: true},
 		{name: "legacy per image pricing stays shared", ordinaryQuota: 40000, taskQuota: 40000, legacy: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1191,6 +1205,11 @@ func TestSharedEndpointBillingKeepsOrdinaryAndPluginPricesSeparate(t *testing.T)
 			task.OriginModelName, task.UserGroup, task.UsingGroup = name, "default", "default"
 			_, taskErr := RelayTaskSubmit(pluginContext, task)
 			require.NotNil(t, taskErr) // This fixture stops at reservation, before upstream submission.
+			if tc.rejectTask {
+				assert.Equal(t, "model_price_error", taskErr.Code)
+				assert.Nil(t, task.TieredBillingSnapshot)
+				return
+			}
 			assert.NotEqual(t, "model_price_error", taskErr.Code)
 			assert.Equal(t, tc.taskQuota, task.PriceData.Quota)
 			if tc.legacy {
@@ -1280,11 +1299,9 @@ export function parseTaskResult() { return {status:"SUCCESS"}; }
 	}
 }
 
-// A retry prices the plugin it lands on from scratch and holds that price
-// before the upstream sees the request. Plugin A fails upstream on the first
-// attempt; the retry runs on plugin B, pinned the way
-// SetupContextForSelectedChannel pins another candidate plugin's channel.
-func TestRelayTaskSubmitRetryRepricesAndReservesBeforeUpstream(t *testing.T) {
+// A retry may land on a more expensive provider. Only a group change can
+// change the retail rate, and each attempt must still be fully reserved.
+func TestRelayTaskRetryKeepsRetailAcrossProviders(t *testing.T) {
 	service.InitHttpClient()
 	const source = `
 export const meta = {apiVersion:1,key:"KEY",name:"KEY",version:"1.0.0",author:{name:"Test"},models:["declared-model"],fetchMode:"per_task",usageSchema:{seconds:{type:"number",unit:"second",description:"Video generation unit price"}}};
@@ -1294,29 +1311,23 @@ export function buildQueryRequest(ctx) { return {url: ctx.baseUrl+"/query"}; }
 export function parseTaskResult() { return {status:"SUCCESS"}; }
 export function extractUsage() { return {seconds:2}; }
 `
-	pricier := map[string]string{"retry-a::declared-model": `tier("a", u("seconds") * 0.05)`, "retry-b::declared-model": `tier("b", u("seconds") * 0.4)`}
+	const retail = `tier("base", u("seconds") * 0.05)`
 	for _, tc := range []struct {
-		name, perCallPrice, wantCode string
-		expressions                  map[string]string
-		wallet, wantQuota            int
-		wantSubmitted                []string
+		name              string
+		secondGroup       string
+		wallet, wantQuota int
 	}{
-		{name: "per-call plugin drops the previous expression", expressions: map[string]string{"retry-a::declared-model": `tier("a", u("seconds") * 0.02)`}, perCallPrice: `{"declared-model":0.04}`, wallet: 1 << 30, wantQuota: 40000, wantSubmitted: []string{"a", "b"}},
-		{name: "pricier plugin is held before submission", expressions: pricier, perCallPrice: `{}`, wallet: 1 << 30, wantQuota: 400000, wantSubmitted: []string{"a", "b"}},
-		{name: "unaffordable plugin is never submitted", expressions: pricier, perCallPrice: `{}`, wallet: 100000, wantCode: "insufficient_user_quota", wantSubmitted: []string{"a"}},
+		{"provider cost changes only", "default", 60000, 50000},
+		{"new group rate is reserved", "premium", 1 << 30, 150000},
+		{"unaffordable group is never submitted", "premium", 60000, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			saveBillingConfig(t)
-			savedPrices := ratio_setting.ModelPrice2JSONString()
-			t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(savedPrices)) })
-			require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(tc.perCallPrice))
-			expressions, err := common.Marshal(tc.expressions)
-			require.NoError(t, err)
 			require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
-				billing_setting.PluginBillingExprOption: string(expressions),
-				"billing_setting.billing_mode":          `{}`,
-				"billing_setting.billing_expr":          `{}`,
-				"group_ratio_setting.group_ratio":       `{"default":1}`,
+				billing_setting.PluginBillingExprOption: `{"retry-a::declared-model":"u(\"seconds\") * 0.02","retry-b::declared-model":"u(\"seconds\") * 0.4"}`,
+				"billing_setting.billing_mode":          `{"declared-model":"tiered_expr"}`,
+				"billing_setting.billing_expr":          fmt.Sprintf(`{"declared-model":%q}`, retail),
+				"group_ratio_setting.group_ratio":       `{"default":1,"premium":3}`,
 			}))
 			registry := pluginruntime.NewRegistry()
 			for _, key := range []string{"retry-a", "retry-b"} {
@@ -1347,6 +1358,10 @@ export function extractUsage() { return {seconds:2}; }
 			var result *TaskSubmitResult
 			var taskErr *dto.TaskError
 			for _, attempt := range []string{"a", "b"} {
+				if attempt == "b" {
+					info.UsingGroup = tc.secondGroup
+					c.Set("group", tc.secondGroup)
+				}
 				plugin, ok := registry.Generation().Get("retry-" + attempt)
 				require.True(t, ok)
 				c.Set(pluginruntime.ContextKeyPinnedPlugin, pluginruntime.PinnedPlugin{Generation: registry.Generation(), Plugin: plugin})
@@ -1359,22 +1374,19 @@ export function extractUsage() { return {seconds:2}; }
 				}
 			}
 
-			require.Equal(t, tc.wantSubmitted, submitted)
-			if tc.wantCode != "" {
+			if tc.wantQuota == 0 {
+				assert.Equal(t, []string{"a"}, submitted)
 				require.NotNil(t, taskErr)
-				assert.Equal(t, tc.wantCode, taskErr.Code)
+				assert.Equal(t, "insufficient_user_quota", taskErr.Code)
 				assert.Equal(t, http.StatusForbidden, taskErr.StatusCode)
 				return
 			}
-			require.Nil(t, taskErr, "submission error: %+v", taskErr)
+			require.Nil(t, taskErr, "%+v", taskErr)
+			assert.Equal(t, []string{"a", "b"}, submitted)
 			assert.Equal(t, tc.wantQuota, result.Quota)
-			assert.Equal(t, tc.wantQuota, heldAtSubmit[1], "plugin B must not see the request before its price is held")
-			if tc.perCallPrice != `{}` {
-				assert.Nil(t, info.TieredBillingSnapshot, "a per-call plugin must not settle with the previous plugin's expression")
-				return
-			}
+			assert.Equal(t, []int{50000, tc.wantQuota}, heldAtSubmit)
 			require.NotNil(t, info.TieredBillingSnapshot)
-			assert.Equal(t, tc.expressions["retry-b::declared-model"], info.TieredBillingSnapshot.ExprString)
+			assert.Equal(t, retail, info.TieredBillingSnapshot.ExprString)
 		})
 	}
 }
@@ -1391,7 +1403,7 @@ func TestTaskProcurementExpressionWithLegacyCustomerPrice(t *testing.T) {
 	common.LogConsumeEnabled = true
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"declared-model":0.04}`))
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
-		billing_setting.PluginBillingExprOption: `{}`, "billing_setting.billing_mode": `{}`, "billing_setting.billing_expr": `{}`, "group_ratio_setting.group_ratio": `{"default":1}`,
+		billing_setting.PluginBillingExprOption: `{"cost-test::declared-model":"u(\"seconds\") * 9"}`, "billing_setting.billing_mode": `{}`, "billing_setting.billing_expr": `{}`, "group_ratio_setting.group_ratio": `{"default":1}`,
 	}))
 	require.NoError(t, db.AutoMigrate(&model.ChannelModelOverride{}))
 	ch := model.Channel{Models: "declared-model", Name: "test", Key: "test"}
@@ -1422,6 +1434,7 @@ export function extractUsage(ctx){return ctx.usagePurpose==="facts"?{audio:false
 	result, taskErr := RelayTaskSubmit(c, info)
 	require.Nil(t, taskErr, "%+v", taskErr)
 	require.NotNil(t, result.CostSnapshot)
+	assert.Contains(t, result.CostSnapshot.Expression, `tier("silent",u("seconds") * 0.1)`)
 	assert.Equal(t, map[string]any{"audio": false, "seconds": float64(5)}, result.CostSnapshot.Usage)
 	assert.NotNil(t, result.CostSnapshot.Request)
 	assert.Equal(t, common.QuotaRound(0.04*common.QuotaPerUnit), result.Quota)

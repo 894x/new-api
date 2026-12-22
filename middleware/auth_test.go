@@ -330,6 +330,7 @@ func TestUserAuthAppliesAccessTokenRouteRules(t *testing.T) {
 	router.GET("/api/user/access_tokens", UserAuth(), ok)
 	router.GET("/api/undeclared", UserAuth(), ok)
 	router.GET("/api/channel/", AdminAuth(), RequirePermission(authz.ChannelRead), ok)
+	router.GET("/api/user/:id/group-config/price-schema", AdminAuth(), RequirePermission(authz.UserGroupConfigRead), ok)
 	router.GET("/api/user/:id/routing-monitor", AdminAuth(), RequirePermission(authz.UserGroupConfigRead), RequirePermission(authz.ChannelRead), ok)
 	router.GET("/api/user/:id/video-routing-pools", AdminAuth(), RequirePermission(authz.UserGroupConfigRead), RequirePermission(authz.ChannelRead), ok)
 	for _, method := range []string{http.MethodPut, http.MethodDelete} {
@@ -351,6 +352,8 @@ func TestUserAuthAppliesAccessTokenRouteRules(t *testing.T) {
 		{name: "missing scope", path: "/api/user/self", token: channel, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},
 		{name: "undeclared route", path: "/api/undeclared", token: profile, status: http.StatusForbidden, code: "ACCESS_TOKEN_ROUTE_UNDECLARED", reason: "route_undeclared"},
 		{name: "session route", path: "/api/user/access_tokens", token: profile, status: http.StatusForbidden, code: "AUTH_SESSION_REQUIRED", reason: "session_required"},
+		{name: "price conditions need group read scope", path: "/api/user/2/group-config/price-schema", token: channel, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},
+		{name: "price conditions with group read scope", path: "/api/user/2/group-config/price-schema", token: monitor, status: http.StatusOK},
 		{name: "video routing requires group permission", path: "/api/user/2/video-routing-pools", token: channel, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},
 		{name: "video routing reads require both scopes", path: "/api/user/2/video-routing-pools", token: monitor, status: http.StatusOK},
 		{name: "routing monitor requires the group read scope too", path: "/api/user/2/routing-monitor", token: channel, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},

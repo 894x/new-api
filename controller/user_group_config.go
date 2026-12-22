@@ -46,6 +46,7 @@ var userGroupConfigMutex sync.Mutex
 const dedicatedUserGroupPrefix = "企业客户-"
 
 type userGroupConfigUpdateRequest struct {
+	ModelPrices      json.RawMessage                 `json:"model_prices"`
 	Group            string                          `json:"group"`
 	Revision         string                          `json:"revision"`
 	Discounts        map[string]float64              `json:"discounts"`
@@ -60,19 +61,20 @@ type userGroupRateLimitResponse struct {
 }
 
 type userGroupConfigResponse struct {
-	UserID                 int                           `json:"user_id"`
-	Username               string                        `json:"username"`
-	Group                  string                        `json:"group"`
-	DedicatedGroupName     string                        `json:"dedicated_group_name"`
-	IsDedicatedGroup       bool                          `json:"is_dedicated_group"`
-	Revision               string                        `json:"revision"`
-	Discounts              map[string]float64            `json:"discounts"`
-	ModelDiscounts         map[string]map[string]float64 `json:"model_discounts"`
-	RateLimitEnabled       bool                          `json:"rate_limit_enabled"`
-	GlobalRateLimitEnabled bool                          `json:"global_rate_limit_enabled"`
-	RateLimit              userGroupRateLimitResponse    `json:"rate_limit"`
-	AvailableGroupRatios   map[string]float64            `json:"available_group_ratios"`
-	GroupUserCount         int64                         `json:"group_user_count"`
+	ModelPrices            ratio_setting.CustomerGroupPrices `json:"model_prices"`
+	UserID                 int                               `json:"user_id"`
+	Username               string                            `json:"username"`
+	Group                  string                            `json:"group"`
+	DedicatedGroupName     string                            `json:"dedicated_group_name"`
+	IsDedicatedGroup       bool                              `json:"is_dedicated_group"`
+	Revision               string                            `json:"revision"`
+	Discounts              map[string]float64                `json:"discounts"`
+	ModelDiscounts         map[string]map[string]float64     `json:"model_discounts"`
+	RateLimitEnabled       bool                              `json:"rate_limit_enabled"`
+	GlobalRateLimitEnabled bool                              `json:"global_rate_limit_enabled"`
+	RateLimit              userGroupRateLimitResponse        `json:"rate_limit"`
+	AvailableGroupRatios   map[string]float64                `json:"available_group_ratios"`
+	GroupUserCount         int64                             `json:"group_user_count"`
 }
 
 type createDedicatedUserGroupRequest struct {
@@ -221,6 +223,15 @@ func CreateDedicatedUserGroup(c *gin.Context) {
 		modelDiscounts[newGroup] = ratio_setting.GetUserGroupModelRatios(user.Group)
 	}
 
+	customerPrices := ratio_setting.CustomerModelPricesCopy()
+	if _, exists := customerPrices[newGroup]; exists {
+		c.JSON(http.StatusConflict, gin.H{"success": false, "message": "dedicated user group policy already exists"})
+		return
+	}
+	if source, exists := customerPrices[user.Group]; exists {
+		customerPrices[newGroup] = source
+	}
+
 	rateLimits := make(map[string]json.RawMessage)
 	if err := common.UnmarshalJsonStr(setting.ModelRequestRateLimitGroup2JSONString(), &rateLimits); err != nil {
 		common.ApiError(c, err)
@@ -243,10 +254,11 @@ func CreateDedicatedUserGroup(c *gin.Context) {
 		specialGroups[newGroup] = maps.Clone(source)
 	}
 
-	values := make(map[string]string, 4)
+	values := make(map[string]string, 5)
 	for key, value := range map[string]any{
 		"GroupGroupRatio": discounts,
 		ratio_setting.GroupGroupModelRatioOptionKey:      modelDiscounts,
+		ratio_setting.CustomerPricesOptionKey:            customerPrices,
 		"ModelRequestRateLimitGroup":                     rateLimits,
 		"group_ratio_setting.group_special_usable_group": specialGroups,
 	} {
@@ -285,6 +297,15 @@ func CreateDedicatedUserGroup(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, config)
+}
+
+func GetCustomerPriceSchema(c *gin.Context) {
+	name := strings.TrimSpace(c.Query("model"))
+	if name == "" || len(name) > 255 {
+		common.ApiErrorMsg(c, "model name is required")
+		return
+	}
+	common.ApiSuccess(c, model.CustomerPriceSchema(name))
 }
 
 func GetUserGroupConfig(c *gin.Context) {
@@ -358,6 +379,7 @@ func UpdateUserGroupConfig(c *gin.Context) {
 		discountPolicies[user.Group] = request.Discounts
 	}
 	var modelDiscountsJSON []byte
+	selectedRatios := currentConfig.ModelDiscounts
 	if request.ModelDiscounts != nil {
 		encoded, marshalErr := common.Marshal(map[string]any{user.Group: *request.ModelDiscounts})
 		if marshalErr != nil {
@@ -374,6 +396,7 @@ func UpdateUserGroupConfig(c *gin.Context) {
 			common.ApiError(c, parseErr)
 			return
 		}
+		selectedRatios = updated[user.Group]
 		if len(updated[user.Group]) == 0 {
 			delete(policies, user.Group)
 		} else {
@@ -383,6 +406,45 @@ func UpdateUserGroupConfig(c *gin.Context) {
 		if err != nil {
 			common.ApiError(c, err)
 			return
+		}
+	}
+
+	var modelPricesJSON []byte
+	selectedPrices := currentConfig.ModelPrices
+	if request.ModelPrices != nil {
+		raw, err := common.Marshal(map[string]json.RawMessage{user.Group: request.ModelPrices})
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		updated, err := ratio_setting.ParseCustomerModelPrices(string(raw))
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+			return
+		}
+		selectedPrices = updated[user.Group]
+		if err := model.ValidateCustomerPriceTiers(selectedPrices, currentConfig.ModelPrices); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+			return
+		}
+		policies := ratio_setting.CustomerModelPricesCopy()
+		if len(updated[user.Group]) == 0 {
+			delete(policies, user.Group)
+		} else {
+			policies[user.Group] = selectedPrices
+		}
+		modelPricesJSON, err = common.Marshal(policies)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	for group, prices := range selectedPrices {
+		for name := range prices {
+			if _, conflict := selectedRatios[group][name]; conflict {
+				c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "A model cannot have both a fixed price and a ratio"})
+				return
+			}
 		}
 	}
 
@@ -423,6 +485,9 @@ func UpdateUserGroupConfig(c *gin.Context) {
 	}
 	if request.ModelDiscounts != nil {
 		options[ratio_setting.GroupGroupModelRatioOptionKey] = string(modelDiscountsJSON)
+	}
+	if request.ModelPrices != nil {
+		options[ratio_setting.CustomerPricesOptionKey] = string(modelPricesJSON)
 	}
 	if err := model.UpdateOptionsBulk(options); err != nil {
 		common.ApiError(c, err)
@@ -465,6 +530,10 @@ func buildUserGroupConfig(userID int) (*userGroupConfigResponse, error) {
 		discounts = map[string]float64{}
 	}
 	modelDiscounts := ratio_setting.GetUserGroupModelRatios(user.Group)
+	modelPrices := ratio_setting.GetCustomerGroupPrices(user.Group)
+	if modelPrices == nil {
+		modelPrices = ratio_setting.CustomerGroupPrices{}
+	}
 
 	rateLimits := setting.GetModelRequestRateLimitGroups()
 	rateLimit, rateLimitEnabled := rateLimits[user.Group]
@@ -477,14 +546,15 @@ func buildUserGroupConfig(userID int) (*userGroupConfigResponse, error) {
 
 	specialGroups := ratio_setting.GetGroupRatioSetting().GroupSpecialUsableGroup.ReadAll()[user.Group]
 	revisionPayload, err := common.Marshal(struct {
-		Username         string                        `json:"username"`
-		Group            string                        `json:"group"`
-		Discounts        map[string]float64            `json:"discounts"`
-		ModelDiscounts   map[string]map[string]float64 `json:"model_discounts"`
-		RateLimitEnabled bool                          `json:"rate_limit_enabled"`
-		RateLimit        setting.GroupRateLimit        `json:"rate_limit"`
-		SpecialGroups    map[string]string             `json:"special_groups"`
-	}{user.Username, user.Group, discounts, modelDiscounts, rateLimitEnabled, rateLimit, specialGroups})
+		ModelPrices      ratio_setting.CustomerGroupPrices `json:"model_prices"`
+		Username         string                            `json:"username"`
+		Group            string                            `json:"group"`
+		Discounts        map[string]float64                `json:"discounts"`
+		ModelDiscounts   map[string]map[string]float64     `json:"model_discounts"`
+		RateLimitEnabled bool                              `json:"rate_limit_enabled"`
+		RateLimit        setting.GroupRateLimit            `json:"rate_limit"`
+		SpecialGroups    map[string]string                 `json:"special_groups"`
+	}{modelPrices, user.Username, user.Group, discounts, modelDiscounts, rateLimitEnabled, rateLimit, specialGroups})
 	if err != nil {
 		return nil, err
 	}
@@ -510,6 +580,7 @@ func buildUserGroupConfig(userID int) (*userGroupConfigResponse, error) {
 		Revision:               revision,
 		Discounts:              discounts,
 		ModelDiscounts:         modelDiscounts,
+		ModelPrices:            modelPrices,
 		RateLimitEnabled:       rateLimitEnabled,
 		GlobalRateLimitEnabled: setting.ModelRequestRateLimitEnabled,
 		RateLimit: userGroupRateLimitResponse{

@@ -124,10 +124,28 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 
 	if len(prices[info.UsingGroup]) != 0 {
 		price, found := prices.Resolve(info.UsingGroup, "")
-		if !found || price.Unit != ratio_setting.GroupModelPricePerRequest {
+		if !found || price.Unit == ratio_setting.GroupModelPricePerSecond {
 			return hosttypes.PriceData{}, errors.New(i18n.T(c, i18n.MsgRelayGroupPriceVideoRequired))
 		}
-		expr := fmt.Sprintf(`tier("request", fixed(%g))`, price.Price)
+		image, isImage := info.Request.(*dto.ImageRequest)
+		if price.Unit == ratio_setting.GroupModelPricePerImage && (!isImage || image == nil) {
+			return hosttypes.PriceData{}, errors.New(i18n.T(c, i18n.MsgRelayGroupPriceImageRequired))
+		}
+		unitPrice := price.Price
+		if isImage && image != nil && len(price.Tiers) > 0 {
+			size, quality := image.Size, image.Quality
+			if size == "" {
+				size = "auto"
+			}
+			if quality == "" {
+				quality = "auto"
+			}
+			unitPrice = price.UnitPrice(map[string]any{"size": size, "quality": quality})
+		}
+		expr := fmt.Sprintf(`tier("request", fixed(%g))`, unitPrice)
+		if price.Unit == ratio_setting.GroupModelPricePerImage {
+			expr = fmt.Sprintf(`tier("image", fixed(%g)) * image_count`, unitPrice)
+		}
 		return modelPriceHelperTiered(c, info, billingModelName, promptTokens, groupRatioInfo, expr)
 	}
 	// Check if this model uses tiered_expr billing
@@ -471,6 +489,11 @@ func resolveBillingModelName(origin string) string {
 }
 
 func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billingModelName string, promptTokens int, groupRatioInfo hosttypes.GroupRatioInfo, exprStr string) (hosttypes.PriceData, error) {
+	if info.RelayFormat == types.RelayFormatOpenAIImage {
+		if imageExpr, ok := billing_setting.ImageRelayExpression(exprStr); ok {
+			exprStr = imageExpr
+		}
+	}
 	exprHash := billingexpr.ExprHashString(exprStr)
 	usedVars := billingexpr.UsedVarsByHash(exprStr, exprHash)
 	if usedVars["u"] {
@@ -478,25 +501,11 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 	}
 	fixedPricing := billingexpr.UsesFixedPricingByHash(exprStr, exprHash)
 	value, _ := c.Get(jsplugin.ContextKeyRelayEndpoint)
-	if endpoint, ok := value.(jsplugin.PinnedEndpoint); ok && !fixedPricing {
-		for _, candidate := range endpoint.Candidates {
-			pluginKey := candidate.Plugin.Meta.Key
-			if _, overridden := billing_setting.GetPluginBillingExpr(pluginKey, endpoint.Model); overridden {
-				continue
-			}
-			if _, overridden := billing_setting.GetPluginBillingExpr(pluginKey, endpoint.MappedModel); endpoint.MappedModel != "" && overridden {
-				continue
-			}
-			taskBillingModel := endpoint.Model
-			if billing_setting.GetBillingMode(taskBillingModel) != billing_setting.BillingModeTieredExpr {
-				taskBillingModel = endpoint.MappedModel
-			}
-			// Task expressions return USD; ordinary expressions return USD *
-			// 1M. Even a constant without u() cannot safely serve both contracts.
-			if taskBillingModel == billingModelName {
-				return hosttypes.PriceData{}, errors.New(i18n.T(c, i18n.MsgRelaySharedTaskPriceNeedsOverride, map[string]any{"Model": billingModelName, "Plugin": pluginKey}))
-			}
-		}
+	// Plain task prices are USD, whereas ordinary relay expressions are per
+	// million. A cost configuration must never change this safety check.
+	if endpoint, ok := value.(jsplugin.PinnedEndpoint); ok && !fixedPricing && endpoint.Model == billingModelName &&
+		len(endpoint.Candidates) > 0 && !billing_setting.UsesTokenMeter(exprStr) {
+		return hosttypes.PriceData{}, errors.New(i18n.T(c, i18n.MsgRelaySharedTaskPriceNeedsOverride, map[string]any{"Model": billingModelName}))
 	}
 	if info.RelayFormat == types.RelayFormatOpenAIRealtime && fixedPricing {
 		return hosttypes.PriceData{}, fmt.Errorf("fixed pricing is not supported for Realtime requests")

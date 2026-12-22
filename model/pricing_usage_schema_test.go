@@ -67,7 +67,7 @@ func TestPricingCarriesTaskUsageSchemaAndRefreshesWithPluginGeneration(t *testin
 	assert.Equal(t, "count", refreshedPricing["pricing-usage-model"].BillingUsageSchema["clips"].Unit)
 }
 
-func TestPricingAliasCarriesPluginUsageSchemaAndTailExpr(t *testing.T) {
+func TestPricingAliasKeepsItsOwnPriceAndUsesTargetUsageMetadata(t *testing.T) {
 	resetPricingEndpointTestTables(t)
 	oldPrices := ratio_setting.ModelPrice2JSONString()
 	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(oldPrices)) })
@@ -114,8 +114,9 @@ func TestPricingAliasCarriesPluginUsageSchemaAndTailExpr(t *testing.T) {
 	require.Contains(t, pricing, "pricing-usage-model")
 	assert.Equal(t, "second", pricing["alias-model"].BillingUsageSchema["seconds"].Unit)
 	assert.Equal(t, "Estimated duration.", pricing["alias-model"].BillingUsageSchema["seconds"].Description["en"])
-	assert.Equal(t, "tiered_expr", pricing["alias-model"].BillingMode)
-	assert.Equal(t, `u("seconds")`, pricing["alias-model"].BillingExpr)
+	assert.Empty(t, pricing["alias-model"].BillingMode)
+	assert.Empty(t, pricing["alias-model"].BillingExpr)
+	assert.Equal(t, 0.003, pricing["alias-model"].ModelPrice)
 	assert.Equal(t, "tiered_expr", pricing["pricing-usage-model"].BillingMode)
 	assert.Equal(t, `u("seconds")`, pricing["pricing-usage-model"].BillingExpr)
 
@@ -237,7 +238,7 @@ export function parseTaskResult(){return {};}
 	assert.Equal(t, "second", refreshed["profile-video"].BillingUsageSchema["seconds"].Unit)
 }
 
-func TestPricingSharedPluginVariantsUseEachSchemaAndExpression(t *testing.T) {
+func TestPricingExcludesProviderCostsFromSharedAndSingleProviderPrices(t *testing.T) {
 	resetPricingEndpointTestTables(t)
 	saved := config.GlobalConfig.ExportAllConfigs()
 	t.Cleanup(func() { require.NoError(t, config.GlobalConfig.LoadFromDB(saved)) })
@@ -256,17 +257,11 @@ func TestPricingSharedPluginVariantsUseEachSchemaAndExpression(t *testing.T) {
 		billing_setting.PluginBillingExprOption: `{}`,
 	}))
 	prices := pricingByModel(GetPricing())
-	variants := prices["pricing-usage-model"].BillingPluginVariants
-	require.Len(t, variants, 2)
-	assert.Equal(t, "pricing-alpha", variants[0].PluginKey)
-	assert.Equal(t, "pricing-beta", variants[1].PluginKey)
-	assert.Equal(t, expression, variants[0].BillingExpr)
-	assert.Empty(t, variants[1].BillingExpr)
-	assert.Equal(t, "credit", variants[1].BillingUsageSchema["credits"].Unit)
+	assert.Empty(t, prices["pricing-usage-model"].BillingPluginVariants)
 	assert.Equal(t, expression, prices["pricing-usage-model"].BillingExpr)
 	assert.Contains(t, prices["pricing-usage-model"].BillingUsageSchema, "seconds")
 	draft := PricingValues{"billing_setting.billing_expr": expression}
-	require.ErrorContains(t, ValidateModelPricing("pricing-usage-model", draft), "plugin pricing-beta")
+	require.NoError(t, ValidateModelPricing("pricing-usage-model", draft))
 	draft[billing_setting.PluginBillingExprOption] = map[string]any{"pricing-beta": `tier("beta", u("credits") * 2)`}
 	require.NoError(t, ValidateModelPricing("pricing-usage-model", draft))
 	for _, invalid := range []any{map[string]any{"missing": "1"}, map[string]any{"pricing-beta": float64(1)}, map[string]any{"pricing-beta": `u("seconds")`}, map[string]any(nil), []any{}, "invalid"} {
@@ -282,19 +277,13 @@ func TestPricingSharedPluginVariantsUseEachSchemaAndExpression(t *testing.T) {
 		billing_setting.PluginBillingExprOption: `{"pricing-beta::pricing-usage-model":"tier(\"beta\", u(\"credits\") * 2)"}`,
 	}))
 	InvalidatePricingCache()
-	priced := pricingByModel(GetPricing())["pricing-usage-model"].BillingPluginVariants
-	require.Len(t, priced, 2)
-	assert.Equal(t, `tier("beta", u("credits") * 2)`, priced[1].BillingExpr)
+	priced := pricingByModel(GetPricing())["pricing-usage-model"]
+	assert.Empty(t, priced.BillingPluginVariants)
+	assert.Equal(t, expression, priced.BillingExpr)
 	previousPrice := ratio_setting.ModelPrice2JSONString()
 	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(previousPrice)) })
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"pricing-usage-model":0.25}`))
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"billing_setting.billing_mode": `{"pricing-usage-model":"ratio"}`}))
-	InvalidatePricingCache()
-	mixed := pricingByModel(GetPricing())["pricing-usage-model"].BillingPluginVariants
-	require.Len(t, mixed, 2)
-	assert.Equal(t, billing_setting.BillingModeRatio, mixed[0].BillingMode)
-	assert.Equal(t, billing_setting.BillingModeTieredExpr, mixed[1].BillingMode)
-	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{billing_setting.PluginBillingExprOption: `{}`}))
 	InvalidatePricingCache()
 	perCall := pricingByModel(GetPricing())["pricing-usage-model"]
 	assert.Empty(t, perCall.BillingPluginVariants)
@@ -306,10 +295,9 @@ func TestPricingSharedPluginVariantsUseEachSchemaAndExpression(t *testing.T) {
 	require.NoError(t, jsplugin.DefaultRegistry.Unregister("pricing-alpha"))
 	InvalidatePricingCache()
 	single := pricingByModel(GetPricing())["pricing-usage-model"]
-	require.Len(t, single.BillingPluginVariants, 1)
-	assert.Equal(t, "pricing-beta", single.BillingPluginVariants[0].PluginKey)
-	assert.Equal(t, `tier("beta", u("credits") * 2)`, single.BillingPluginVariants[0].BillingExpr)
+	assert.Empty(t, single.BillingPluginVariants)
 	encoded, err := common.Marshal(single)
 	require.NoError(t, err)
-	assert.Contains(t, string(encoded), "billing_plugin_variants")
+	assert.NotContains(t, string(encoded), "billing_plugin_variants")
+	assert.NotContains(t, string(encoded), "tier(\\\"beta")
 }
