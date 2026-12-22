@@ -123,19 +123,28 @@ const tooltipLabels: Record<string, string> = {
   excluded: 'Excluded',
 }
 
-export function ChannelMonitoringStrip(props: {
-  channelName: string
+export function ChannelMonitoringStatus(props: {
   summary?: ChannelMonitorSummary
   loading: boolean
-  error: boolean
-  showTimelineLabels?: boolean
+}) {
+  const { t } = useTranslation()
+  let label = 'Monitoring unavailable'
+  if (props.loading) label = 'Loading monitoring data'
+  if (props.summary) label = (states[props.summary.state] ?? states.empty).label
+  return (
+    <p className='text-muted-foreground flex flex-wrap justify-between gap-1 text-xs'>
+      <span>{t('Channel monitoring')}</span>
+      <span>{t(label)}</span>
+    </p>
+  )
+}
+
+export function ChannelCacheHitRate(props: {
+  cache: ChannelMonitorSummary['cache']
 }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const volumeHintId = useId()
-  const [slot, setSlot] = useState(95)
-  const [open, setOpen] = useState(false)
-  const cache = props.error ? undefined : props.summary?.cache
+  const cache = props.cache
   const cacheRate = cache?.hit_rate
   const cacheValue =
     cacheRate == null ? '—' : `${formatNumber(cacheRate, locale)}%`
@@ -147,7 +156,7 @@ export function ChannelMonitoringStrip(props: {
     if (cacheRate == null) cacheHint += `\n${t('No data')}`
     if (cache.truncated) cacheHint += `\n${t('Partial cache data')}`
   }
-  const cacheMetric = (
+  return (
     <span
       className='text-foreground tabular-nums'
       title={`${t('Cache hit rate')}\n${cacheHint}`}
@@ -155,6 +164,25 @@ export function ChannelMonitoringStrip(props: {
     >
       {cacheValue}
     </span>
+  )
+}
+
+export function ChannelMonitoringStrip(props: {
+  channelName: string
+  summary?: ChannelMonitorSummary
+  loading: boolean
+  error: boolean
+  showTimelineLabels?: boolean
+  historyOnly?: boolean
+}) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const volumeHintId = useId()
+  const [slot, setSlot] = useState(95)
+  const [open, setOpen] = useState(false)
+  const cache = props.error ? undefined : props.summary?.cache
+  const cacheMetric = (!props.historyOnly || cache?.hit_rate != null) && (
+    <ChannelCacheHitRate cache={cache} />
   )
   if (props.loading && !props.summary) {
     return (
@@ -180,7 +208,10 @@ export function ChannelMonitoringStrip(props: {
   }
   const summary = props.summary
   let status = states[summary.state] ?? states.empty
-  if (summary.state === 'disabled' || summary.state === 'unregistered') {
+  if (
+    !props.historyOnly &&
+    (summary.state === 'disabled' || summary.state === 'unregistered')
+  ) {
     return (
       <p className='text-muted-foreground flex flex-wrap items-center gap-3 text-[11px]'>
         <span>{t(status.label)}</span>
@@ -229,8 +260,10 @@ export function ChannelMonitoringStrip(props: {
   }
   const hasLatestPerformance =
     latest && ['healthy', 'slow', 'very_slow'].includes(latest.state)
+  const showStatus =
+    !props.historyOnly || bucketStates.some((state) => state === summary.state)
   const successRateValue =
-    summary.success_rate === null
+    summary.success_rate == null
       ? '—'
       : `${formatNumber(summary.success_rate, locale)}%`
   const bucketCounts =
@@ -243,27 +276,31 @@ export function ChannelMonitoringStrip(props: {
         channel: props.channelName,
       })}
     >
-      <div className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px]'>
-        <span
-          role='img'
-          aria-label={t(status.label)}
-          title={t(status.label)}
-          className={cn('inline-flex items-center', status.tone)}
-        >
-          <span className='size-1.5 rounded-full bg-current' />
-        </span>
+      <div className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] empty:hidden'>
+        {showStatus && (
+          <span
+            role='img'
+            aria-label={t(status.label)}
+            title={t(status.label)}
+            className={cn('inline-flex items-center', status.tone)}
+          >
+            <span className='size-1.5 rounded-full bg-current' />
+          </span>
+        )}
         {latest && !hasLatestPerformance && latest.status_code > 0 && (
           <span className='text-muted-foreground'>
             HTTP {latest.status_code}
           </span>
         )}
-        <span
-          className='text-foreground tabular-nums'
-          title={`${latencyLabel}\n${performanceHint}`}
-          aria-label={`${latencyLabel}: ${latencyValue}`}
-        >
-          P50 {latencyValue}
-        </span>
+        {(!props.historyOnly || latency !== null) && (
+          <span
+            className='text-foreground tabular-nums'
+            title={`${latencyLabel}\n${performanceHint}`}
+            aria-label={`${latencyLabel}: ${latencyValue}`}
+          >
+            P50 {latencyValue}
+          </span>
+        )}
         {hasLatestPerformance && latest.tokens_per_second !== null && (
           <span
             className='text-foreground tabular-nums'
@@ -274,13 +311,15 @@ export function ChannelMonitoringStrip(props: {
           </span>
         )}
         {cacheMetric}
-        <span
-          className='text-foreground ml-auto tabular-nums'
-          title={`24h ${t('Success rate')}`}
-          aria-label={`24h ${t('Success rate')}: ${successRateValue}`}
-        >
-          {successRateValue}
-        </span>
+        {(!props.historyOnly || summary.success_rate != null) && (
+          <span
+            className='text-foreground ml-auto tabular-nums'
+            title={`24h ${t('Success rate')}`}
+            aria-label={`24h ${t('Success rate')}: ${successRateValue}`}
+          >
+            {successRateValue}
+          </span>
+        )}
       </div>
       <TooltipProvider>
         <Tooltip>

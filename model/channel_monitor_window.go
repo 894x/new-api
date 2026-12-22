@@ -171,6 +171,9 @@ func (cache *channelMonitorWindowCache) summaries(ctx context.Context, channels 
 			}
 		}
 		for _, record := range records {
+			if record.Model != modelName {
+				continue
+			}
 			at := record.CreatedAt / channelWindowSeconds * channelWindowSeconds
 			window.intervals[at].records = append(window.intervals[at].records, record)
 			window.intervals[at].bytes += 384 + len(record.TimingHistogram)
@@ -178,27 +181,29 @@ func (cache *channelMonitorWindowCache) summaries(ctx context.Context, channels 
 	}
 	// Runtime rules remain separate from raw facts. Changing exclusions or probe
 	// registration rebuilds contributions from retained records, without SQL rereads.
-	type registration struct {
+	type channelPolicy struct {
 		ID, Type       int
 		Models, Config string
 		TestModel      *string
 	}
-	registrations := make([]registration, 0, len(ids))
+	policies := make([]channelPolicy, 0, len(ids))
+	registrations := make(map[int]channelMonitorRegistration, len(ids))
 	for _, id := range ids {
 		channel := byID[id]
-		registrations = append(registrations, registration{id, channel.Type, channel.Models, channel.MonitorConfig, channel.TestModel})
+		policies = append(policies, channelPolicy{id, channel.Type, channel.Models, channel.MonitorConfig, channel.TestModel})
+		registrations[id] = channel.monitorRegistration(modelName)
 	}
 	policy, err := common.Marshal(struct {
-		Channels []registration
+		Channels []channelPolicy
 		Excluded []operation_setting.StatusCodeRange
-	}{registrations, excluded})
+	}{policies, excluded})
 	if err != nil {
 		return nil, err
 	}
 	var retained int
 	for _, part := range window.intervals {
 		if part.stats == nil || window.policy != string(policy) {
-			part.stats = compileChannelMonitorInterval(part.records, byID, modelName, excluded)
+			part.stats = compileChannelMonitorInterval(part.records, byID, registrations, excluded)
 		}
 		retained += part.bytes
 	}
@@ -208,35 +213,28 @@ func (cache *channelMonitorWindowCache) summaries(ctx context.Context, channels 
 		Where("source = ? AND created_at >= ? AND created_at <= ?", "gap", start, end).Limit(1).Count(&gaps).Error; err != nil {
 		return nil, err
 	}
-	summaries := window.summaries(channels, modelName, enabled, interval, start, end, gaps > 0)
+	summaries := window.summaries(channels, registrations, enabled, interval, start, end, gaps > 0)
 	if retained > 4<<20 {
 		entry.data = channelMonitorWindow{}
 	}
 	return summaries, nil
 }
 
-func compileChannelMonitorInterval(records []ChannelMonitorRecord, channels map[int]*Channel, modelName string, excluded []operation_setting.StatusCodeRange) map[int]*channelMonitorContribution {
+func compileChannelMonitorInterval(records []ChannelMonitorRecord, channels map[int]*Channel, registrations map[int]channelMonitorRegistration, excluded []operation_setting.StatusCodeRange) map[int]*channelMonitorContribution {
 	result := make(map[int]*channelMonitorContribution)
-	protocols := make(map[int]map[string]bool)
 	seen := make(map[int]map[string]bool)
-	for id, channel := range channels {
-		_, targets, _ := channel.MonitorTargets()
-		protocols[id] = make(map[string]bool)
+	for id := range channels {
 		seen[id] = make(map[string]bool)
-		for _, target := range targets {
-			if target.Model == modelName {
-				protocols[id][channel.MonitoringEndpoint(target)] = true
-			}
-		}
 	}
 	for _, record := range records {
 		channel := channels[record.ChannelID]
+		registration := registrations[record.ChannelID]
 		if record.Source == "" {
 			record.Source = "probe"
 		}
 		if record.Source == "probe" {
 			record.EndpointType = channel.MonitoringEndpoint(ChannelMonitorTarget{Model: record.Model, EndpointType: record.EndpointType})
-			if !protocols[record.ChannelID][record.EndpointType] {
+			if !registration.protocols[record.EndpointType] {
 				continue
 			}
 		} else if record.Source != "traffic" {
@@ -263,7 +261,7 @@ func compileChannelMonitorInterval(records []ChannelMonitorRecord, channels map[
 			}
 			record.State = ChannelMonitorLatencyState(latency)
 		}
-		if !seen[record.ChannelID][record.EndpointType] {
+		if (record.Source == "traffic" || registration.active) && !seen[record.ChannelID][record.EndpointType] {
 			part.latest = append(part.latest, record)
 			seen[record.ChannelID][record.EndpointType] = true
 		}
@@ -310,7 +308,7 @@ func compileChannelMonitorInterval(records []ChannelMonitorRecord, channels map[
 	return result
 }
 
-func (window *channelMonitorWindow) summaries(channels []*Channel, modelName string, enabled bool, interval time.Duration, start, end int64, truncated bool) []ChannelMonitorSummary {
+func (window *channelMonitorWindow) summaries(channels []*Channel, registrations map[int]channelMonitorRegistration, enabled bool, interval time.Duration, start, end int64, truncated bool) []ChannelMonitorSummary {
 	order := make([]int64, 0, len(window.intervals))
 	for at := range window.intervals {
 		order = append(order, at)
@@ -320,11 +318,9 @@ func (window *channelMonitorWindow) summaries(channels []*Channel, modelName str
 	result := make([]ChannelMonitorSummary, 0, len(channels))
 	for _, channel := range channels {
 		summary := ChannelMonitorSummary{ChannelID: channel.Id, State: "pending", Buckets: make([]ChannelMonitorBucket, 96), Truncated: truncated, SourceCounts: make(map[string]int)}
-		monitor, targets, err := channel.MonitorTargets()
-		summary.Enabled = monitor
-		for _, target := range targets {
-			summary.Registered = summary.Registered || target.Model == modelName
-		}
+		registration := registrations[channel.Id]
+		summary.Enabled = registration.enabled
+		summary.Registered = registration.active
 		for i := range summary.Buckets {
 			summary.Buckets[i] = ChannelMonitorBucket{Timestamp: start + int64(i)*channelWindowSeconds, State: "empty", StateCounts: make(map[string]int), SourceCounts: make(map[string]int)}
 		}
@@ -397,9 +393,9 @@ func (window *channelMonitorWindow) summaries(channels []*Channel, modelName str
 			summary.SuccessRate = &rate
 		}
 		switch {
-		case err != nil:
+		case registration.invalid:
 			summary.State = "configuration"
-		case !monitor:
+		case !summary.Enabled:
 			summary.State = "disabled"
 		case !summary.Registered:
 			summary.State = "unregistered"

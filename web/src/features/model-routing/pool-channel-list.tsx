@@ -35,7 +35,11 @@ import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { ChannelMonitoringStrip } from '@/features/channel-monitoring/monitoring-strip'
+import {
+  ChannelCacheHitRate,
+  ChannelMonitoringStatus,
+  ChannelMonitoringStrip,
+} from '@/features/channel-monitoring/monitoring-strip'
 import { useChannelMonitoring } from '@/features/channel-monitoring/use-channel-monitoring'
 import {
   costUnitLabel,
@@ -258,6 +262,9 @@ export function PoolChannelList(props: {
                         const observation = monitoring.isError
                           ? undefined
                           : observations.get(entry.channel_id)
+                        const hasHistory = observation?.buckets.some(
+                          (bucket) => bucket.count > 0
+                        )
                         const invalidRetries =
                           !retryTimesOverrideSchema.safeParse(
                             entry.retry_times_override
@@ -291,11 +298,12 @@ export function PoolChannelList(props: {
                                 'border-warning/40 bg-warning/5'
                             )}
                             footer={
-                              props.model && (
+                              hasHistory && (
                                 <ChannelMonitoringStrip
+                                  historyOnly
                                   showTimelineLabels={false}
                                   channelName={name}
-                                  summary={observations.get(entry.channel_id)}
+                                  summary={observation}
                                   loading={monitoring.isLoading}
                                   error={monitoring.isError}
                                 />
@@ -365,6 +373,12 @@ export function PoolChannelList(props: {
                                 <span className='text-muted-foreground shrink-0 text-[10px]'>
                                   #{entry.channel_id}
                                 </span>
+                                {!hasHistory &&
+                                  observation?.cache?.hit_rate != null && (
+                                    <ChannelCacheHitRate
+                                      cache={observation.cache}
+                                    />
+                                  )}
                                 {(!entry.enabled || !candidate?.available) && (
                                   <StatusBadge
                                     variant={tone ?? 'warning'}
@@ -410,6 +424,12 @@ export function PoolChannelList(props: {
                             settingsLabel={`${t('Settings')}: ${name}`}
                             settings={
                               <div className='space-y-3'>
+                                {props.model && (
+                                  <ChannelMonitoringStatus
+                                    summary={observation}
+                                    loading={monitoring.isLoading}
+                                  />
+                                )}
                                 <div className='space-y-1.5'>
                                   <label className='flex min-w-0 flex-col items-start gap-1.5 text-xs'>
                                     <span className='text-muted-foreground'>

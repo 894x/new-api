@@ -499,7 +499,7 @@ test('pool and channel gears open floating settings outside the card and Escape 
   expect(
     screen.queryByRole('spinbutton', { name: 'Priority for Alpha' })
   ).not.toBeInTheDocument()
-  expect(screen.getAllByLabelText('Cache hit rate: —')).toHaveLength(2)
+  expect(screen.queryByLabelText('Cache hit rate: —')).not.toBeInTheDocument()
 
   await userEvent.click(pool)
   const poolPanel = screen.getByRole('dialog', { name: 'Settings: kimi-k3' })
@@ -1465,7 +1465,95 @@ test.each([
   }
 )
 
-test('channel cache metrics remain visible when probe monitoring is disabled and measured zero stays distinct from missing data', async () => {
+test('disabled monitoring retains past failures and their details without showing empty metrics', async () => {
+  const buckets = Array.from({ length: 96 }, (_, index) => ({
+    timestamp: 1700000000 + index * 900,
+    state: index === 94 ? 'unavailable' : 'empty',
+    count: index === 94 ? 2 : 0,
+    success_count: 0,
+    latency_ms: null,
+  }))
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: [
+        {
+          channel_id: 1,
+          state: 'disabled',
+          sample_count: 2,
+          success_rate: 0,
+          buckets,
+        },
+      ],
+    },
+  })
+  mountCard()
+  const history = await screen.findByRole('button', {
+    name: '24-hour channel history for Alpha',
+  })
+  const group = within(screen.getByRole('group', { name: 'Priority 100' }))
+  expect(group.getByLabelText('24h Success rate: 0%')).toBeVisible()
+  expect(group.queryByText(/—/)).not.toBeInTheDocument()
+  expect(group.queryByText('Monitoring disabled')).not.toBeInTheDocument()
+  expect(group.queryByLabelText('Monitoring disabled')).not.toBeInTheDocument()
+  fireEvent.keyDown(history, { key: 'ArrowLeft' })
+  await userEvent.click(history)
+  const details = await screen.findByRole('dialog', {
+    name: 'Monitoring details',
+  })
+  expect(
+    within(details).getByText('Connection failed', { selector: 'dd' })
+  ).toBeVisible()
+  await userEvent.keyboard('{Escape}')
+  await userEvent.click(screen.getByRole('button', { name: 'Settings: Alpha' }))
+  const settings = screen.getByRole('dialog', { name: 'Settings: Alpha' })
+  expect(within(settings).getByText('Monitoring disabled')).toBeVisible()
+})
+
+test.each([
+  ['disabled', 'Monitoring disabled'],
+  ['unregistered', 'This model is not monitored'],
+  ['paused', 'Monitoring paused'],
+  ['pending', 'Waiting for first observation'],
+])(
+  'an empty %s window shows its status only in channel settings',
+  async (state, label) => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: [
+          {
+            channel_id: 1,
+            state,
+            sample_count: 0,
+            success_rate: null,
+            buckets: Array.from({ length: 96 }, (_, index) => ({
+              timestamp: 1700000000 + index * 900,
+              state: 'empty',
+              count: 0,
+              success_count: 0,
+              latency_ms: null,
+            })),
+          },
+        ],
+      },
+    })
+    mountCard()
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Settings: Alpha' })
+    )
+    const settings = screen.getByRole('dialog', { name: 'Settings: Alpha' })
+    expect(await within(settings).findByText(label)).toBeVisible()
+    const group = within(screen.getByRole('group', { name: 'Priority 100' }))
+    expect(group.queryByText(label)).not.toBeInTheDocument()
+    expect(group.queryByText(/—/)).not.toBeInTheDocument()
+    expect(
+      group.queryByRole('button', { name: /24-hour channel history/ })
+    ).not.toBeInTheDocument()
+  }
+)
+
+test('disabled monitoring shows a measured cache rate of zero but omits missing cache data', async () => {
   vi.spyOn(api, 'get').mockResolvedValue({
     data: {
       success: true,
@@ -1487,8 +1575,10 @@ test('channel cache metrics remain visible when probe monitoring is disabled and
   })
   mountCard()
   expect(await screen.findByLabelText('Cache hit rate: 0%')).toBeVisible()
-  expect(screen.getByLabelText('Cache hit rate: —')).toBeVisible()
-  expect(screen.getAllByText('Monitoring disabled')).toHaveLength(2)
+  expect(screen.queryByLabelText('Cache hit rate: —')).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: /24-hour channel history/ })
+  ).not.toBeInTheDocument()
 })
 
 test('cache metrics display only numbers with partial-data details in the tooltip and retain discounts on monitoring failure', async () => {
@@ -1526,5 +1616,10 @@ test('cache metrics display only numbers with partial-data details in the toolti
     ).not.toBeInTheDocument()
   )
   expect(screen.getByLabelText('Upstream cost discount: 0.3×')).toBeVisible()
-  expect(screen.getAllByLabelText('Cache hit rate: —')).toHaveLength(2)
+  expect(screen.queryByLabelText('Cache hit rate: —')).not.toBeInTheDocument()
+  const group = within(screen.getByRole('group', { name: 'Priority 100' }))
+  expect(group.queryByText('Monitoring unavailable')).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Settings: Alpha' }))
+  const settings = screen.getByRole('dialog', { name: 'Settings: Alpha' })
+  expect(within(settings).getByText('Monitoring unavailable')).toBeVisible()
 })

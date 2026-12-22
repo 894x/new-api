@@ -117,17 +117,48 @@ func (channel *Channel) MonitorTargets() (bool, []ChannelMonitorTarget, error) {
 		// Live traffic still contributes when active probes are disabled.
 		return true, nil, nil
 	}
+	return true, channel.probeTargets(config), nil
+}
+
+func (channel *Channel) probeTargets(config ChannelMonitorConfig) []ChannelMonitorTarget {
 	if len(config.Targets) > 0 {
-		targets := slices.DeleteFunc(config.Targets, func(target ChannelMonitorTarget) bool {
+		return slices.DeleteFunc(config.Targets, func(target ChannelMonitorTarget) bool {
 			return channel.IsVideoProbeTarget(target.Model)
 		})
-		return true, targets, nil
 	}
 	modelName := channel.DefaultProbeModel()
 	if modelName == "" || len(modelName) > 128 || channel.IsVideoProbeTarget(modelName) {
-		return true, nil, nil
+		return nil
 	}
-	return true, []ChannelMonitorTarget{{Model: modelName}}, nil
+	return []ChannelMonitorTarget{{Model: modelName}}
+}
+
+type channelMonitorRegistration struct {
+	enabled   bool
+	active    bool
+	invalid   bool
+	protocols map[string]bool
+}
+
+// Keep matching probe history when collection stops. Only active probes and
+// live traffic can establish the current status of a channel.
+func (channel *Channel) monitorRegistration(modelName string) channelMonitorRegistration {
+	config, err := channel.GetMonitorConfig()
+	if err != nil {
+		return channelMonitorRegistration{invalid: true}
+	}
+	enabled := config.Enabled == nil || *config.Enabled
+	protocols := make(map[string]bool)
+	for _, target := range channel.probeTargets(config) {
+		if target.Model == modelName {
+			protocols[channel.MonitoringEndpoint(target)] = true
+		}
+	}
+	return channelMonitorRegistration{
+		enabled:   enabled,
+		active:    enabled && config.ActiveProbeEnabled && len(protocols) > 0,
+		protocols: protocols,
+	}
 }
 
 // MonitoringEndpoint resolves automatic targets consistently for probes and traffic.
@@ -282,18 +313,9 @@ func channelMonitorSummariesUncached(ctx context.Context, channels []*Channel, m
 		for i := range summary.Buckets {
 			summary.Buckets[i] = ChannelMonitorBucket{Timestamp: start + int64(i)*bucketSeconds, State: "empty", StateCounts: make(map[string]int), SourceCounts: make(map[string]int)}
 		}
-		monitor, targets, err := channel.MonitorTargets()
-		if err != nil {
-			summary.State = "configuration"
-		}
-		summary.Enabled = monitor
-		protocols := make(map[string]bool)
-		for _, target := range targets {
-			if target.Model == modelName {
-				protocols[channel.MonitoringEndpoint(target)] = true
-				summary.Registered = true
-			}
-		}
+		registration := channel.monitorRegistration(modelName)
+		summary.Enabled = registration.enabled
+		summary.Registered = registration.active
 		latestProtocols := make(map[string]bool)
 		freshProtocol := false
 		latestRank := -1
@@ -304,7 +326,7 @@ func channelMonitorSummariesUncached(ctx context.Context, channels []*Channel, m
 			}
 			if record.Source == "probe" {
 				record.EndpointType = channel.MonitoringEndpoint(ChannelMonitorTarget{Model: record.Model, EndpointType: record.EndpointType})
-				if !protocols[record.EndpointType] {
+				if !registration.protocols[record.EndpointType] {
 					continue
 				}
 			} else if record.Source == "traffic" {
@@ -331,12 +353,12 @@ func channelMonitorSummariesUncached(ctx context.Context, channels []*Channel, m
 				}
 				record.State = ChannelMonitorLatencyState(latency)
 			}
-			if summary.Latest == nil {
-				copy := record
-				summary.Latest = &copy
-			}
-			if !latestProtocols[record.EndpointType] {
+			if (record.Source == "traffic" || registration.active) && !latestProtocols[record.EndpointType] {
 				latestProtocols[record.EndpointType] = true
+				if summary.Latest == nil {
+					copy := record
+					summary.Latest = &copy
+				}
 				fresh := end-record.CreatedAt <= int64(interval.Seconds()*2)+60
 				freshProtocol = freshProtocol || fresh
 				if rank := channelMonitorStateRank(record.State); fresh && rank > latestRank {
@@ -401,9 +423,9 @@ func channelMonitorSummariesUncached(ctx context.Context, channels []*Channel, m
 			summary.SuccessRate = &rate
 		}
 		switch {
-		case err != nil:
+		case registration.invalid:
 			summary.State = "configuration"
-		case !monitor:
+		case !summary.Enabled:
 			summary.State = "disabled"
 		case !summary.Registered:
 			summary.State = "unregistered"

@@ -161,6 +161,31 @@ func TestChannelMonitoringDatabaseMatrix(t *testing.T) {
 			paused, err := ChannelMonitorSummaries(ctx, []*Channel{channel}, "model-a", false, 5*time.Minute, excluded, now)
 			require.NoError(t, err)
 			assert.Equal(t, "paused", paused[0].State)
+			assert.Equal(t, summary.Buckets, paused[0].Buckets)
+			for _, tc := range []struct {
+				config, state string
+			}{
+				{`{"enabled":false,"active_probe_enabled":true,"targets":[{"model":"model-a","endpoint_type":"openai"}]}`, "disabled"},
+				{`{"active_probe_enabled":false}`, "unregistered"},
+			} {
+				inactive := *channel
+				inactive.MonitorConfig = tc.config
+				_, targets, err := inactive.MonitorTargets()
+				require.NoError(t, err)
+				assert.Empty(t, targets, "history must not schedule new probes")
+				history, err := ChannelMonitorSummaries(ctx, []*Channel{&inactive}, "model-a", true, 5*time.Minute, excluded, now)
+				require.NoError(t, err)
+				require.Len(t, history, 1)
+				assert.Equal(t, tc.state, history[0].State)
+				assert.False(t, history[0].Registered)
+				assert.Nil(t, history[0].Latest, "historical probes do not report live health")
+				assert.Equal(t, summary.SampleCount, history[0].SampleCount)
+				assert.Equal(t, summary.SuccessRate, history[0].SuccessRate)
+				assert.Equal(t, summary.Buckets[95], history[0].Buckets[95])
+				uncached, err := channelMonitorSummariesUncached(ctx, []*Channel{&inactive}, "model-a", true, 5*time.Minute, excluded, now)
+				require.NoError(t, err)
+				assert.Equal(t, history, uncached)
+			}
 			traffic := ChannelMonitorRecord{SampleKey: "traffic", ChannelID: 7101, Model: "model-a", EndpointType: "openai", CreatedAt: now.Unix(), BucketAt: now.Unix() / 900 * 900, State: "healthy", StatusCode: 200, Source: "traffic", Count: 100}
 			require.NoError(t, SaveChannelTrafficRecords(ctx, []ChannelMonitorRecord{traffic}))
 			traffic.Count = 200
@@ -172,6 +197,14 @@ func TestChannelMonitoringDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, 204, mixed[0].SampleCount, "cumulative flush retries do not double count")
 			assert.Equal(t, map[string]int{"probe": 4, "traffic": 200}, mixed[0].SourceCounts)
 			assert.InDelta(t, 20200.0/203, *mixed[0].SuccessRate, 0.0001, "availability is weighted by attempts rather than averaging sources")
+			disabled := *channel
+			disabled.MonitorConfig = `{"enabled":false}`
+			history, err := ChannelMonitorSummaries(ctx, []*Channel{&disabled}, "model-a", true, 5*time.Minute, excluded, now)
+			require.NoError(t, err)
+			require.Len(t, history, 1)
+			assert.Equal(t, "disabled", history[0].State)
+			assert.Equal(t, mixed[0].SourceCounts, history[0].SourceCounts)
+			assert.Equal(t, mixed[0].SuccessRate, history[0].SuccessRate)
 			traffic.SampleKey, traffic.StatusCode, traffic.State, traffic.Count = "traffic-400", 400, "unavailable", 20
 			require.NoError(t, SaveChannelTrafficRecords(ctx, []ChannelMonitorRecord{traffic}))
 			mixed, err = ChannelMonitorSummaries(ctx, []*Channel{channel}, "model-a", true, 5*time.Minute, excluded, now)
