@@ -61,8 +61,9 @@ function mountSettings(
             user_id: 42,
             username: 'Acme',
             user_role: 1,
-            models: ['kimi-k3'],
-            key_groups: { vip: 'VIP' },
+            models: ['kimi-k3', 'other-model'],
+            key_groups: { vip: 'kimi-k3 pro', standard: 'Standard' },
+            model_groups: { 'kimi-k3': ['vip'], 'other-model': ['standard'] },
           },
     },
   }))
@@ -90,7 +91,9 @@ function mountSettings(
 test('changing the account service type saves a reference and shows the saved selection', async () => {
   const { put } = mountSettings()
   expect(api.get).not.toHaveBeenCalled()
-  await userEvent.click(screen.getByRole('button', { name: 'Service type' }))
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Configure service types' })
+  )
   const selector = await screen.findByRole('combobox', {
     name: 'Account service type',
   })
@@ -147,7 +150,9 @@ test('a model and group exception can select default pools then restore inherita
 
 test('view-only users can inspect bindings while assignment controls stay disabled', async () => {
   const { put } = mountSettings({ readOnly: true })
-  await userEvent.click(screen.getByRole('button', { name: 'Service type' }))
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Configure service types' })
+  )
   expect(
     await screen.findByRole('combobox', { name: 'Account service type' })
   ).toBeDisabled()
@@ -157,12 +162,55 @@ test('view-only users can inspect bindings while assignment controls stay disabl
   expect(put).not.toHaveBeenCalled()
 })
 
+test('exception scope search only uses selected values and clears a group that does not match the model', async () => {
+  const { put } = mountSettings()
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Configure service types' })
+  )
+  const model = await screen.findByRole('combobox', { name: 'Model exception' })
+  const group = screen.getByRole('combobox', { name: 'Public group exception' })
+  await userEvent.click(group)
+  await userEvent.click(
+    await screen.findByRole('option', { name: 'Standard (standard)' })
+  )
+  await userEvent.click(model)
+  await userEvent.type(model, 'kimi')
+  expect(
+    screen.queryByRole('combobox', { name: 'kimi · standard' })
+  ).not.toBeInTheDocument()
+  await userEvent.click(await screen.findByRole('option', { name: 'kimi-k3' }))
+  expect(group).toHaveValue('All groups')
+  await userEvent.click(group)
+  expect(
+    await screen.findByRole('option', { name: 'kimi-k3 pro (vip)' })
+  ).toBeVisible()
+  expect(
+    screen.queryByRole('option', { name: 'Standard (standard)' })
+  ).not.toBeInTheDocument()
+  await userEvent.click(
+    screen.getByRole('option', { name: 'kimi-k3 pro (vip)' })
+  )
+  await userEvent.click(screen.getByRole('combobox', { name: 'kimi-k3 · vip' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Quality' }))
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith('/api/user/42/routing-service-types', {
+      model: 'kimi-k3',
+      routing_group: 'vip',
+      service_type_id: 2,
+      revision: '',
+      reset: false,
+    })
+  )
+})
+
 test('a failed assignment retains the saved selection and displays an error', async () => {
   const { put } = mountSettings()
   put.mockResolvedValue({
     data: { success: false, message: 'configuration changed' },
   })
-  await userEvent.click(screen.getByRole('button', { name: 'Service type' }))
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Configure service types' })
+  )
   const selector = await screen.findByRole('combobox', {
     name: 'Account service type',
   })

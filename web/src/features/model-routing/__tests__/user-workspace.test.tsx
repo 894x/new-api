@@ -752,11 +752,16 @@ test('no user overrides shows an empty view until all configurations are selecte
   ).toBeEnabled()
 })
 
-test('shows the user identity and effective inherited priorities and weights without writing overrides', async () => {
+test('shows effective inherited priorities and weights without writing overrides', async () => {
   mockPool()
   const { card } = await mountWorkspace()
   expect(within(card).getByText('vip')).toBeVisible()
-  expect(await screen.findByText('acme')).toBeVisible()
+  expect(screen.queryByText('acme')).not.toBeInTheDocument()
+  expect(
+    screen.queryByText(
+      'User pools define the full channel list. Empty user pools inherit service type or default pools.'
+    )
+  ).not.toBeInTheDocument()
   expect(within(card).getByText('Default routing pool')).toBeVisible()
   expect(
     within(card).getByText('Strategy: Smart routing (inherited)')

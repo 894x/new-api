@@ -1823,6 +1823,7 @@
     "Configure rate limiting rules for a specific user group.": "Cấu hình quy tắc giới hạn tốc độ cho một nhóm người dùng cụ thể.",
     "Configure routes": "Cấu hình route",
     "Configure routing pool": "Cấu hình nhóm định tuyến",
+    "Configure service types": "Cấu hình loại dịch vụ",
     "Configure task pricing": "Cấu hình giá tác vụ",
     "Configure the connection and models, then create the channel.": "Cấu hình kết nối và mô hình, sau đó tạo kênh.",
     "Configure the model": "Cấu hình mô hình",

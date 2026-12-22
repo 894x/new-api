@@ -22,7 +22,6 @@ import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -87,21 +86,8 @@ export function UserRoutingWorkspace(props: {
   return (
     <div className='flex h-full min-h-0 min-w-0 flex-col gap-4'>
       <FormNavigationGuard when={dirty} />
-      <div className='studio-surface-card flex shrink-0 flex-wrap items-center gap-2 px-4 py-3'>
-        <Badge>{t('User routing pools')}</Badge>
-        <span className='min-w-0 font-medium break-all'>
-          {data?.username ?? t('User #{{id}}', { id: props.userId })}
-        </span>
-        <span className='text-muted-foreground text-sm'>#{props.userId}</span>
-        <span className='text-muted-foreground text-xs'>
-          {t(
-            'User pools define the full channel list. Empty user pools inherit service type or default pools.'
-          )}
-        </span>
-      </div>
       <div className='flex shrink-0 flex-wrap items-center gap-2'>
         {props.scopeSelect}
-        <UserServiceTypeSettings userId={props.userId} disabled={dirty} />
         <Combobox
           className='h-8 min-w-40 flex-1 sm:max-w-72'
           aria-label={t('Search models')}
@@ -151,18 +137,20 @@ export function UserRoutingWorkspace(props: {
             setPage(1)
           }}
         />
-        <Button
-          variant='outline'
-          className='sm:ml-auto'
-          disabled={dirty || catalog.isFetching}
-          onClick={() =>
-            void client.invalidateQueries({
-              queryKey: userRoutingPoolKeys.all(props.userId),
-            })
-          }
-        >
-          {t('Refresh')}
-        </Button>
+        <div className='flex items-center gap-2 sm:ml-auto'>
+          <UserServiceTypeSettings userId={props.userId} disabled={dirty} />
+          <Button
+            variant='outline'
+            disabled={dirty || catalog.isFetching}
+            onClick={() =>
+              void client.invalidateQueries({
+                queryKey: userRoutingPoolKeys.all(props.userId),
+              })
+            }
+          >
+            {t('Refresh')}
+          </Button>
+        </div>
       </div>
       <div className='min-h-0 flex-1 overflow-y-auto overscroll-contain'>
         {catalog.isPending && <Skeleton className='h-64 w-full' />}

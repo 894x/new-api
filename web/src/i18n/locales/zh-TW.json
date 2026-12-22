@@ -1823,6 +1823,7 @@
     "Configure rate limiting rules for a specific user group.": "設定特定用戶分組的速率限制規則。",
     "Configure routes": "設定路由",
     "Configure routing pool": "設定路由池",
+    "Configure service types": "設定服務類型",
     "Configure task pricing": "設定任務定價",
     "Configure the connection and models, then create the channel.": "設定連線與模型後建立通道。",
     "Configure the model": "設定模型",

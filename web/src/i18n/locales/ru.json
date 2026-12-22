@@ -1823,6 +1823,7 @@
     "Configure rate limiting rules for a specific user group.": "Настроить правила ограничения скорости для конкретной группы пользователей.",
     "Configure routes": "Настроить маршруты",
     "Configure routing pool": "Настроить пул маршрутизации",
+    "Configure service types": "Настроить типы обслуживания",
     "Configure task pricing": "Настроить тарификацию задач",
     "Configure the connection and models, then create the channel.": "Настройте подключение и модели, затем создайте канал.",
     "Configure the model": "Настройка модели",

@@ -53,6 +53,7 @@ export function UserServiceTypeSettings(props: {
   const [open, setOpen] = useState(false)
   const [model, setModel] = useState('')
   const [group, setGroup] = useState('')
+  const scopeId = useId()
   const actor = useAuthStore((state) => state.auth.user)
   const query = useQuery({
     queryKey: serviceTypeKeys.user(props.userId),
@@ -78,6 +79,15 @@ export function UserServiceTypeSettings(props: {
   const accountTypeName = query.data?.service_types.find(
     (row) => row.id === defaultBinding?.service_type_id
   )?.name
+  const scopedEntry = !!(props.model || props.group)
+  const triggerLabel = scopedEntry
+    ? t('Service type')
+    : t('Configure service types')
+  const groups = Object.entries(catalog.data?.key_groups ?? {})
+  const modelGroups = catalog.data?.model_groups
+  const groupOptions = groups.filter(
+    ([value]) => !model || !modelGroups || modelGroups[model]?.includes(value)
+  )
   const identities = new Map(
     scoped.map((row) => [
       `${row.model}\u0000${row.routing_group}`,
@@ -98,17 +108,24 @@ export function UserServiceTypeSettings(props: {
         size='sm'
         variant='outline'
         disabled={props.disabled}
-        aria-label={t('Service type')}
+        aria-label={triggerLabel}
+        aria-haspopup='dialog'
         onClick={() => setOpen(true)}
       >
-        {t('Service type')}
-        {!props.model && !props.group && accountTypeName && (
+        {triggerLabel}
+        {!scopedEntry && accountTypeName && (
           <span className='max-w-40 truncate'>{accountTypeName}</span>
         )}
       </Button>
       <Dialog
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={(nextOpen) => {
+          setOpen(nextOpen)
+          if (!nextOpen) {
+            setModel('')
+            setGroup('')
+          }
+        }}
         title={t('Routing service types')}
         description={t(
           'Choose an account default and add model or public group exceptions. User-specific channel pools take precedence.'
@@ -138,6 +155,61 @@ export function UserServiceTypeSettings(props: {
               <p className='text-sm font-medium'>
                 {t('Service type exceptions')}
               </p>
+              {canWrite && (
+                <div className='grid gap-2 sm:grid-cols-2'>
+                  <div className='min-w-0 space-y-2'>
+                    <Label htmlFor={`${scopeId}-model`}>
+                      {t('Model exception')}
+                    </Label>
+                    <Combobox
+                      id={`${scopeId}-model`}
+                      aria-label={t('Model exception')}
+                      placeholder={t('Search models')}
+                      value={model}
+                      options={[
+                        { value: '', label: t('All models') },
+                        ...catalog.data.models.map((value) => ({
+                          value,
+                          label: value,
+                        })),
+                      ]}
+                      onValueChange={(value) => {
+                        const nextModel = value ?? ''
+                        setModel(nextModel)
+                        if (
+                          nextModel &&
+                          group &&
+                          modelGroups &&
+                          !modelGroups[nextModel]?.includes(group)
+                        ) {
+                          setGroup('')
+                        }
+                      }}
+                    />
+                  </div>
+                  <div className='min-w-0 space-y-2'>
+                    <Label htmlFor={`${scopeId}-group`}>
+                      {t('Public group exception')}
+                    </Label>
+                    <Combobox
+                      id={`${scopeId}-group`}
+                      aria-label={t('Public group exception')}
+                      value={group}
+                      options={[
+                        { value: '', label: t('All groups') },
+                        ...groupOptions.map(([value, label]) => ({
+                          value,
+                          label:
+                            label && label !== value
+                              ? `${label} (${value})`
+                              : value,
+                        })),
+                      ]}
+                      onValueChange={(value) => setGroup(value ?? '')}
+                    />
+                  </div>
+                </div>
+              )}
               {[...identities.entries()].map(([key, scope]) => (
                 <div key={key} className='min-w-0 rounded-lg border p-3'>
                   <UserServiceTypeSelect
@@ -155,37 +227,6 @@ export function UserServiceTypeSettings(props: {
                   />
                 </div>
               ))}
-              {canWrite && (
-                <div className='grid gap-2 sm:grid-cols-2'>
-                  <Combobox
-                    aria-label={t('Model exception')}
-                    placeholder={t('All models')}
-                    allowCustomValue
-                    maxLength={255}
-                    value={model}
-                    options={[
-                      { value: '', label: t('All models') },
-                      ...catalog.data.models.map((value) => ({
-                        value,
-                        label: value,
-                      })),
-                    ]}
-                    onValueChange={(value) => setModel(value ?? '')}
-                  />
-                  <Combobox
-                    aria-label={t('Public group exception')}
-                    placeholder={t('All groups')}
-                    value={group}
-                    options={[
-                      { value: '', label: t('All groups') },
-                      ...Object.entries(catalog.data.key_groups ?? {}).map(
-                        ([value, label]) => ({ value, label })
-                      ),
-                    ]}
-                    onValueChange={(value) => setGroup(value ?? '')}
-                  />
-                </div>
-              )}
             </div>
           </div>
         )}
