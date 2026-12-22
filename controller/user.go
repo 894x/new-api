@@ -357,11 +357,7 @@ func GetAllUsers(c *gin.Context) {
 		return
 	}
 
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(users)
-
-	common.ApiSuccess(c, pageInfo)
-	return
+	respondUserPage(c, pageInfo, users, total)
 }
 
 func SearchUsers(c *gin.Context) {
@@ -394,10 +390,50 @@ func SearchUsers(c *gin.Context) {
 		return
 	}
 
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(users)
-	common.ApiSuccess(c, pageInfo)
-	return
+	respondUserPage(c, pageInfo, users, total)
+}
+
+func respondUserPage(c *gin.Context, page *common.PageInfo, users []*model.User, total int64) {
+	page.SetTotal(int(total))
+	page.SetItems(users)
+	role := c.GetInt("role")
+	if role < common.RoleAdminUser || len(users) == 0 {
+		common.ApiSuccess(c, page)
+		return
+	}
+
+	type captureState struct {
+		Enabled   bool `json:"enabled"`
+		Available bool `json:"available"`
+	}
+	type userRow struct {
+		*model.User
+		RequestCapture *captureState `json:"request_capture,omitempty"`
+	}
+	rows := make([]userRow, len(users))
+	ids := make([]int, 0, len(users))
+	available := service.RequestCaptureStorageAvailable()
+	for i, user := range users {
+		rows[i].User = user
+		if !user.DeletedAt.Valid && canManageTargetRole(role, user.Role) {
+			ids = append(ids, user.Id)
+			rows[i].RequestCapture = &captureState{Available: available}
+		}
+	}
+	enabled, err := model.EnabledRequestCaptureUsers(c.Request.Context(), ids)
+	if err != nil {
+		// Keep the list usable without presenting an unknown policy as disabled.
+		logger.LogWarn(c, common.LogText("failed to load user request capture policies: %s", err.Error()))
+		common.ApiSuccess(c, page)
+		return
+	}
+	for _, row := range rows {
+		if row.RequestCapture != nil {
+			row.RequestCapture.Enabled = enabled[row.Id]
+		}
+	}
+	page.SetItems(rows)
+	common.ApiSuccess(c, page)
 }
 
 func canManageTargetRole(myRole int, targetRole int) bool {

@@ -37,6 +37,23 @@ func GetRequestCapturePolicy(ctx context.Context, userID int) (RequestCapturePol
 	return policy, err
 }
 
+func EnabledRequestCaptureUsers(ctx context.Context, userIDs []int) (map[int]bool, error) {
+	if len(userIDs) == 0 {
+		return nil, nil
+	}
+	var ids []int
+	err := DB.WithContext(ctx).Model(&RequestCapturePolicy{}).
+		Where("user_id IN ? AND enabled = ?", userIDs, true).Pluck("user_id", &ids).Error
+	if err != nil {
+		return nil, err
+	}
+	enabled := make(map[int]bool, len(ids))
+	for _, id := range ids {
+		enabled[id] = true
+	}
+	return enabled, nil
+}
+
 func SetRequestCapturePolicy(ctx context.Context, policy RequestCapturePolicy) error {
 	return DB.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "user_id"}},

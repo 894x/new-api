@@ -62,6 +62,9 @@ export const userStreamUsageSchema = z.object({
 
 export const userSchema = z.object({
   id: z.number(),
+  request_capture: z
+    .object({ enabled: z.boolean(), available: z.boolean() })
+    .optional(),
   username: z.string(),
   display_name: z.string(),
   password: z.string().optional(),

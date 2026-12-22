@@ -79,6 +79,7 @@ async function renderUsers(initialEntry = '/users/') {
               quota: 0,
               used_quota: 0,
               request_count: 0,
+              request_capture: { enabled: false, available: true },
               group: 'premium',
             },
           ],
@@ -128,6 +129,25 @@ function getGroupFilterTrigger() {
   expect(trigger).toBeDefined()
   return trigger as HTMLElement
 }
+
+it('updates the detailed log switch without fetching per-user settings', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const { get } = await renderUsers()
+  const toggle = screen.getByRole('switch', {
+    name: 'Save requests and responses: premium-user',
+  })
+  expect(toggle).not.toBeChecked()
+  fireEvent.click(toggle)
+  await waitFor(() => expect(toggle).toBeChecked())
+  expect(put).toHaveBeenCalledWith('/api/user/2/request-capture', {
+    enabled: true,
+  })
+  expect(get.mock.calls.some(([url]) => url.endsWith('/request-capture'))).toBe(
+    false
+  )
+})
 
 it('searches only the selected user group and lists all users again after the filter is cleared', async () => {
   const user = userEvent.setup()

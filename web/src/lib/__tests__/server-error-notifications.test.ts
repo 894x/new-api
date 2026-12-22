@@ -167,6 +167,30 @@ it('uses production mutation callbacks to report nested pricing failures only on
   client.clear()
 })
 
+it('does not retry HTTP 429 in production but still retries transient errors', async () => {
+  vi.stubEnv('DEV', false)
+  const client = createAppQueryClient()
+  try {
+    const limited = { response: { status: 429 } }
+    const queryFn = vi
+      .fn()
+      .mockRejectedValueOnce(limited)
+      .mockResolvedValue('ok')
+    const options = { queryFn, retryDelay: 0, meta: { errorToast: false } }
+    await expect(
+      client.fetchQuery({ ...options, queryKey: ['rate-limited'] })
+    ).rejects.toBe(limited)
+    expect(queryFn).toHaveBeenCalledOnce()
+    queryFn.mockRejectedValueOnce({ response: { status: 503 } })
+    await expect(
+      client.fetchQuery({ ...options, queryKey: ['transient'] })
+    ).resolves.toBe('ok')
+  } finally {
+    vi.unstubAllEnvs()
+    client.clear()
+  }
+})
+
 it('only reports a query failure after retries are exhausted and stays silent when a retry succeeds', async () => {
   const client = createAppQueryClient()
   const notify = vi.spyOn(toast, 'error').mockReturnValue('error')

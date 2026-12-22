@@ -16,40 +16,51 @@ import { useAuthStore } from '@/stores/auth-store'
 import { isUserDeleted } from '../constants'
 import type { User } from '../types'
 
-type CapturePolicy = { enabled: boolean; available: boolean }
+type CapturePolicy = NonNullable<User['request_capture']>
 
-function useUserRequestCapture(userId: number, enabled = true) {
+function useUpdateRequestCapture(userId: number) {
   const client = useQueryClient()
-  const queryKey = ['user-request-capture', userId]
+  return useMutation({
+    mutationFn: async (enabled: boolean) => {
+      await api.put(`/api/user/${userId}/request-capture`, { enabled })
+      return enabled
+    },
+    onSuccess: (enabled) => {
+      client.setQueryData<CapturePolicy>(
+        ['user-request-capture', userId],
+        (previous) => (previous ? { ...previous, enabled } : previous)
+      )
+      client.setQueriesData<{ items: User[] }>(
+        { queryKey: ['users'] },
+        (page) => {
+          if (!page?.items) return page
+          const items = page.items.map((user) => {
+            if (user.id !== userId || !user.request_capture) return user
+            return {
+              ...user,
+              request_capture: { ...user.request_capture, enabled },
+            }
+          })
+          return { ...page, items }
+        }
+      )
+    },
+  })
+}
+
+export function UserRequestCapture({ userId }: { userId: number }) {
+  const { t } = useTranslation()
+  const mutation = useUpdateRequestCapture(userId)
   const query = useQuery({
-    queryKey,
+    queryKey: ['user-request-capture', userId],
     queryFn: async () => {
       const response = await api.get<{ data: CapturePolicy }>(
         `/api/user/${userId}/request-capture`
       )
       return response.data.data
     },
-    enabled,
     staleTime: 0,
   })
-  const mutation = useMutation({
-    mutationFn: async (enabled: boolean) => {
-      await api.put(`/api/user/${userId}/request-capture`, { enabled })
-      return enabled
-    },
-    onSuccess: (enabled) => {
-      client.setQueryData<CapturePolicy>(queryKey, (previous) =>
-        previous ? { ...previous, enabled } : previous
-      )
-    },
-  })
-
-  return { query, mutation }
-}
-
-export function UserRequestCapture({ userId }: { userId: number }) {
-  const { t } = useTranslation()
-  const { query, mutation } = useUserRequestCapture(userId)
 
   return (
     <section className='space-y-2 rounded-md border p-3'>
@@ -111,18 +122,17 @@ export function UserRequestCaptureCell({ user }: { user: User }) {
   const canManage =
     currentUser?.role === ROLE.SUPER_ADMIN ||
     (currentUser?.role ?? 0) > user.role
-  const shouldLoad = canManage && !isUserDeleted(user)
-  const { query, mutation } = useUserRequestCapture(user.id, shouldLoad)
+  const mutation = useUpdateRequestCapture(user.id)
 
-  if (!shouldLoad) {
+  if (!canManage || isUserDeleted(user)) {
     return <span className='text-muted-foreground text-sm'>—</span>
   }
 
-  const policy = query.data
+  const policy = user.request_capture
   const disabled =
     !policy || mutation.isPending || (!policy.available && !policy.enabled)
   let tooltip = t('Save requests and responses')
-  if (query.isError) {
+  if (!policy) {
     tooltip = t('Failed to load capture settings')
   } else if (policy && !policy.available && !policy.enabled) {
     tooltip = t('Capture storage is unavailable')

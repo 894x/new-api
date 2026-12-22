@@ -90,26 +90,32 @@ describe('Per-user request capture', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
   })
 
-  it('provides the same policy toggle directly in the user list', async () => {
-    vi.mocked(api.get).mockResolvedValue({
-      data: { data: { enabled: false, available: true } },
-    })
-    vi.mocked(api.put).mockResolvedValue({ data: { success: true } })
-
-    renderWithQueryClient(<UserRequestCaptureCell user={listedUser} />)
-
-    const toggle = screen.getByRole('switch', {
-      name: 'Save requests and responses: capture-user',
-    })
-    await waitFor(() =>
-      expect(toggle).not.toHaveAttribute('aria-disabled', 'true')
+  it('renders a full page without fetching any individual policy', () => {
+    renderWithQueryClient(
+      Array.from({ length: 100 }, (_, id) => (
+        <UserRequestCaptureCell
+          key={id}
+          user={{
+            ...listedUser,
+            id: id + 1,
+            username: `user-${id + 1}`,
+            request_capture: { enabled: id === 0, available: false },
+          }}
+        />
+      ))
     )
-    fireEvent.click(toggle)
+    const switches = screen.getAllByRole('switch')
+    expect(switches).toHaveLength(100)
+    expect(switches[0]).toBeChecked()
+    expect(switches[0]).not.toHaveAttribute('aria-disabled', 'true')
+    expect(switches[1]).toHaveAttribute('aria-disabled', 'true')
+    expect(api.get).not.toHaveBeenCalled()
+  })
 
-    await waitFor(() => expect(toggle).toBeChecked())
-    expect(api.put).toHaveBeenCalledWith('/api/user/42/request-capture', {
-      enabled: true,
-    })
+  it('does not fetch missing policy data from an older list response', () => {
+    renderWithQueryClient(<UserRequestCaptureCell user={listedUser} />)
+    expect(screen.getByRole('switch')).toHaveAttribute('aria-disabled', 'true')
+    expect(api.get).not.toHaveBeenCalled()
   })
 
   it('does not load a policy that the current administrator cannot change', () => {
