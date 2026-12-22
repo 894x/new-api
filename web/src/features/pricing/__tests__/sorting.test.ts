@@ -66,6 +66,29 @@ const models = [
 ]
 
 describe('price sorting', () => {
+  test('orders by model list rates and leaves unpriced models last even with a channel price', () => {
+    const items = [
+      pricingModel('unset', { model_price_unset: true, model_ratio: 37.5 }),
+      pricingModel('high', {
+        model_ratio: 4,
+        billing_plugin_variants: [
+          {
+            plugin_key: 'other',
+            plugin_name: 'Other',
+            billing_expr: 'tier("low", p * 0.1)',
+            billing_usage_schema: {},
+          },
+        ],
+      }),
+      pricingModel('low', { model_ratio: 1 }),
+    ]
+    expect(
+      sortModels(items, SORT_OPTIONS.INPUT_PRICE_HIGH).map(
+        (item) => item.model_name
+      )
+    ).toEqual(['high', 'low', 'unset'])
+  })
+
   test.each([
     [
       SORT_OPTIONS.INPUT_PRICE_LOW,

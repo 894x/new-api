@@ -22,6 +22,7 @@ import {
   formatTaskUsageUnitPrice,
   type DynamicPriceOptions,
 } from '../lib/dynamic-price'
+import { fixedPriceConditions } from '../lib/task-price-display'
 import type { DirectGroupModelPrice } from '../types'
 
 export function GroupModelPriceList(props: {
@@ -30,32 +31,41 @@ export function GroupModelPriceList(props: {
   options: DynamicPriceOptions
 }) {
   const { t } = useTranslation()
+  const unitLabels = {
+    second: t('Per second'),
+    request: t('Per request'),
+    image: t('Per image'),
+  }
+  const options = { ...props.options, groupRatioMultiplier: 1 }
   return (
-    <dl className='min-w-0 space-y-1 text-sm'>
-      {props.prices.map((price) => (
-        <div
-          key={JSON.stringify([price.group, price.resolution])}
-          className='flex flex-wrap items-baseline justify-between gap-x-3'
-        >
-          <dt className='text-muted-foreground min-w-0 break-words'>
-            {(!props.selectedGroup || props.selectedGroup !== price.group) &&
-              price.group}
-            {(!props.selectedGroup || props.selectedGroup !== price.group) &&
-              price.resolution &&
-              ' · '}
-            {price.resolution ||
-              (props.selectedGroup === price.group ? t('Default') : '')}
-          </dt>
-          <dd className='shrink-0 tabular-nums'>
-            {formatTaskUsageUnitPrice(price.price, {
-              ...props.options,
-              groupRatioMultiplier: 1,
-            })}
-            {' · '}
-            {price.unit === 'second' ? t('Per second') : t('Per request')}
-          </dd>
-        </div>
-      ))}
+    <dl className='@container min-w-0 space-y-1 text-sm whitespace-normal'>
+      {props.prices.flatMap((price) => {
+        const group = props.selectedGroup === price.group ? '' : price.group
+        const base =
+          price.resolution ||
+          (!group || price.tiers?.length ? t('Default') : '')
+        const rows = [
+          { label: base, amount: price.price },
+          ...(price.tiers ?? []).map((tier) => ({
+            label: fixedPriceConditions(tier.when),
+            amount: tier.price,
+          })),
+        ]
+        return rows.map(({ label, amount }, index) => (
+          <div
+            key={JSON.stringify([price.group, price.resolution, index])}
+            className='grid grid-cols-1 items-baseline gap-x-3 @min-[16rem]:grid-cols-[minmax(0,1fr)_auto]'
+          >
+            <dt className='text-muted-foreground min-w-0 break-words'>
+              {[group, label].filter(Boolean).join(' · ')}
+            </dt>
+            <dd className='shrink-0 tabular-nums'>
+              {formatTaskUsageUnitPrice(amount, options)} ·{' '}
+              {unitLabels[price.unit]}
+            </dd>
+          </div>
+        ))
+      })}
     </dl>
   )
 }

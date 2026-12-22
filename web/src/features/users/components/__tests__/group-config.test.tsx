@@ -221,10 +221,13 @@ describe('User group quick configuration', () => {
     expect(
       screen.getByRole('button', { name: 'Add ratio override' })
     ).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: 'Model ratio' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Model Pricing' }))
+    const addPrice = screen.getByRole('button', { name: 'Add model price' })
+    expect(addPrice).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(addPrice)
     expect(
-      screen.getByRole('button', { name: 'Add model ratio' })
-    ).toBeDisabled()
+      screen.queryByRole('group', { name: 'Add model price' })
+    ).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
     fireEvent.click(screen.getByRole('tab', { name: 'Rate limits' }))
     expect(
@@ -256,17 +259,17 @@ describe('User group quick configuration', () => {
     setGroupPermissions(true, true)
     renderGroupConfig()
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Model ratio' })
+      await screen.findByRole('button', { name: 'Model Pricing' })
     )
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Add model ratio' })
+      await screen.findByRole('button', { name: 'Add model price' })
     )
     expect(
-      screen.getByRole('dialog', { name: 'Add model ratio' })
+      screen.getByRole('group', { name: 'Add model price' })
     ).toBeInTheDocument()
     act(() => setGroupPermissions(true, false))
     expect(
-      screen.queryByRole('dialog', { name: 'Add model ratio' })
+      screen.queryByRole('group', { name: 'Add model price' })
     ).not.toBeInTheDocument()
     fireEvent.submit(
       screen.getByRole('form', { name: 'Customer group configuration' })
@@ -443,12 +446,178 @@ describe('User group quick configuration', () => {
     expect(
       actions.getByRole('button', { name: `Remove ${longGroup}` })
     ).toBeEnabled()
-    await userEvent.click(actions.getByRole('button', { name: 'Model ratio' }))
+    await userEvent.click(
+      actions.getByRole('button', { name: 'Model Pricing' })
+    )
     const details = table.getAllByRole('row')[3]
     expect(within(details).getByRole('cell')).toHaveAttribute('colspan', '3')
     expect(
-      within(details).getByRole('button', { name: 'Add model ratio' })
+      within(details).getByRole('button', { name: 'Add model price' })
     ).toBeEnabled()
+  })
+
+  it('switches a model from a ratio to a final per-second price with complete model tiers', async () => {
+    const operator = userEvent.setup()
+    const configured = {
+      ...sharedConfig,
+      model_discounts: { default: { movie: 0.5 } },
+    }
+    vi.mocked(api.get).mockImplementation(async (url) => {
+      if (url === '/api/user/42/group-config/price-schema') {
+        return {
+          data: {
+            success: true,
+            data: {
+              resolution: { enum: ['720P', '1080P'] },
+              audio: { type: 'boolean', enum: ['false', 'true'] },
+            },
+          },
+        }
+      }
+      return {
+        data: {
+          success: true,
+          data: url === '/api/channel/models_enabled' ? ['movie'] : configured,
+        },
+      }
+    })
+    vi.mocked(api.put).mockResolvedValue({ data: { success: true } })
+    renderGroupConfig()
+    await operator.click(
+      await screen.findByRole('button', { name: 'Edit model pricing' })
+    )
+    const editor = within(
+      screen.getByRole('group', { name: 'Edit model pricing' })
+    )
+    const mode = editor.getByRole('combobox', { name: 'Pricing mode' })
+    expect(mode).toHaveValue('ratio')
+    expect(editor.queryByRole('tab')).not.toBeInTheDocument()
+    expect(
+      within(mode)
+        .getAllByRole('option')
+        .map((option) => option.getAttribute('value'))
+    ).toEqual(['ratio', 'request', 'second', 'image'])
+    await operator.selectOptions(mode, 'second')
+    const submit = editor.getByRole('button', { name: 'Apply' })
+    expect(submit).toBeDisabled()
+    const base = editor.getByRole('textbox', { name: /Unit price/ })
+    fireEvent.change(base, { target: { value: '0.2' } })
+    const tiers = await editor.findByRole('button', {
+      name: '4 tiers · 0 priced separately',
+    })
+    expect(tiers).toHaveAttribute('aria-expanded', 'false')
+    await operator.click(tiers)
+    const tier = editor.getByRole('textbox', {
+      name: 'audio: true · resolution: 1080P',
+    })
+    fireEvent.change(tier, { target: { value: '0' } })
+    expect(
+      editor.getByRole('button', { name: '4 tiers · 1 priced separately' })
+    ).toHaveAttribute('aria-expanded', 'true')
+    await operator.selectOptions(mode, 'ratio')
+    expect(editor.getByRole('spinbutton', { name: 'Ratio' })).toHaveValue(0.5)
+    expect(editor.queryByText(/priced separately/)).not.toBeInTheDocument()
+    await operator.selectOptions(mode, 'second')
+    expect(editor.getByRole('textbox', { name: /Unit price/ })).toHaveValue(
+      '0.2'
+    )
+    expect(
+      await editor.findByRole('button', {
+        name: '4 tiers · 1 priced separately',
+      })
+    ).toBeVisible()
+    await operator.click(submit)
+    expect(api.put).not.toHaveBeenCalled()
+    await operator.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith(
+        '/api/user/42/group-config',
+        expect.objectContaining({
+          discounts: { default: 0.8 },
+          model_discounts: {},
+          model_prices: {
+            default: {
+              movie: {
+                unit: 'second',
+                price: 0.2,
+                tiers: [
+                  {
+                    when: { resolution: '1080P', audio: 'true' },
+                    price: 0,
+                  },
+                ],
+              },
+            },
+          },
+        })
+      )
+    )
+  })
+
+  it('restores image prices, clears a tier to inherit and replaces the fixed price with a ratio', async () => {
+    const configured = {
+      ...sharedConfig,
+      discounts: {},
+      model_prices: {
+        default: {
+          image: {
+            unit: 'image',
+            price: 1,
+            tiers: [{ when: { quality: 'high' }, price: 2 }],
+          },
+        },
+      },
+    }
+    vi.mocked(api.get).mockImplementation(async (url) => {
+      if (url === '/api/user/42/group-config/price-schema') {
+        return {
+          data: { success: true, data: { quality: { enum: ['low', 'high'] } } },
+        }
+      }
+      return {
+        data: {
+          success: true,
+          data: url === '/api/channel/models_enabled' ? ['image'] : configured,
+        },
+      }
+    })
+    vi.mocked(api.put).mockResolvedValue({ data: { success: true } })
+    renderGroupConfig()
+    const operator = userEvent.setup()
+    await operator.click(
+      await screen.findByRole('button', { name: 'Edit model pricing' })
+    )
+    const editor = within(
+      screen.getByRole('group', { name: 'Edit model pricing' })
+    )
+    const mode = editor.getByRole('combobox', { name: 'Pricing mode' })
+    expect(mode).toHaveValue('image')
+    await operator.click(
+      await editor.findByRole('button', {
+        name: '2 tiers · 1 priced separately',
+      })
+    )
+    const high = editor.getByRole('textbox', { name: 'quality: high' })
+    expect(high).toHaveValue('2')
+    await operator.clear(high)
+    expect(
+      editor.getByRole('button', { name: '2 tiers · 0 priced separately' })
+    ).toBeVisible()
+    await operator.selectOptions(mode, 'ratio')
+    fireEvent.change(editor.getByRole('spinbutton', { name: 'Ratio' }), {
+      target: { value: '0.7' },
+    })
+    await operator.click(editor.getByRole('button', { name: 'Apply' }))
+    await operator.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith(
+        '/api/user/42/group-config',
+        expect.objectContaining({
+          model_prices: {},
+          model_discounts: { default: { image: 0.7 } },
+        })
+      )
+    )
   })
 
   it('saves public model ratios under each key group and keeps edits local until the drawer is saved', async () => {
@@ -476,25 +645,32 @@ describe('User group quick configuration', () => {
     const vip = within(screen.getByRole('rowgroup', { name: 'Rules for vip' }))
     for (const section of [regular, vip]) {
       expect(
-        section.getByRole('button', { name: /Model ratio/ })
+        section.getByRole('button', { name: /Model Pricing/ })
       ).toHaveAttribute('aria-expanded', 'true')
       expect(section.getByText('public-a')).toBeVisible()
     }
     expect(vip.getByRole('spinbutton', { name: 'Ratio' })).toHaveValue(null)
     await operator.click(
-      regular.getByRole('button', { name: 'Edit model ratio' })
+      regular.getByRole('button', { name: 'Edit model pricing' })
     )
-    const dialog = screen.getByRole('dialog', { name: 'Edit model ratio' })
+    const editor = regular.getByRole('group', { name: 'Edit model pricing' })
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
     expect(
-      within(dialog).queryByRole('combobox', { name: 'Billing group' })
+      regular.getByRole('button', { name: 'Edit model pricing' })
+    ).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    expect(
+      within(editor).queryByRole('combobox', { name: 'Billing group' })
     ).not.toBeInTheDocument()
     await waitFor(() =>
       expect(api.get).toHaveBeenCalledWith('/api/channel/models_enabled')
     )
-    const ratio = within(dialog).getByRole('spinbutton', { name: 'Ratio' })
+    const ratio = within(editor).getByRole('spinbutton', { name: 'Ratio' })
     await operator.clear(ratio)
-    await operator.type(ratio, '0')
-    await operator.click(within(dialog).getByRole('button', { name: 'Apply' }))
+    await operator.type(ratio, '0{Enter}')
+    expect(
+      regular.getByRole('button', { name: 'Edit model pricing' })
+    ).toHaveAttribute('aria-expanded', 'false')
     expect(api.put).not.toHaveBeenCalled()
     await operator.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() =>
@@ -511,6 +687,43 @@ describe('User group quick configuration', () => {
         })
       )
     )
+  })
+
+  it('cancels inline price edits without changing the group or submitting the drawer', async () => {
+    const operator = userEvent.setup()
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          ...sharedConfig,
+          model_discounts: { default: { movie: 0.55 } },
+        },
+      },
+    })
+    renderGroupConfig()
+    const row = within(
+      await screen.findByRole('rowgroup', { name: 'Rules for default' })
+    )
+    const toggle = row.getByRole('button', { name: 'Edit model pricing' })
+    await operator.click(toggle)
+    const editor = within(
+      row.getByRole('group', { name: 'Edit model pricing' })
+    )
+    const ratio = editor.getByRole('spinbutton', { name: 'Ratio' })
+    await operator.clear(ratio)
+    await operator.type(ratio, '0.9')
+    await operator.click(editor.getByRole('button', { name: 'Cancel' }))
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled()
+    await operator.click(toggle)
+    expect(
+      row.getByRole('group', { name: 'Edit model pricing' })
+    ).toContainElement(row.getByDisplayValue('0.55'))
+    await operator.click(toggle)
+    expect(
+      row.queryByRole('group', { name: 'Edit model pricing' })
+    ).not.toBeInTheDocument()
+    expect(api.put).not.toHaveBeenCalled()
   })
 
   it('removes a group with its models and keeps the next group’s model overrides when its ratio is cleared', async () => {
@@ -532,7 +745,9 @@ describe('User group quick configuration', () => {
     const regular = within(
       await screen.findByRole('rowgroup', { name: 'Rules for default' })
     )
-    await userEvent.click(regular.getByRole('button', { name: /Model ratio/ }))
+    await userEvent.click(
+      regular.getByRole('button', { name: /Model Pricing/ })
+    )
     await userEvent.click(
       regular.getByRole('button', { name: 'Remove default' })
     )
@@ -560,7 +775,7 @@ describe('User group quick configuration', () => {
     await operator.click(
       await screen.findByRole('button', { name: 'Add ratio override' })
     )
-    const toggle = screen.getByRole('button', { name: 'Model ratio' })
+    const toggle = screen.getByRole('button', { name: 'Model Pricing' })
     expect(toggle).toHaveAttribute('aria-disabled', 'true')
     await operator.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
@@ -570,17 +785,18 @@ describe('User group quick configuration', () => {
     await operator.click(await screen.findByRole('option', { name: 'default' }))
     await operator.click(toggle)
     await operator.click(
-      screen.getByRole('button', { name: 'Add model ratio' })
+      screen.getByRole('button', { name: 'Add model price' })
     )
-    const dialog = within(
-      screen.getByRole('dialog', { name: 'Add model ratio' })
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    const editor = within(
+      screen.getByRole('group', { name: 'Add model price' })
     )
     await operator.type(
-      dialog.getByRole('combobox', { name: 'Public model ID' }),
+      editor.getByRole('combobox', { name: 'Public model ID' }),
       'public-v1.2{Enter}'
     )
-    await operator.click(dialog.getByRole('button', { name: 'Apply' }))
-    expect(toggle).toHaveTextContent(/Model ratio\s*\(1\)/)
+    await operator.click(editor.getByRole('button', { name: 'Apply' }))
+    expect(toggle).toHaveTextContent(/Model Pricing\s*\(1\)/)
     await operator.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() =>
       expect(api.put).toHaveBeenCalledWith(
@@ -618,32 +834,32 @@ describe('User group quick configuration', () => {
     const vip = within(
       await screen.findByRole('rowgroup', { name: 'Rules for vip' })
     )
-    const toggle = vip.getByRole('button', { name: 'Model ratio' })
+    const toggle = vip.getByRole('button', { name: 'Model Pricing' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(
-      screen.queryByRole('button', { name: 'Add model ratio' })
+      screen.queryByRole('button', { name: 'Add model price' })
     ).not.toBeInTheDocument()
     toggle.focus()
     await operator.keyboard('{Enter}')
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    await operator.click(vip.getByRole('button', { name: 'Add model ratio' }))
-    const dialog = screen.getByRole('dialog', { name: 'Add model ratio' })
+    await operator.click(vip.getByRole('button', { name: 'Add model price' }))
+    const editor = screen.getByRole('group', { name: 'Add model price' })
     expect(
-      within(dialog).queryByRole('combobox', { name: 'Billing group' })
+      within(editor).queryByRole('combobox', { name: 'Billing group' })
     ).not.toBeInTheDocument()
-    const model = within(dialog).getByRole('combobox', {
+    const model = within(editor).getByRole('combobox', {
       name: 'Public model ID',
     })
-    expect(within(dialog).getByRole('button', { name: 'Apply' })).toBeDisabled()
+    expect(within(editor).getByRole('button', { name: 'Apply' })).toBeDisabled()
     expect(
-      within(dialog).getByRole('spinbutton', { name: 'Ratio' })
+      within(editor).getByRole('spinbutton', { name: 'Ratio' })
     ).not.toBeInvalid()
     await operator.type(model, 'public-custom')
     await operator.keyboard('{Enter}')
-    await operator.click(within(dialog).getByRole('button', { name: 'Apply' }))
+    await operator.click(within(editor).getByRole('button', { name: 'Apply' }))
     expect(await screen.findByText('public-custom')).toBeInTheDocument()
     expect(
-      screen.queryByRole('dialog', { name: 'Add model ratio' })
+      screen.queryByRole('group', { name: 'Add model price' })
     ).not.toBeInTheDocument()
     expect(api.get).not.toHaveBeenCalledWith('/api/channel/models_enabled')
     expect(api.put).not.toHaveBeenCalled()

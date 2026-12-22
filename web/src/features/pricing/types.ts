@@ -55,12 +55,22 @@ export type BillingPluginVariant = {
   billing_usage_examples?: BillingUsageExample[]
 }
 
-export type DirectGroupModelPrice = {
+export type ModelPriceTier = {
+  when: Record<string, string>
+  price: number
+}
+
+export type FixedModelPrice = {
+  unit: 'request' | 'second' | 'image'
+  price: number
+  tiers?: ModelPriceTier[]
+}
+
+export type DirectGroupModelPrice = FixedModelPrice & {
+  customer_fixed?: boolean
   group: string
   model: string
   resolution?: string
-  unit: 'request' | 'second'
-  price: number
 }
 
 export type PricingModel = {
@@ -77,6 +87,8 @@ export type PricingModel = {
   model_ratio: number
   completion_ratio: number
   model_price?: number
+  /** A direct group price can still be available without a model list price. */
+  model_price_unset?: boolean
   cache_ratio?: number | null
   create_cache_ratio?: number | null
   image_ratio?: number | null

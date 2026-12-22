@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import type { AxiosRequestConfig } from 'axios'
 
 import type { RateLimitSnapshot } from '@/components/rate-limit-usage'
+import type { BillingUsageSchema } from '@/features/pricing/types'
 import type { PermissionCatalog } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
 import type { CustomOAuthBinding } from '@/lib/oauth'
@@ -258,6 +259,17 @@ export async function getUserGroupConfig(
 ): Promise<ApiResponse<UserGroupConfig>> {
   const res = await api.get(`/api/user/${id}/group-config`)
   return res.data
+}
+
+export async function getCustomerPriceSchema(
+  id: number,
+  model: string
+): Promise<BillingUsageSchema> {
+  const response = await api.get<ApiResponse<BillingUsageSchema>>(
+    `/api/user/${id}/group-config/price-schema`,
+    { params: { model } }
+  )
+  return requireServerSuccess(response.data).data ?? {}
 }
 
 export async function updateUserGroupConfig(

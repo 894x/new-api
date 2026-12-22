@@ -17,7 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { RefreshCw } from '@/components/icons'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -29,6 +28,7 @@ import {
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { GroupBadge } from '@/components/group-badge'
+import { RefreshCw } from '@/components/icons'
 import { LoadingState } from '@/components/loading-state'
 import { Accordion } from '@/components/ui/accordion'
 import { Button } from '@/components/ui/button'
@@ -141,6 +141,17 @@ export function ApiKeyPricingDrawer(props: ApiKeyPricingDrawerProps) {
               <p className='text-muted-foreground text-xs'>
                 {t(
                   'Model-specific ratios replace the regular group ratio. They are not multiplied together.'
+                )}
+                {entries.some((entry) =>
+                  entry.model.group_model_prices?.some(
+                    (price) =>
+                      price.customer_fixed && entry.groups.includes(price.group)
+                  )
+                ) && (
+                  <>
+                    {' '}
+                    {t('Fixed prices are final and do not use a multiplier.')}
+                  </>
                 )}
               </p>
               {visibleEntries.length === 0 ? (

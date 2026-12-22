@@ -73,8 +73,12 @@ export function getApiKeyModelPrices(
     entries.push({
       model: { ...model, enable_groups: availableGroups },
       groups: availableGroups,
-      specialGroups: availableGroups.filter((g) =>
-        Object.hasOwn(pricing.groupModelRatio[g] || {}, model.model_name)
+      specialGroups: availableGroups.filter(
+        (g) =>
+          Object.hasOwn(pricing.groupModelRatio[g] || {}, model.model_name) ||
+          model.group_model_prices?.some(
+            (price) => price.group === g && price.customer_fixed
+          )
       ),
     })
   }

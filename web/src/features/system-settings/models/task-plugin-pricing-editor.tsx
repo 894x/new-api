@@ -61,22 +61,6 @@ export function TaskPluginPricingEditor(props: TaskPluginPricingEditorProps) {
   const id = useId()
   const [selected, setSelected] = useState('__model__')
   const usesExpression = props.modelBillingMode !== 'ratio'
-  const incompatible = props.variants.filter((variant) => {
-    if (
-      variant.stale ||
-      !usesExpression ||
-      Object.hasOwn(props.expressions, variant.plugin_key)
-    ) {
-      return false
-    }
-    const compatible = taskExpressionCompatible(
-      props.modelExpression,
-      variant.usage_schema
-    )
-    if (compatible !== undefined) return !compatible
-    return props.modelExpression === variant.effective && !variant.compatible
-  })
-
   if (props.variants.length === 0) return props.children
 
   return (
@@ -86,7 +70,7 @@ export function TaskPluginPricingEditor(props: TaskPluginPricingEditorProps) {
     >
       <TabsList
         aria-label={t('Provider')}
-        className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'
+        className='w-full max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'
       >
         <TabsTrigger value='__model__'>
           {props.ordinaryPricing ? t('Ordinary OpenAI') : t('Default')}
@@ -115,35 +99,6 @@ export function TaskPluginPricingEditor(props: TaskPluginPricingEditorProps) {
         ))}
       </TabsList>
       <TabsContent value='__model__' keepMounted className='space-y-3'>
-        {incompatible.length > 0 && (
-          <Alert>
-            <AlertDescription>
-              <p>
-                {t(
-                  'The model-level expression cannot be evaluated by: {{plugins}}',
-                  {
-                    plugins: incompatible
-                      .map((variant) => variant.plugin_name)
-                      .join(', '),
-                  }
-                )}
-              </p>
-              <div className='flex flex-wrap gap-1'>
-                {incompatible.map((variant) => (
-                  <Button
-                    key={variant.plugin_key}
-                    type='button'
-                    variant='link'
-                    size='sm'
-                    onClick={() => setSelected(variant.plugin_key)}
-                  >
-                    {variant.plugin_name}
-                  </Button>
-                ))}
-              </div>
-            </AlertDescription>
-          </Alert>
-        )}
         {props.children}
       </TabsContent>
       {!props.ordinaryPricing && props.onConfigureOrdinaryPricing && (
@@ -204,16 +159,13 @@ export function TaskPluginPricingEditor(props: TaskPluginPricingEditorProps) {
             </TabsContent>
           )
         }
-        const expression = separate
-          ? props.expressions[key]
-          : props.modelExpression
+        const expression = props.expressions[key] ?? ''
         const split = splitBillingExprAndRequestRules(expression)
         let compatible = taskExpressionCompatible(
           expression,
           variant.usage_schema
         )
-        if (!separate && !usesExpression) compatible = true
-        else if (compatible === undefined && expression === variant.effective) {
+        if (compatible === undefined && expression === variant.effective) {
           compatible = variant.compatible
         }
         let modelCompatible = taskExpressionCompatible(
@@ -226,24 +178,15 @@ export function TaskPluginPricingEditor(props: TaskPluginPricingEditorProps) {
         ) {
           modelCompatible = variant.compatible
         }
-        let inheritDescription = t('Use model-level expression')
-        if (!usesExpression) inheritDescription = t('Use model-level pricing')
-        let description = !separate ? inheritDescription : undefined
-        if (props.ordinaryPricing && usesExpression) {
-          description = t(
-            'Plugin expressions are independent from ordinary OpenAI pricing.'
-          )
-        }
         return (
           <TabsContent key={key} value={key} keepMounted className='space-y-3'>
             <SettingsSwitchField
               controlId={`${id}-${key}`}
               checked={separate}
-              disabled={Boolean(
-                separate && props.ordinaryPricing && usesExpression
+              label={t('Upstream cost')}
+              description={t(
+                'Used only for cost tracking. Channel cost settings take priority.'
               )}
-              label={t('Set separately for this provider')}
-              description={description}
               onCheckedChange={(checked) =>
                 props.onChange((current) => {
                   const next = { ...current }
@@ -262,22 +205,23 @@ export function TaskPluginPricingEditor(props: TaskPluginPricingEditorProps) {
                 })
               }
             />
-            {compatible === false && (
+            {separate && compatible === false && (
               <Alert>
                 <AlertDescription>
                   {t('Not configured for this provider')}
                 </AlertDescription>
               </Alert>
             )}
-            {compatible === undefined && (
+            {separate && compatible === undefined && (
               <Alert>
                 <AlertDescription>
                   {t('Expression compatibility will be checked when saving.')}
                 </AlertDescription>
               </Alert>
             )}
-            {separate ? (
+            {separate && (
               <TaskUsagePricingEditor
+                procurement
                 currency={props.currency}
                 billingExpr={split.billingExpr}
                 requestRuleExpr={split.requestRuleExpr}
@@ -304,12 +248,6 @@ export function TaskPluginPricingEditor(props: TaskPluginPricingEditorProps) {
                   }))
                 }
               />
-            ) : (
-              usesExpression && (
-                <code className='bg-muted/30 block max-h-40 overflow-auto rounded-md border p-3 text-xs break-all whitespace-pre-wrap'>
-                  {expression}
-                </code>
-              )
             )}
           </TabsContent>
         )

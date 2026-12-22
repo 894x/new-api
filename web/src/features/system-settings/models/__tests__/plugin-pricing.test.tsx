@@ -28,7 +28,10 @@ import type {
 } from '@/features/model-pricing/api'
 import { USD_PRICING_CURRENCY } from '@/features/model-pricing/currency'
 import { ModelPricingPanel } from '@/features/model-pricing/model-pricing-panel'
-import { pricingOptions } from '@/features/model-pricing/pricing'
+import {
+  pricingFromDraft,
+  pricingOptions,
+} from '@/features/model-pricing/pricing'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 import { usePricingPreferencesStore } from '@/stores/pricing-preferences-store'
@@ -136,18 +139,15 @@ it('keeps provider drafts across tabs and saves nested expressions with the mode
   const user = userEvent.setup()
   const defaultTab = await screen.findByRole('tab', { name: 'Default' })
   expect(defaultTab).toHaveAttribute('aria-selected', 'true')
-  expect(
-    await screen.findByText(
-      'The model-level expression cannot be evaluated by: Beta'
-    )
-  ).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Beta' }))
+  await user.click(screen.getByRole('tab', { name: 'Beta' }))
   const betaPanel = screen.getByRole('tabpanel', { name: 'Beta' })
   expect(
-    within(betaPanel).getByText('Not configured for this provider')
+    within(betaPanel).getByText(
+      'Used only for cost tracking. Channel cost settings take priority.'
+    )
   ).toBeVisible()
   const separate = within(betaPanel).getByRole('switch', {
-    name: 'Set separately for this provider',
+    name: 'Upstream cost',
   })
   expect(separate).not.toBeChecked()
   await user.click(separate)
@@ -155,7 +155,9 @@ it('keeps provider drafts across tabs and saves nested expressions with the mode
   await user.click(separate)
   expect(separate).not.toBeChecked()
   expect(
-    within(betaPanel).getByText('Use model-level expression')
+    within(betaPanel).getByText(
+      'Used only for cost tracking. Channel cost settings take priority.'
+    )
   ).toBeVisible()
   expect(
     within(betaPanel).queryByRole('textbox', { name: 'credits' })
@@ -166,11 +168,6 @@ it('keeps provider drafts across tabs and saves nested expressions with the mode
   await user.type(price, '1.5')
   expect(dirty).toHaveBeenLastCalledWith(true)
   await user.click(defaultTab)
-  expect(
-    screen.queryByText(
-      'The model-level expression cannot be evaluated by: Beta'
-    )
-  ).not.toBeInTheDocument()
   await user.click(screen.getByRole('tab', { name: 'Beta' }))
   expect(price).toHaveValue('1.5')
   await user.click(screen.getByRole('tab', { name: 'Ordinary OpenAI' }))
@@ -193,7 +190,7 @@ it('keeps provider drafts across tabs and saves nested expressions with the mode
   )
   expect(
     changes.changes[0].pricing['billing_setting.plugin_billing_expr']
-  ).toEqual({ alpha: expression, beta: 'tier("base", u("credits") * 1.5)' })
+  ).toEqual({ beta: 'tier("base", u("credits") * 1.5)' })
   await act(async () => {
     finishSave?.()
   })
@@ -291,9 +288,9 @@ it('shows pending server validation for an expression the browser cannot check',
           compatible: true,
         },
       ]}
-      expressions={{}}
+      expressions={{ alpha: 'futureFunction()' }}
       onChange={vi.fn()}
-      modelExpression='futureFunction()'
+      modelExpression='1'
       currency={USD_PRICING_CURRENCY}
     >
       <span>Default editor</span>
@@ -358,10 +355,12 @@ it('shows and removes a single provider override while retaining the per-call de
   ).toHaveAttribute('aria-selected', 'true')
   const user = userEvent.setup()
   await user.click(screen.getByRole('tab', { name: 'Alpha' }))
-  await user.click(
-    screen.getByRole('switch', { name: 'Set separately for this provider' })
-  )
-  expect(screen.getByText('Use model-level pricing')).toBeVisible()
+  await user.click(screen.getByRole('switch', { name: 'Upstream cost' }))
+  expect(
+    screen.getByText(
+      'Used only for cost tracking. Channel cost settings take priority.'
+    )
+  ).toBeVisible()
   expect(await ref.current?.commitDraft()).toMatchObject({
     billingMode: 'per-request',
     price: '0.25',
@@ -390,7 +389,7 @@ it('clears dirty state after restoring an override in a different key order', as
   const user = userEvent.setup()
   await user.click(screen.getByRole('tab', { name: 'alpha' }))
   const toggle = screen.getByRole('switch', {
-    name: 'Set separately for this provider',
+    name: 'Upstream cost',
   })
   await user.click(toggle)
   expect(dirty).toHaveBeenLastCalledWith(true)
@@ -419,7 +418,36 @@ it('opens task expression pricing when only provider metadata supplies a schema'
   expect(screen.getByRole('textbox', { name: 'seconds' })).toBeVisible()
 })
 
-it('configures ordinary OpenAI pricing while preserving inherited and saved plugin prices', async () => {
+it('does not publish a zero default rate when only the upstream cost is entered', async () => {
+  const { ref } = renderEditor(
+    { name: 'new-video', billingMode: 'per-token' },
+    [
+      {
+        plugin_key: 'alpha',
+        plugin_name: 'Alpha',
+        usage_schema: { seconds: { type: 'number', unit: 'second' } },
+        configured: '',
+        effective: '',
+        compatible: false,
+      },
+    ]
+  )
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('tab', { name: 'Alpha' }))
+  await user.click(screen.getByRole('switch', { name: 'Upstream cost' }))
+  const price = screen.getByRole('textbox', { name: 'seconds' })
+  await user.clear(price)
+  await user.type(price, '0.15')
+  const draft = await ref.current?.commitDraft()
+  if (!draft) throw new Error('Missing pricing draft')
+  const values = pricingFromDraft(draft)
+  expect(values['billing_setting.billing_expr']).toBeUndefined()
+  expect(values['billing_setting.plugin_billing_expr']).toEqual({
+    alpha: 'tier("base", u("seconds") * 0.15)',
+  })
+})
+
+it('configures ordinary OpenAI pricing without turning a model price into a provider cost', async () => {
   const expression = 'tier("base", u("seconds") * 0.4)'
   const savedOverride = 'tier("base", u("seconds") * 0.7)'
   const { ref, dirty } = renderEditor(
@@ -453,18 +481,20 @@ it('configures ordinary OpenAI pricing while preserving inherited and saved plug
   await user.type(price, '2.5')
   expect(dirty).toHaveBeenLastCalledWith(true)
   await user.click(screen.getByRole('tab', { name: 'alpha' }))
-  expect(screen.getByRole('textbox', { name: 'seconds' })).toHaveValue('0.4')
+  expect(
+    screen.getByRole('switch', { name: 'Upstream cost' })
+  ).not.toBeChecked()
   await user.click(screen.getByRole('tab', { name: 'beta' }))
   expect(screen.getByRole('textbox', { name: 'seconds' })).toHaveValue('0.7')
   const draft = await ref.current?.commitDraft()
   expect(draft).toMatchObject({
     billingMode: 'tiered_expr',
     billingExpr: 'tier("base", p * 2.5 + c * 0)',
-    pluginBillingExpr: { alpha: expression, beta: savedOverride },
+    pluginBillingExpr: { beta: savedOverride },
   })
 })
 
-it('starts ordinary image pricing per returned image and keeps the plugin image price', async () => {
+it('starts ordinary image pricing per returned image without auto-creating a provider cost', async () => {
   const expression = 'tier("base", u("image_count") * 0.04)'
   const { ref } = renderEditor(
     {
@@ -508,7 +538,7 @@ it('starts ordinary image pricing per returned image and keeps the plugin image 
   expect(price).toHaveValue('0.02')
   expect(await ref.current?.commitDraft()).toMatchObject({
     billingExpr: 'tier("image", fixed(0.02)) * image_count',
-    pluginBillingExpr: { alibaba: expression },
+    pluginBillingExpr: {},
   })
 })
 
@@ -551,8 +581,8 @@ it.each([
     await user.click(screen.getByRole('tab', { name: 'Alpha' }))
     const price = screen.getByRole('textbox', { name: 'seconds' })
     expect(
-      screen.getByRole('switch', { name: 'Set separately for this provider' })
-    ).toHaveAttribute('aria-disabled', 'true')
+      screen.getByRole('switch', { name: 'Upstream cost' })
+    ).not.toHaveAttribute('aria-disabled', 'true')
     await user.clear(price)
     await user.type(price, '0.6')
     expect(await ref.current?.commitDraft()).toMatchObject({

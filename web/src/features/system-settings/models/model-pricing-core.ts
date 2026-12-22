@@ -18,7 +18,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import * as z from 'zod'
 
-import type { ModelPricingPluginVariant } from '@/features/model-pricing/api'
 import {
   formatPricingAmount,
   USD_PRICING_CURRENCY,
@@ -84,8 +83,7 @@ export type ModelRatioData = {
 
 export function usesTaskModelPricing(
   data: ModelRatioData | null | undefined,
-  schema: BillingUsageSchema | undefined,
-  variants: ModelPricingPluginVariant[] = []
+  schema: BillingUsageSchema | undefined
 ): boolean {
   if (
     data?.billingMode !== 'tiered_expr' &&
@@ -97,17 +95,8 @@ export function usesTaskModelPricing(
   if (compiled.status === 'ready' && compiled.functions.has('u')) return true
   if (!schema) return false
   if (!data?.billingExpr?.trim()) return true
-  if (compiled.status === 'ready' && compiled.functions.has('fixed')) {
-    return false
-  }
-  const active = variants.filter((variant) => !variant.stale)
-  return (
-    active.length === 0 ||
-    active.some(
-      (variant) =>
-        !Object.hasOwn(data.pluginBillingExpr ?? {}, variant.plugin_key)
-    )
-  )
+  if (compiled.status !== 'ready') return true
+  return !compiled.functions.has('fixed') && compiled.variables.size === 0
 }
 
 export type PreviewRow = {

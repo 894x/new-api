@@ -38,3 +38,21 @@ export const groupModelSpecialRatiosSchema = z.record(
 export type BillingGroupModelRatios = z.infer<
   typeof billingGroupModelRatiosSchema
 >
+
+export const customerFixedPricesSchema = z.record(
+  identifierSchema.refine(
+    (name) => new TextEncoder().encode(name).length <= 255
+  ),
+  z.object({
+    unit: z.enum(['request', 'second', 'image']),
+    price: z.number().finite().nonnegative(),
+    tiers: z
+      .array(
+        z.object({
+          when: z.record(identifierSchema, z.string().min(1)),
+          price: z.number().finite().nonnegative(),
+        })
+      )
+      .optional(),
+  })
+)

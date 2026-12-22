@@ -343,7 +343,7 @@ export const ModelPricingEditorPanel = forwardRef<
     pluginVariants?.find((variant) => !variant.stale)?.usage_examples
   const usesTaskPricing =
     ordinaryPricingModel !== watchedValues.name &&
-    usesTaskModelPricing(editData, taskUsageSchema, pluginVariants)
+    usesTaskModelPricing(editData, taskUsageSchema)
   const defaultTaskBillingExpr = useMemo(
     () =>
       taskUsageSchema
@@ -422,25 +422,19 @@ export const ModelPricingEditorPanel = forwardRef<
     autoSwitchedForRef.current = editData.name
   }, [editData, taskUsageSchema])
 
-  useEffect(() => {
-    onDirtyChange?.(
-      form.formState.isDirty ||
-        pricingMode !== initialPricingMode ||
-        billingExpr !== initialBillingExpr ||
-        requestRuleExpr !== (editData?.requestRuleExpr ?? '') ||
-        !pluginExpressionsEqual(pluginExpressions, editData?.pluginBillingExpr)
-    )
-  }, [
-    onDirtyChange,
-    form.formState.isDirty,
-    pricingMode,
-    billingExpr,
-    requestRuleExpr,
-    editData,
-    initialPricingMode,
-    initialBillingExpr,
+  const retailChanged =
+    form.formState.isDirty ||
+    pricingMode !== initialPricingMode ||
+    billingExpr !== initialBillingExpr ||
+    requestRuleExpr !== (editData?.requestRuleExpr ?? '')
+  const costsChanged = !pluginExpressionsEqual(
     pluginExpressions,
-  ])
+    editData?.pluginBillingExpr
+  )
+
+  useEffect(() => {
+    onDirtyChange?.(retailChanged || costsChanged)
+  }, [onDirtyChange, retailChanged, costsChanged])
 
   const setFormValue = (field: keyof ModelPricingFormValues, value: string) => {
     form.setValue(field, value, {
@@ -692,6 +686,11 @@ export const ModelPricingEditorPanel = forwardRef<
 
   const buildSubmitData = useCallback(
     (values: ModelPricingFormValues) => {
+      // A new model's zero-valued visual template is only a placeholder.
+      // Editing a supplier's costs must not publish that template as a free rate.
+      if (editData && costsChanged && !retailChanged) {
+        return { ...editData, pluginBillingExpr: pluginExpressions }
+      }
       const data: ModelRatioData = {
         name: values.name.trim(),
         ...(editData?.pluginBillingExpr ||
@@ -723,6 +722,8 @@ export const ModelPricingEditorPanel = forwardRef<
       resolvedBillingExpr,
       pluginExpressions,
       editData,
+      costsChanged,
+      retailChanged,
       pluginVariants,
     ]
   )
@@ -822,19 +823,6 @@ export const ModelPricingEditorPanel = forwardRef<
   )
 
   const configureOrdinaryPricing = () => {
-    const inheritedExpression = combineBillingExpr(
-      resolvedBillingExpr,
-      requestRuleExpr
-    )
-    setPluginExpressions((current) => {
-      const next = { ...current }
-      for (const variant of pluginVariants ?? []) {
-        if (!variant.stale && !Object.hasOwn(next, variant.plugin_key)) {
-          next[variant.plugin_key] = inheritedExpression
-        }
-      }
-      return next
-    })
     setOrdinaryPricingModel(watchedValues.name)
     setPricingMode('tiered_expr')
     setBillingExpr(
@@ -1206,8 +1194,11 @@ export const ModelPricingEditorPanel = forwardRef<
                 className='min-w-0 rounded-lg bg-[var(--studio-surface-control)] py-1.5 @min-[960px]/pricing-editor:sticky @min-[960px]/pricing-editor:top-0'
               >
                 <div className='px-3 py-1.5 text-sm font-medium'>
-                  {!usesTaskPricing && pluginVariants?.length ? (
-                    <>{t('Ordinary OpenAI')} · </>
+                  {pluginVariants?.length ? (
+                    <>
+                      {usesTaskPricing ? t('Default') : t('Ordinary OpenAI')}{' '}
+                      ·{' '}
+                    </>
                   ) : null}
                   {t('Preview')}
                 </div>

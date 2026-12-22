@@ -84,6 +84,14 @@ export function taskPricingConditions(
     .join(' · ')
 }
 
+// Keep fixed tiers identical to the field names and values in the API.
+export function fixedPriceConditions(when: Record<string, string>): string {
+  return Object.keys(when)
+    .sort()
+    .map((field) => `${field}: ${when[field]}`)
+    .join(' · ')
+}
+
 export function hasSimpleTaskPricing(model: PricingModel): boolean {
   if (
     !model.billing_usage_schema ||

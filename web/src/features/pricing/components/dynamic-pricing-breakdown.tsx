@@ -86,6 +86,8 @@ type DynamicPricingBreakdownProps = {
    * icon header and uses the dialog's small text sizes. Defaults to false.
    */
   compact?: boolean
+  /** Group pricing already displays the adjusted tier prices. */
+  rulesOnly?: boolean
   usageSchema?: BillingUsageSchema
   taskPriceOptions?: Pick<
     DynamicPriceOptions,
@@ -287,6 +289,7 @@ export function DynamicPricingBreakdown({
   requestRules,
   hideCacheColumns = false,
   compact = false,
+  rulesOnly = false,
   usageSchema,
   taskPriceOptions,
   usageFacts,
@@ -310,9 +313,12 @@ export function DynamicPricingBreakdown({
 
   const { tiers, ruleGroups } = useMemo(() => {
     const split = splitBillingExprAndRequestRules(expr)
-    const parsedTiers = usageSchema
-      ? getTaskPricingDisplayTiers(split.billingExpr, usageSchema)
-      : parseTiersFromExpr(split.billingExpr)
+    let parsedTiers: BreakdownTier[] = []
+    if (!rulesOnly) {
+      parsedTiers = usageSchema
+        ? getTaskPricingDisplayTiers(split.billingExpr, usageSchema)
+        : parseTiersFromExpr(split.billingExpr)
+    }
     let parsedRules =
       requestRules != null
         ? requestRuleGroupsFromTrace(requestRules)
@@ -333,14 +339,14 @@ export function DynamicPricingBreakdown({
       tiers: parsedTiers,
       ruleGroups: parsedRules || [],
     }
-  }, [expr, usageSchema, requestRules])
+  }, [expr, usageSchema, requestRules, rulesOnly])
 
   const hasTiers = tiers.length > 0
   const hasRules = ruleGroups.length > 0
 
-  if (!expr) return null
+  if (!expr || (rulesOnly && !hasRules)) return null
 
-  if (!hasTiers) {
+  if (!hasTiers && !rulesOnly) {
     return (
       <section className={cn('min-w-0', !compact && 'py-4')}>
         {!compact && (
@@ -457,7 +463,7 @@ export function DynamicPricingBreakdown({
 
   return (
     <section className={cn('min-w-0', !compact && 'py-3 sm:py-4')}>
-      {!compact && !usageSchema && (
+      {!rulesOnly && !compact && !usageSchema && (
         <div className='mb-3 flex items-start gap-2 sm:mb-4'>
           <span className='mt-0.5 inline-flex size-6 items-center justify-center rounded-lg bg-amber-100 text-amber-700 shadow-sm dark:bg-amber-500/20 dark:text-amber-300'>
             <TagIcon className='size-3.5' />

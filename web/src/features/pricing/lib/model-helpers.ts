@@ -23,6 +23,24 @@ import type { PricingModel } from '../types'
 // Model Helper Utilities
 // ----------------------------------------------------------------------------
 
+/** Older catalog responses can include private provider-specific rates. */
+export function catalogPricingModel(model: PricingModel): PricingModel {
+  if (!model.billing_plugin_variants?.length) return model
+  return {
+    ...model,
+    billing_plugin_variants: undefined,
+    billing_usage_examples: undefined,
+  }
+}
+
+export function isModelPriceUnset(model: PricingModel): boolean {
+  if (model.model_price_unset) return true
+  if (model.billing_mode === 'tiered_expr') return !model.billing_expr?.trim()
+  return !Number.isFinite(
+    isTokenBasedModel(model) ? model.model_ratio : model.model_price
+  )
+}
+
 /**
  * Get available groups for a model
  */
@@ -34,9 +52,10 @@ export function getAvailableGroups(
     ? model.enable_groups
     : []
 
+  const allGroups = modelEnableGroups.includes(FILTER_ALL)
   return Object.keys(usableGroup)
     .filter((g) => !EXCLUDED_GROUPS.includes(g))
-    .filter((g) => modelEnableGroups.includes(g))
+    .filter((g) => allGroups || modelEnableGroups.includes(g))
 }
 
 /**

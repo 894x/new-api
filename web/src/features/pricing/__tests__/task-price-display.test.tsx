@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, cleanup, within } from '@testing-library/react'
+import { act, render, screen, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -30,7 +30,10 @@ import {
 
 import { DynamicPricingBreakdown } from '../components/dynamic-pricing-breakdown'
 import { ModelCard } from '../components/model-card'
-import { ModelDetailsContent } from '../components/model-details'
+import {
+  GroupPricingSection,
+  ModelDetailsContent,
+} from '../components/model-details'
 import { ModelPriceCell } from '../components/model-price-cell'
 import { getTaskPricingDisplayTiers } from '../lib/task-matrix-display'
 import {
@@ -135,6 +138,221 @@ const model: PricingModel = {
 }
 const clients: QueryClient[] = []
 
+function renderCatalogDetails(
+  item: PricingModel,
+  groupRatio: Record<string, number> = { default: 2 }
+) {
+  const client = new QueryClient()
+  clients.push(client)
+  client.setQueryData(['perf-metrics', item.model_name], {
+    success: true,
+    data: {
+      groups: ['default', 'pool'].map((group) => ({
+        group,
+        series: [],
+        success_rate: 100,
+        avg_tps: 10,
+        avg_latency_ms: 500,
+        avg_ttft_ms: 100,
+      })),
+    },
+  })
+  return render(
+    <QueryClientProvider client={client}>
+      <ModelDetailsContent
+        model={item}
+        groupRatio={groupRatio}
+        usableGroup={Object.fromEntries(
+          Object.entries(groupRatio).map(([group, ratio]) => [
+            group,
+            { desc: group, ratio },
+          ])
+        )}
+        endpointMap={{}}
+        priceRate={1}
+        usdExchangeRate={1}
+        tokenUnit='M'
+      />
+    </QueryClientProvider>
+  )
+}
+
+it('shows only eligible Key group prices, taking direct prices before model ratios', async () => {
+  const user = userEvent.setup()
+  renderCatalogDetails(
+    {
+      ...model,
+      enable_groups: ['default', 'vip', 'pool', 'auto'],
+      group_ratio: { default: 0.5, vip: 0.25, pool: 1 },
+      group_model_prices: [
+        {
+          model: model.model_name,
+          group: 'vip',
+          resolution: '1080p',
+          unit: 'second',
+          price: 0.35,
+        },
+        {
+          model: model.model_name,
+          group: 'pool',
+          unit: 'request',
+          price: 0.01,
+        },
+      ],
+    },
+    { default: 2, vip: 1, auto: 1, disabled: 1 }
+  )
+  expect(screen.getByText('default')).toBeVisible()
+  expect(screen.getByText('$0.11')).toBeVisible()
+  expect(screen.getByText('vip · 1080p')).toBeVisible()
+  expect(screen.getByText(/\$0\.35.*Per second/)).toBeVisible()
+  expect(
+    screen.queryByText(
+      /pool|disabled|Auto Group Chain|Base Price|Direct group model prices/i
+    )
+  ).not.toBeInTheDocument()
+  expect(screen.queryByText(/\$0\.(01|055|22|44)\b/)).not.toBeInTheDocument()
+  await user.click(screen.getByRole('tab', { name: 'Performance' }))
+  expect(screen.getByText('default')).toBeVisible()
+  expect(screen.queryByText('pool')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('tab', { name: 'API' }))
+  expect(screen.getByText('default')).toBeVisible()
+  expect(screen.queryByText('pool')).not.toBeInTheDocument()
+})
+
+it('applies each Key group multiplier to the model list price regardless of upstream prices', () => {
+  renderCatalogDetails(
+    {
+      ...model,
+      enable_groups: ['all'],
+      billing_plugin_variants: ['Alpha', 'Beta'].map((name, index) => ({
+        plugin_key: name.toLowerCase(),
+        plugin_name: name,
+        billing_expr:
+          index === 0
+            ? 'tier("alpha", u("seconds") * 0.4)'
+            : 'tier("beta", u("seconds") * 0.8)',
+        billing_usage_schema: {
+          seconds: {
+            type: 'number',
+            unit: 'second',
+            description: 'Video unit price',
+          },
+        },
+        billing_usage_examples: [
+          { label: `${name} sample`, facts: { seconds: 5 } },
+        ],
+      })),
+    },
+    { default: 2, vip: 0.5 }
+  )
+  expect(
+    screen.queryByRole('tablist', { name: 'Provider' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByText(/Alpha|Beta|providers|Base Price/i)
+  ).not.toBeInTheDocument()
+  expect(screen.getByText('default')).toBeVisible()
+  expect(screen.getByText('$0.44')).toBeVisible()
+  expect(screen.getByText('vip')).toBeVisible()
+  expect(screen.getByText('$0.11')).toBeVisible()
+  expect(screen.queryByText(/\$.*–|Video unit price/)).not.toBeInTheDocument()
+})
+
+it('shows group token prices and applicable discounts without unadjusted tiers', () => {
+  renderCatalogDetails({
+    ...model,
+    billing_usage_schema: undefined,
+    billing_expr:
+      '(tier("base", p * 3 + c * 7)) * (weekday("Asia/Shanghai") == 0 ? 0.5 : 1)',
+  })
+  expect(screen.getByText('$6')).toBeVisible()
+  expect(screen.getByText('$14')).toBeVisible()
+  expect(screen.getByText('Conditional multipliers')).toBeVisible()
+  expect(screen.getByText('0.5x')).toBeVisible()
+  expect(
+    screen.queryByText(/Tiered price table|\$3$|\$7$|Base Price/)
+  ).not.toBeInTheDocument()
+})
+
+it('keeps a zero Key group multiplier for per-request models', () => {
+  renderCatalogDetails(
+    {
+      ...model,
+      quota_type: 1,
+      model_price: 0.5,
+      billing_mode: undefined,
+      billing_expr: undefined,
+      billing_usage_schema: undefined,
+      enable_groups: ['default', 'vip'],
+    },
+    { default: 0, vip: 3 }
+  )
+  expect(screen.getByRole('row', { name: /default/ })).toHaveTextContent('$0')
+  expect(screen.getByRole('row', { name: /vip/ })).toHaveTextContent('$1.5')
+  expect(
+    screen.queryByRole('columnheader', { name: 'Ratio' })
+  ).not.toBeInTheDocument()
+  expect(screen.queryByText('$0.5')).not.toBeInTheDocument()
+})
+
+it('ignores even a single channel override when a model list price exists', () => {
+  renderCatalogDetails({
+    ...model,
+    billing_plugin_variants: [
+      {
+        plugin_key: 'alpha',
+        plugin_name: 'Alpha',
+        billing_expr: 'tier("alpha", u("seconds") * 0.3)',
+        billing_usage_schema: { seconds: { type: 'number', unit: 'second' } },
+        billing_usage_examples: [
+          { label: 'Alpha sample', facts: { seconds: 5 } },
+        ],
+      },
+    ],
+  })
+  expect(screen.getByText('$0.44')).toBeVisible()
+  expect(screen.queryByText(/Alpha|Base Price|\$0\.6/i)).not.toBeInTheDocument()
+})
+
+it('shows no fallback price or hidden group when no Key group is eligible', () => {
+  renderCatalogDetails({
+    ...model,
+    enable_groups: ['pool'],
+    group_model_prices: [
+      { model: model.model_name, group: 'pool', unit: 'request', price: 0.1 },
+    ],
+  })
+  expect(
+    screen.getByText(/This model is not available in any group/)
+  ).toBeVisible()
+  expect(screen.queryByText(/pool|\$/)).not.toBeInTheDocument()
+})
+
+it('retains a free direct price and marks other groups unconfigured when the model has no rate', () => {
+  renderCatalogDetails(
+    {
+      ...model,
+      billing_mode: undefined,
+      billing_expr: undefined,
+      billing_usage_schema: undefined,
+      model_price_unset: true,
+      model_ratio: 37.5,
+      enable_groups: ['default', 'vip'],
+      group_model_prices: [
+        { model: model.model_name, group: 'vip', unit: 'request', price: 0 },
+      ],
+    },
+    { default: 1, vip: 2 }
+  )
+  expect(screen.getByText('vip')).toBeVisible()
+  expect(screen.getByText(/\$0.*Per request/)).toBeVisible()
+  expect(screen.getByRole('row', { name: /default/ })).toHaveTextContent(
+    'Not configured'
+  )
+  expect(screen.queryByText(/\$75/)).not.toBeInTheDocument()
+})
+
 it('shows nested task conditions and prices in detail and group tables without ambiguous log matches', () => {
   vi.spyOn(api, 'get').mockResolvedValue({ data: { data: { groups: [] } } })
   const client = new QueryClient({
@@ -159,7 +377,6 @@ it('shows nested task conditions and prices in detail and group tables without a
         groupRatio={{ default: 2 }}
         usableGroup={{ default: { desc: '', ratio: 2 } }}
         endpointMap={{}}
-        autoGroups={[]}
         priceRate={1}
         usdExchangeRate={1}
         tokenUnit='M'
@@ -224,37 +441,22 @@ const imageModel: PricingModel = {
 }
 
 it.each([false, true])(
-  'shows localized image labels and units in base and group pricing when configured=%s',
+  'shows localized image labels and units only once in group pricing when configured=%s',
   async (configured) => {
-    vi.spyOn(api, 'get').mockResolvedValue({ data: { data: { groups: [] } } })
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
+    renderCatalogDetails({
+      ...imageModel,
+      billing_expr: configured ? imageModel.billing_expr : undefined,
     })
-    clients.push(client)
-    render(
-      <QueryClientProvider client={client}>
-        <ModelDetailsContent
-          model={{
-            ...imageModel,
-            billing_expr: configured ? imageModel.billing_expr : undefined,
-          }}
-          groupRatio={{ default: 2 }}
-          usableGroup={{ default: { desc: '', ratio: 2 } }}
-          endpointMap={{}}
-          autoGroups={[]}
-          priceRate={1}
-          usdExchangeRate={1}
-          tokenUnit='M'
-        />
-      </QueryClientProvider>
-    )
     await act(() => i18next.changeLanguage('zhCN'))
-    expect(screen.getAllByText('图片生成单价')).toHaveLength(2)
-    expect(screen.getAllByText(configured ? '/ 张' : '张')).toHaveLength(2)
     expect(screen.queryByText('image_count')).not.toBeInTheDocument()
     if (configured) {
-      expect(screen.getByText('$0.2')).toBeVisible()
+      expect(screen.getByText('图片生成单价')).toBeVisible()
+      expect(screen.getByText('/ 张')).toBeVisible()
+      expect(screen.queryByText('$0.2')).not.toBeInTheDocument()
       expect(screen.getByText('$0.4')).toBeVisible()
+    } else {
+      expect(screen.getByText('Not configured')).toBeVisible()
+      expect(screen.queryByText(/\$/)).not.toBeInTheDocument()
     }
   }
 )
@@ -341,40 +543,22 @@ it('refreshes memoized provider prices when the group or display currency change
   }
 })
 
-it('shows one standard task price and a localized group price without duplicate tiers', async () => {
-  vi.spyOn(api, 'get').mockResolvedValue({ data: { data: { groups: [] } } })
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
-  clients.push(client)
-  render(
-    <QueryClientProvider client={client}>
-      <ModelDetailsContent
-        model={model}
-        groupRatio={{ default: 2 }}
-        usableGroup={{ default: { desc: '', ratio: 2 } }}
-        endpointMap={{}}
-        autoGroups={[]}
-        priceRate={1}
-        usdExchangeRate={7}
-        tokenUnit='M'
-      />
-    </QueryClientProvider>
-  )
+it('shows the localized group price without a duplicate standard task price', async () => {
+  renderCatalogDetails(model)
   expect(
-    screen.getAllByText('Song generation unit price', { exact: false })
-  ).toHaveLength(2)
+    screen.getByText('Song generation unit price', { exact: false })
+  ).toBeVisible()
   expect(screen.queryByText('Tiered price table')).not.toBeInTheDocument()
   expect(screen.queryByText('Dynamic Pricing')).not.toBeInTheDocument()
   expect(screen.queryByText('music')).not.toBeInTheDocument()
-  expect(screen.getByText('$0.22')).toBeVisible()
+  expect(screen.queryByText('$0.22')).not.toBeInTheDocument()
   expect(screen.getByText('$0.44')).toBeVisible()
   await act(() => i18next.changeLanguage('zhCN'))
-  expect(screen.getAllByText('生成歌曲单价', { exact: false })).toHaveLength(2)
+  expect(screen.getByText('生成歌曲单价', { exact: false })).toBeVisible()
   await act(() => i18next.changeLanguage('fr'))
   expect(
-    screen.getAllByText('Song generation unit price', { exact: false })
-  ).toHaveLength(2)
+    screen.getByText('Song generation unit price', { exact: false })
+  ).toBeVisible()
 })
 
 it('labels even a single task price on model cards', async () => {
@@ -542,121 +726,47 @@ it('uses the same recharge conversion and token unit in task condition prices', 
   expect(screen.getAllByText('$3/1M token')).toHaveLength(2)
 })
 
-it('switches provider group prices, localized conditions and examples, and shows unconfigured providers', async () => {
-  vi.spyOn(api, 'get').mockResolvedValue({ data: { data: { groups: [] } } })
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
-  clients.push(client)
+it('shows only the public model rate and group multiplier in account pricing with legacy provider data', () => {
   const shared: PricingModel = {
     ...model,
-    quota_type: 1,
-    model_price: 0.25,
     billing_plugin_variants: [
       {
         plugin_key: 'alpha',
-        plugin_name: 'Alpha',
+        plugin_name: 'Private Alpha',
         billing_expr: 'tier("alpha", u("seconds") * 0.4)',
-        billing_usage_schema: {
-          seconds: {
-            type: 'number',
-            unit: 'second',
-            description: 'Video unit price',
-          },
-        },
+        billing_usage_schema: { seconds: { type: 'number', unit: 'second' } },
         billing_usage_examples: [
           { label: 'Alpha sample', facts: { seconds: 5 } },
         ],
       },
       {
         plugin_key: 'beta',
-        plugin_name: 'Beta',
-        billing_expr:
-          'u("mode") == "pro" ? tier("pro", u("credits") * 3) : tier("base", u("credits") * 1.5)',
-        billing_usage_schema: {
-          credits: {
-            type: 'number',
-            unit: 'credit',
-            description: 'Credit unit price',
-          },
-          mode: {
-            enum: ['base', 'pro'],
-            enumLabels: {
-              base: { en: 'Standard mode', zh: '标准模式' },
-              pro: { en: 'Professional mode', zh: '专业模式' },
-            },
-          },
-        },
-        billing_usage_examples: [
-          { label: 'Beta sample', facts: { credits: 2, mode: 'base' } },
-        ],
-      },
-      {
-        plugin_key: 'gamma',
-        plugin_name: 'Gamma',
-        billing_expr: '',
-        billing_usage_schema: { images: { type: 'number', unit: 'count' } },
-      },
-      {
-        plugin_key: 'delta',
-        plugin_name: 'Delta',
-        billing_mode: 'ratio',
-        billing_expr: '',
-        billing_usage_schema: { images: { type: 'number', unit: 'count' } },
+        plugin_name: 'Private Beta',
+        billing_expr: 'tier("beta", u("credits") * 3)',
+        billing_usage_schema: { credits: { type: 'number', unit: 'credit' } },
       },
     ],
   }
   render(
-    <QueryClientProvider client={client}>
-      <ModelDetailsContent
-        model={shared}
-        groupRatio={{ default: 2 }}
-        usableGroup={{ default: { desc: '', ratio: 2 } }}
-        endpointMap={{}}
-        autoGroups={[]}
-        priceRate={1}
-        usdExchangeRate={1}
-        tokenUnit='M'
-      />
-    </QueryClientProvider>
+    <GroupPricingSection
+      model={shared}
+      groupRatio={{ default: 2 }}
+      groups={['default']}
+      priceRate={1}
+      usdExchangeRate={1}
+      tokenUnit='M'
+    />
   )
-  const user = userEvent.setup()
-  const alpha = screen.getByRole('tab', { name: 'Alpha' })
-  expect(alpha).toHaveAttribute('aria-selected', 'true')
-  let panel = screen.getByRole('tabpanel', { name: 'Alpha' })
-  expect(within(panel).getByText('Alpha sample')).toBeVisible()
-  expect(within(panel).getByText('$0.8')).toBeVisible()
-  await user.click(alpha)
-  await user.keyboard('{ArrowRight}')
-  expect(screen.getByRole('tab', { name: 'Beta' })).toHaveFocus()
-  await user.keyboard('{Enter}')
-  expect(screen.getByRole('tab', { name: 'Beta' })).toHaveAttribute(
-    'aria-selected',
-    'true'
-  )
-  panel = screen.getByRole('tabpanel', { name: 'Beta' })
-  expect(within(panel).getByText('Beta sample')).toBeVisible()
-  expect(within(panel).queryByText('Alpha sample')).not.toBeInTheDocument()
-  expect(within(panel).getByText('Professional mode')).toBeVisible()
-  expect(within(panel).getByText('$3')).toBeVisible()
-  expect(within(panel).getByText('$6')).toBeVisible()
-  await act(() => i18next.changeLanguage('zhCN'))
-  expect(within(panel).getByText('专业模式')).toBeVisible()
-  await act(() => i18next.changeLanguage('en'))
-  await user.click(screen.getByRole('tab', { name: 'Gamma' }))
-  panel = screen.getByRole('tabpanel', { name: 'Gamma' })
   expect(
-    within(panel).getByText(
-      'This model is billed by usage, but the administrator has not configured its pricing yet.'
-    )
-  ).toBeVisible()
-  expect(within(panel).queryByRole('table')).not.toBeInTheDocument()
-  await user.click(screen.getByRole('tab', { name: 'Delta' }))
-  panel = screen.getByRole('tabpanel', { name: 'Delta' })
-  expect(within(panel).getByText('$0.5')).toBeVisible()
+    screen.queryByRole('tablist', { name: 'Provider' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByText(/Private Alpha|Private Beta|Alpha sample|\$0\.8|\$6/)
+  ).not.toBeInTheDocument()
+  expect(screen.getByText('$0.44')).toBeVisible()
 })
 
-it('shows provider count, price range and missing-price status in both list and card views', () => {
+it('never fills missing public prices with channel prices in details, cards or table cells', () => {
   const shared: PricingModel = {
     ...model,
     billing_mode: undefined,
@@ -682,9 +792,8 @@ it('shows provider count, price range and missing-price status in both list and 
       },
     ],
   }
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
+  renderCatalogDetails(shared)
+  const client = new QueryClient()
   clients.push(client)
   render(
     <QueryClientProvider client={client}>
@@ -692,10 +801,8 @@ it('shows provider count, price range and missing-price status in both list and 
       <ModelCard model={shared} onClick={vi.fn()} />
     </QueryClientProvider>
   )
-  expect(screen.getAllByText(/3 providers/)).toHaveLength(2)
-  expect(screen.getAllByText(/Not configured for some providers/)).toHaveLength(
-    2
-  )
-  expect(screen.getByText('0.4 – 0.8/s')).toBeVisible()
-  expect(screen.getByText('$0.4 – $0.8')).toBeVisible()
+  expect(screen.getAllByText(/not configured/i)).toHaveLength(3)
+  expect(
+    screen.queryByText(/providers|0\.4|0\.8|1\.6/i)
+  ).not.toBeInTheDocument()
 })

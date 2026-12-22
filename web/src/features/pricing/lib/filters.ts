@@ -31,7 +31,11 @@ import {
   hasTaskUsageSchema,
   isUnconfiguredTaskUsageModel,
 } from './dynamic-price'
-import { isTokenBasedModel } from './model-helpers'
+import {
+  catalogPricingModel,
+  isModelPriceUnset,
+  isTokenBasedModel,
+} from './model-helpers'
 import { calculateTokenPrice } from './price'
 
 // ----------------------------------------------------------------------------
@@ -132,9 +136,11 @@ const PRICE_SORTS: Partial<
  * model has no price of that kind.
  */
 function getSortPrice(
-  model: PricingModel,
+  item: PricingModel,
   kind: SortPriceKind
 ): number | undefined {
+  const model = catalogPricingModel(item)
+  if (isModelPriceUnset(model)) return undefined
   if (kind === 'request') {
     const example = getCardExamplePrice(model, { tokenUnit: 'M' })
     if (example) return example.total

@@ -80,7 +80,10 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { UserRoutingSummary } from '@/features/model-routing/user-summary'
 import { GroupModelSpecialRatioEditor } from '@/features/system-settings/models/group-model-special-ratio-editor'
-import { billingGroupModelRatiosSchema } from '@/features/system-settings/models/lib/group-model-special-ratios'
+import {
+  billingGroupModelRatiosSchema,
+  customerFixedPricesSchema,
+} from '@/features/system-settings/models/lib/group-model-special-ratios'
 import { RateLimitModelRulesEditor } from '@/features/system-settings/request-limits/rate-limit-model-rules-editor'
 import { MAX_REQUEST_RATE_LIMIT } from '@/features/system-settings/request-limits/rate-limit-validation'
 import { toIntlLocale } from '@/i18n/languages'
@@ -111,6 +114,7 @@ const createSchema = (t: (key: string) => string) =>
           targetGroup: z.string().min(1, t('Value is required')),
           ratio: z.number().min(0, t('Must be ≥ 0')).nullable(),
           modelRatios: billingGroupModelRatiosSchema.valueType,
+          fixedPrices: customerFixedPricesSchema,
         })
       ),
       rateLimitEnabled: z.boolean(),
@@ -165,12 +169,14 @@ function toFormValues(config: UserGroupConfig): FormValues {
   const groups = new Set([
     ...Object.keys(config.discounts),
     ...Object.keys(config.model_discounts ?? {}),
+    ...Object.keys(config.model_prices ?? {}),
   ])
   return {
     discounts: [...groups].map((targetGroup) => ({
       targetGroup,
       ratio: config.discounts[targetGroup] ?? null,
       modelRatios: config.model_discounts?.[targetGroup] ?? {},
+      fixedPrices: config.model_prices?.[targetGroup] ?? {},
     })),
     rateLimitEnabled: config.rate_limit_enabled,
     maxRequests: config.rate_limit.limits[0],
@@ -187,6 +193,9 @@ function toFormValues(config: UserGroupConfig): FormValues {
 }
 
 function BillingGroupDiscount(props: {
+  userId: number
+  editingPrice: boolean
+  onEditingChange: (editing: boolean) => void
   index: number
   groupOptions: { value: string; label: string }[]
   disabled: boolean
@@ -200,7 +209,14 @@ function BillingGroupDiscount(props: {
     control,
     name: `discounts.${index}.modelRatios`,
   })
-  const count = Object.keys(models.value).length
+  const { field: fixedPrices } = useController({
+    control,
+    name: `discounts.${index}.fixedPrices`,
+  })
+  const count = new Set([
+    ...Object.keys(models.value),
+    ...Object.keys(fixedPrices.value),
+  ]).size
   const [open, setOpen] = useState(count > 0)
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
 
@@ -225,7 +241,7 @@ function BillingGroupDiscount(props: {
                   <Combobox
                     className='peer col-start-1 row-start-1 h-full [&_[data-slot=input-group-addon]]:py-0 [&_input]:text-ellipsis max-sm:[&_input[aria-expanded=false]]:text-transparent'
                     popupClassName='max-sm:w-72'
-                    disabled={props.disabled}
+                    disabled={props.disabled || props.editingPrice}
                     options={props.groupOptions}
                     value={field.value || null}
                     onValueChange={(value) => field.onChange(value ?? '')}
@@ -280,19 +296,19 @@ function BillingGroupDiscount(props: {
         <TableCell className='px-1'>
           <div className='flex items-center justify-end gap-1'>
             <CollapsibleTrigger
-              disabled={!group}
+              disabled={!group || props.editingPrice}
               render={
                 <Button
                   type='button'
                   variant='ghost'
                   size='sm'
-                  title={t('Model ratio')}
+                  title={t('Model Pricing')}
                   className='text-muted-foreground min-w-0 shrink px-1.5 aria-disabled:opacity-50'
                 />
               }
             >
               <span className='truncate max-sm:sr-only'>
-                {t('Model ratio')}
+                {t('Model Pricing')}
               </span>
               {count > 0 && (
                 <span className='tabular-nums'>
@@ -311,7 +327,7 @@ function BillingGroupDiscount(props: {
               aria-label={
                 group ? t('Remove {{group}}', { group }) : t('Remove')
               }
-              disabled={props.disabled}
+              disabled={props.disabled || props.editingPrice}
               onClick={props.onRemove}
             >
               <Trash2 />
@@ -325,6 +341,12 @@ function BillingGroupDiscount(props: {
             <GroupModelSpecialRatioEditor
               key={props.disabled ? 'read-only' : 'editable'}
               fixedGroup={group}
+              customer={{
+                userId: props.userId,
+                onEditingChange: props.onEditingChange,
+                prices: fixedPrices.value,
+                onChange: fixedPrices.onChange,
+              }}
               value={{ [group]: models.value }}
               onChange={(value) => models.onChange(value[group] ?? {})}
               disabled={props.disabled}
@@ -453,6 +475,7 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
     )
   const [confirmDedicatedOpen, setConfirmDedicatedOpen] = useState(false)
   const [channelsVisited, setChannelsVisited] = useState(false)
+  const [editingPriceId, setEditingPriceId] = useState<string | null>(null)
   const form = useForm<FormValues>({
     resolver: zodResolver(createSchema(t)),
     defaultValues: emptyValues,
@@ -474,6 +497,11 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
   const config = query.data?.data
 
   useEffect(() => {
+    if (!canWrite) setEditingPriceId(null)
+  }, [canWrite])
+
+  useEffect(() => {
+    setEditingPriceId(null)
     if (open && config) {
       form.reset(toFormValues(config))
     }
@@ -517,6 +545,11 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
             .filter((item) => Object.keys(item.modelRatios).length > 0)
             .map((item) => [item.targetGroup, item.modelRatios])
         ),
+        model_prices: Object.fromEntries(
+          values.discounts
+            .filter((item) => Object.keys(item.fixedPrices).length > 0)
+            .map((item) => [item.targetGroup, item.fixedPrices])
+        ),
         rate_limit_enabled: values.rateLimitEnabled,
         rate_limit: {
           limits: [values.maxRequests, values.maxSuccess, values.maxTPM],
@@ -540,6 +573,8 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
           result
         )
       }
+      void queryClient.invalidateQueries({ queryKey: ['pricing'] })
+      void queryClient.invalidateQueries({ queryKey: ['token-cost-pricing'] })
       toast.success(t('Customer group configuration saved'))
       triggerRefresh()
       onOpenChange(false)
@@ -583,6 +618,7 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
   const isDedicatedGroup = config?.is_dedicated_group ?? false
   if (!canRead) return null
   const editingDisabled = !canWrite || save.isPending
+  const editingPrice = canWrite && editingPriceId !== null
 
   return (
     <>
@@ -626,7 +662,9 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
                 id='user-group-config-form'
                 aria-label={t('Customer group configuration')}
                 className={sideDrawerFormClassName()}
-                onSubmit={form.handleSubmit((values) => save.mutate(values))}
+                onSubmit={form.handleSubmit((values) => {
+                  if (!editingPrice) save.mutate(values)
+                })}
               >
                 {config && (
                   <Alert>
@@ -655,6 +693,7 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
                         variant='outline'
                         disabled={
                           !canWrite ||
+                          editingPrice ||
                           form.formState.isDirty ||
                           createDedicated.isPending
                         }
@@ -681,10 +720,12 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
                     <TabsTrigger value='discounts'>
                       {t('Discounts')}
                     </TabsTrigger>
-                    <TabsTrigger value='rate-limits'>
+                    <TabsTrigger value='rate-limits' disabled={editingPrice}>
                       {t('Rate limits')}
                     </TabsTrigger>
-                    <TabsTrigger value='channels'>{t('Channels')}</TabsTrigger>
+                    <TabsTrigger value='channels' disabled={editingPrice}>
+                      {t('Channels')}
+                    </TabsTrigger>
                   </TabsList>
 
                   <TabsContent value='discounts' className='space-y-5 pt-5'>
@@ -719,10 +760,20 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
                           </TableHeader>
                           {discounts.fields.map((item, index) => (
                             <BillingGroupDiscount
+                              userId={user.id}
                               key={item.id}
                               index={index}
                               groupOptions={groupOptions}
-                              disabled={editingDisabled}
+                              editingPrice={
+                                editingPrice && editingPriceId === item.id
+                              }
+                              onEditingChange={(editing) =>
+                                setEditingPriceId(editing ? item.id : null)
+                              }
+                              disabled={
+                                editingDisabled ||
+                                (editingPrice && editingPriceId !== item.id)
+                              }
                               onRemove={() => discounts.remove(index)}
                             />
                           ))}
@@ -737,6 +788,7 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
                             targetGroup: '',
                             ratio: null,
                             modelRatios: {},
+                            fixedPrices: {},
                           })
                         }
                       >
@@ -872,7 +924,7 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
             <Button
               type='submit'
               form='user-group-config-form'
-              disabled={editingDisabled || !config}
+              disabled={editingDisabled || editingPrice || !config}
             >
               {save.isPending ? t('Saving...') : t('Save changes')}
             </Button>

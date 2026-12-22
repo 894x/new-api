@@ -96,3 +96,59 @@ it('shows pricing tier details for models with context-length tiers', () => {
   expect(screen.getByText('Pricing by Group')).toBeVisible()
   expect(screen.getByText('Tiered price table')).toBeVisible()
 })
+
+it('does not show provider rates or a fallback amount for a task without public pricing', () => {
+  renderPrice({
+    id: 3,
+    model_name: 'video',
+    quota_type: 0,
+    model_ratio: 37.5,
+    model_price_unset: true,
+    completion_ratio: 1,
+    enable_groups: ['default'],
+    billing_plugin_variants: [
+      {
+        plugin_key: 'vendor',
+        plugin_name: 'Private vendor',
+        billing_expr: 'tier("vendor", u("seconds") * 0.45)',
+        billing_usage_schema: { seconds: { type: 'number', unit: 'second' } },
+      },
+    ],
+  })
+  expect(
+    screen.queryByRole('tab', { name: 'Private vendor' })
+  ).not.toBeInTheDocument()
+  expect(screen.queryByText(/0\.45|37\.5|\$75/)).not.toBeInTheDocument()
+  expect(screen.getAllByText('Not configured').length).toBeGreaterThan(0)
+})
+
+it('shows the customer image price and overrides without applying a ratio again', () => {
+  renderPrice({
+    id: 4,
+    model_name: 'image',
+    quota_type: 1,
+    model_price: 7.5,
+    model_ratio: 1,
+    completion_ratio: 1,
+    enable_groups: ['default'],
+    group_ratio: { default: 0.5 },
+    group_model_prices: [
+      {
+        group: 'default',
+        customer_fixed: true,
+        model: 'image',
+        unit: 'image',
+        price: 0.15,
+        tiers: [{ when: { size: '1024x1024', quality: 'high' }, price: 0.21 }],
+      },
+    ],
+  })
+
+  expect(screen.getByText(/Fixed price/)).toBeVisible()
+  expect(
+    screen.queryByText(/0.5x|Group ratio|Base Price/)
+  ).not.toBeInTheDocument()
+  expect(screen.getByText(/0\.15.*Per image/)).toBeVisible()
+  expect(screen.getByText(/quality: high · size: 1024x1024/)).toBeVisible()
+  expect(screen.getByText(/0\.21.*Per image/)).toBeVisible()
+})

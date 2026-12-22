@@ -433,10 +433,12 @@ describe('model cards', () => {
     )
   })
 
-  it('shows the cache read price once when a plugin provider already lists it as a main price', () => {
+  it('uses the model cache price even if a channel offers a different rate', () => {
     render(
       <ModelCard
         model={pricingModel({
+          billing_mode: 'tiered_expr',
+          billing_expr: 'tier("base", p * 2 + c * 4 + cr * 0.3)',
           billing_plugin_variants: [
             {
               plugin_key: 'alpha',
@@ -452,7 +454,10 @@ describe('model cards', () => {
         selectedGroup='default'
       />
     )
-    expect(screen.getAllByText('Cache Read')).toHaveLength(1)
+    expect(screen.getByText('Cache Read').parentElement).toHaveTextContent(
+      '$0.3'
+    )
+    expect(screen.queryByText('$0.5')).not.toBeInTheDocument()
   })
 
   it('shows the cache read price of an expression model that prices nothing else', () => {

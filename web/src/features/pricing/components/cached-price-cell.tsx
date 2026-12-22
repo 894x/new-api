@@ -28,7 +28,11 @@ import {
   getDynamicPricingSummary,
   isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
-import { isTokenBasedModel } from '../lib/model-helpers'
+import {
+  catalogPricingModel,
+  isModelPriceUnset,
+  isTokenBasedModel,
+} from '../lib/model-helpers'
 import { formatPrice, stripTrailingZeros } from '../lib/price'
 import type { PricingModel } from '../types'
 import type { ModelPriceCellOptions } from './model-price-cell'
@@ -48,7 +52,7 @@ export function CachedPriceCell(props: {
 
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
 
-  const model = props.model
+  const model = useMemo(() => catalogPricingModel(props.model), [props.model])
   const currency = useSystemConfigStore((state) => state.config.currency)
   const billingTime = useBillingTime(model.billing_expr)
   const dynamicSummary = useMemo(
@@ -76,6 +80,7 @@ export function CachedPriceCell(props: {
   )
 
   if (
+    isModelPriceUnset(model) ||
     model.group_model_prices?.some(
       (price) =>
         !selectedGroup ||

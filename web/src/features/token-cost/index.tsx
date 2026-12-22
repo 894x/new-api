@@ -27,6 +27,10 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useStatus } from '@/hooks/use-status'
 import { convertBillingCurrencyToUSD } from '@/lib/currency'
 
+import {
+  catalogPricingModel,
+  isModelPriceUnset,
+} from '../pricing/lib/model-helpers'
 import { getTokenCostPricing } from './api'
 import {
   CalculatorForm,
@@ -78,8 +82,11 @@ export function TokenCost(): ReactElement {
   const [input, setInput] = useState<TokenCostInput>(DEFAULT_INPUT)
   const models = useMemo(
     () =>
-      [...(data?.data ?? [])]
-        .filter(isTokenPricedModel)
+      (data?.data ?? [])
+        .map(catalogPricingModel)
+        .filter(
+          (model) => !isModelPriceUnset(model) && isTokenPricedModel(model)
+        )
         .sort((a, b) => a.model_name.localeCompare(b.model_name)),
     [data?.data]
   )

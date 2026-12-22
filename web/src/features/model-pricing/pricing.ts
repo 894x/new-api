@@ -68,12 +68,7 @@ export type LegacyBillingDetails = {
 
 export function modelPricingDisplay(
   entry: Pick<ModelPricingEntry, 'model_name' | 'effective' | 'usage_schema'> &
-    Partial<
-      Pick<
-        ModelPricingEntry,
-        'configured' | 'cache_write_mode' | 'plugin_variants'
-      >
-    >
+    Partial<Pick<ModelPricingEntry, 'configured' | 'cache_write_mode'>>
 ): PricingModel {
   const values = entry.effective
   return {
@@ -123,8 +118,7 @@ export function modelPricingDisplay(
         : undefined,
     billing_usage_schema: usesTaskModelPricing(
       pricingRow(entry.model_name, values),
-      entry.usage_schema,
-      entry.plugin_variants
+      entry.usage_schema
     )
       ? entry.usage_schema
       : undefined,
