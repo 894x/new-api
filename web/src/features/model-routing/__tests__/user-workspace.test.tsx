@@ -39,6 +39,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { userRoutingPoolKeys, type UserRoutingPoolConfig } from '../api'
 import { RoutingScopeSelect } from '../scope-select'
+import { UserPoolCard } from '../user-pool-card'
 import { UserRoutingWorkspace } from '../user-workspace'
 import { getSettingsField } from './settings-queries'
 
@@ -103,6 +104,11 @@ function fixture(): UserRoutingPoolConfig {
 function mockPool(config = fixture()) {
   const state = { config }
   vi.spyOn(api, 'get').mockImplementation(async (url, options) => {
+    if (url === '/api/user/42/routing-service-types') {
+      return {
+        data: { success: true, data: { bindings: [], service_types: [] } },
+      }
+    }
     if (url === '/api/channel/monitoring') {
       return {
         data: {
@@ -314,9 +320,7 @@ test.each([
       .mockResolvedValue({ data: { success: true } })
     const { card } = await mountWorkspace()
     await userEvent.click(
-      await within(card).findByRole('button', {
-        name: 'Edit scheduling strategy',
-      })
+      getSettingsField('button', { name: 'Edit scheduling strategy' }, card)
     )
     const dialog = screen.getByRole('dialog', {
       name: 'Edit scheduling strategy',
@@ -370,9 +374,7 @@ test('user pool early chunk overrides save with the user, model and group while 
     .mockResolvedValue({ data: { success: true } })
   const { card } = await mountWorkspace()
   await userEvent.click(
-    await within(card).findByRole('button', {
-      name: 'Edit scheduling strategy',
-    })
+    getSettingsField('button', { name: 'Edit scheduling strategy' }, card)
   )
   const dialog = screen.getByRole('dialog', {
     name: 'Edit scheduling strategy',
@@ -447,9 +449,7 @@ test('a rejected user strategy save keeps the dialog and selected mode for corre
   })
   const { card } = await mountWorkspace()
   await userEvent.click(
-    await within(card).findByRole('button', {
-      name: 'Edit scheduling strategy',
-    })
+    getSettingsField('button', { name: 'Edit scheduling strategy' }, card)
   )
   const dialog = screen.getByRole('dialog', {
     name: 'Edit scheduling strategy',
@@ -469,15 +469,123 @@ test('a rejected user strategy save keeps the dialog and selected mode for corre
   ).toHaveTextContent('Priority routing')
 })
 
-test('user strategy editing is disabled while channel edits are pending', async () => {
+test('user pool settings open service types for the current model and group while the card keeps the strategy summary', async () => {
   mockPool()
   const { card } = await mountWorkspace()
-  await userEvent.click(
-    await within(card).findByRole('button', { name: 'Create user override' })
+  const user = userEvent.setup()
+  expect(
+    within(card).getByText('Strategy: Smart routing (inherited)')
+  ).toBeVisible()
+  expect(
+    within(card).queryByRole('button', { name: 'Edit scheduling strategy' })
+  ).not.toBeInTheDocument()
+  expect(
+    within(card).queryByRole('button', { name: 'Service type' })
+  ).not.toBeInTheDocument()
+  await user.click(
+    within(card).getByRole('button', { name: 'Settings: kimi-k3' })
+  )
+  const panel = within(
+    screen.getByRole('dialog', { name: 'Settings: kimi-k3' })
   )
   expect(
-    within(card).getByRole('button', { name: 'Edit scheduling strategy' })
+    panel.getByRole('button', { name: 'Edit scheduling strategy' })
+  ).toBeEnabled()
+  await user.click(panel.getByRole('button', { name: 'Service type' }))
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Routing service types',
+  })
+  expect(
+    await within(dialog).findByRole('combobox', { name: 'kimi-k3 · vip' })
+  ).toBeEnabled()
+})
+
+test('editing an existing user pool disables strategy and service changes before the first channel edit', async () => {
+  mockPool({ ...fixture(), configured: true, source: 'user' })
+  const { card } = await mountWorkspace()
+  await userEvent.click(
+    within(card).getByRole('button', { name: 'Edit user override' })
+  )
+  expect(
+    getSettingsField('button', { name: 'Edit scheduling strategy' }, card)
   ).toBeDisabled()
+  expect(
+    getSettingsField('button', { name: 'Service type' }, card)
+  ).toBeDisabled()
+})
+
+test('user pool settings keep resolution shortcuts off the card and open the selected tier for that user and group', async () => {
+  const user = userEvent.setup()
+  const model = 'doubao-seedance-2-5-260628'
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  clients.push(client)
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValueOnce({
+      data: { success: true, data: { ...fixture(), model } },
+    })
+    .mockResolvedValue({ data: { success: false, message: 'Unavailable' } })
+  render(
+    <QueryClientProvider client={client}>
+      <UserPoolCard
+        userId={42}
+        model={model}
+        group='vip'
+        groupLabel='VIP'
+        videoResolutions={['720p', '1080p']}
+        onDirtyChange={vi.fn()}
+      />
+    </QueryClientProvider>
+  )
+  const card = within(screen.getByRole('region', { name: `${model} · VIP` }))
+  const monitor = await card.findByRole('button', { name: 'Monitoring view' })
+  expect(
+    screen.queryByRole('button', { name: 'Resolution pools' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: '1080P' })
+  ).not.toBeInTheDocument()
+  const name = `Settings: ${model}`
+  const settings = card.getByRole('button', { name })
+  const row = card
+    .getByText(model)
+    .closest('[data-slot="card-title"]')?.parentElement
+  expect(row).toHaveClass('flex-nowrap')
+  expect(row).toContainElement(monitor)
+  expect(monitor.parentElement).toContainElement(settings)
+  expect(settings).toHaveAttribute('aria-expanded', 'false')
+  act(() => settings.focus())
+  await user.keyboard('{Enter}')
+  expect(settings).toHaveAttribute('aria-expanded', 'true')
+  const panel = within(screen.getByRole('dialog', { name }))
+  expect(panel.getByRole('button', { name: 'Resolution pools' })).toBeEnabled()
+  await user.click(panel.getByRole('button', { name: '1080P' }))
+  expect(
+    await screen.findByRole('dialog', { name: 'Resolution pools' })
+  ).toBeVisible()
+  expect(get).toHaveBeenCalledWith('/api/user/42/video-routing-pools', {
+    params: { model, routing_group: 'vip', resolution: '1080p' },
+  })
+})
+
+test('unsaved user channel edits disable resolution pools inside settings', async () => {
+  mockPool()
+  const { card } = await mountWorkspace()
+  const user = userEvent.setup()
+  await user.click(
+    within(card).getByRole('button', { name: 'Create user override' })
+  )
+  const settings = within(card).getByRole('button', {
+    name: 'Settings: kimi-k3',
+  })
+  await user.click(settings)
+  expect(
+    screen.getByRole('button', { name: 'Resolution pools' })
+  ).toBeDisabled()
+  await user.keyboard('{Escape}')
+  expect(settings).toHaveFocus()
 })
 
 test('user monitoring retains the same unsaved override and returns focus without changing the selected user pool', async () => {
@@ -893,7 +1001,7 @@ test('a rejected save preserves the draft and cancel unlocks filters without cha
   ).toHaveValue(7)
 })
 
-test('read-only operators can inspect inherited values but cannot create overrides', async () => {
+test('read-only operators can inspect service types without channel access or permission to edit overrides', async () => {
   useAuthStore.getState().auth.setUser({
     id: 1,
     username: 'reader',
@@ -906,6 +1014,22 @@ test('read-only operators can inspect inherited values but cannot create overrid
   const { card } = await mountWorkspace()
   expect(
     await within(card).findByRole('button', { name: 'Create user override' })
+  ).toBeDisabled()
+  await userEvent.click(
+    within(card).getByRole('button', { name: 'Settings: kimi-k3' })
+  )
+  const panel = within(
+    screen.getByRole('dialog', { name: 'Settings: kimi-k3' })
+  )
+  expect(
+    panel.queryByRole('button', { name: 'Resolution pools' })
+  ).not.toBeInTheDocument()
+  expect(
+    panel.getByRole('button', { name: 'Edit scheduling strategy' })
+  ).toBeDisabled()
+  await userEvent.click(panel.getByRole('button', { name: 'Service type' }))
+  expect(
+    await screen.findByRole('combobox', { name: 'kimi-k3 · vip' })
   ).toBeDisabled()
 })
 

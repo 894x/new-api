@@ -381,36 +381,50 @@ test('long model names truncate beside monitoring and settings and reveal the fu
   })
 })
 
-test('video pool shortcuts open from settings and keep the selected resolution', async () => {
-  const model = 'doubao-seedance-2-5-260628'
-  const get = vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: false, message: 'Unavailable' },
-  })
-  mountCard({ ...fixture(), model, video_resolutions: ['720p', '1080p'] })
-  const user = userEvent.setup()
-  const settings = screen.getByRole('button', { name: `Settings: ${model}` })
-  const header = settings.closest('[data-slot="card-header"]')
-  expect(header).not.toHaveTextContent('Resolution pools')
-  expect(header).not.toHaveTextContent('1080P')
-  await user.click(settings)
-  const panel = within(
-    screen.getByRole('dialog', { name: `Settings: ${model}` })
-  )
-  expect(panel.getByRole('button', { name: 'Resolution pools' })).toBeEnabled()
-  await user.click(panel.getByRole('button', { name: '1080P' }))
-  expect(
-    await screen.findByRole('dialog', { name: 'Resolution pools' })
-  ).toBeVisible()
-  expect(get).toHaveBeenCalledWith('/api/channel/video-routing-pools', {
-    params: { model, routing_group: 'standard', resolution: '1080p' },
-  })
-})
-
-test('video-only cards keep resolution controls available without a pool settings button', () => {
-  mountCard({ ...fixture(), video_only: true, video_resolutions: ['720p'] })
-  expect(screen.getByRole('button', { name: 'Resolution pools' })).toBeEnabled()
-  expect(screen.getByRole('button', { name: '720P' })).toBeEnabled()
-})
+test.each([
+  { kind: 'default', videoOnly: false },
+  { kind: 'video-only', videoOnly: true },
+])(
+  '$kind cards open resolution shortcuts only from pool settings and keep the selected tier',
+  async ({ videoOnly }) => {
+    const model = 'doubao-seedance-2-5-260628'
+    const get = vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: false, message: 'Unavailable' },
+    })
+    mountCard({
+      ...fixture(),
+      model,
+      video_only: videoOnly,
+      video_resolutions: ['720p', '1080p'],
+    })
+    const user = userEvent.setup()
+    if (videoOnly) {
+      expect(screen.getByText('The default pool is inherited.')).toBeVisible()
+    }
+    expect(
+      screen.queryByRole('button', { name: 'Resolution pools' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: '1080P' })
+    ).not.toBeInTheDocument()
+    const settings = screen.getByRole('button', { name: `Settings: ${model}` })
+    await user.click(settings)
+    const panel = within(
+      screen.getByRole('dialog', { name: `Settings: ${model}` })
+    )
+    expect(
+      panel.getByRole('button', { name: 'Resolution pools' })
+    ).toBeEnabled()
+    expect(panel.getByRole('button', { name: '720P' })).toBeEnabled()
+    await user.click(panel.getByRole('button', { name: '1080P' }))
+    expect(
+      await screen.findByRole('dialog', { name: 'Resolution pools' })
+    ).toBeVisible()
+    expect(get).toHaveBeenCalledWith('/api/channel/video-routing-pools', {
+      params: { model, routing_group: 'standard', resolution: '1080p' },
+    })
+  }
+)
 
 test('compact priority controls stay in one row and channel weights use a narrow input', () => {
   mountCard()

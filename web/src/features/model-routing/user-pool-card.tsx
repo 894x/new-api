@@ -18,7 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useEffectEvent, useState } from 'react'
+import {
+  useEffect,
+  useEffectEvent,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -29,7 +35,7 @@ import { ErrorState } from '@/components/error-state'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
+import { Card, CardContent, CardFooter } from '@/components/ui/card'
 import { Combobox } from '@/components/ui/combobox'
 import { Skeleton } from '@/components/ui/skeleton'
 import { patchUserChannelRouting } from '@/features/users/api'
@@ -46,15 +52,16 @@ import { useAuthStore } from '@/stores/auth-store'
 import {
   getUserRoutingPool,
   retryTimesOverrideSchema,
+  ROUTING_MODE_LABELS,
   routingPoolKeys,
   userRoutingPoolKeys,
   type UserRoutingPoolConfig,
 } from './api'
 import { earlyChunkPoolSchema } from './early-chunk'
-import { PoolCardTitle } from './pool-card-title'
+import { PoolCardHeader } from './pool-card-title'
 import { PoolChannelList } from './pool-channel-list'
 import { PoolMonitorDisplay } from './pool-monitor-display'
-import { UserPoolStrategy } from './user-pool-strategy'
+import { UserStrategyEditor } from './user-pool-strategy'
 import { UserServiceTypeSettings } from './user-service-type-settings'
 import { VideoPoolControl } from './video-pool-control'
 
@@ -85,7 +92,6 @@ export function UserPoolCard(props: {
   embedded?: boolean
   onDirtyChange: (dirty: boolean) => void
 }) {
-  const { t } = useTranslation()
   const actor = useAuthStore((state) => state.auth.user)
   const [monitorOpen, setMonitorOpen] = useState(false)
   const [editorDirty, setEditorDirty] = useState(false)
@@ -115,6 +121,20 @@ export function UserPoolCard(props: {
     ) &&
     !!query.data &&
     canAccessUserGroupConfig(actor, query.data.user_role)
+  const pool = {
+    model: props.model,
+    targetLabel: displayUsername && `${displayUsername} · #${props.userId}`,
+    group: props.group,
+    groupLabel: props.groupLabel,
+    monitorOpen,
+    onMonitorOpen:
+      canMonitor && !props.embedded ? () => setMonitorOpen(true) : undefined,
+  }
+  const loadError = query.isError && (
+    <CardContent className='px-3'>
+      <ErrorState onRetry={() => void query.refetch()} />
+    </CardContent>
+  )
   return (
     <PoolMonitorDisplay
       embedded={props.embedded}
@@ -142,64 +162,42 @@ export function UserPoolCard(props: {
         role='region'
         aria-label={`${displayUsername ? `${displayUsername} · ` : ''}${props.model} · ${props.groupLabel}`}
       >
-        <CardHeader className='flex shrink-0 flex-wrap items-start justify-between gap-2 px-3'>
-          <PoolCardTitle
-            model={props.model}
-            targetLabel={
-              displayUsername && `${displayUsername} · #${props.userId}`
-            }
-          />
-          <div className='flex max-w-full flex-wrap items-center justify-end gap-2'>
-            <Badge variant='secondary' className='max-w-full'>
-              <span className='truncate'>{props.groupLabel}</span>
-            </Badge>
-            {canMonitor && !props.embedded && (
-              <Button
-                type='button'
-                size='sm'
-                variant='outline'
-                aria-pressed={monitorOpen}
-                onClick={() => setMonitorOpen(true)}
-              >
-                {t('Monitoring view')}
-              </Button>
-            )}
-          </div>
-          {canMonitor && query.data && (
-            <VideoPoolControl
-              scope={{
-                model: props.model,
-                routing_group: props.group,
-                user_id: props.userId,
-              }}
-              resolutions={props.videoResolutions}
-              disabled={editorDirty || props.readOnly}
-              canWrite={
-                !props.readOnly &&
-                canAccessUserGroupConfig(actor, query.data.user_role, 'write')
-              }
-            />
-          )}
-        </CardHeader>
-        {query.isPending && (
-          <CardContent className='px-3'>
-            <Skeleton className='h-36 w-full' />
-          </CardContent>
-        )}
-        {query.isError && (
-          <CardContent className='px-3'>
-            <ErrorState onRetry={() => void query.refetch()} />
-          </CardContent>
-        )}
-        {query.data && (
+        {query.data ? (
           <UserPoolEditor
             key={`${props.userId}:${props.group}:${props.model}`}
             config={query.data}
-            group={props.group}
+            pool={pool}
+            loadError={loadError}
             expanded={props.embedded || (monitorOpen && canMonitor)}
             onDirtyChange={setEditorDirty}
             readOnly={props.readOnly}
-          />
+          >
+            {canMonitor && (
+              <VideoPoolControl
+                scope={{
+                  model: props.model,
+                  routing_group: props.group,
+                  user_id: props.userId,
+                }}
+                resolutions={props.videoResolutions}
+                disabled={editorDirty || props.readOnly}
+                canWrite={
+                  !props.readOnly &&
+                  canAccessUserGroupConfig(actor, query.data.user_role, 'write')
+                }
+              />
+            )}
+          </UserPoolEditor>
+        ) : (
+          <>
+            <PoolCardHeader {...pool} />
+            {query.isPending && (
+              <CardContent className='px-3'>
+                <Skeleton className='h-36 w-full' />
+              </CardContent>
+            )}
+            {loadError}
+          </>
         )}
       </Card>
     </PoolMonitorDisplay>
@@ -208,7 +206,9 @@ export function UserPoolCard(props: {
 
 function UserPoolEditor(props: {
   config: UserRoutingPoolConfig
-  group: string
+  pool: ComponentProps<typeof PoolCardHeader>
+  loadError: ReactNode
+  children: ReactNode
   expanded?: boolean
   readOnly?: boolean
   onDirtyChange: (dirty: boolean) => void
@@ -216,6 +216,8 @@ function UserPoolEditor(props: {
   const { t } = useTranslation()
   const client = useQueryClient()
   const actor = useAuthStore((s) => s.auth.user)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [editingStrategy, setEditingStrategy] = useState(false)
   const [editingBase, setEditingBase] = useState<UserRoutingPoolConfig | null>(
     null
   )
@@ -286,7 +288,7 @@ function UserPoolEditor(props: {
       }
       return patchUserChannelRouting(config.user_id, {
         model: config.model,
-        ...(props.group ? { routing_group: props.group } : {}),
+        ...(props.pool.group ? { routing_group: props.pool.group } : {}),
         revision:
           data === null
             ? (restoreRevision ?? config.revision)
@@ -362,6 +364,41 @@ function UserPoolEditor(props: {
   )
   return (
     <>
+      <PoolCardHeader
+        {...props.pool}
+        settingsOpen={settingsOpen}
+        onSettingsOpenChange={setSettingsOpen}
+      >
+        <div className='flex flex-wrap items-center justify-between gap-2'>
+          <Button
+            type='button'
+            size='sm'
+            variant='ghost'
+            disabled={!canWrite || editing || save.isPending}
+            onClick={() => {
+              setSettingsOpen(false)
+              setEditingStrategy(true)
+            }}
+          >
+            {t('Edit scheduling strategy')}
+          </Button>
+          <UserServiceTypeSettings
+            userId={config.user_id}
+            model={config.model}
+            group={props.pool.group}
+            readOnly={!canWrite}
+            disabled={editing || save.isPending}
+          />
+        </div>
+        {props.children}
+      </PoolCardHeader>
+      {editingStrategy && (
+        <UserStrategyEditor
+          config={config}
+          onClose={() => setEditingStrategy(false)}
+        />
+      )}
+      {props.loadError}
       <CardContent
         className={cn(
           'space-y-3 px-3',
@@ -372,17 +409,14 @@ function UserPoolEditor(props: {
           <Badge variant={config.configured ? 'default' : 'outline'}>
             {config.configured ? t('User override') : sources[config.source]}
           </Badge>
-          <UserPoolStrategy
-            config={config}
-            disabled={props.readOnly || editing || save.isPending}
-          />
-          <UserServiceTypeSettings
-            userId={config.user_id}
-            model={config.model}
-            group={props.group}
-            readOnly={!canWrite}
-            disabled={editing || save.isPending}
-          />
+          <span className='text-muted-foreground'>
+            {t(
+              config.strategy_user_override
+                ? 'Strategy: {{strategy}}'
+                : 'Strategy: {{strategy}} (inherited)',
+              { strategy: t(ROUTING_MODE_LABELS[config.mode]) }
+            )}
+          </span>
         </div>
         {editing && (
           <p className='text-muted-foreground text-xs'>

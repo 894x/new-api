@@ -26,19 +26,12 @@ import { z } from 'zod'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
-import { Route, Settings } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
+import { Card, CardContent, CardFooter } from '@/components/ui/card'
 import { Combobox } from '@/components/ui/combobox'
 import { Form } from '@/components/ui/form'
 import { Label } from '@/components/ui/label'
-import {
-  Popover,
-  PopoverContent,
-  PopoverTitle,
-  PopoverTrigger,
-} from '@/components/ui/popover'
 import {
   Select,
   SelectContent,
@@ -59,7 +52,6 @@ import { useAuthStore } from '@/stores/auth-store'
 import {
   deleteRoutingPool,
   DEFAULT_DISCOUNT_LIMITS,
-  ROUTING_MODE_LABELS,
   getRoutingPool,
   retryTimesOverrideSchema,
   routingPoolKeys,
@@ -69,7 +61,7 @@ import {
 import { DiscountRoutingFields } from './discount-routing-fields'
 import { earlyChunkPoolSchema } from './early-chunk'
 import { EarlyChunkSettings } from './early-chunk-settings'
-import { PoolCardTitle } from './pool-card-title'
+import { PoolCardHeader } from './pool-card-title'
 import { PoolChannelList } from './pool-channel-list'
 import { PoolModeSelect } from './pool-mode-select'
 import { PoolMonitorDisplay } from './pool-monitor-display'
@@ -314,21 +306,20 @@ export function PoolCard(props: {
   )
   if (props.pool.video_only) {
     return (
-      <Card className='min-w-0 gap-3 py-4'>
-        <CardHeader className='px-3'>
-          <PoolCardTitle
-            model={props.pool.model}
-            targetLabel={props.targetLabel}
-          />
-        </CardHeader>
-        <CardContent className='space-y-3 px-3'>
-          <Badge variant='secondary'>
-            {props.groupLabel ?? props.pool.routing_group}
-          </Badge>
+      <Card className='min-w-0 gap-4 py-4'>
+        <PoolCardHeader
+          model={props.pool.model}
+          targetLabel={props.targetLabel}
+          group={props.pool.routing_group}
+          groupLabel={props.groupLabel}
+          monitorOpen={false}
+        >
+          {videoControl}
+        </PoolCardHeader>
+        <CardContent className='px-3'>
           <p className='text-muted-foreground text-xs'>
             {t('The default pool is inherited.')}
           </p>
-          {videoControl}
         </CardContent>
       </Card>
     )
@@ -372,125 +363,74 @@ export function PoolCard(props: {
             'xl:h-full xl:min-h-0'
         )}
       >
-        <CardHeader className='shrink-0 gap-3 px-3'>
-          <div className='flex min-w-0 flex-nowrap items-center justify-between gap-2'>
-            <PoolCardTitle
-              model={props.pool.model}
-              targetLabel={props.targetLabel}
-            />
-            <div className='flex shrink-0 items-center gap-2'>
-              {canMonitor && !props.embedded && (
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='outline'
-                  aria-pressed={monitorOpen}
-                  onClick={() => setMonitorOpen(true)}
-                >
-                  {t('Monitoring view')}
-                </Button>
-              )}
-              <Popover open={settingsOpen} onOpenChange={setSettingsOpen}>
-                <PopoverTrigger
-                  render={
-                    <Button
-                      type='button'
-                      size='icon-sm'
-                      variant='ghost'
-                      aria-label={`${t('Settings')}: ${props.pool.model}`}
-                      title={t('Settings')}
-                    />
-                  }
-                >
-                  <Settings aria-hidden='true' />
-                </PopoverTrigger>
-                <PopoverContent
-                  keepMounted
-                  align='end'
-                  sideOffset={8}
-                  role='dialog'
-                  className='max-h-[min(40rem,calc(100dvh-2rem))] w-[min(26rem,calc(100vw-1.5rem))] gap-4 overflow-y-auto overscroll-contain p-4'
-                >
-                  <PopoverTitle className='wrap-anywhere'>{`${t('Settings')}: ${props.pool.model}`}</PopoverTitle>
-                  <div className='flex flex-wrap items-center justify-between gap-2'>
-                    <Button
-                      type='button'
-                      size='sm'
-                      variant='ghost'
-                      disabled={disabled}
-                      onClick={() => {
-                        setSettingsOpen(false)
-                        setEditingStrategy(true)
-                      }}
-                    >
-                      {t('Edit strategy')}
-                    </Button>
-                  </div>
-                  <div className='space-y-1.5'>
-                    <Label htmlFor={prefixControlId}>
-                      {t('Prefix cache routing')}
-                    </Label>
-                    <Select
-                      value={prefixValue}
-                      onValueChange={(value) =>
-                        form.setValue(
-                          'tuning.chat_prefix_enabled',
-                          value === 'inherit' ? undefined : value === 'true',
-                          { shouldDirty: true }
-                        )
-                      }
-                      disabled={disabled}
-                    >
-                      <SelectTrigger id={prefixControlId} className='w-full'>
-                        <SelectValue>{prefixLabel}</SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value='inherit'>
-                          {t('Inherit global')}
-                        </SelectItem>
-                        <SelectItem value='true'>{t('Enabled')}</SelectItem>
-                        <SelectItem value='false'>{t('Disabled')}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <p className='text-muted-foreground text-xs'>
-                      {t(
-                        'Override prefix cache routing for this pool. Capacity and lifetime use the global settings.'
-                      )}
-                    </p>
-                  </div>
-                  {videoControl}
-                  <EarlyChunkSettings
-                    value={values.tuning.chat_early_chunk}
-                    disabled={disabled}
-                    onChange={(value) =>
-                      form.setValue('tuning.chat_early_chunk', value, {
-                        shouldDirty: true,
-                      })
-                    }
-                  />
-                </PopoverContent>
-              </Popover>
-            </div>
-          </div>
-          <div className='flex min-w-0 items-center justify-between gap-2'>
-            <Badge
-              variant='secondary'
-              title={props.pool.routing_group}
-              className='max-w-full min-w-0 shrink'
+        <PoolCardHeader
+          model={props.pool.model}
+          targetLabel={props.targetLabel}
+          group={props.pool.routing_group}
+          groupLabel={props.groupLabel}
+          mode={values.mode}
+          monitorOpen={monitorOpen}
+          onMonitorOpen={
+            canMonitor && !props.embedded
+              ? () => setMonitorOpen(true)
+              : undefined
+          }
+          settingsOpen={settingsOpen}
+          onSettingsOpenChange={setSettingsOpen}
+        >
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <Button
+              type='button'
+              size='sm'
+              variant='ghost'
+              disabled={disabled}
+              onClick={() => {
+                setSettingsOpen(false)
+                setEditingStrategy(true)
+              }}
             >
-              <span className='truncate'>
-                {props.groupLabel &&
-                props.groupLabel !== props.pool.routing_group
-                  ? `${props.groupLabel} · ${props.pool.routing_group}`
-                  : props.pool.routing_group}
-              </span>
-            </Badge>
-            <span className='text-muted-foreground ml-auto inline-flex shrink-0 items-center gap-1.5 text-xs'>
-              <Route className='size-3.5 shrink-0' aria-hidden='true' />
-              {t(ROUTING_MODE_LABELS[values.mode])}
-            </span>
+              {t('Edit strategy')}
+            </Button>
           </div>
-        </CardHeader>
+          <div className='space-y-1.5'>
+            <Label htmlFor={prefixControlId}>{t('Prefix cache routing')}</Label>
+            <Select
+              value={prefixValue}
+              onValueChange={(value) =>
+                form.setValue(
+                  'tuning.chat_prefix_enabled',
+                  value === 'inherit' ? undefined : value === 'true',
+                  { shouldDirty: true }
+                )
+              }
+              disabled={disabled}
+            >
+              <SelectTrigger id={prefixControlId} className='w-full'>
+                <SelectValue>{prefixLabel}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='inherit'>{t('Inherit global')}</SelectItem>
+                <SelectItem value='true'>{t('Enabled')}</SelectItem>
+                <SelectItem value='false'>{t('Disabled')}</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Override prefix cache routing for this pool. Capacity and lifetime use the global settings.'
+              )}
+            </p>
+          </div>
+          {videoControl}
+          <EarlyChunkSettings
+            value={values.tuning.chat_early_chunk}
+            disabled={disabled}
+            onChange={(value) =>
+              form.setValue('tuning.chat_early_chunk', value, {
+                shouldDirty: true,
+              })
+            }
+          />
+        </PoolCardHeader>
         <form
           className='contents'
           onSubmit={(event) => {

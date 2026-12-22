@@ -32,7 +32,6 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import {
   DEFAULT_DISCOUNT_LIMITS,
-  ROUTING_MODE_LABELS,
   routingPoolKeys,
   saveUserRoutingStrategy,
   userRoutingPoolKeys,
@@ -51,49 +50,7 @@ const schema = z.object({
 })
 type Values = z.infer<typeof schema>
 
-export function UserPoolStrategy(props: {
-  config: UserRoutingPoolConfig
-  disabled: boolean
-}) {
-  const { t } = useTranslation()
-  const actor = useAuthStore((state) => state.auth.user)
-  const [open, setOpen] = useState(false)
-  const overridden = props.config.strategy_user_override
-  return (
-    <div className='flex flex-wrap items-center gap-2'>
-      <span className='text-muted-foreground'>
-        {t(
-          overridden
-            ? 'Strategy: {{strategy}}'
-            : 'Strategy: {{strategy}} (inherited)',
-          {
-            strategy: t(ROUTING_MODE_LABELS[props.config.mode]),
-          }
-        )}
-      </span>
-      <Button
-        type='button'
-        size='sm'
-        variant='outline'
-        disabled={
-          props.disabled ||
-          !canAccessUserGroupConfig(actor, props.config.user_role, 'write')
-        }
-        onClick={() => setOpen(true)}
-      >
-        {t('Edit scheduling strategy')}
-      </Button>
-      {open && (
-        <UserStrategyEditor
-          config={props.config}
-          onClose={() => setOpen(false)}
-        />
-      )}
-    </div>
-  )
-}
-
-function UserStrategyEditor(props: {
+export function UserStrategyEditor(props: {
   config: UserRoutingPoolConfig
   onClose: () => void
 }) {
