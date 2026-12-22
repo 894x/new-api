@@ -372,6 +372,85 @@ describe('User group quick configuration', () => {
     expect(api.get).toHaveBeenCalledTimes(1)
   })
 
+  it('offers only published billing groups without losing older discounts on save', async () => {
+    const operator = userEvent.setup()
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          ...sharedConfig,
+          discounts: { '企业客户-old': 0.3 },
+          model_discounts: { 'private-pool': { 'public-a': 0.5 } },
+          available_group_ratios: { public: 0.25 },
+        },
+      },
+    })
+    vi.mocked(api.put).mockResolvedValue({ data: { success: true } })
+    renderGroupConfig()
+    await operator.click(
+      await screen.findByRole('button', { name: 'Add ratio override' })
+    )
+    const row = within(screen.getByRole('rowgroup', { name: 'Billing group' }))
+    await operator.click(row.getByRole('combobox', { name: 'Billing group' }))
+    const option = await screen.findByRole('option', { name: 'public' })
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+    await operator.click(option)
+    fireEvent.change(row.getByRole('spinbutton', { name: 'Ratio' }), {
+      target: { value: '0.2' },
+    })
+    await operator.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith(
+        '/api/user/42/group-config',
+        expect.objectContaining({
+          discounts: { '企业客户-old': 0.3, public: 0.2 },
+          model_discounts: { 'private-pool': { 'public-a': 0.5 } },
+        })
+      )
+    )
+  })
+
+  it('shows one editable row per discount under three shared column headers', async () => {
+    const longGroup = 'kimi-k3.1 pro 自部署 pro'
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          ...sharedConfig,
+          available_group_ratios: { default: 1, [longGroup]: 1 },
+          discounts: { default: 0, [longGroup]: 0.42 },
+        },
+      },
+    })
+    renderGroupConfig()
+    const table = within(
+      await screen.findByRole('table', { name: 'Specified group discounts' })
+    )
+    expect(
+      table.getAllByRole('columnheader').map((header) => header.textContent)
+    ).toEqual(['Billing group', 'Ratio', 'Actions'])
+    const rows = table.getAllByRole('row')
+    expect(rows).toHaveLength(3)
+    const cells = within(rows[2]).getAllByRole('cell')
+    expect(cells).toHaveLength(3)
+    expect(
+      within(cells[0]).getByRole('combobox', { name: 'Billing group' })
+    ).toHaveValue(longGroup)
+    expect(
+      within(cells[1]).getByRole('spinbutton', { name: 'Ratio' })
+    ).toHaveValue(0.42)
+    const actions = within(cells[2])
+    expect(
+      actions.getByRole('button', { name: `Remove ${longGroup}` })
+    ).toBeEnabled()
+    await userEvent.click(actions.getByRole('button', { name: 'Model ratio' }))
+    const details = table.getAllByRole('row')[3]
+    expect(within(details).getByRole('cell')).toHaveAttribute('colspan', '3')
+    expect(
+      within(details).getByRole('button', { name: 'Add model ratio' })
+    ).toBeEnabled()
+  })
+
   it('saves public model ratios under each key group and keeps edits local until the drawer is saved', async () => {
     const operator = userEvent.setup()
     const configured = {
@@ -392,9 +471,9 @@ describe('User group quick configuration', () => {
     })
     renderGroupConfig()
     const regular = within(
-      await screen.findByRole('group', { name: 'Rules for default' })
+      await screen.findByRole('rowgroup', { name: 'Rules for default' })
     )
-    const vip = within(screen.getByRole('group', { name: 'Rules for vip' }))
+    const vip = within(screen.getByRole('rowgroup', { name: 'Rules for vip' }))
     for (const section of [regular, vip]) {
       expect(
         section.getByRole('button', { name: /Model ratio/ })
@@ -451,7 +530,7 @@ describe('User group quick configuration', () => {
     vi.mocked(api.put).mockResolvedValue({ data: { success: true } })
     renderGroupConfig()
     const regular = within(
-      await screen.findByRole('group', { name: 'Rules for default' })
+      await screen.findByRole('rowgroup', { name: 'Rules for default' })
     )
     await userEvent.click(regular.getByRole('button', { name: /Model ratio/ }))
     await userEvent.click(
@@ -537,7 +616,7 @@ describe('User group quick configuration', () => {
     vi.mocked(api.put).mockResolvedValue({ data: { success: true } })
     renderGroupConfig()
     const vip = within(
-      await screen.findByRole('group', { name: 'Rules for vip' })
+      await screen.findByRole('rowgroup', { name: 'Rules for vip' })
     )
     const toggle = vip.getByRole('button', { name: 'Model ratio' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')

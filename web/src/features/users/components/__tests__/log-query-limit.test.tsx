@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { useForm } from 'react-hook-form'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -76,9 +77,36 @@ function LimitForm(props: {
 }
 
 describe('User log query limit', () => {
+  it('starts collapsed and preserves edits when the limits are closed and reopened by keyboard', async () => {
+    const operator = userEvent.setup()
+    render(<LimitForm onSave={vi.fn()} dashboard initialLimit={50} />)
+    const toggle = screen.getByRole('button', { name: 'Rate limits' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument()
+
+    toggle.focus()
+    await operator.keyboard('{Enter}')
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getAllByRole('spinbutton')).toHaveLength(5)
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Log query limit' }),
+      {
+        target: { value: '75' },
+      }
+    )
+    await operator.keyboard(' ')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await operator.click(toggle)
+    expect(
+      screen.getByRole('spinbutton', { name: 'Log query limit' })
+    ).toHaveValue(75)
+  })
+
   it('edits dashboard limits independently and restores only the selected default', async () => {
     const save = vi.fn()
     render(<LimitForm onSave={save} dashboard initialLimit={50} />)
+    const toggle = screen.getByRole('button', { name: 'Rate limits' })
+    fireEvent.click(toggle)
     expect(
       screen.getByRole('spinbutton', { name: 'Login rate limit' })
     ).toHaveValue(1)
@@ -102,6 +130,7 @@ describe('User log query limit', () => {
         name: 'Use global default for Login rate limit',
       })
     )
+    fireEvent.click(toggle)
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(save).toHaveBeenCalledWith(
@@ -113,21 +142,29 @@ describe('User log query limit', () => {
     )
   })
 
-  it('blocks invalid dashboard overrides before saving', async () => {
+  it('reopens collapsed limits to show an invalid dashboard override on save', async () => {
     const save = vi.fn()
     render(<LimitForm onSave={save} dashboard />)
+    const toggle = screen.getByRole('button', { name: 'Rate limits' })
+    fireEvent.click(toggle)
     const input = screen.getByRole('spinbutton', { name: 'Search rate limit' })
     fireEvent.change(input, { target: { value: '60001' } })
-    const form = input.closest('form')
-    if (!form) throw new Error('Missing rate limit form')
-    fireEvent.submit(form)
-    await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
+    fireEvent.click(toggle)
+    await waitFor(() =>
+      expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument()
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(
+      await screen.findByRole('spinbutton', { name: 'Search rate limit' })
+    ).toHaveAttribute('aria-invalid', 'true')
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(save).not.toHaveBeenCalled()
   })
 
   it('saves a custom limit and restores inheritance with zero', async () => {
     const save = vi.fn()
     render(<LimitForm onSave={save} initialLimit={300} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Rate limits' }))
     const input = screen.getByRole('spinbutton', { name: 'Log query limit' })
     expect(input).toHaveValue(300)
     expect(
@@ -153,6 +190,7 @@ describe('User log query limit', () => {
   it('rejects fractions, negative values and oversized limits before saving', async () => {
     const save = vi.fn()
     render(<LimitForm onSave={save} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Rate limits' }))
     for (const value of ['1.5', '-1', '60001']) {
       fireEvent.change(screen.getByRole('spinbutton'), { target: { value } })
       const form = screen.getByRole('button', { name: 'Save' }).closest('form')
@@ -170,6 +208,7 @@ describe('User log query limit', () => {
 
   it('allows preparing an override while explaining that the limiter is disabled globally', () => {
     render(<LimitForm onSave={vi.fn()} enabled={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Rate limits' }))
     expect(screen.getByRole('spinbutton')).toBeEnabled()
     expect(
       screen.getByText(

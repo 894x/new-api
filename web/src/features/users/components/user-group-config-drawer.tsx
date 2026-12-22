@@ -31,6 +31,7 @@ import { toast } from 'sonner'
 import { z } from 'zod'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { StaticDataTable } from '@/components/data-table'
 import {
   SideDrawerSection,
   SideDrawerSectionHeader,
@@ -69,6 +70,13 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
+import {
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { UserRoutingSummary } from '@/features/model-routing/user-summary'
 import { GroupModelSpecialRatioEditor } from '@/features/system-settings/models/group-model-special-ratio-editor'
@@ -198,96 +206,122 @@ function BillingGroupDiscount(props: {
 
   return (
     <Collapsible
-      role='group'
+      render={<TableBody />}
       aria-label={
         group ? t('Rules for {{group}}', { group }) : t('Billing group')
       }
       open={open}
       onOpenChange={setOpen}
-      className='min-w-0 rounded-xl bg-[var(--console-surface-subtle)] p-3.5 pb-2'
     >
-      <div className='grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3 sm:grid-cols-[minmax(0,1fr)_10rem_auto]'>
-        <FormField
-          control={control}
-          name={`discounts.${index}.targetGroup`}
-          render={({ field }) => (
-            <FormItem className='col-span-2 min-w-0 sm:col-span-1'>
-              <FormLabel>{t('Billing group')}</FormLabel>
-              <FormControl>
-                <Combobox
-                  disabled={props.disabled}
-                  options={props.groupOptions}
-                  value={field.value || null}
-                  onValueChange={(value) => field.onChange(value ?? '')}
-                  placeholder={t('Select a group')}
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-        <FormField
-          control={control}
-          name={`discounts.${index}.ratio`}
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('Ratio')}</FormLabel>
-              <FormControl>
-                <Input
-                  disabled={props.disabled}
-                  type='number'
-                  min={0}
-                  step='any'
-                  placeholder={t('Inherit')}
-                  {...field}
-                  value={field.value ?? ''}
-                  onChange={(event) =>
-                    field.onChange(
-                      event.target.value === ''
-                        ? null
-                        : event.target.valueAsNumber
-                    )
-                  }
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-        <Button
-          type='button'
-          variant='ghost'
-          size='icon'
-          aria-label={group ? t('Remove {{group}}', { group }) : t('Remove')}
-          disabled={props.disabled}
-          onClick={props.onRemove}
-        >
-          <Trash2 />
-        </Button>
-      </div>
-      <CollapsibleTrigger
-        disabled={!group}
-        render={
-          <Button
-            type='button'
-            variant='ghost'
-            size='sm'
-            className='text-muted-foreground mt-2 w-full aria-disabled:opacity-50 aria-expanded:bg-transparent'
+      <TableRow>
+        <TableCell className='px-1 whitespace-normal'>
+          <FormField
+            control={control}
+            name={`discounts.${index}.targetGroup`}
+            render={({ field }) => (
+              <FormItem className='min-w-0 grid-cols-1'>
+                <FormLabel className='sr-only'>{t('Billing group')}</FormLabel>
+                <FormControl>
+                  <Combobox
+                    className='peer col-start-1 row-start-1 h-full [&_[data-slot=input-group-addon]]:py-0 [&_input]:text-ellipsis max-sm:[&_input[aria-expanded=false]]:text-transparent'
+                    popupClassName='max-sm:w-72'
+                    disabled={props.disabled}
+                    options={props.groupOptions}
+                    value={field.value || null}
+                    onValueChange={(value) => field.onChange(value ?? '')}
+                    placeholder={t('Select a group')}
+                  />
+                </FormControl>
+                {/* Let narrow cells wrap the selected name while keeping the search input interactive. */}
+                {field.value && (
+                  <span
+                    aria-hidden='true'
+                    className='pointer-events-none relative col-start-1 row-start-1 self-center py-1 pr-8 pl-2 leading-tight text-balance wrap-anywhere break-keep peer-has-disabled:opacity-50 peer-has-[[aria-expanded=true]]:invisible sm:hidden'
+                  >
+                    {field.value}
+                  </span>
+                )}
+                <FormMessage />
+              </FormItem>
+            )}
           />
-        }
-      >
-        {t('Model ratio')}
-        {count > 0 && (
-          <span className='tabular-nums'>({formatNumber(count, locale)})</span>
-        )}
-        <ChevronDown
-          aria-hidden='true'
-          className='transition-transform group-aria-expanded/button:rotate-180'
-        />
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        {group && (
-          <div className='mt-2 border-t pt-3 pb-1.5'>
+        </TableCell>
+        <TableCell className='px-1 whitespace-normal'>
+          <FormField
+            control={control}
+            name={`discounts.${index}.ratio`}
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel className='sr-only'>{t('Ratio')}</FormLabel>
+                <FormControl>
+                  <Input
+                    className='px-2'
+                    disabled={props.disabled}
+                    type='number'
+                    min={0}
+                    step='any'
+                    placeholder={t('Inherit')}
+                    {...field}
+                    value={field.value ?? ''}
+                    onChange={(event) =>
+                      field.onChange(
+                        event.target.value === ''
+                          ? null
+                          : event.target.valueAsNumber
+                      )
+                    }
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </TableCell>
+        <TableCell className='px-1'>
+          <div className='flex items-center justify-end gap-1'>
+            <CollapsibleTrigger
+              disabled={!group}
+              render={
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='sm'
+                  title={t('Model ratio')}
+                  className='text-muted-foreground min-w-0 shrink px-1.5 aria-disabled:opacity-50'
+                />
+              }
+            >
+              <span className='truncate max-sm:sr-only'>
+                {t('Model ratio')}
+              </span>
+              {count > 0 && (
+                <span className='tabular-nums'>
+                  ({formatNumber(count, locale)})
+                </span>
+              )}
+              <ChevronDown
+                aria-hidden='true'
+                className='transition-transform group-aria-expanded/button:rotate-180'
+              />
+            </CollapsibleTrigger>
+            <Button
+              type='button'
+              variant='ghost'
+              size='icon-sm'
+              aria-label={
+                group ? t('Remove {{group}}', { group }) : t('Remove')
+              }
+              disabled={props.disabled}
+              onClick={props.onRemove}
+            >
+              <Trash2 />
+            </Button>
+          </div>
+        </TableCell>
+      </TableRow>
+      {group && (
+        <CollapsibleContent render={<TableRow />}>
+          <TableCell colSpan={3} className='px-2 whitespace-normal'>
             <GroupModelSpecialRatioEditor
               key={props.disabled ? 'read-only' : 'editable'}
               fixedGroup={group}
@@ -295,9 +329,9 @@ function BillingGroupDiscount(props: {
               onChange={(value) => models.onChange(value[group] ?? {})}
               disabled={props.disabled}
             />
-          </div>
-        )}
-      </CollapsibleContent>
+          </TableCell>
+        </CollapsibleContent>
+      )}
     </Collapsible>
   )
 }
@@ -449,16 +483,13 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
     }
   }, [config, form, open])
 
-  const groupOptions = useMemo(() => {
-    const names = new Set(Object.keys(config?.available_group_ratios ?? {}))
-    for (const group of Object.keys(config?.discounts ?? {})) names.add(group)
-    for (const group of Object.keys(config?.model_discounts ?? {})) {
-      names.add(group)
-    }
-    return [...names]
-      .sort((left, right) => left.localeCompare(right))
-      .map((name) => ({ value: name, label: name }))
-  }, [config])
+  const groupOptions = useMemo(
+    () =>
+      Object.keys(config?.available_group_ratios ?? {})
+        .sort((left, right) => left.localeCompare(right))
+        .map((name) => ({ value: name, label: name })),
+    [config?.available_group_ratios]
+  )
 
   const save = useMutation({
     mutationFn: async (values: FormValues) => {
@@ -664,15 +695,39 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
                           'Set the ratio charged when this user group uses each billing group. Unconfigured billing groups keep their base ratio.'
                         )}
                       />
-                      {discounts.fields.map((item, index) => (
-                        <BillingGroupDiscount
-                          key={item.id}
-                          index={index}
-                          groupOptions={groupOptions}
-                          disabled={editingDisabled}
-                          onRemove={() => discounts.remove(index)}
-                        />
-                      ))}
+                      {discounts.fields.length > 0 && (
+                        <StaticDataTable
+                          className='p-1.5 sm:p-2'
+                          tableClassName='table-fixed'
+                          tableProps={{
+                            'aria-label': t('Specified group discounts'),
+                            compact: true,
+                          }}
+                        >
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead className='px-2 whitespace-normal'>
+                                {t('Billing group')}
+                              </TableHead>
+                              <TableHead className='w-20 px-2 wrap-anywhere whitespace-normal sm:w-28'>
+                                {t('Ratio')}
+                              </TableHead>
+                              <TableHead className='w-24 px-2 text-right sm:w-48'>
+                                {t('Actions')}
+                              </TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          {discounts.fields.map((item, index) => (
+                            <BillingGroupDiscount
+                              key={item.id}
+                              index={index}
+                              groupOptions={groupOptions}
+                              disabled={editingDisabled}
+                              onRemove={() => discounts.remove(index)}
+                            />
+                          ))}
+                        </StaticDataTable>
+                      )}
                       <Button
                         type='button'
                         variant='outline'

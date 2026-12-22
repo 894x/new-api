@@ -1,7 +1,14 @@
+import { useEffect, useState } from 'react'
 import { useFormContext } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import { SideDrawerSection } from '@/components/drawer-layout'
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from '@/components/ui/accordion'
 import { Button } from '@/components/ui/button'
 import {
   FormControl,
@@ -111,6 +118,15 @@ export function UserLogQueryLimit() {
   const { t } = useTranslation()
   const form = useFormContext<UserFormValues>()
   const policies = form.watch('dashboard_rate_limit_policies')
+  const [expanded, setExpanded] = useState<string[]>([])
+  const { errors, submitCount } = form.formState
+  const hasError = !!(
+    errors.dashboard_rate_limits || errors.log_query_rate_limit
+  )
+  useEffect(() => {
+    if (hasError) setExpanded(['limits'])
+  }, [hasError, submitCount])
+
   const fields = [
     ['login', t('Login rate limit')],
     ['refresh', t('Session refresh rate limit')],
@@ -119,29 +135,41 @@ export function UserLogQueryLimit() {
   ] as const
 
   return (
-    <SideDrawerSection className='space-y-4'>
-      {policies && (
-        <>
-          <p className='text-muted-foreground text-sm'>
-            {t(
-              'Set requests per user. Enter 0 to use the global default. IP limits still apply.'
+    <Accordion value={expanded} onValueChange={setExpanded}>
+      <AccordionItem
+        value='limits'
+        className='rounded-xl bg-[var(--console-surface-subtle)] px-3'
+      >
+        <AccordionTrigger className='items-center font-semibold hover:no-underline'>
+          {t('Rate limits')}
+        </AccordionTrigger>
+        <AccordionContent>
+          <SideDrawerSection>
+            {policies && (
+              <>
+                <p className='text-muted-foreground text-sm'>
+                  {t(
+                    'Set requests per user. Enter 0 to use the global default. IP limits still apply.'
+                  )}
+                </p>
+                {fields.map(([key, label]) => (
+                  <RateLimitField
+                    key={key}
+                    name={`dashboard_rate_limits.${key}`}
+                    label={label}
+                    policy={policies[key]}
+                  />
+                ))}
+              </>
             )}
-          </p>
-          {fields.map(([key, label]) => (
             <RateLimitField
-              key={key}
-              name={`dashboard_rate_limits.${key}`}
-              label={label}
-              policy={policies[key]}
+              name='log_query_rate_limit'
+              label={t('Log query limit')}
+              policy={form.watch('log_query_rate_limit_policy')}
             />
-          ))}
-        </>
-      )}
-      <RateLimitField
-        name='log_query_rate_limit'
-        label={t('Log query limit')}
-        policy={form.watch('log_query_rate_limit_policy')}
-      />
-    </SideDrawerSection>
+          </SideDrawerSection>
+        </AccordionContent>
+      </AccordionItem>
+    </Accordion>
   )
 }

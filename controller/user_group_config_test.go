@@ -39,6 +39,29 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+func TestUserGroupConfigOffersOnlyPublishedKeyGroupsUsableByTarget(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	user := model.User{Username: "discount-groups", Group: "企业客户-demo", Status: common.UserStatusEnabled}
+	require.NoError(t, db.Create(&user).Error)
+
+	originalGroups := setting.UserUsableGroups2JSONString()
+	originalRatios := ratio_setting.GroupRatio2JSONString()
+	special := ratio_setting.GetGroupRatioSetting().GroupSpecialUsableGroup
+	originalSpecial := special.MarshalJSONString()
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalGroups))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(originalRatios))
+		require.NoError(t, types.LoadFromJsonString(special, originalSpecial))
+	})
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"public":"Public","restricted":"Restricted","unpriced":"Unpriced","auto":"Auto"}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"public":0.25,"restricted":1,"auto":1,"private-pool":1,"企业客户-demo":1,"企业客户-other":1}`))
+	require.NoError(t, types.LoadFromJsonString(special, `{"企业客户-demo":{"-:restricted":"","+:private-pool":"Private"}}`))
+
+	config, err := buildUserGroupConfig(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]float64{"public": 0.25}, config.AvailableGroupRatios)
+}
+
 func TestUpdateUserGroupConfigReplacesOnlyTheSelectedUserGroup(t *testing.T) {
 	db := setupManageUserTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.Ability{}))

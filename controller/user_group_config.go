@@ -490,6 +490,17 @@ func buildUserGroupConfig(userID int) (*userGroupConfigResponse, error) {
 	}
 	revision := fmt.Sprintf("%x", sha256.Sum256(revisionPayload))
 
+	// Only published Key groups can be picked. Usable groups alone also
+	// include private pools and the customer's implicit identity group.
+	availableGroupRatios := ratio_setting.GetGroupRatioCopy()
+	published := setting.GetUserUsableGroupsCopy()
+	usable := service.GetUserUsableGroups(user.Group)
+	maps.DeleteFunc(availableGroupRatios, func(name string, _ float64) bool {
+		_, public := published[name]
+		_, allowed := usable[name]
+		return name == "" || name == "auto" || !public || !allowed
+	})
+
 	return &userGroupConfigResponse{
 		UserID:                 user.Id,
 		Username:               user.Username,
@@ -505,7 +516,7 @@ func buildUserGroupConfig(userID int) (*userGroupConfigResponse, error) {
 			Limits: rateLimit.Limits,
 			Models: rateLimit.Models,
 		},
-		AvailableGroupRatios: ratio_setting.GetGroupRatioCopy(),
+		AvailableGroupRatios: availableGroupRatios,
 		GroupUserCount:       groupUserCount,
 	}, nil
 }
