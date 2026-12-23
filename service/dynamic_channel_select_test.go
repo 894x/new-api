@@ -170,7 +170,7 @@ func TestActiveRecoveryProbeRejectsExpiredLeaseBeforeDispatchAndPublish(t *testi
 }
 
 func TestActiveRecoveryAlsoFiltersNonStreamingRequests(t *testing.T) {
-	for _, mode := range []string{"legacy", model.RoutingModeSmart, model.RoutingModeDiscount} {
+	for _, mode := range []string{"legacy", model.RoutingModeSmart} {
 		t.Run(mode, func(t *testing.T) {
 			db := setupChannelSelectAutoGroupsTest(t)
 			configureDynamicRoutingForTest(t, true)
@@ -189,15 +189,10 @@ func TestActiveRecoveryAlsoFiltersNonStreamingRequests(t *testing.T) {
 			controller.Observe(dynamicrouting.ObservationKey{ChannelID: 3911, Model: name}, dynamicrouting.Sample{ObservedAt: now, HardFailure: true})
 			key := dynamicrouting.RouteKey{Group: "default", Model: name}
 			candidates := []dynamicrouting.Candidate{{ChannelID: 3911, Priority: 100}, {ChannelID: 3912, Priority: 10}}
-			if mode == model.RoutingModeDiscount {
-				decision := controller.SelectDiscountAvoiding(key, candidates, nil, dynamicrouting.DiscountLimits{MaxTTFT: 15 * time.Second, MaxTPOT: 200 * time.Millisecond}, now)
-				assert.NotEqual(t, 3911, decision.SelectedChannelID)
-			} else {
-				controller.Select(key, candidates, now)
-			}
-			discount := mode == model.RoutingModeDiscount
-			assert.True(t, controller.IsRecovering(key, discount, 3911, now))
-			assert.False(t, controller.IsRecovering(key, !discount, 3911, now), "recovery state remains scoped to the selected strategy")
+			decision := controller.Select(key, candidates, now)
+			assert.NotEqual(t, 3911, decision.SelectedChannelID)
+			assert.True(t, controller.IsRecovering(key, 3911, now))
+			assert.False(t, controller.IsRecovering(dynamicrouting.RouteKey{Group: "vip", Model: name}, 3911, now), "recovery stays scoped to its route")
 			ctx := newChannelSelectContext()
 			param := &RetryParam{Ctx: ctx, ModelName: name, TokenGroup: "default", RequestPath: "/v1/chat/completions", DynamicRoutingEligible: false}
 			selected, _, err := CacheGetRandomSatisfiedChannel(param)
@@ -622,7 +617,7 @@ func TestRoutingMonitorFiltersOtherUsersAndKeepsInheritedBase(t *testing.T) {
 	encoded, err := common.Marshal(user)
 	require.NoError(t, err)
 	assert.Contains(t, string(encoded), `"ttft_ms":null`)
-	assert.Contains(t, string(encoded), `"effective_cost_discount":null`)
+	assert.NotContains(t, string(encoded), `"effective_cost_discount"`)
 	assert.NotContains(t, string(encoded), "user:34")
 }
 
@@ -636,9 +631,10 @@ func TestRoutingMonitorRedisIncludesFreshNodesAndExcludesExpiredSnapshots(t *tes
 	t.Cleanup(func() { common.RDB, common.RedisEnabled = previousClient, previousEnabled })
 	now := time.Now()
 	remote := RoutingMonitorNode{ID: "remote-instance", Name: "gateway-02", UpdatedAt: now.UnixMilli(), Routes: []dynamicrouting.RouteSnapshot{
-		{Group: "default", Model: "m", Policy: "", Mode: "discount"},
-		{Group: "default", Model: "m", Policy: "user:12", Mode: "discount"},
-		{Group: "default", Model: "m", Policy: "user:34", Mode: "discount"},
+		{Group: "default", Model: "m", Policy: "", Mode: "smart"},
+		{Group: "default", Model: "m", Policy: "user:12", Mode: "smart"},
+		{Group: "default", Model: "m", Policy: "user:34", Mode: "smart"},
+		{Group: "default", Model: "m", Mode: "discount"},
 	}}
 	require.NoError(t, publishRoutingMonitorNode(context.Background(), client, remote))
 	stale := RoutingMonitorNode{ID: "stale-instance", Name: "stale", UpdatedAt: now.Add(-time.Minute).UnixMilli(), Routes: []dynamicrouting.RouteSnapshot{}}

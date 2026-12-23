@@ -34,48 +34,6 @@ func ListChannelSelectionCandidates(group, model string, filters ChannelSelectio
 	return result, nil
 }
 
-// ResolveChannelSelectionDiscounts uses the actual matched ability model, including
-// normalized-model fallback. Bulk reads avoid a query for every candidate and
-// observe discount edits without waiting for a process-local channel cache sync.
-func ResolveChannelSelectionDiscounts(candidates []Ability) (map[int]*float64, error) {
-	result := make(map[int]*float64, len(candidates))
-	if len(candidates) == 0 {
-		return result, nil
-	}
-	ids := make([]int, 0, len(candidates))
-	models := make([]string, 0, len(candidates))
-	for _, candidate := range candidates {
-		ids = append(ids, candidate.ChannelId)
-		if !slices.Contains(models, candidate.Model) {
-			models = append(models, candidate.Model)
-		}
-	}
-	var channels []Channel
-	if err := DB.Select("id", "cost_discount").Where("id IN ?", ids).Find(&channels).Error; err != nil {
-		return nil, err
-	}
-	for _, channel := range channels {
-		result[channel.Id] = channel.CostDiscount
-	}
-	var overrides []ChannelModelOverride
-	if err := DB.Select("channel_id", "model", "cost_discount", "cost_unit", "cost_price").Where("channel_id IN ? AND model IN ?", ids, models).Find(&overrides).Error; err != nil {
-		return nil, err
-	}
-	byModel := make(map[string]map[int]*float64)
-	for _, override := range overrides {
-		if byModel[override.Model] == nil {
-			byModel[override.Model] = make(map[int]*float64)
-		}
-		byModel[override.Model][override.ChannelId] = override.effectiveDiscount(result[override.ChannelId])
-	}
-	for _, candidate := range candidates {
-		if discount, ok := byModel[candidate.Model][candidate.ChannelId]; ok {
-			result[candidate.ChannelId] = discount
-		}
-	}
-	return result, nil
-}
-
 // ResolveChannelModelRateLimits returns the selected ability's identity with
 // its limits so aliases cannot create independent windows for the same rule.
 func ResolveChannelModelRateLimits(channel *Channel, publicModel string) (string, int64, int64, error) {

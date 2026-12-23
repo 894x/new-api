@@ -34,24 +34,16 @@ type Config struct {
 }
 
 type RouteKey struct {
-	Group         string
-	Model         string
-	Policy        string
-	discountFirst bool
-	priorityOnly  bool
-}
-
-// DiscountLimits defines the service quality required before cost takes precedence.
-type DiscountLimits struct {
-	MaxTTFT time.Duration
-	MaxTPOT time.Duration
+	Group        string
+	Model        string
+	Policy       string
+	priorityOnly bool
 }
 
 type Candidate struct {
-	ChannelID    int
-	Priority     int64
-	Weight       uint
-	CostDiscount *float64
+	ChannelID int
+	Priority  int64
+	Weight    uint
 	// PrefixMatchedBytes is request-local and does not change route shares or
 	// the candidate fingerprint. It prefers warm peers within a healthy tier.
 	PrefixMatchedBytes int
@@ -116,23 +108,21 @@ type selectionState struct {
 }
 
 type routeState struct {
-	shares         map[int]float64
-	probes         map[int]bool
-	candidates     map[int]candidateFingerprint
-	degraded       map[int]bool
-	ejections      map[int]hardEjection
-	backoffs       map[int]hardFailureBackoff
-	lastChanged    time.Time
-	lastAccess     time.Time
-	discountLimits DiscountLimits
-	config         Config
-	configured     bool
+	shares      map[int]float64
+	probes      map[int]bool
+	candidates  map[int]candidateFingerprint
+	degraded    map[int]bool
+	ejections   map[int]hardEjection
+	backoffs    map[int]hardFailureBackoff
+	lastChanged time.Time
+	lastAccess  time.Time
+	config      Config
+	configured  bool
 }
 
 type candidateFingerprint struct {
 	priority int64
 	weight   uint
-	discount float64
 }
 
 type hardEjection struct {
@@ -357,7 +347,7 @@ func (c *Controller) UpdateConfig(config Config) error {
 }
 
 func (c *Controller) Select(key RouteKey, candidates []Candidate, now time.Time) Decision {
-	return c.selectAvoiding(key, candidates, nil, now, DiscountLimits{})
+	return c.selectAvoiding(key, candidates, nil, now)
 }
 
 // SelectAvoiding makes a routing decision without selecting any channel in
@@ -369,36 +359,18 @@ func (c *Controller) SelectAvoiding(
 	excludedChannelIDs map[int]struct{},
 	now time.Time,
 ) Decision {
-	return c.selectAvoiding(key, candidates, excludedChannelIDs, now, DiscountLimits{})
-}
-
-// SelectDiscountAvoiding shares health, exploration and fair selection with smart
-// routing, but only moves traffic away from cheap channels when quality fails.
-func (c *Controller) SelectDiscountAvoiding(key RouteKey, candidates []Candidate, excludedChannelIDs map[int]struct{}, limits DiscountLimits, now time.Time) Decision {
-	if limits.MaxTTFT <= 0 || limits.MaxTPOT <= 0 {
-		return Decision{}
-	}
-	key.discountFirst = true
-	return c.selectAvoiding(key, candidates, excludedChannelIDs, now, limits)
+	return c.selectAvoiding(key, candidates, excludedChannelIDs, now)
 }
 
 // SelectConfiguredAvoiding applies validated pool tuning to this decision only.
 // Observations stay shared, while allocation and failure recovery remain scoped
-// to the route. A nil limits value selects the normal smart strategy.
-func (c *Controller) SelectConfiguredAvoiding(key RouteKey, candidates []Candidate, excludedChannelIDs map[int]struct{}, now time.Time, config Config, limits *DiscountLimits) (Decision, error) {
+// to the route.
+func (c *Controller) SelectConfiguredAvoiding(key RouteKey, candidates []Candidate, excludedChannelIDs map[int]struct{}, now time.Time, config Config) (Decision, error) {
 	normalized, err := normalizeConfig(config)
 	if err != nil {
 		return Decision{}, err
 	}
-	discountLimits := DiscountLimits{}
-	if limits != nil {
-		if limits.MaxTTFT <= 0 || limits.MaxTPOT <= 0 {
-			return Decision{}, errors.New("discount latency limits must be positive")
-		}
-		key.discountFirst = true
-		discountLimits = *limits
-	}
-	return c.selectAvoiding(key, candidates, excludedChannelIDs, now, discountLimits, normalized), nil
+	return c.selectAvoiding(key, candidates, excludedChannelIDs, now, normalized), nil
 }
 
 func (c *Controller) selectAvoiding(
@@ -406,7 +378,6 @@ func (c *Controller) selectAvoiding(
 	candidates []Candidate,
 	excludedChannelIDs map[int]struct{},
 	now time.Time,
-	limits DiscountLimits,
 	configs ...Config,
 ) (decision Decision) {
 	c.mu.Lock()
@@ -431,9 +402,6 @@ func (c *Controller) selectAvoiding(
 
 	ordered := deduplicateCandidates(candidates)
 	sort.Slice(ordered, func(i, j int) bool {
-		if key.discountFirst && candidateDiscount(ordered[i]) != candidateDiscount(ordered[j]) {
-			return candidateDiscount(ordered[i]) < candidateDiscount(ordered[j])
-		}
 		if ordered[i].Priority != ordered[j].Priority {
 			return ordered[i].Priority > ordered[j].Priority
 		}
@@ -444,7 +412,7 @@ func (c *Controller) selectAvoiding(
 	mainCandidates := make([]Candidate, 0, len(ordered))
 	probeCandidates := make([]Candidate, 0, len(ordered))
 	for _, candidate := range ordered {
-		if sameCandidateTier(candidate, ordered[0], key.discountFirst) {
+		if candidate.Priority == ordered[0].Priority {
 			mainCandidates = append(mainCandidates, candidate)
 		} else {
 			probeCandidates = append(probeCandidates, candidate)
@@ -481,7 +449,7 @@ func (c *Controller) selectAvoiding(
 			}
 		}
 	}
-	if !exists || !candidateFingerprintMatches(state, ordered) || state.discountLimits != limits {
+	if !exists || !candidateFingerprintMatches(state, ordered) {
 		ejections := make(map[int]hardEjection, len(ordered))
 		backoffs := make(map[int]hardFailureBackoff)
 		var previousShares map[int]float64
@@ -499,16 +467,15 @@ func (c *Controller) selectAvoiding(
 			backoffs = make(map[int]hardFailureBackoff)
 		}
 		state = &routeState{
-			shares:         make(map[int]float64, len(initial)),
-			probes:         make(map[int]bool, len(initial)),
-			candidates:     make(map[int]candidateFingerprint, len(ordered)),
-			degraded:       make(map[int]bool, len(ordered)),
-			ejections:      ejections,
-			backoffs:       backoffs,
-			lastAccess:     now,
-			discountLimits: limits,
-			config:         config,
-			configured:     len(configs) > 0,
+			shares:     make(map[int]float64, len(initial)),
+			probes:     make(map[int]bool, len(initial)),
+			candidates: make(map[int]candidateFingerprint, len(ordered)),
+			degraded:   make(map[int]bool, len(ordered)),
+			ejections:  ejections,
+			backoffs:   backoffs,
+			lastAccess: now,
+			config:     config,
+			configured: len(configs) > 0,
 		}
 		for _, allocation := range initial {
 			state.shares[allocation.ChannelID] = allocation.Share
@@ -544,7 +511,6 @@ func (c *Controller) selectAvoiding(
 			state.candidates[candidate.ChannelID] = candidateFingerprint{
 				priority: candidate.Priority,
 				weight:   candidate.Weight,
-				discount: candidateDiscount(candidate),
 			}
 		}
 		c.routes[key] = state
@@ -605,35 +571,20 @@ func (c *Controller) selectAvoiding(
 		}
 
 		effectiveRatio := measurement.ratio
-		if key.discountFirst {
-			// A more expensive channel being faster is not a quality violation.
-			effectiveRatio = 0
-			if measurement.hasTTFT {
-				effectiveRatio = float64(measurement.ttft) / float64(limits.MaxTTFT)
+		for _, possible := range ordered {
+			if possible.ChannelID == candidate.ChannelID {
+				continue
 			}
-			if measurement.hasTPOT {
-				effectiveRatio = max(effectiveRatio, float64(measurement.tpot)/float64(limits.MaxTPOT))
+			possibleMeasurement := measurements[possible.ChannelID]
+			if !possibleMeasurement.verified || possibleMeasurement.hardFail {
+				continue
 			}
-			effectiveRatio *= config.DegradationThreshold
-		} else {
-			for _, possible := range ordered {
-				if possible.ChannelID == candidate.ChannelID {
-					continue
-				}
-				possibleMeasurement := measurements[possible.ChannelID]
-				if !possibleMeasurement.verified || possibleMeasurement.hardFail {
-					continue
-				}
-				if gap, better := performanceGap(measurement, possibleMeasurement, config.CandidateAdvantage); better && gap > effectiveRatio {
-					effectiveRatio = gap
-				}
+			if gap, better := performanceGap(measurement, possibleMeasurement, config.CandidateAdvantage); better && gap > effectiveRatio {
+				effectiveRatio = gap
 			}
 		}
 		effectiveRatios[candidate.ChannelID] = effectiveRatio
 		isDegraded := effectiveRatio >= config.DegradationThreshold
-		if key.discountFirst {
-			isDegraded = effectiveRatio > config.DegradationThreshold
-		}
 		if state.degraded[candidate.ChannelID] && (!measurement.verified || effectiveRatio > config.RecoveryThreshold) {
 			isDegraded = true
 		}
@@ -657,14 +608,6 @@ func (c *Controller) selectAvoiding(
 			probeFloors[allocation.ChannelID] = allocation.Share
 		}
 	}
-	if key.discountFirst {
-		// Even the original cheapest primary needs samples after shedding traffic.
-		all := make(map[int]bool, len(ordered))
-		for _, candidate := range ordered {
-			all[candidate.ChannelID] = true
-		}
-		probeFloors = probeFloorsForCandidates(ordered, all, config.ProbeFraction)
-	}
 	for _, candidate := range ordered {
 		measurement := measurements[candidate.ChannelID]
 		if !degraded[candidate.ChannelID] {
@@ -680,10 +623,7 @@ func (c *Controller) selectAvoiding(
 			if !possibleMeasurement.verified || possibleMeasurement.hardFail || degraded[possible.ChannelID] || probeEjected[possible.ChannelID] {
 				continue
 			}
-			if key.discountFirst && len(receivers) > 0 && !sameCandidateTier(possible, receivers[0], true) {
-				continue
-			}
-			if key.discountFirst || measurement.hardFail || candidateOutperforms(measurement, possibleMeasurement, config.CandidateAdvantage) {
+			if measurement.hardFail || candidateOutperforms(measurement, possibleMeasurement, config.CandidateAdvantage) {
 				receivers = append(receivers, possible)
 			}
 		}
@@ -692,7 +632,7 @@ func (c *Controller) selectAvoiding(
 				if possible.ChannelID == candidate.ChannelID || measurements[possible.ChannelID].hardFail || probeEjected[possible.ChannelID] {
 					continue
 				}
-				if len(receivers) == 0 || sameCandidateTier(possible, receivers[0], key.discountFirst) {
+				if len(receivers) == 0 || possible.Priority == receivers[0].Priority {
 					receivers = append(receivers, possible)
 				}
 			}
@@ -712,7 +652,7 @@ func (c *Controller) selectAvoiding(
 			unload = 1 - (1-unload)*(1-unload*severity)
 		}
 		movableShare := state.shares[candidate.ChannelID]
-		if !measurement.hardFail && (key.discountFirst || state.probes[candidate.ChannelID]) {
+		if !measurement.hardFail && state.probes[candidate.ChannelID] {
 			movableShare -= probeFloors[candidate.ChannelID]
 		}
 		if movableShare < 0 {
@@ -723,26 +663,18 @@ func (c *Controller) selectAvoiding(
 			continue
 		}
 		state.shares[candidate.ChannelID] -= moved
-		if key.discountFirst && !measurement.hardFail && state.shares[candidate.ChannelID] <= probeFloors[candidate.ChannelID]+1e-9 {
-			state.probes[candidate.ChannelID] = true
-		}
 		for _, allocation := range allocateByWeight(receivers, moved, false) {
 			state.shares[allocation.ChannelID] += allocation.Share
 			state.probes[allocation.ChannelID] = false
 		}
 		changed = true
 	}
-	recoveryTarget := initial
-	if key.discountFirst {
-		recoveryTarget = discountRecoveryTarget(ordered, state, degraded, measurements, probeEjected, config.ProbeFraction)
-		changed = recoverRouteShares(state, recoveryTarget, config.RecoveryStep) || changed
-	}
 	if changed {
 		state.lastChanged = now
-	} else if !key.discountFirst && len(degraded) == 0 && recoverRouteShares(state, initial, config.RecoveryStep) {
+	} else if len(degraded) == 0 && recoverRouteShares(state, initial, config.RecoveryStep) {
 		state.lastChanged = now
 	}
-	for _, target := range recoveryTarget {
+	for _, target := range initial {
 		backoff, exists := state.backoffs[target.ChannelID]
 		if !exists || backoff.recoveredAt.IsZero() || degraded[target.ChannelID] || math.Abs(state.shares[target.ChannelID]-target.Share) > 1e-9 {
 			continue
@@ -913,7 +845,7 @@ func (c *Controller) completeDecisionLocked(
 			}
 			bestPrefix := selectedCandidate.PrefixMatchedBytes
 			for _, candidate := range candidates {
-				if warmEligible[candidate.ChannelID] && sameCandidateTier(candidate, selectedCandidate, key.discountFirst) &&
+				if warmEligible[candidate.ChannelID] && candidate.Priority == selectedCandidate.Priority &&
 					candidate.PrefixMatchedBytes > bestPrefix {
 					selected, bestPrefix = candidate.ChannelID, candidate.PrefixMatchedBytes
 				}
@@ -1199,59 +1131,13 @@ func allocationsFromState(candidates []Candidate, state *routeState) []Allocatio
 	return allocations
 }
 
-// Unknown cost ranks behind every configured discount, including explicit zero.
-func candidateDiscount(candidate Candidate) float64 {
-	if candidate.CostDiscount == nil || !finiteFloat(*candidate.CostDiscount) || *candidate.CostDiscount < 0 || *candidate.CostDiscount > 1 {
-		return 2
-	}
-	return *candidate.CostDiscount
-}
-
-func sameCandidateTier(left, right Candidate, discountFirst bool) bool {
-	return left.Priority == right.Priority && (!discountFirst || candidateDiscount(left) == candidateDiscount(right))
-}
-
-// Recovery targets the cheapest usable tier. Degraded probes do not block it.
-func discountRecoveryTarget(ordered []Candidate, state *routeState, degraded map[int]bool, measurements map[int]channelMeasurement, ejected map[int]bool, probeShare float64) []Allocation {
-	main := make([]Candidate, 0, len(ordered))
-	probes := make([]Candidate, 0, len(ordered))
-	for _, candidate := range ordered {
-		if measurements[candidate.ChannelID].hardFail {
-			continue
-		}
-		if !degraded[candidate.ChannelID] && !ejected[candidate.ChannelID] && (len(main) == 0 || sameCandidateTier(candidate, main[0], true)) {
-			main = append(main, candidate)
-		} else {
-			probes = append(probes, candidate)
-		}
-	}
-	if len(main) == 0 {
-		return nil
-	}
-	allocations := allocateByWeight(probes, probeShare, true)
-	reserved := 0.0
-	for i := range allocations {
-		id := allocations[i].ChannelID
-		if degraded[id] || ejected[id] {
-			// Preserve health probe floors instead of repeatedly restoring and
-			// shedding their traffic while a cheap primary is recovering.
-			allocations[i].Share = state.shares[id]
-		}
-		reserved += allocations[i].Share
-	}
-	if reserved >= 1 {
-		return nil
-	}
-	return append(allocateByWeight(main, 1-reserved, false), allocations...)
-}
-
 func candidateFingerprintMatches(state *routeState, candidates []Candidate) bool {
 	if len(state.candidates) != len(candidates) {
 		return false
 	}
 	for _, candidate := range candidates {
 		fingerprint, exists := state.candidates[candidate.ChannelID]
-		if !exists || fingerprint.priority != candidate.Priority || fingerprint.weight != candidate.Weight || fingerprint.discount != candidateDiscount(candidate) {
+		if !exists || fingerprint.priority != candidate.Priority || fingerprint.weight != candidate.Weight {
 			return false
 		}
 	}
@@ -1295,7 +1181,7 @@ func isolateRecoveringChannels(state *routeState, candidates []Candidate, probeS
 	}
 	main, probes := []Candidate{}, []Candidate{}
 	for _, candidate := range available {
-		if sameCandidateTier(candidate, available[0], state.discountLimits != (DiscountLimits{})) {
+		if candidate.Priority == available[0].Priority {
 			main = append(main, candidate)
 		} else {
 			probes = append(probes, candidate)

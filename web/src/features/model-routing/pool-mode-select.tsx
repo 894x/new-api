@@ -26,13 +26,17 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-import { ROUTING_MODE_LABELS, type RoutingMode } from './api'
+import {
+  isRoutingMode,
+  ROUTING_MODES,
+  ROUTING_MODE_LABELS,
+  type RoutingMode,
+} from './routing-mode'
 
 export function PoolModeSelect(props: {
   value: RoutingMode
   onChange: (mode: RoutingMode) => void
   disabled?: boolean
-  video?: boolean
   inherited?: boolean
   onInherit?: () => void
 }) {
@@ -42,7 +46,7 @@ export function PoolModeSelect(props: {
       value={props.inherited ? 'inherit' : props.value}
       onValueChange={(value) => {
         if (value === 'inherit') props.onInherit?.()
-        if (value === 'priority' || value === 'smart' || value === 'discount') {
+        if (isRoutingMode(value)) {
           props.onChange(value)
         }
       }}
@@ -62,13 +66,11 @@ export function PoolModeSelect(props: {
         {props.onInherit && (
           <SelectItem value='inherit'>{t('Inherit strategy')}</SelectItem>
         )}
-        <SelectItem value='priority'>{t('Priority routing')}</SelectItem>
-        <SelectItem value='smart'>{t('Smart routing')}</SelectItem>
-        {!props.video && (
-          <SelectItem value='discount'>
-            {t('Discount-first routing')}
+        {ROUTING_MODES.map((mode) => (
+          <SelectItem key={mode} value={mode}>
+            {t(ROUTING_MODE_LABELS[mode])}
           </SelectItem>
-        )}
+        ))}
       </SelectContent>
     </Select>
   )

@@ -334,7 +334,7 @@ test('fullscreen contains the filters, routing content and pagination and restor
   expect(fullscreen).toHaveFocus()
 })
 
-test('discount-first filtering requests only pools using the selected strategy', async () => {
+test('strategy filtering offers only priority and smart routing', async () => {
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
@@ -350,12 +350,15 @@ test('discount-first filtering requests only pools using the selected strategy',
   await userEvent.click(
     await screen.findByRole('combobox', { name: 'Filter scheduling strategy' })
   )
-  await userEvent.click(
-    await screen.findByRole('option', { name: 'Discount-first routing' })
-  )
+  const smart = await screen.findByRole('option', { name: 'Smart routing' })
+  expect(screen.getByRole('option', { name: 'Priority routing' })).toBeVisible()
+  expect(
+    screen.queryByRole('option', { name: 'Discount-first routing' })
+  ).not.toBeInTheDocument()
+  await userEvent.click(smart)
   await waitFor(() =>
     expect(get).toHaveBeenCalledWith('/api/channel/routing-pools', {
-      params: expect.objectContaining({ mode: 'discount' }),
+      params: expect.objectContaining({ mode: 'smart' }),
     })
   )
 })

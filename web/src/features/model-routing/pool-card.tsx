@@ -51,14 +51,12 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import {
   deleteRoutingPool,
-  DEFAULT_DISCOUNT_LIMITS,
   getRoutingPool,
   retryTimesOverrideSchema,
   routingPoolKeys,
   saveRoutingPool,
   type RoutingPoolView,
 } from './api'
-import { DiscountRoutingFields } from './discount-routing-fields'
 import { earlyChunkPoolSchema } from './early-chunk'
 import { EarlyChunkSettings } from './early-chunk-settings'
 import { mediaRetrySchema } from './media-retry'
@@ -68,10 +66,11 @@ import { PoolChannelList } from './pool-channel-list'
 import { PoolModeSelect } from './pool-mode-select'
 import { PoolMonitorDisplay } from './pool-monitor-display'
 import { PoolTuningPanel } from './pool-tuning-panel'
+import { ROUTING_MODES } from './routing-mode'
 import { VideoPoolControl } from './video-pool-control'
 
 const poolFormSchema = z.object({
-  mode: z.enum(['priority', 'smart', 'discount']),
+  mode: z.enum(ROUTING_MODES),
   tuning: z
     .object(dynamicRoutingSettingsSchema.shape)
     .omit({ enabled: true })
@@ -81,8 +80,6 @@ const poolFormSchema = z.object({
       chat_early_chunk: earlyChunkPoolSchema.optional(),
       media_retry: mediaRetrySchema.optional(),
     }),
-  max_ttft_ms: z.number().int().min(1).max(3600000),
-  max_tpot_ms: z.number().int().min(1).max(60000),
   channels: z
     .array(
       z.object({
@@ -130,10 +127,6 @@ export function PoolCard(props: {
       mode: props.pool.mode,
       tuning: props.pool.tuning ?? {},
       channels: props.pool.channels,
-      max_ttft_ms:
-        props.pool.max_ttft_ms || DEFAULT_DISCOUNT_LIMITS.max_ttft_ms,
-      max_tpot_ms:
-        props.pool.max_tpot_ms || DEFAULT_DISCOUNT_LIMITS.max_tpot_ms,
     },
   })
   const values = form.watch()
@@ -160,10 +153,6 @@ export function PoolCard(props: {
         mode: props.pool.mode,
         tuning: props.pool.tuning ?? {},
         channels: props.pool.channels,
-        max_ttft_ms:
-          props.pool.max_ttft_ms || DEFAULT_DISCOUNT_LIMITS.max_ttft_ms,
-        max_tpot_ms:
-          props.pool.max_tpot_ms || DEFAULT_DISCOUNT_LIMITS.max_tpot_ms,
       })
     }
   }, [
@@ -172,8 +161,6 @@ export function PoolCard(props: {
     form,
     props.pool.mode,
     props.pool.channels,
-    props.pool.max_ttft_ms,
-    props.pool.max_tpot_ms,
     props.pool.tuning,
   ])
   const candidates = useQuery({
@@ -200,8 +187,6 @@ export function PoolCard(props: {
       return saveRoutingPool({
         ...props.pool,
         ...data,
-        max_ttft_ms: data.mode === 'discount' ? data.max_ttft_ms : 0,
-        max_tpot_ms: data.mode === 'discount' ? data.max_tpot_ms : 0,
       })
     },
     onSuccess: async (pool) => {
@@ -209,8 +194,6 @@ export function PoolCard(props: {
         mode: pool.mode,
         tuning: pool.tuning ?? {},
         channels: pool.channels,
-        max_ttft_ms: pool.max_ttft_ms || DEFAULT_DISCOUNT_LIMITS.max_ttft_ms,
-        max_tpot_ms: pool.max_tpot_ms || DEFAULT_DISCOUNT_LIMITS.max_tpot_ms,
       })
       toast.success(t('Saved successfully'))
       await Promise.all([
@@ -456,12 +439,6 @@ export function PoolCard(props: {
                 'xl:min-h-0 xl:flex-1 xl:overflow-y-auto'
             )}
           >
-            {(form.formState.errors.max_ttft_ms ||
-              form.formState.errors.max_tpot_ms) && (
-              <p role='alert' className='text-destructive text-sm'>
-                {t('Enter valid positive latency limits in milliseconds.')}
-              </p>
-            )}
             {values.channels.length === 0 ? (
               <p
                 role='status'
@@ -586,12 +563,6 @@ export function PoolCard(props: {
                     mode: props.pool.mode,
                     tuning: props.pool.tuning ?? {},
                     channels: props.pool.channels,
-                    max_ttft_ms:
-                      props.pool.max_ttft_ms ||
-                      DEFAULT_DISCOUNT_LIMITS.max_ttft_ms,
-                    max_tpot_ms:
-                      props.pool.max_tpot_ms ||
-                      DEFAULT_DISCOUNT_LIMITS.max_tpot_ms,
                   })
                 }
               >
@@ -634,17 +605,6 @@ export function PoolCard(props: {
               disabled={disabled}
               onChange={(mode) => {
                 form.setValue('mode', mode, { shouldDirty: true })
-                if (mode !== 'discount') {
-                  form.setValue(
-                    'max_ttft_ms',
-                    DEFAULT_DISCOUNT_LIMITS.max_ttft_ms
-                  )
-                  form.setValue(
-                    'max_tpot_ms',
-                    DEFAULT_DISCOUNT_LIMITS.max_tpot_ms
-                  )
-                  form.clearErrors(['max_ttft_ms', 'max_tpot_ms'])
-                }
               }}
             />
             <p className='text-muted-foreground text-sm'>
@@ -652,24 +612,6 @@ export function PoolCard(props: {
                 'Smart routing ranks image generation and editing channels separately by recent success rate and completion time. Streaming text uses first-token latency, output speed and failures.'
               )}
             </p>
-            {values.mode === 'discount' && (
-              <DiscountRoutingFields
-                maxTTFT={values.max_ttft_ms}
-                maxTPOT={values.max_tpot_ms}
-                disabled={disabled}
-                onChange={(field, value) =>
-                  form.setValue(field, value, { shouldDirty: true })
-                }
-                invalidTTFT={!!form.formState.errors.max_ttft_ms}
-                invalidTPOT={!!form.formState.errors.max_tpot_ms}
-              />
-            )}
-            {(form.formState.errors.max_ttft_ms ||
-              form.formState.errors.max_tpot_ms) && (
-              <p role='alert' className='text-destructive text-sm'>
-                {t('Enter valid positive latency limits in milliseconds.')}
-              </p>
-            )}
             <p className='text-muted-foreground text-sm'>
               {t('Save the card to apply strategy changes.')}
             </p>

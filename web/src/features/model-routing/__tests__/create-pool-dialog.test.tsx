@@ -107,7 +107,7 @@ async function chooseIdentity() {
   await userEvent.click(await screen.findByRole('option', { name: 'kimi-k3' }))
 }
 
-test.each(['smart', 'discount'] as const)(
+test.each(['priority', 'smart'] as const)(
   'administrators create a pool with the %s strategy and its required settings',
   async (mode) => {
     vi.spyOn(api, 'get').mockImplementation(async (url) => ({
@@ -150,7 +150,7 @@ test.each(['smart', 'discount'] as const)(
     )
     await userEvent.click(
       await screen.findByRole('option', {
-        name: mode === 'discount' ? 'Discount-first routing' : 'Smart routing',
+        name: mode === 'priority' ? 'Priority routing' : 'Smart routing',
       })
     )
     await waitFor(() =>
@@ -162,9 +162,6 @@ test.each(['smart', 'discount'] as const)(
         routing_group: 'standard',
         model: 'kimi-k3',
         mode,
-        ...(mode === 'discount'
-          ? { max_ttft_ms: 15000, max_tpot_ms: 200 }
-          : {}),
         revision: '',
         channels: [{ channel_id: 1, priority: 0, weight: 0, enabled: true }],
       })

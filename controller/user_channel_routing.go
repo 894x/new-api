@@ -58,8 +58,6 @@ type userChannelRoutingResponse struct {
 	StrategyUserOverride bool                                `json:"strategy_user_override"`
 	MediaRetry           *dynamic_routing_setting.MediaRetry `json:"media_retry,omitempty"`
 	EarlyChunk           *chat_early_chunk_setting.Pool      `json:"early_chunk,omitempty"`
-	MaxTTFTMS            int64                               `json:"max_ttft_ms"`
-	MaxTPOTMS            int64                               `json:"max_tpot_ms"`
 	Configured           bool                                `json:"configured"`
 	PoolChannels         []model.ModelRoutingPoolChannel     `json:"pool_channels,omitempty"`
 }
@@ -350,7 +348,7 @@ func GetUserChannelRouting(c *gin.Context) {
 			return
 		}
 		if strategy != nil {
-			response.Mode, response.MaxTTFTMS, response.MaxTPOTMS = strategy.Mode, strategy.MaxTTFTMS, strategy.MaxTPOTMS
+			response.Mode = strategy.Mode
 			response.StrategyUserOverride = strategy.UserId > 0
 		}
 		resolved, err := param.UserChannelRoutingForGroup(routingGroup)

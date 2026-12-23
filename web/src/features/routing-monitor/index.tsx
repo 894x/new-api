@@ -173,7 +173,7 @@ export default function RoutingMonitorWorkspace(
       className={stateClassName}
       title={t('No routing observations')}
       description={t(
-        'Priority routing requests and streaming requests using smart or discount-first routing will appear here.'
+        'Priority routing requests and streaming requests using smart routing will appear here.'
       )}
     />
   )

@@ -340,10 +340,6 @@ func testUpstreamCost(t *testing.T, db *gorm.DB, channelID int) {
 	assert.Nil(t, routes[0].EffectiveCostDiscount)
 	assert.Equal(t, CostPerSecond, routes[0].CostUnit)
 	assert.Equal(t, common.GetPointer(0.15), routes[0].CostPrice)
-	discounts, err := ResolveChannelSelectionDiscounts([]Ability{{ChannelId: channelID, Model: "model-a"}})
-	require.NoError(t, err)
-	assert.Nil(t, discounts[channelID])
-
 	at := time.Date(2026, 11, 12, 12, 0, 0, 0, time.UTC).Unix()
 	task := Task{ID: 42, Status: TaskStatusSubmitted, ChannelId: channelID, Quota: 1000000, FinishTime: at}
 	task.PrivateData.BillingContext = &TaskBillingContext{OriginModelName: "model-a", ChargeState: TaskChargeStateCharged, OtherRatios: map[string]float64{"seconds": 10}, GroupRatio: 0.5}

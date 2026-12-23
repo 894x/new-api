@@ -30,7 +30,6 @@ export interface MonitorChannel {
   active: boolean
   priority: number
   weight: number
-  effective_cost_discount: number | null
   target_share: number
   selection_count: number
   selected_share: number
@@ -79,7 +78,7 @@ export interface MonitorRoute {
   group: string
   model: string
   policy: string
-  mode: 'priority' | 'smart' | 'discount'
+  mode: 'priority' | 'smart'
   dynamic: boolean
   last_seen: number
   window_seconds: number

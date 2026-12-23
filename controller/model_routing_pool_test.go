@@ -74,7 +74,7 @@ func TestRoutingPoolTuningDatabaseMatrix(t *testing.T) {
 				require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.ChannelModelOverride{}, &model.UserChannelRoutingOverride{}, &model.UserGroupChannelRoutingOverride{}, &model.Option{}))
 				if upgrade {
 					require.NoError(t, db.AutoMigrate(&preTuningRoutingPool{}))
-					require.NoError(t, db.Create(&preTuningRoutingPool{RoutingGroup: "legacy", Model: "legacy-model", Mode: model.RoutingModeDiscount, Revision: "legacy-revision", ChannelsJSON: "[]", MaxTTFTMS: 4000, MaxTPOTMS: 100}).Error)
+					require.NoError(t, db.Create(&preTuningRoutingPool{RoutingGroup: "legacy", Model: "legacy-model", Mode: "discount", Revision: "legacy-revision", ChannelsJSON: "[]", MaxTTFTMS: 4000, MaxTPOTMS: 100}).Error)
 				}
 				for range 2 {
 					require.NoError(t, db.AutoMigrate(&model.ModelRoutingPool{}))
@@ -196,7 +196,7 @@ func TestRoutingPoolTuningDatabaseMatrix(t *testing.T) {
 	}
 }
 
-func TestDiscountRoutingPoolDatabaseMatrix(t *testing.T) {
+func TestRetiredDiscountRoutingPoolDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		for _, upgrade := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/upgrade_%t", dialect, upgrade), func(t *testing.T) {
@@ -243,91 +243,74 @@ func TestDiscountRoutingPoolDatabaseMatrix(t *testing.T) {
 					require.NoError(t, db.Create(&channels[i]).Error)
 					require.NoError(t, channels[i].AddAbilities(nil))
 				}
-				pool := model.ModelRoutingPool{RoutingGroup: "default", Model: "discount-model", Mode: model.RoutingModeDiscount, Channels: []model.ModelRoutingPoolChannel{{ChannelID: 9901, Enabled: true}, {ChannelID: 9902, Priority: 100, Enabled: true}}}
-				require.NoError(t, model.SaveModelRoutingPool(&pool, ""))
-				assert.Equal(t, model.DefaultDiscountMaxTTFTMS, pool.MaxTTFTMS)
-				assert.Equal(t, model.DefaultDiscountMaxTPOTMS, pool.MaxTPOTMS)
-				for range 2 {
-					require.NoError(t, db.AutoMigrate(&model.ModelRoutingPool{}))
-				}
-				loaded, err := model.GetModelRoutingPool("default", "discount-model")
+				pool := model.ModelRoutingPool{RoutingGroup: "default", Model: "discount-model", Mode: "discount", Revision: "existing-revision", MaxTTFTMS: 7000, MaxTPOTMS: 100,
+					ChannelsJSON: `[{"channel_id":9901,"enabled":true,"weight":7},{"channel_id":9902,"enabled":true,"priority":100,"weight":20,"retry_times_override":2}]`}
+				// Simulate an existing installation. Reads keep its revision and
+				// membership and cannot be used to enable cost-based selection.
+				require.NoError(t, db.Create(&pool).Error)
+				loaded, err := model.GetModelRoutingPool(pool.RoutingGroup, pool.Model)
 				require.NoError(t, err)
 				require.NotNil(t, loaded)
+				require.Equal(t, model.RoutingModePriority, loaded.Mode)
 				assert.Equal(t, pool.Revision, loaded.Revision)
-				assert.Equal(t, pool.MaxTTFTMS, loaded.MaxTTFTMS)
-				oldRevision := pool.Revision
-				pool.MaxTTFTMS = 7000
-				require.NoError(t, model.SaveModelRoutingPool(&pool, oldRevision))
-				assert.NotEqual(t, oldRevision, pool.Revision)
-				assert.ErrorIs(t, model.SaveModelRoutingPool(&pool, oldRevision), model.ErrRoutingPoolConflict)
-				pool.MaxTTFTMS = 9000
-				body, err := common.Marshal(pool)
+				require.Len(t, loaded.Channels, 2)
+				assert.EqualValues(t, 20, loaded.Channels[1].Weight)
+				assert.Equal(t, common.GetPointer(2), loaded.Channels[1].RetryTimes)
+				servicePool, err := (&model.RoutingServiceTypePool{ServiceTypeID: 1, RoutingGroup: pool.RoutingGroup, Model: pool.Model, Revision: pool.Revision,
+					ConfigJSON: `{"mode":"discount","channels":[{"channel_id":9902,"priority":100,"weight":20,"enabled":true}]}`}).Decode()
 				require.NoError(t, err)
+				assert.Equal(t, model.RoutingModePriority, servicePool.Mode)
+				assert.Equal(t, pool.Revision, servicePool.Revision)
+				assert.Len(t, servicePool.Channels, 1)
 				response := httptest.NewRecorder()
 				apiCtx, _ := gin.CreateTestContext(response)
-				apiCtx.Request = httptest.NewRequest(http.MethodPut, "/api/channel/routing-pool", strings.NewReader(string(body)))
-				apiCtx.Request.Header.Set("Content-Type", "application/json")
-				SaveModelRoutingPool(apiCtx)
-				require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-				var saved struct {
-					Success bool                   `json:"success"`
-					Data    model.ModelRoutingPool `json:"data"`
-				}
-				require.NoError(t, common.Unmarshal(response.Body.Bytes(), &saved))
-				require.True(t, saved.Success)
-				assert.EqualValues(t, 9000, saved.Data.MaxTTFTMS)
-				pool = saved.Data
-				response = httptest.NewRecorder()
-				apiCtx, _ = gin.CreateTestContext(response)
-				apiCtx.Request = httptest.NewRequest(http.MethodGet, "/api/channel/routing-pools?mode=discount", nil)
+				apiCtx.Request = httptest.NewRequest(http.MethodGet, "/api/channel/routing-pools?mode=priority", nil)
 				ListModelRoutingPools(apiCtx)
-				require.Equal(t, http.StatusOK, response.Code)
-				assert.Contains(t, response.Body.String(), `"mode":"discount"`)
+				require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+				assert.Contains(t, response.Body.String(), `"model":"discount-model"`)
+				assert.NotContains(t, response.Body.String(), `"mode":"discount"`)
+				assert.NotContains(t, response.Body.String(), "max_ttft_ms")
 				assert.NotContains(t, response.Body.String(), "legacy-model")
 				for _, cached := range []bool{false, true} {
 					common.MemoryCacheEnabled = cached
 					model.InitChannelCache()
-					ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
-					param := &service.RetryParam{Ctx: ctx, TokenGroup: "default", ModelName: "discount-model@effort:high", DynamicRoutingEligible: true}
-					selected, _, err := service.CacheGetRandomSatisfiedChannel(param)
-					require.NoError(t, err)
-					require.NotNil(t, selected)
-					assert.Equal(t, 9901, selected.Id)
-					assert.True(t, service.RequestDynamicRoutingEnabled(ctx))
-					param.AttemptedChannelIds = map[int]struct{}{9901: {}}
-					selected, _, err = service.CacheGetRandomSatisfiedChannel(param)
-					require.NoError(t, err)
-					require.NotNil(t, selected)
-					assert.Equal(t, 9902, selected.Id, "retries must exclude the failed cheap channel")
-					// Per-model zero overrides must beat both the channel discount
-					// and cached routing metadata, including normalized model names.
-					require.NoError(t, db.Create(&model.ChannelModelOverride{ChannelId: 9902, Model: "discount-model", CostDiscount: common.GetPointer(0.0)}).Error)
-					param = &service.RetryParam{Ctx: ctx, TokenGroup: "default", ModelName: "discount-model@effort:high", DynamicRoutingEligible: true}
-					selected, _, err = service.CacheGetRandomSatisfiedChannel(param)
-					require.NoError(t, err)
-					require.NotNil(t, selected)
-					assert.Equal(t, 9902, selected.Id)
-					require.NoError(t, db.Where("channel_id = ?", 9902).Delete(&model.ChannelModelOverride{}).Error)
-					// Media/non-streaming retains the explicit priority policy.
-					param = &service.RetryParam{Ctx: ctx, TokenGroup: "default", ModelName: "discount-model"}
-					selected, _, err = service.CacheGetRandomSatisfiedChannel(param)
-					require.NoError(t, err)
-					require.NotNil(t, selected)
-					assert.Equal(t, 9902, selected.Id)
+					for _, override := range []model.ChannelModelOverride{
+						{ChannelId: 9901, Model: pool.Model, CostDiscount: common.GetPointer(0.0)},
+						{ChannelId: 9901, Model: pool.Model, CostPrice: common.GetPointer(0.01), CostUnit: model.CostPerRequest},
+					} {
+						require.NoError(t, db.Create(&override).Error)
+						ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+						param := &service.RetryParam{Ctx: ctx, TokenGroup: "default", ModelName: "discount-model@effort:high", DynamicRoutingEligible: true}
+						selected, _, err := service.CacheGetRandomSatisfiedChannel(param)
+						require.NoError(t, err)
+						require.NotNil(t, selected)
+						assert.Equal(t, 9902, selected.Id)
+						assert.False(t, service.RequestDynamicRoutingEnabled(ctx))
+						param.AttemptedChannelIds = map[int]struct{}{9902: {}}
+						selected, _, err = service.CacheGetRandomSatisfiedChannel(param)
+						require.NoError(t, err)
+						require.NotNil(t, selected)
+						assert.Equal(t, 9901, selected.Id, "retry excludes the failed primary")
+						require.NoError(t, db.Where("channel_id = ?", 9901).Delete(&model.ChannelModelOverride{}).Error)
+					}
 				}
-				invalid := pool
-				invalid.MaxTPOTMS = -1
-				assert.ErrorIs(t, model.SaveModelRoutingPool(&invalid, pool.Revision), model.ErrInvalidRoutingPool)
-
-				modifierPool := model.ModelRoutingPool{RoutingGroup: "default", Model: "discount-model@effort:high", Mode: model.RoutingModePriority, Channels: pool.Channels}
+				pool = *loaded
+				retired := pool
+				retired.Mode = "discount"
+				assert.ErrorIs(t, model.SaveModelRoutingPool(&retired, pool.Revision), model.ErrInvalidRoutingPool)
+				oldRevision := pool.Revision
+				require.NoError(t, model.SaveModelRoutingPool(&pool, oldRevision))
+				assert.NotEqual(t, oldRevision, pool.Revision)
+				assert.ErrorIs(t, model.SaveModelRoutingPool(&pool, oldRevision), model.ErrRoutingPoolConflict)
+				modifierPool := model.ModelRoutingPool{RoutingGroup: "default", Model: "discount-model@effort:high", Mode: model.RoutingModeSmart, Channels: pool.Channels}
 				for _, stage := range []struct {
 					name          string
 					effectiveMode *string
 					exactPool     bool
 				}{
-					{name: "inherits_base", effectiveMode: common.GetPointer(model.RoutingModeDiscount)},
-					{name: "exact_override", effectiveMode: common.GetPointer(model.RoutingModePriority), exactPool: true},
-					{name: "deleted_override", effectiveMode: common.GetPointer(model.RoutingModeDiscount)},
+					{name: "inherits_base", effectiveMode: common.GetPointer(model.RoutingModePriority)},
+					{name: "exact_override", effectiveMode: common.GetPointer(model.RoutingModeSmart), exactPool: true},
+					{name: "deleted_override", effectiveMode: common.GetPointer(model.RoutingModePriority)},
 					{name: "deleted_base"},
 				} {
 					switch stage.name {

@@ -49,7 +49,7 @@ function routeFixture(policy = '', count = 123): MonitorRoute {
     group: 'standard',
     model: 'kimi-k3',
     policy,
-    mode: 'discount',
+    mode: 'smart',
     dynamic: true,
     last_seen: Date.now(),
     window_seconds: 60,
@@ -61,7 +61,6 @@ function routeFixture(policy = '', count = 123): MonitorRoute {
         active: true,
         priority: 1,
         weight: 100,
-        effective_cost_discount: 0.5,
         target_share: 0.985,
         selection_count: count - 1,
         selected_share: 0.98,
@@ -77,7 +76,6 @@ function routeFixture(policy = '', count = 123): MonitorRoute {
         active: true,
         priority: 0,
         weight: 100,
-        effective_cost_discount: 0.6,
         target_share: 0.015,
         selection_count: 1,
         selected_share: 0.02,
@@ -131,9 +129,9 @@ function mockApi(
     snapshot?: MonitorSnapshot
     source?: 'user' | 'default_pool' | 'channel_defaults'
     fail?: boolean
-    mode?: 'priority' | 'discount'
+    mode?: 'priority' | 'smart'
     noPool?: boolean
-    effectiveMode?: 'discount'
+    effectiveMode?: 'smart'
     modelName?: string
     pending?: boolean
   } = {}
@@ -159,7 +157,7 @@ function mockApi(
               { channel_id: 55, channel_name: 'Channel B' },
             ],
             source: options.source ?? 'user',
-            mode: options.mode ?? 'discount',
+            mode: options.mode ?? 'smart',
             configured: true,
             user_id: 7,
             username: 'customer',
@@ -182,7 +180,7 @@ function mockApi(
       data: {
         success: true,
         data: {
-          pool: options.noPool ? null : { mode: options.mode ?? 'discount' },
+          pool: options.noPool ? null : { mode: options.mode ?? 'smart' },
           effective_mode: options.effectiveMode ?? '',
           candidates: [
             { channel_id: 49, channel_name: 'Channel A' },
@@ -607,9 +605,9 @@ test.each([
     'Ejected',
     { ejected_until: Number.MAX_SAFE_INTEGER },
     'destructive',
-    'discount',
+    'smart',
   ],
-  ['Degraded', { degraded: true }, 'warning', 'discount'],
+  ['Degraded', { degraded: true }, 'warning', 'smart'],
 ] as const)(
   'channels show %s with matching status and card emphasis',
   async (label, state, tone, mode) => {
@@ -635,9 +633,9 @@ test('monitoring failure stops the flow and provides a retry action', async () =
   ).not.toBeInTheDocument()
 })
 
-test('a previous smart allocation is hidden after the pool changes to discount mode', async () => {
+test('smart pools hide earlier priority observations', async () => {
   const snapshot = snapshotFixture()
-  snapshot.nodes[0].routes[0].mode = 'smart'
+  snapshot.nodes[0].routes[0].mode = 'priority'
   mockApi({ snapshot })
   mount()
   await screen.findByText('No routing observations')
@@ -695,9 +693,10 @@ test('inherited channel defaults follow the live legacy switch without reloading
   ).toHaveLength(configReads)
 })
 
-test('removing an explicit discount pool selects legacy smart observations rather than old discount allocations', async () => {
+test('removing a priority pool restores legacy smart observations', async () => {
   const snapshot = snapshotFixture()
   snapshot.legacy_enabled = true
+  snapshot.nodes[0].routes[0].mode = 'priority'
   const smart = routeFixture('', 77)
   smart.mode = 'smart'
   snapshot.nodes[0].routes.push(smart)
@@ -815,7 +814,7 @@ test('a request modifier model uses the inherited effective mode without creatin
   const modelName = 'kimi-k3@effort:high'
   const snapshot = snapshotFixture()
   snapshot.nodes[0].routes[0].model = modelName
-  mockApi({ snapshot, modelName, noPool: true, effectiveMode: 'discount' })
+  mockApi({ snapshot, modelName, noPool: true, effectiveMode: 'smart' })
   mount()
   await screen.findByRole('list', { name: 'Candidate channels' })
   expect(screen.getByRole('combobox', { name: 'Monitor model' })).toHaveValue(

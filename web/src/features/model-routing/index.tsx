@@ -62,6 +62,7 @@ import {
 } from './api'
 import { CreatePoolDialog } from './create-pool-dialog'
 import { PoolCard } from './pool-card'
+import { isRoutingMode } from './routing-mode'
 import { RoutingWorkspaceDisplay } from './routing-workspace-display'
 import { ServiceTypeManager } from './service-type-manager'
 import { UserPoolCard } from './user-pool-card'
@@ -120,7 +121,6 @@ export function ModelRoutingWorkspace(props: {
     '': t('All strategies'),
     priority: t('Priority routing'),
     smart: t('Smart routing'),
-    discount: t('Discount-first routing'),
   }
   const channelRoleLabels = {
     all: t('All channel roles'),
@@ -267,12 +267,7 @@ export function ModelRoutingWorkspace(props: {
               value={filters.mode || 'all'}
               onValueChange={(value) =>
                 updateFilters({
-                  mode:
-                    value === 'priority' ||
-                    value === 'smart' ||
-                    value === 'discount'
-                      ? value
-                      : '',
+                  mode: isRoutingMode(value) ? value : '',
                 })
               }
               disabled={dirty}
@@ -289,9 +284,6 @@ export function ModelRoutingWorkspace(props: {
                   {t('Priority routing')}
                 </SelectItem>
                 <SelectItem value='smart'>{t('Smart routing')}</SelectItem>
-                <SelectItem value='discount'>
-                  {t('Discount-first routing')}
-                </SelectItem>
               </SelectContent>
             </Select>
           </>

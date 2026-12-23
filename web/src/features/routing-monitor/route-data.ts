@@ -70,18 +70,6 @@ export function monitorChannelTone(
   return 'neutral'
 }
 
-export function weightedDiscount(channels: MonitorChannel[]): number | null {
-  let total = 0
-  let share = 0
-  for (const channel of channels) {
-    if (channel.target_share <= 0) continue
-    if (channel.effective_cost_discount == null) return null
-    total += channel.effective_cost_discount * channel.target_share
-    share += channel.target_share
-  }
-  return share > 0 ? total / share : null
-}
-
 export function channelColor(channelId: number): string {
   const hash = Math.imul(channelId, 0x9e3779b1) >>> 0
   return `var(--chart-${(hash % 5) + 1})`

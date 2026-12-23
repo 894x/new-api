@@ -65,14 +65,6 @@ export function ChannelDetails(props: {
       cell: (channel) => formatNumber(channel.weight, locale),
     },
     {
-      id: 'discount',
-      header: t('Effective discount'),
-      cell: (channel) =>
-        channel.effective_cost_discount == null
-          ? '—'
-          : `×${formatNumber(channel.effective_cost_discount, locale)}`,
-    },
-    {
       id: 'target',
       header: t('Target share'),
       className: 'text-right',
@@ -143,7 +135,7 @@ export function ChannelDetails(props: {
       tableClassName='min-w-[720px]'
       columns={columns.filter((column) =>
         priority
-          ? column.id !== 'target' && column.id !== 'discount'
+          ? column.id !== 'target'
           : column.id !== 'success' && column.id !== 'latency'
       )}
     />

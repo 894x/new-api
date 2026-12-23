@@ -84,7 +84,7 @@ func (p *RetryParam) channelRecovering(group string, channelID int) (bool, error
 			return false, err
 		}
 		key := dynamicrouting.RouteKey{Group: selectedGroup, Model: p.ModelName, Policy: policy}
-		if controller.IsRecovering(key, strategy != nil && strategy.Mode == model.RoutingModeDiscount, channelID, time.Now()) {
+		if controller.IsRecovering(key, channelID, time.Now()) {
 			return true, nil
 		}
 	}
@@ -274,13 +274,6 @@ func selectDynamicSatisfiedChannel(param *RetryParam, group string) (*model.Chan
 			excluded[id] = struct{}{}
 		}
 	}
-	var discounts map[int]*float64
-	if strategy != nil && strategy.Mode == model.RoutingModeDiscount {
-		discounts, err = model.ResolveChannelSelectionDiscounts(eligible)
-		if err != nil {
-			return nil, true, false, err
-		}
-	}
 	prefixMatches := param.ChatPrefixMatches(group, eligible)
 	candidates := make([]dynamicrouting.Candidate, 0, len(eligible))
 	for _, candidate := range eligible {
@@ -292,7 +285,6 @@ func selectDynamicSatisfiedChannel(param *RetryParam, group string) (*model.Chan
 			ChannelID:          candidate.ChannelId,
 			Priority:           priority,
 			Weight:             candidate.Weight,
-			CostDiscount:       discounts[candidate.ChannelId],
 			PrefixMatchedBytes: prefixMatches[candidate.ChannelId].MatchedBytes,
 		})
 	}
@@ -318,17 +310,10 @@ func selectDynamicSatisfiedChannel(param *RetryParam, group string) (*model.Chan
 		if err != nil {
 			return nil, true, false, err
 		}
-		var limits *dynamicrouting.DiscountLimits
-		if strategy != nil && strategy.Mode == model.RoutingModeDiscount {
-			limits = &dynamicrouting.DiscountLimits{MaxTTFT: time.Duration(strategy.MaxTTFTMS) * time.Millisecond, MaxTPOT: time.Duration(strategy.MaxTPOTMS) * time.Millisecond}
-		}
-		decision, err = controller.SelectConfiguredAvoiding(key, candidates, excluded, time.Now(), config, limits)
+		decision, err = controller.SelectConfiguredAvoiding(key, candidates, excluded, time.Now(), config)
 		if err != nil {
 			return nil, true, false, err
 		}
-	} else if strategy != nil && strategy.Mode == model.RoutingModeDiscount {
-		limits := dynamicrouting.DiscountLimits{MaxTTFT: time.Duration(strategy.MaxTTFTMS) * time.Millisecond, MaxTPOT: time.Duration(strategy.MaxTPOTMS) * time.Millisecond}
-		decision = controller.SelectDiscountAvoiding(key, candidates, excluded, limits, time.Now())
 	} else {
 		decision = controller.SelectAvoiding(key, candidates, excluded, time.Now())
 	}
@@ -339,9 +324,8 @@ func selectDynamicSatisfiedChannel(param *RetryParam, group string) (*model.Chan
 	channel, err := model.CacheGetChannel(decision.SelectedChannelID)
 	if err == nil && channel != nil {
 		param.recordChatPrefixSelection(group, channel.Id, prefixMatches)
-		discount := strategy != nil && strategy.Mode == model.RoutingModeDiscount
 		param.Ctx.Set(routingMonitorDispatchContextKey, routingMonitorDispatch{channelID: decision.SelectedChannelID, started: func(at time.Time) {
-			controller.RecordDispatch(key, discount, decision.SelectedChannelID, at)
+			controller.RecordDispatch(key, decision.SelectedChannelID, at)
 		}})
 	}
 	return channel, true, false, err

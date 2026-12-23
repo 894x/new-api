@@ -149,9 +149,6 @@ export function RoutingFlow(props: {
     policyDescription = t(
       'Select by priority and weight; recover using channel health checks'
     )
-  } else if (props.route.mode === 'discount') {
-    policyTitle = t('Discount-first routing')
-    policyDescription = t('Prefer lower discounts while meeting quality limits')
   }
   const id = useId().replaceAll(/[^a-zA-Z0-9]/g, '')
   const container = useRef<HTMLDivElement>(null)
@@ -411,20 +408,8 @@ export function RoutingFlow(props: {
                       props.panel && 'text-[10px]'
                     )}
                   >
-                    {priority ? (
-                      <>
-                        {t('Priority')}:{' '}
-                        {formatNumber(channel.priority, locale)} · {t('Weight')}
-                        : {formatNumber(channel.weight, locale)}
-                      </>
-                    ) : (
-                      <>
-                        {t('Effective discount')}:{' '}
-                        {channel.effective_cost_discount == null
-                          ? '—'
-                          : `×${formatNumber(channel.effective_cost_discount, locale)}`}
-                      </>
-                    )}
+                    {t('Priority')} {formatNumber(channel.priority, locale)} ·{' '}
+                    {t('Weight')} {formatNumber(channel.weight, locale)}
                   </span>
                   <span
                     className={cn(

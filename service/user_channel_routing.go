@@ -45,7 +45,7 @@ func (p *RetryParam) RoutingStrategy(group string) (*model.UserRoutingStrategy, 
 			return nil, err
 		}
 		if pool != nil {
-			strategy = &model.UserRoutingStrategy{Mode: pool.Mode, MaxTTFTMS: pool.MaxTTFTMS, MaxTPOTMS: pool.MaxTPOTMS}
+			strategy = &model.UserRoutingStrategy{Mode: pool.Mode}
 		}
 	}
 	if p.routingStrategies == nil {

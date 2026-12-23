@@ -77,7 +77,7 @@ func ListModelRoutingPools(c *gin.Context) {
 	filter := struct {
 		Model         string `form:"model" binding:"max=255"`
 		Group         string `form:"routing_group" binding:"max=64"`
-		Mode          string `form:"mode" binding:"omitempty,oneof=priority smart discount"`
+		Mode          string `form:"mode" binding:"omitempty,oneof=priority smart"`
 		Scope         string `form:"scope" binding:"omitempty,oneof=all"`
 		ChannelID     int    `form:"channel_id" binding:"gte=0"`
 		ChannelRole   string `form:"channel_role" binding:"omitempty,oneof=primary non_primary"`
@@ -194,7 +194,7 @@ func ListModelRoutingPools(c *gin.Context) {
 				common.ApiError(c, err)
 				return
 			}
-			if err := row.DecodeTuning(); err != nil {
+			if err := row.DecodeStoredSettings(); err != nil {
 				common.ApiError(c, err)
 				return
 			}
@@ -292,7 +292,7 @@ func ListModelRoutingPools(c *gin.Context) {
 				pool = &modelRoutingPoolView{ModelRoutingPool: model.ModelRoutingPool{Model: row.Model, RoutingGroup: row.RoutingGroup}}
 				userPools[key] = pool
 			}
-			pool.Mode = row.Mode
+			pool.Mode = model.StoredRoutingMode(row.Mode)
 		}
 		for scope, tiers := range resolutions {
 			if scope.UserID == 0 {
@@ -479,8 +479,6 @@ func SaveModelRoutingPool(c *gin.Context) {
 		Mode          string                           `json:"mode"`
 		Revision      string                           `json:"revision"`
 		Channels      *[]model.ModelRoutingPoolChannel `json:"channels"`
-		MaxTTFTMS     int64                            `json:"max_ttft_ms"`
-		MaxTPOTMS     int64                            `json:"max_tpot_ms"`
 		Tuning        json.RawMessage                  `json:"tuning"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || request.Channels == nil {
@@ -513,7 +511,7 @@ func SaveModelRoutingPool(c *gin.Context) {
 			tuning = current.Tuning
 		}
 	}
-	pool := model.ModelRoutingPool{RoutingGroup: request.Group, Model: request.Model, Mode: request.Mode, Channels: *request.Channels, MaxTTFTMS: request.MaxTTFTMS, MaxTPOTMS: request.MaxTPOTMS, Tuning: tuning}
+	pool := model.ModelRoutingPool{RoutingGroup: request.Group, Model: request.Model, Mode: request.Mode, Channels: *request.Channels, Tuning: tuning}
 	pool.ServiceTypeID = request.ServiceTypeID
 	if err := model.SaveModelRoutingPool(&pool, request.Revision); err != nil {
 		status := http.StatusInternalServerError

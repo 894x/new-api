@@ -25,7 +25,7 @@ import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import type { MonitorRoute } from './api'
-import { monitorChannelStatus, weightedDiscount } from './route-data'
+import { monitorChannelStatus } from './route-data'
 
 export function RoutingOverview(props: {
   route?: MonitorRoute
@@ -51,7 +51,6 @@ export function RoutingOverview(props: {
         : current,
     undefined
   )
-  const discount = props.route ? weightedDiscount(props.route.channels) : null
   const healthy = channels.filter((channel) =>
     ['healthy', 'probe'].includes(monitorChannelStatus(channel, props.at))
   ).length
@@ -69,23 +68,14 @@ export function RoutingOverview(props: {
       (sum, channel) => sum + (channel.success_count ?? 0),
       0
     ) ?? 0
-  let metricTitle = observed
-    ? t('Selection weighted discount')
-    : t('Target weighted discount')
-  let metricValue =
-    discount == null ? '—' : `×${formatNumber(discount, locale)}`
-  let metricDescription = observed
-    ? t('Based on effective discounts and selection shares')
-    : t('Based on effective discounts and target shares')
-  if (priority) {
-    metricTitle = t('Success rate')
-    metricValue =
-      completed > 0
-        ? `${formatNumber((succeeded / completed) * 100, locale)}%`
-        : '—'
-    metricDescription = t('Last {{seconds}} seconds', {
-      seconds: props.route?.window_seconds ?? 60,
-    })
+  const degraded = channels.filter(
+    (channel) => monitorChannelStatus(channel, props.at) === 'degraded'
+  ).length
+  let quality = '—'
+  if (priority && completed > 0) {
+    quality = `${formatNumber((succeeded / completed) * 100, locale)}%`
+  } else if (!priority && props.route) {
+    quality = formatNumber(degraded, locale)
   }
   const metrics = [
     {
@@ -108,9 +98,13 @@ export function RoutingOverview(props: {
     },
     {
       key: 'quality',
-      title: metricTitle,
-      value: metricValue,
-      description: metricDescription,
+      title: priority ? t('Success rate') : t('Degraded channels'),
+      value: quality,
+      description: priority
+        ? t('Last {{seconds}} seconds', {
+            seconds: props.route?.window_seconds ?? 60,
+          })
+        : t('Degraded performance recently'),
     },
     {
       key: 'availability',

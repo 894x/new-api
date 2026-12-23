@@ -250,7 +250,7 @@ export function PoolTuningPanel(props: {
                 </CollapsibleContent>
               </Collapsible>
               <p className='text-muted-foreground text-xs'>
-                {t('Used by smart and discount-first routing.')}
+                {t('Used by smart routing.')}
               </p>
               {form.formState.errors.root?.tuning?.message && (
                 <p role='alert' className='text-destructive text-xs'>

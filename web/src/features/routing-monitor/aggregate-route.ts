@@ -151,11 +151,6 @@ export function aggregateMonitorRoutes(
         combined.ejected_until ?? 0,
         channel.ejected_until ?? 0
       )
-      if (
-        combined.effective_cost_discount !== channel.effective_cost_discount
-      ) {
-        combined.effective_cost_discount = null
-      }
     }
     for (const bucket of route.history) {
       let combined = history.get(bucket.at)

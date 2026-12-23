@@ -30,7 +30,7 @@ func UpdateDynamicRoutingOptions(setting dynamic_routing_setting.DynamicRoutingS
 			return err
 		}
 		for _, pool := range pools {
-			if err := pool.DecodeTuning(); err != nil {
+			if err := pool.DecodeStoredSettings(); err != nil {
 				return err
 			}
 			if _, err := pool.Tuning.Resolve(setting); err != nil {

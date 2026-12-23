@@ -244,7 +244,7 @@ func TestChatPrefixPoolEnableOverrides(t *testing.T) {
 		{"inherit_on", true, nil, true}, {"inherit_off", false, nil, false},
 		{"force_on", false, common.GetPointer(true), true}, {"force_off", true, common.GetPointer(false), false},
 	} {
-		for _, mode := range []string{model.RoutingModePriority, model.RoutingModeSmart, model.RoutingModeDiscount} {
+		for _, mode := range []string{model.RoutingModePriority, model.RoutingModeSmart} {
 			t.Run(tc.name+"/"+mode, func(t *testing.T) {
 				require.NoError(t, model.UpdateRequestPolicyOptions(map[string]string{"chat_prefix_routing_setting.enabled": fmt.Sprint(tc.global)}))
 				param := chatPrefixTestParam(chatPrefixTestBody(t, 4, nil, nil))
@@ -614,7 +614,7 @@ func TestChatPrefixRoutingDropsChangedUpstreamsAndAttemptedChannels(t *testing.T
 	assert.Contains(t, chatPrefixTestParam(body).ChatPrefixMatches("default", candidates), channel.Id, "a new attempt binds the updated configuration")
 }
 
-func TestChatPrefixDynamicPreferencePreservesProbesAndDiscountOrder(t *testing.T) {
+func TestChatPrefixDynamicPreferencePreservesProbesAndPriority(t *testing.T) {
 	config := dynamic_routing_setting.GetSnapshot().Config
 	config.Enabled, config.ProbeFraction = true, 0.25
 	controller, err := dynamicrouting.NewController(config)
@@ -632,13 +632,12 @@ func TestChatPrefixDynamicPreferencePreservesProbesAndDiscountOrder(t *testing.T
 	}
 	controller, err = dynamicrouting.NewController(config)
 	require.NoError(t, err)
-	cheap, expensive := 0.1, 0.5
-	decision := controller.SelectDiscountAvoiding(dynamicrouting.RouteKey{Group: "default", Model: "prefix-model"}, []dynamicrouting.Candidate{
-		{ChannelID: 1, Priority: 100, Weight: 100, CostDiscount: &cheap},
-		{ChannelID: 2, Priority: 100, Weight: 100, CostDiscount: &expensive, PrefixMatchedBytes: 1000},
-	}, nil, dynamicrouting.DiscountLimits{MaxTTFT: time.Second, MaxTPOT: time.Second}, now)
+	decision := controller.Select(dynamicrouting.RouteKey{Group: "default", Model: "prefix-model"}, []dynamicrouting.Candidate{
+		{ChannelID: 1, Priority: 100, Weight: 100},
+		{ChannelID: 2, Priority: 10, Weight: 100, PrefixMatchedBytes: 1000},
+	}, now)
 	require.True(t, decision.HasSelection)
-	assert.Equal(t, 1, decision.SelectedChannelID, "a warm prefix must not bypass the discount tier")
+	assert.Equal(t, 1, decision.SelectedChannelID, "a warm prefix must not bypass the priority tier")
 }
 
 func chatPrefixBenchmarkBody(b testing.TB, messages, messageBytes, branch int) []byte {

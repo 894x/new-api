@@ -304,14 +304,13 @@ test.each(['-1', '1.5', '100'])(
 test.each([
   ['priority', 'Priority routing'],
   ['smart', 'Smart routing'],
-  ['discount', 'Discount-first routing'],
   ['inherit', 'Inherit strategy'],
 ] as const)(
   'saving the user strategy %s preserves channel membership',
   async (mode, label) => {
     mockPool({
       ...fixture(),
-      strategy_mode: mode === 'inherit' ? 'discount' : 'inherit',
+      strategy_mode: mode === 'inherit' ? 'priority' : 'inherit',
       strategy_revision: 'strategy-original',
       strategy_user_override: mode === 'inherit',
     })
@@ -329,16 +328,6 @@ test.each([
       within(dialog).getByRole('combobox', { name: 'Scheduling strategy' })
     )
     await userEvent.click(await screen.findByRole('option', { name: label }))
-    if (mode === 'discount') {
-      fireEvent.change(
-        within(dialog).getByLabelText('Maximum first-token latency (ms)'),
-        { target: { value: '1200' } }
-      )
-      fireEvent.change(
-        within(dialog).getByLabelText('Maximum time per output token (ms)'),
-        { target: { value: '50' } }
-      )
-    }
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(patch).toHaveBeenCalledWith(
@@ -349,8 +338,6 @@ test.each([
           strategy: {
             mode,
             revision: 'strategy-original',
-            max_ttft_ms: mode === 'discount' ? 1200 : 0,
-            max_tpot_ms: mode === 'discount' ? 50 : 0,
           },
         }
       )

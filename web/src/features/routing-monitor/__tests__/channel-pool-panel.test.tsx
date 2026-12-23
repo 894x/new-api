@@ -42,10 +42,8 @@ function fixture() {
   const base: RoutingPoolView = {
     model: 'kimi',
     routing_group: 'vip',
-    mode: 'discount',
+    mode: 'smart',
     revision: 'fresh-default',
-    max_ttft_ms: 12000,
-    max_tpot_ms: 75,
     tuning: { chat_prefix_enabled: false },
     channels: [
       { channel_id: 27, priority: 100, weight: 0, enabled: true },
@@ -211,7 +209,7 @@ test('channel membership lists enabled, disabled and inherited monitored pools a
   })
 })
 
-test('current-pool disabling uses fresh revisions and preserves other channels, strategy limits and explicit user override zeros', async () => {
+test('current-pool disabling uses fresh revisions and preserves other channels, strategy tuning and explicit user override zeros', async () => {
   const data = fixture()
   mount(data.pools)
   await userEvent.click(
@@ -230,9 +228,7 @@ test('current-pool disabling uses fresh revisions and preserves other channels, 
     '/api/channel/routing-pool',
     expect.objectContaining({
       revision: 'fresh-default',
-      mode: 'discount',
-      max_ttft_ms: 12000,
-      max_tpot_ms: 75,
+      mode: 'smart',
       tuning: { chat_prefix_enabled: false },
       channels: [
         { channel_id: 27, priority: 100, weight: 0, enabled: false },

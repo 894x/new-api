@@ -93,14 +93,11 @@ export function VideoPoolFields(props: {
     <div className='space-y-4'>
       <div className='flex flex-wrap items-center gap-2'>
         <PoolModeSelect
-          video
           value={values.mode}
           disabled={disabled}
-          onChange={(mode) => {
-            if (mode !== 'discount') {
-              form.setValue('mode', mode, { shouldDirty: true })
-            }
-          }}
+          onChange={(mode) =>
+            form.setValue('mode', mode, { shouldDirty: true })
+          }
         />
         <Combobox
           aria-label={t('Copy settings from')}

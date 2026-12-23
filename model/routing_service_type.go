@@ -38,6 +38,7 @@ func (row *RoutingServiceTypePool) Decode() (*ModelRoutingPool, error) {
 	if err := common.UnmarshalJsonStr(row.ConfigJSON, &pool); err != nil {
 		return nil, fmt.Errorf("decode service type pool: %w", err)
 	}
+	pool.Mode = StoredRoutingMode(pool.Mode)
 	pool.ServiceTypeID, pool.RoutingGroup, pool.Model, pool.Revision = row.ServiceTypeID, row.RoutingGroup, row.Model, row.Revision
 	if pool.Tuning != nil {
 		encoded, err := common.Marshal(pool.Tuning)

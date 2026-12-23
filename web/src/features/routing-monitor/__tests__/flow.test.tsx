@@ -225,7 +225,6 @@ test('the rendered flow sends one real request to its channel even when its targ
       active: true,
       priority: 1,
       weight: 100,
-      effective_cost_discount: 0.5,
       target_share: id === 49 ? 1 : 0,
       selection_count: 5,
       selected_share: 0.5,

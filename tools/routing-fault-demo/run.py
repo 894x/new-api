@@ -27,9 +27,9 @@ ROOT = BASE.parents[1]
 MODEL = "route-demo-model"
 USERNAME = "monitorroot"
 SCENARIOS = {
-    "normal": ("正常运行", "A / B / C 均健康，低折扣 A 优先承接流量。", 20),
-    "slow_ttft": ("A 首字延迟", "A 首个 Token 延迟 900 ms，超过 350 ms 门槛。", 25),
-    "slow_tpot": ("A 出字变慢", "A 每个 Token 间隔 300 ms，超过 100 ms 门槛。", 25),
+    "normal": ("正常运行", "A / B / C 均健康，优先级最高的 A 承接主要流量。", 20),
+    "slow_ttft": ("A 首字延迟", "A 首个 Token 延迟 900 ms，观察智能路由如何调整流量。", 25),
+    "slow_tpot": ("A 出字变慢", "A 每个 Token 间隔 300 ms，观察输出速度对路由的影响。", 25),
     "http429": ("A 返回 429", "A 持续返回上游限流；网关按实际错误结果调整。", 20),
     "http502": ("A 返回 502", "A 持续返回上游 502；观察熔断与备用渠道承接。", 20),
     "disconnect": ("A 流式断连", "A 返回部分内容后意外断开 TCP 连接。", 25),
@@ -51,7 +51,7 @@ CYCLE = [
     "dual_failure",
     "recovery",
 ]
-NAMES = ["A · 低折扣主渠道（5折）", "B · 备用渠道（6折）", "C · 兜底渠道（8折）"]
+NAMES = ["A · 主渠道", "B · 备用渠道", "C · 兜底渠道"]
 NETWORK_ERRORS = (OSError, URLError, HTTPException, TimeoutError)
 
 # Reuse the real management/relay client from the existing local E2E fixture.
@@ -509,7 +509,6 @@ def seed_gateway(state, upstreams):
                     "group": "default",
                     "priority": 100 - index * 10,
                     "weight": 1,
-                    "cost_discount": [0.5, 0.6, 0.8][index],
                     "base_url": f"http://127.0.0.1:{upstream.server_port}",
                 },
             },
@@ -535,10 +534,8 @@ def seed_gateway(state, upstreams):
         {
             "routing_group": "default",
             "model": MODEL,
-            "mode": "discount",
+            "mode": "smart",
             "revision": "",
-            "max_ttft_ms": 350,
-            "max_tpot_ms": 100,
             "channels": [
                 {
                     "channel_id": channel_id,

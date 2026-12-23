@@ -92,7 +92,6 @@ function routeFixture(model = 'kimi-a', count = 25): MonitorRoute {
         active: true,
         priority: 10,
         weight: 10,
-        effective_cost_discount: null,
         target_share: 1,
         selected_share: 1,
         selection_count: count,

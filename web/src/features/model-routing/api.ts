@@ -25,19 +25,9 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type { EarlyChunkPool } from './early-chunk'
 import type { MediaRetry } from './media-retry'
+import type { RoutingMode } from './routing-mode'
 
-export type RoutingMode = 'priority' | 'smart' | 'discount'
-
-export const ROUTING_MODE_LABELS = {
-  priority: 'Priority routing',
-  smart: 'Smart routing',
-  discount: 'Discount-first routing',
-} as const
-
-export const DEFAULT_DISCOUNT_LIMITS = {
-  max_ttft_ms: 15000,
-  max_tpot_ms: 200,
-} as const
+export { ROUTING_MODE_LABELS, type RoutingMode } from './routing-mode'
 
 export interface UserRoutingPoolConfig extends UserChannelRoutingConfig {
   user_id: number
@@ -52,8 +42,6 @@ export interface UserRoutingPoolConfig extends UserChannelRoutingConfig {
   strategy_mode?: RoutingMode | 'inherit'
   strategy_revision?: string
   strategy_user_override?: boolean
-  max_ttft_ms?: number
-  max_tpot_ms?: number
   pool_channels?: PoolChannel[]
   early_chunk?: EarlyChunkPool | null
   media_retry?: MediaRetry | null
@@ -66,8 +54,6 @@ export async function saveUserRoutingStrategy(
   strategy: {
     mode: RoutingMode | 'inherit'
     revision: string
-    max_ttft_ms: number
-    max_tpot_ms: number
     early_chunk?: EarlyChunkPool
     media_retry?: MediaRetry
   }
@@ -135,8 +121,6 @@ export interface RoutingPool {
   mode: RoutingMode
   revision: string
   channels: PoolChannel[]
-  max_ttft_ms?: number
-  max_tpot_ms?: number
   tuning?:
     | (Partial<Omit<DynamicRoutingSettings, 'enabled'>> & {
         chat_prefix_enabled?: boolean

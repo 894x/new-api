@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -15,12 +14,19 @@ import (
 )
 
 const (
-	RoutingModePriority            = "priority"
-	RoutingModeSmart               = "smart"
-	RoutingModeDiscount            = "discount"
-	DefaultDiscountMaxTTFTMS int64 = 15000
-	DefaultDiscountMaxTPOTMS int64 = 200
+	RoutingModePriority = "priority"
+	RoutingModeSmart    = "smart"
 )
+
+// StoredRoutingMode keeps existing pools usable after retirement of the
+// discount strategy. Preserve membership, priorities, weights and revision.
+// New writes must select a supported mode explicitly.
+func StoredRoutingMode(mode string) string {
+	if mode == "discount" {
+		return RoutingModePriority
+	}
+	return mode
+}
 
 var (
 	ErrInvalidRoutingPool  = errors.New("invalid model routing pool")
@@ -31,20 +37,22 @@ var (
 // of one public model and outlet group. An empty Channels list is deny-all.
 // Channel defaults, credentials and shared channel/model capacity are untouched.
 type ModelRoutingPool struct {
-	ServiceTypeID int                                `json:"service_type_id,omitempty" gorm:"-"`
-	RoutingGroup  string                             `json:"routing_group" gorm:"type:varchar(64);primaryKey;autoIncrement:false"`
-	Model         string                             `json:"model" gorm:"type:varchar(255);primaryKey;autoIncrement:false"`
-	Mode          string                             `json:"mode" gorm:"type:varchar(16);not null"`
-	Revision      string                             `json:"revision" gorm:"type:varchar(64);not null"`
-	ChannelsJSON  string                             `json:"-" gorm:"type:text;not null"`
-	Channels      []ModelRoutingPoolChannel          `json:"channels" gorm:"-"`
-	MaxTTFTMS     int64                              `json:"max_ttft_ms" gorm:"column:max_ttft_ms"`
-	MaxTPOTMS     int64                              `json:"max_tpot_ms" gorm:"column:max_tpot_ms"`
-	TuningJSON    string                             `json:"-" gorm:"type:text"`
-	Tuning        *dynamic_routing_setting.Overrides `json:"tuning,omitempty" gorm:"-"`
+	ServiceTypeID int                       `json:"service_type_id,omitempty" gorm:"-"`
+	RoutingGroup  string                    `json:"routing_group" gorm:"type:varchar(64);primaryKey;autoIncrement:false"`
+	Model         string                    `json:"model" gorm:"type:varchar(255);primaryKey;autoIncrement:false"`
+	Mode          string                    `json:"mode" gorm:"type:varchar(16);not null"`
+	Revision      string                    `json:"revision" gorm:"type:varchar(64);not null"`
+	ChannelsJSON  string                    `json:"-" gorm:"type:text;not null"`
+	Channels      []ModelRoutingPoolChannel `json:"channels" gorm:"-"`
+	// Retained for database compatibility with retired latency settings.
+	MaxTTFTMS  int64                              `json:"-" gorm:"column:max_ttft_ms"`
+	MaxTPOTMS  int64                              `json:"-" gorm:"column:max_tpot_ms"`
+	TuningJSON string                             `json:"-" gorm:"type:text"`
+	Tuning     *dynamic_routing_setting.Overrides `json:"tuning,omitempty" gorm:"-"`
 }
 
-func (pool *ModelRoutingPool) DecodeTuning() error {
+func (pool *ModelRoutingPool) DecodeStoredSettings() error {
+	pool.Mode = StoredRoutingMode(pool.Mode)
 	pool.Tuning = nil
 	if pool.TuningJSON == "" {
 		return nil
@@ -53,7 +61,7 @@ func (pool *ModelRoutingPool) DecodeTuning() error {
 }
 
 func (pool *ModelRoutingPool) UsesDynamicRouting() bool {
-	return pool != nil && (pool.Mode == RoutingModeSmart || pool.Mode == RoutingModeDiscount)
+	return pool != nil && pool.Mode == RoutingModeSmart
 }
 
 type ModelRoutingPoolChannel struct {
@@ -120,7 +128,7 @@ func GetModelRoutingPoolForServiceType(group, modelName string, serviceTypeID in
 	if err := common.UnmarshalJsonStr(pool.ChannelsJSON, &pool.Channels); err != nil {
 		return nil, fmt.Errorf("decode model routing pool: %w", err)
 	}
-	if err := pool.DecodeTuning(); err != nil {
+	if err := pool.DecodeStoredSettings(); err != nil {
 		return nil, fmt.Errorf("decode model routing tuning: %w", err)
 	}
 	return pool, nil
@@ -247,7 +255,7 @@ func SaveModelRoutingPool(pool *ModelRoutingPool, expectedRevision string) error
 		if current.Revision != expectedRevision {
 			return ErrRoutingPoolConflict
 		}
-		return tx.Model(&current).Updates(map[string]any{"mode": pool.Mode, "revision": pool.Revision, "channels_json": pool.ChannelsJSON, "max_ttft_ms": pool.MaxTTFTMS, "max_tpot_ms": pool.MaxTPOTMS, "tuning_json": pool.TuningJSON}).Error
+		return tx.Model(&current).Updates(map[string]any{"mode": pool.Mode, "revision": pool.Revision, "channels_json": pool.ChannelsJSON, "tuning_json": pool.TuningJSON}).Error
 	})
 }
 
@@ -255,16 +263,8 @@ func normalizeModelRoutingPool(pool *ModelRoutingPool) error {
 	if pool != nil && pool.ServiceTypeID < 0 {
 		return ErrInvalidRoutingPool
 	}
-	if pool == nil || pool.RoutingGroup == "" || pool.RoutingGroup == "auto" || len(pool.RoutingGroup) > 64 || strings.TrimSpace(pool.RoutingGroup) != pool.RoutingGroup || strings.ContainsAny(pool.RoutingGroup, ",\x00\r\n") || pool.Model == "" || len(pool.Model) > 255 || strings.TrimSpace(pool.Model) != pool.Model || strings.ContainsAny(pool.Model, "\x00\r\n") || !slices.Contains([]string{RoutingModePriority, RoutingModeSmart, RoutingModeDiscount}, pool.Mode) || len(pool.Channels) > 500 || pool.MaxTTFTMS < 0 || pool.MaxTTFTMS > 3600000 || pool.MaxTPOTMS < 0 || pool.MaxTPOTMS > 60000 {
+	if pool == nil || pool.RoutingGroup == "" || pool.RoutingGroup == "auto" || len(pool.RoutingGroup) > 64 || strings.TrimSpace(pool.RoutingGroup) != pool.RoutingGroup || strings.ContainsAny(pool.RoutingGroup, ",\x00\r\n") || pool.Model == "" || len(pool.Model) > 255 || strings.TrimSpace(pool.Model) != pool.Model || strings.ContainsAny(pool.Model, "\x00\r\n") || (pool.Mode != RoutingModePriority && pool.Mode != RoutingModeSmart) || len(pool.Channels) > 500 {
 		return ErrInvalidRoutingPool
-	}
-	if pool.Mode == RoutingModeDiscount {
-		if pool.MaxTTFTMS == 0 {
-			pool.MaxTTFTMS = DefaultDiscountMaxTTFTMS
-		}
-		if pool.MaxTPOTMS == 0 {
-			pool.MaxTPOTMS = DefaultDiscountMaxTPOTMS
-		}
 	}
 	pool.TuningJSON = ""
 	if pool.Tuning != nil {
@@ -308,9 +308,6 @@ func normalizeModelRoutingPool(pool *ModelRoutingPool) error {
 	}
 	pool.ChannelsJSON = string(encoded)
 	revisionData := pool.RoutingGroup + "\x00" + pool.Model + "\x00" + pool.Mode + "\x00" + pool.ChannelsJSON
-	if pool.MaxTTFTMS != 0 || pool.MaxTPOTMS != 0 {
-		revisionData += fmt.Sprintf("\x00%d\x00%d", pool.MaxTTFTMS, pool.MaxTPOTMS)
-	}
 	if pool.TuningJSON != "" {
 		revisionData += "\x00" + pool.TuningJSON
 	}

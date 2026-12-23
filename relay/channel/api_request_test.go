@@ -722,7 +722,7 @@ func TestRoutingMonitorDotsRecordPhysicalDispatchOnceAndKeepRetryChannels(t *tes
 		decision := controller.SelectAvoiding(key, []dynamicrouting.Candidate{{ChannelID: channelID}}, nil, time.Now())
 		require.True(t, decision.HasSelection)
 		info.BeginDynamicRoutingAttempt(channelID, info.GetChannelType(), key.Model, true)
-		info.OnDynamicRoutingUpstreamStarted(func(at time.Time) { controller.RecordDispatch(key, false, channelID, at) })
+		info.OnDynamicRoutingUpstreamStarted(func(at time.Time) { controller.RecordDispatch(key, channelID, at) })
 		_, err := DoApiRequest(&attemptBoundaryAdaptor{urlErr: errors.New("invalid configuration")}, c, info, nil)
 		require.Error(t, err)
 		before := controller.MonitorSnapshot(time.Now())

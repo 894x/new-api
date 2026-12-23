@@ -42,14 +42,14 @@ type UserRoutingStrategy struct {
 	RoutingGroup   string                              `json:"routing_group" gorm:"type:varchar(64);primaryKey;autoIncrement:false"`
 	Mode           string                              `json:"mode" gorm:"type:varchar(16);not null"`
 	Revision       string                              `json:"revision" gorm:"type:varchar(64);not null"`
-	MaxTTFTMS      int64                               `json:"max_ttft_ms" gorm:"column:max_ttft_ms"`
-	MaxTPOTMS      int64                               `json:"max_tpot_ms" gorm:"column:max_tpot_ms"`
+	MaxTTFTMS      int64                               `json:"-" gorm:"column:max_ttft_ms"`
+	MaxTPOTMS      int64                               `json:"-" gorm:"column:max_tpot_ms"`
 	EarlyChunkJSON string                              `json:"-" gorm:"type:text"`
 	EarlyChunk     *chat_early_chunk_setting.Pool      `json:"early_chunk,omitempty" gorm:"-"`
 }
 
 func (strategy *UserRoutingStrategy) UsesDynamicRouting() bool {
-	return strategy != nil && (strategy.Mode == RoutingModeSmart || strategy.Mode == RoutingModeDiscount)
+	return strategy != nil && strategy.Mode == RoutingModeSmart
 }
 
 func ListUserRoutingStrategies(userID int, modelName string) ([]UserRoutingStrategy, error) {
@@ -64,6 +64,7 @@ func ListUserRoutingStrategies(userID int, modelName string) ([]UserRoutingStrat
 	err := query.Order("model, routing_group").Find(&rows).Error
 	if err == nil {
 		for i := range rows {
+			rows[i].Mode = StoredRoutingMode(rows[i].Mode)
 			if rows[i].EarlyChunkJSON != "" {
 				if decodeErr := common.UnmarshalJsonStr(rows[i].EarlyChunkJSON, &rows[i].EarlyChunk); decodeErr != nil {
 					return nil, decodeErr
@@ -75,18 +76,8 @@ func ListUserRoutingStrategies(userID int, modelName string) ([]UserRoutingStrat
 }
 
 func SaveUserRoutingStrategy(strategy *UserRoutingStrategy, expectedRevision string) error {
-	if strategy == nil || strategy.MediaRetry.Validate() != nil || strategy.UserId <= 0 || strategy.Model == "" || len(strategy.Model) > 255 || strings.TrimSpace(strategy.Model) != strategy.Model || strings.ContainsAny(strategy.Model, "\x00\r\n") || strategy.RoutingGroup == "" || strategy.RoutingGroup == "auto" || len(strategy.RoutingGroup) > 64 || strings.TrimSpace(strategy.RoutingGroup) != strategy.RoutingGroup || strings.ContainsAny(strategy.RoutingGroup, ",\x00\r\n") || !slices.Contains([]string{"inherit", RoutingModePriority, RoutingModeSmart, RoutingModeDiscount}, strategy.Mode) || strategy.MaxTTFTMS < 0 || strategy.MaxTTFTMS > 3600000 || strategy.MaxTPOTMS < 0 || strategy.MaxTPOTMS > 60000 {
+	if strategy == nil || strategy.MediaRetry.Validate() != nil || strategy.UserId <= 0 || strategy.Model == "" || len(strategy.Model) > 255 || strings.TrimSpace(strategy.Model) != strategy.Model || strings.ContainsAny(strategy.Model, "\x00\r\n") || strategy.RoutingGroup == "" || strategy.RoutingGroup == "auto" || len(strategy.RoutingGroup) > 64 || strings.TrimSpace(strategy.RoutingGroup) != strategy.RoutingGroup || strings.ContainsAny(strategy.RoutingGroup, ",\x00\r\n") || !slices.Contains([]string{"inherit", RoutingModePriority, RoutingModeSmart}, strategy.Mode) {
 		return ErrInvalidUserChannelRouting
-	}
-	if strategy.Mode == RoutingModeDiscount {
-		if strategy.MaxTTFTMS == 0 {
-			strategy.MaxTTFTMS = DefaultDiscountMaxTTFTMS
-		}
-		if strategy.MaxTPOTMS == 0 {
-			strategy.MaxTPOTMS = DefaultDiscountMaxTPOTMS
-		}
-	} else {
-		strategy.MaxTTFTMS, strategy.MaxTPOTMS = 0, 0
 	}
 	if err := strategy.EarlyChunk.Validate(); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidUserChannelRouting, err)
@@ -128,7 +119,7 @@ func SaveUserRoutingStrategy(strategy *UserRoutingStrategy, expectedRevision str
 		strategy.Revision = common.GetUUID()
 		return tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "user_id"}, {Name: "model"}, {Name: "routing_group"}},
-			DoUpdates: clause.AssignmentColumns([]string{"mode", "revision", "max_ttft_ms", "max_tpot_ms", "early_chunk_json", "media_retry"}),
+			DoUpdates: clause.AssignmentColumns([]string{"mode", "revision", "early_chunk_json", "media_retry"}),
 		}).Create(strategy).Error
 	})
 }

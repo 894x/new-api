@@ -31,23 +31,20 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
-  DEFAULT_DISCOUNT_LIMITS,
   routingPoolKeys,
   saveUserRoutingStrategy,
   userRoutingPoolKeys,
   type UserRoutingPoolConfig,
 } from './api'
-import { DiscountRoutingFields } from './discount-routing-fields'
 import { earlyChunkPoolSchema } from './early-chunk'
 import { EarlyChunkSettings } from './early-chunk-settings'
 import { mediaRetrySchema } from './media-retry'
 import { MediaRetryFields } from './media-retry-fields'
 import { PoolModeSelect } from './pool-mode-select'
+import { ROUTING_MODES } from './routing-mode'
 
 const schema = z.object({
-  mode: z.enum(['inherit', 'priority', 'smart', 'discount']),
-  max_ttft_ms: z.number().int().min(1).max(3600000),
-  max_tpot_ms: z.number().int().min(1).max(60000),
+  mode: z.enum(['inherit', ...ROUTING_MODES]),
   media_retry: mediaRetrySchema.optional(),
   early_chunk: earlyChunkPoolSchema,
 })
@@ -67,8 +64,6 @@ export function UserStrategyEditor(props: {
       mode: base.strategy_mode ?? 'inherit',
       early_chunk: base.early_chunk ?? {},
       media_retry: base.media_retry ?? undefined,
-      max_ttft_ms: base.max_ttft_ms || DEFAULT_DISCOUNT_LIMITS.max_ttft_ms,
-      max_tpot_ms: base.max_tpot_ms || DEFAULT_DISCOUNT_LIMITS.max_tpot_ms,
     },
   })
   const values = form.watch()
@@ -92,8 +87,6 @@ export function UserStrategyEditor(props: {
           ...strategy,
           ...(form.formState.dirtyFields.early_chunk ? { early_chunk } : {}),
           revision: base.strategy_revision ?? '',
-          max_ttft_ms: data.mode === 'discount' ? data.max_ttft_ms : 0,
-          max_tpot_ms: data.mode === 'discount' ? data.max_tpot_ms : 0,
         }
       )
     },
@@ -115,11 +108,6 @@ export function UserStrategyEditor(props: {
     save.isPending || !canAccessUserGroupConfig(actor, base.user_role, 'write')
   const changeMode = (mode: Values['mode']) => {
     form.setValue('mode', mode, { shouldDirty: true })
-    if (mode !== 'discount') {
-      form.setValue('max_ttft_ms', DEFAULT_DISCOUNT_LIMITS.max_ttft_ms)
-      form.setValue('max_tpot_ms', DEFAULT_DISCOUNT_LIMITS.max_tpot_ms)
-      form.clearErrors(['max_ttft_ms', 'max_tpot_ms'])
-    }
   }
   return (
     <Dialog
@@ -173,24 +161,6 @@ export function UserStrategyEditor(props: {
           onChange={changeMode}
           disabled={disabled}
         />
-        {values.mode === 'discount' && (
-          <DiscountRoutingFields
-            maxTTFT={values.max_ttft_ms}
-            maxTPOT={values.max_tpot_ms}
-            onChange={(field, value) =>
-              form.setValue(field, value, { shouldDirty: true })
-            }
-            invalidTTFT={!!form.formState.errors.max_ttft_ms}
-            invalidTPOT={!!form.formState.errors.max_tpot_ms}
-            disabled={disabled}
-          />
-        )}
-        {(form.formState.errors.max_ttft_ms ||
-          form.formState.errors.max_tpot_ms) && (
-          <p role='alert' className='text-destructive text-sm'>
-            {t('Enter valid positive latency limits in milliseconds.')}
-          </p>
-        )}
         {save.isError && (
           <p role='alert' className='text-destructive text-sm'>
             {t(

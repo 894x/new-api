@@ -39,7 +39,6 @@ function route(channelId: number, count: number, policy = ''): MonitorRoute {
         active: true,
         priority: 1,
         weight: 100,
-        effective_cost_discount: 0.5,
         target_share: 1,
         selection_count: count,
         selected_share: 1,

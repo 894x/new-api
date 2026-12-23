@@ -9,24 +9,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMonitorCountsSelectionsInWindowAndKeepsUserAndModeSeparate(t *testing.T) {
-	controller, key, candidates, limits, now := discountRoutingFixture(t)
+func monitorRoutingFixture(t *testing.T) (*Controller, RouteKey, []Candidate, time.Time) {
+	t.Helper()
+	controller, err := NewController(Config{Enabled: true, MaxSamples: 60, MaxAge: 90 * time.Second, MinSamples: 3, ProbeFraction: 0.015, DegradationThreshold: 1.3, RecoveryThreshold: 1.1, CriticalThreshold: 1.9, Aggressiveness: 0.9, RecoveryStep: 0.02, Cooldown: 3 * time.Second, HardFailureCooldown: 30 * time.Second})
+	require.NoError(t, err)
+	return controller, RouteKey{Group: "default", Model: "monitor-model"}, []Candidate{
+		{ChannelID: 1, Priority: 100},
+		{ChannelID: 2, Priority: 50},
+		{ChannelID: 3},
+	}, time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC)
+}
+
+func TestMonitorCountsSelectionsInWindowAndKeepsUserPoolsSeparate(t *testing.T) {
+	controller, key, candidates, now := monitorRoutingFixture(t)
 	counts := map[int]int64{}
 	for range 12 {
-		decision := controller.SelectDiscountAvoiding(key, candidates, map[int]struct{}{1: {}}, limits, now)
+		decision := controller.SelectAvoiding(key, candidates, map[int]struct{}{1: {}}, now)
 		require.True(t, decision.HasSelection)
 		counts[decision.SelectedChannelID]++
 	}
-	controller.SelectAvoiding(key, candidates, nil, now)
 	userKey := key
 	userKey.Policy = "user:42"
-	controller.SelectDiscountAvoiding(userKey, candidates, nil, limits, now)
-	controller.SelectDiscountAvoiding(key, candidates, map[int]struct{}{1: {}, 2: {}, 3: {}}, limits, now)
+	controller.SelectAvoiding(userKey, candidates, nil, now)
+	controller.SelectAvoiding(key, candidates, map[int]struct{}{1: {}, 2: {}, 3: {}}, now)
 
 	snapshots := controller.MonitorSnapshot(now)
-	require.Len(t, snapshots, 3)
+	require.Len(t, snapshots, 2)
 	base := snapshots[0]
-	require.Equal(t, "discount", base.Mode)
+	require.Equal(t, "smart", base.Mode)
 	assert.Empty(t, base.Policy)
 	assert.EqualValues(t, 12, base.SelectionCount, "excluded decisions without a selection are not requests")
 	for _, channel := range base.Channels {
@@ -37,23 +47,21 @@ func TestMonitorCountsSelectionsInWindowAndKeepsUserAndModeSeparate(t *testing.T
 	assert.InDelta(t, .985, base.Channels[0].TargetShare, 1e-9, "excluded attempts do not rewrite target allocation")
 	assert.Zero(t, base.Channels[0].SelectedShare)
 	assert.Equal(t, "smart", snapshots[1].Mode)
+	assert.Equal(t, "user:42", snapshots[1].Policy)
 	assert.EqualValues(t, 1, snapshots[1].SelectionCount)
-	assert.Equal(t, "user:42", snapshots[2].Policy)
-	assert.EqualValues(t, 1, snapshots[2].SelectionCount)
 
-	controller.SelectDiscountAvoiding(key, candidates, nil, limits, now.Add(59*time.Second))
+	controller.SelectAvoiding(key, candidates, nil, now.Add(59*time.Second))
 	after := controller.MonitorSnapshot(now.Add(60 * time.Second))
-	require.Len(t, after, 3)
+	require.Len(t, after, 2)
 	assert.EqualValues(t, 1, after[0].SelectionCount, "the first second fell out of the 60 second window")
 	assert.Zero(t, after[1].SelectionCount)
-	assert.Zero(t, after[2].SelectionCount)
 	require.Len(t, after[0].History, 60)
 	assert.Equal(t, now.Add(time.Second).UnixMilli(), after[0].History[0].At)
 	assert.EqualValues(t, 1, after[0].History[58].SelectionCount)
 }
 
 func TestPriorityMonitorRecordsPhysicalTrafficAndLeavesAdaptiveRecoveryIndependent(t *testing.T) {
-	controller, key, candidates, _, now := discountRoutingFixture(t)
+	controller, key, candidates, now := monitorRoutingFixture(t)
 	controller.RecordPriorityDispatch(key, candidates, 1, now)
 	controller.RecordPriorityOutcome(key, 1, Sample{ObservedAt: now.Add(time.Second), UpstreamStartedAt: now, Success: true, HasTTFT: true, TTFT: 100 * time.Millisecond})
 	controller.RecordPriorityDispatch(key, candidates, 2, now.Add(time.Second))
@@ -89,25 +97,23 @@ func TestPriorityMonitorRecordsPhysicalTrafficAndLeavesAdaptiveRecoveryIndepende
 }
 
 func TestMonitorReadsAreDetachedAndNeverAdvanceRoutingOrExpireObservations(t *testing.T) {
-	controller, key, candidates, limits, now := discountRoutingFixture(t)
-	control, controlKey, controlCandidates, controlLimits, _ := discountRoutingFixture(t)
+	controller, key, candidates, now := monitorRoutingFixture(t)
+	control, controlKey, controlCandidates, _ := monitorRoutingFixture(t)
 	for _, current := range []*Controller{controller, control} {
 		current.Observe(ObservationKey{ChannelID: 1, Model: key.Model}, Sample{ObservedAt: now, Success: true, HasTTFT: true, TTFT: time.Second})
 	}
 	for range 8 {
-		expected := control.SelectDiscountAvoiding(controlKey, controlCandidates, nil, controlLimits, now)
-		actual := controller.SelectDiscountAvoiding(key, candidates, nil, limits, now)
+		expected := control.SelectAvoiding(controlKey, controlCandidates, nil, now)
+		actual := controller.SelectAvoiding(key, candidates, nil, now)
 		require.Equal(t, expected, actual)
 		snapshot := controller.MonitorSnapshot(now)
 		require.Len(t, snapshot, 1)
 		require.NotEmpty(t, snapshot[0].Events)
 		snapshot[0].Channels[0].TargetShare = 99
-		*snapshot[0].Channels[0].EffectiveCostDiscount = 99
 		snapshot[0].Events[0].Allocations[0].Share = 99
 		snapshot[0].History[len(snapshot[0].History)-1].Channels[0].SelectionCount = 99
 		fresh := controller.MonitorSnapshot(now)
 		assert.LessOrEqual(t, fresh[0].Channels[0].TargetShare, 1.0)
-		assert.Equal(t, .5, *fresh[0].Channels[0].EffectiveCostDiscount)
 		assert.LessOrEqual(t, fresh[0].Events[0].Allocations[0].Share, 1.0)
 		assert.LessOrEqual(t, fresh[0].History[len(fresh[0].History)-1].Channels[0].SelectionCount, int64(8))
 	}
@@ -118,13 +124,13 @@ func TestMonitorReadsAreDetachedAndNeverAdvanceRoutingOrExpireObservations(t *te
 }
 
 func TestMonitorRecordsActualQualityTransitionsWithoutRepeatingUnchangedEvents(t *testing.T) {
-	controller, key, candidates, limits, now := discountRoutingFixture(t)
+	controller, key, candidates, now := monitorRoutingFixture(t)
 	for _, candidate := range candidates {
 		for range 3 {
 			controller.Observe(ObservationKey{ChannelID: candidate.ChannelID, Model: key.Model}, Sample{ObservedAt: now, Success: true, HasTTFT: true, TTFT: time.Second, HasTPOT: true, TPOT: 40 * time.Millisecond})
 		}
 	}
-	controller.SelectDiscountAvoiding(key, candidates, nil, limits, now)
+	controller.SelectAvoiding(key, candidates, nil, now)
 	initial := controller.MonitorSnapshot(now)
 	require.Len(t, initial, 1)
 	assert.Equal(t, "initialized", initial[0].Events[0].Kind)
@@ -134,17 +140,17 @@ func TestMonitorRecordsActualQualityTransitionsWithoutRepeatingUnchangedEvents(t
 	for range 3 {
 		controller.Observe(ObservationKey{ChannelID: 1, Model: key.Model}, Sample{ObservedAt: now.Add(time.Second), Success: true, HasTTFT: true, TTFT: 10 * time.Second})
 	}
-	controller.SelectDiscountAvoiding(key, candidates, nil, limits, now.Add(4*time.Second))
+	controller.SelectAvoiding(key, candidates, nil, now.Add(4*time.Second))
 	degraded := controller.MonitorSnapshot(now.Add(4 * time.Second))[0]
 	assert.True(t, degraded.Channels[0].Degraded)
 	assert.Equal(t, "degraded", degraded.Events[0].Kind)
 	assert.Equal(t, []int{1}, degraded.Events[0].ChannelIDs)
-	controller.SelectDiscountAvoiding(key, candidates, nil, limits, now.Add(4*time.Second))
+	controller.SelectAvoiding(key, candidates, nil, now.Add(4*time.Second))
 	assert.Len(t, controller.MonitorSnapshot(now.Add(4 * time.Second))[0].Events, len(degraded.Events))
 	for range 3 {
 		controller.Observe(ObservationKey{ChannelID: 1, Model: key.Model}, Sample{ObservedAt: now.Add(5 * time.Second), Success: true, HasTTFT: true, TTFT: time.Second})
 	}
-	controller.SelectDiscountAvoiding(key, candidates, nil, limits, now.Add(8*time.Second))
+	controller.SelectAvoiding(key, candidates, nil, now.Add(8*time.Second))
 	recovered := controller.MonitorSnapshot(now.Add(8 * time.Second))[0]
 	assert.False(t, recovered.Channels[0].Degraded)
 	assert.Equal(t, "recovery", recovered.Events[0].Kind)
@@ -152,7 +158,7 @@ func TestMonitorRecordsActualQualityTransitionsWithoutRepeatingUnchangedEvents(t
 	for range 3 {
 		controller.Observe(ObservationKey{ChannelID: 1, Model: key.Model}, Sample{ObservedAt: now.Add(9 * time.Second), HardFailure: true})
 	}
-	controller.SelectDiscountAvoiding(key, candidates, nil, limits, now.Add(10*time.Second))
+	controller.SelectAvoiding(key, candidates, nil, now.Add(10*time.Second))
 	failed := controller.MonitorSnapshot(now.Add(10 * time.Second))[0]
 	assert.Equal(t, "failure", failed.Events[0].Kind)
 	assert.Equal(t, []int{1}, failed.Events[0].ChannelIDs)
@@ -162,9 +168,9 @@ func TestMonitorRecordsActualQualityTransitionsWithoutRepeatingUnchangedEvents(t
 }
 
 func TestMonitorCandidateChangesKeepPastCountsAndBoundRoutesAndChannels(t *testing.T) {
-	controller, key, candidates, limits, now := discountRoutingFixture(t)
-	controller.SelectDiscountAvoiding(key, candidates, nil, limits, now)
-	controller.SelectDiscountAvoiding(key, candidates[1:], nil, limits, now.Add(time.Second))
+	controller, key, candidates, now := monitorRoutingFixture(t)
+	controller.SelectAvoiding(key, candidates, nil, now)
+	controller.SelectAvoiding(key, candidates[1:], nil, now.Add(time.Second))
 	snapshot := controller.MonitorSnapshot(now.Add(time.Second))[0]
 	require.Len(t, snapshot.Channels, 3)
 	assert.False(t, snapshot.Channels[0].Active)
@@ -174,7 +180,7 @@ func TestMonitorCandidateChangesKeepPastCountsAndBoundRoutesAndChannels(t *testi
 	assert.EqualValues(t, 2, snapshot.SelectionCount)
 	for i := range 22 {
 		changed := []Candidate{{ChannelID: 1, Weight: uint(i + 1)}}
-		controller.SelectDiscountAvoiding(key, changed, nil, limits, now.Add(time.Duration(i+2)*time.Second))
+		controller.SelectAvoiding(key, changed, nil, now.Add(time.Duration(i+2)*time.Second))
 	}
 	events := controller.MonitorSnapshot(now.Add(24 * time.Second))[0].Events
 	assert.Len(t, events, 20, "only recent transition events are retained")

@@ -357,6 +357,10 @@ func GetRoutingMonitor(ctx context.Context, userID int) RoutingMonitorResponse {
 		}
 		filtered := make([]dynamicrouting.RouteSnapshot, 0, len(node.Routes))
 		for _, route := range node.Routes {
+			// Remote snapshots can outlive the strategy that produced them.
+			if route.Mode != model.RoutingModePriority && route.Mode != model.RoutingModeSmart {
+				continue
+			}
 			if route.Policy == "" || userID > 0 && route.Policy == policy {
 				filtered = append(filtered, route)
 				response.Partial = response.Partial || route.Truncated

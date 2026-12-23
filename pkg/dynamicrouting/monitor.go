@@ -47,29 +47,28 @@ type RequestSnapshot struct {
 }
 
 type RouteChannelSnapshot struct {
-	Status                int      `json:"status,omitempty"`
-	StatusReason          string   `json:"status_reason,omitempty"`
-	CompletedCount        int64    `json:"completed_count,omitempty"`
-	SuccessCount          int64    `json:"success_count,omitempty"`
-	FailureCount          int64    `json:"failure_count,omitempty"`
-	LatencyMS             *float64 `json:"latency_ms,omitempty"`
-	ChannelID             int      `json:"channel_id"`
-	Priority              int64    `json:"priority"`
-	Weight                uint     `json:"weight"`
-	EffectiveCostDiscount *float64 `json:"effective_cost_discount"`
-	Active                bool     `json:"active"`
-	TargetShare           float64  `json:"target_share"`
-	SelectionCount        int64    `json:"selection_count"`
-	SelectedShare         float64  `json:"selected_share"`
-	Probe                 bool     `json:"probe"`
-	Degraded              bool     `json:"degraded"`
-	Unverified            bool     `json:"unverified"`
-	EjectedUntil          int64    `json:"ejected_until,omitempty"`
-	TTFTMS                *float64 `json:"ttft_ms"`
-	TPOTMS                *float64 `json:"tpot_ms"`
-	SampleCount           int      `json:"sample_count"`
-	TTFTSampleCount       int      `json:"ttft_sample_count"`
-	TPOTSampleCount       int      `json:"tpot_sample_count"`
+	Status          int      `json:"status,omitempty"`
+	StatusReason    string   `json:"status_reason,omitempty"`
+	CompletedCount  int64    `json:"completed_count,omitempty"`
+	SuccessCount    int64    `json:"success_count,omitempty"`
+	FailureCount    int64    `json:"failure_count,omitempty"`
+	LatencyMS       *float64 `json:"latency_ms,omitempty"`
+	ChannelID       int      `json:"channel_id"`
+	Priority        int64    `json:"priority"`
+	Weight          uint     `json:"weight"`
+	Active          bool     `json:"active"`
+	TargetShare     float64  `json:"target_share"`
+	SelectionCount  int64    `json:"selection_count"`
+	SelectedShare   float64  `json:"selected_share"`
+	Probe           bool     `json:"probe"`
+	Degraded        bool     `json:"degraded"`
+	Unverified      bool     `json:"unverified"`
+	EjectedUntil    int64    `json:"ejected_until,omitempty"`
+	TTFTMS          *float64 `json:"ttft_ms"`
+	TPOTMS          *float64 `json:"tpot_ms"`
+	SampleCount     int      `json:"sample_count"`
+	TTFTSampleCount int      `json:"ttft_sample_count"`
+	TPOTSampleCount int      `json:"tpot_sample_count"`
 }
 
 type RouteHistoryChannel struct {
@@ -108,10 +107,9 @@ type routeMonitor struct {
 	requestsDroppedAt time.Time
 }
 
-func (c *Controller) RecordDispatch(key RouteKey, discount bool, channelID int, at time.Time) {
+func (c *Controller) RecordDispatch(key RouteKey, channelID int, at time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	key.discountFirst = discount
 	c.recordDispatchLocked(key, channelID, at)
 }
 
@@ -135,7 +133,6 @@ type monitoredChannel struct {
 	statusReason string
 	priority     int64
 	weight       uint
-	discount     float64
 	active       bool
 	share        float64
 	probe        bool
@@ -331,7 +328,7 @@ func (c *Controller) recordMonitorLocked(key RouteKey, candidates []Candidate, d
 			continue
 		}
 		allocation := allocations[id]
-		current := monitoredChannel{priority: candidate.Priority, weight: candidate.Weight, discount: candidateDiscount(candidate), active: true, share: allocation.Share, probe: allocation.Probe, degraded: degraded[id], unverified: unverified[id]}
+		current := monitoredChannel{priority: candidate.Priority, weight: candidate.Weight, active: true, share: allocation.Share, probe: allocation.Probe, degraded: degraded[id], unverified: unverified[id]}
 		if key.priorityOnly {
 			current.status = 1
 		}
@@ -340,7 +337,7 @@ func (c *Controller) recordMonitorLocked(key RouteKey, candidates []Candidate, d
 				current.ejectedUntil = ejection.ejectedUntil
 			}
 		}
-		candidatesChanged = candidatesChanged || !exists || previous.priority != current.priority || previous.weight != current.weight || previous.discount != current.discount
+		candidatesChanged = candidatesChanged || !exists || previous.priority != current.priority || previous.weight != current.weight
 		changed = changed || math.Abs(previous.share-current.share) > 1e-9 || previous.probe != current.probe
 		if current.ejectedUntil.After(previous.ejectedUntil) {
 			failed = append(failed, id)
@@ -431,9 +428,6 @@ func (c *Controller) MonitorSnapshot(now time.Time) []RouteSnapshot {
 			}
 		}
 		snapshot.RequestsTruncated = !state.requestsDroppedAt.IsZero() && now.Sub(state.requestsDroppedAt) <= monitorRequestAge
-		if key.discountFirst {
-			snapshot.Mode = "discount"
-		}
 		if key.priorityOnly {
 			snapshot.Mode = "priority"
 		}
@@ -488,10 +482,6 @@ func (c *Controller) MonitorSnapshot(now time.Time) []RouteSnapshot {
 				value.FailureCount = outcome.completed - outcome.succeeded
 				latency := float64(outcome.latency) / float64(outcome.completed) / float64(time.Millisecond)
 				value.LatencyMS = &latency
-			}
-			if channel.discount <= 1 {
-				discount := channel.discount
-				value.EffectiveCostDiscount = &discount
 			}
 			if !channel.ejectedUntil.IsZero() {
 				value.EjectedUntil = channel.ejectedUntil.UnixMilli()
