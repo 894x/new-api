@@ -178,6 +178,7 @@ const (
 )
 
 type ChannelOtherSettings struct {
+	FillCacheCreationDetails              bool                          `json:"fill_cache_creation_details,omitempty"`
 	CacheWriteSimulation                  *CacheWriteSimulationSettings `json:"cache_write_simulation,omitempty"`
 	AzureResponsesVersion                 string                        `json:"azure_responses_version,omitempty"`
 	VertexKeyType                         VertexKeyType                 `json:"vertex_key_type,omitempty"`   // "json" or "api_key"

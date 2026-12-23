@@ -157,6 +157,7 @@ export interface ChannelSettings {
 }
 
 export interface ChannelOtherSettings {
+  fill_cache_creation_details?: boolean
   cache_write_simulation?: {
     enabled: boolean
     min_input_tokens: number

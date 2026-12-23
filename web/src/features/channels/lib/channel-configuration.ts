@@ -69,6 +69,7 @@ const CONFIGURATION_BLOCKS = {
       'stream_response_headers',
       'response_header_override',
       'response_body_override',
+      'fill_cache_creation_details',
       'parameter_capabilities',
     ],
   },
@@ -182,6 +183,7 @@ export function getChannelConfigurationState(
       hasConfiguredJson(values.header_override) ||
       hasConfiguredJson(values.response_header_override) ||
       hasConfiguredJson(values.response_body_override) ||
+      values.fill_cache_creation_details === true ||
       Boolean(values.stream_response_headers?.trim()),
     requestProcessing: Boolean(
       values.cache_write_simulation_enabled ||

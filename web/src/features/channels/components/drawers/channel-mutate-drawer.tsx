@@ -300,6 +300,7 @@ const SENSITIVE_FORM_FIELDS = [
   'stream_response_headers',
   'response_header_override',
   'response_body_override',
+  'fill_cache_creation_details',
   'settings',
   'setting',
   'advanced_custom',

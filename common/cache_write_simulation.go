@@ -116,7 +116,43 @@ func ApplyCacheWriteSimulation(usage *dto.Usage, policy *dto.CacheWriteSimulatio
 	return &adjusted, tokens
 }
 
-// RewriteResponseCacheWrite uses the same policy as settlement on public JSON
+// fillMessagesCacheCreation restores only confirmed writes in the public response.
+// A delta without a write total must not inherit another event's usage.
+func fillMessagesCacheCreation(c *gin.Context, body []byte) ([]byte, error) {
+	if _, ok := c.Get(UpstreamResponseHeadersKey); !ok {
+		return body, nil
+	}
+	path := "usage"
+	if gjson.GetBytes(body, "type").String() == "message_start" {
+		path = "message.usage"
+	}
+	raw := gjson.GetBytes(body, path)
+	if !raw.IsObject() || raw.Get("cache_creation").Exists() {
+		return body, nil
+	}
+	total := raw.Get("cache_creation_input_tokens")
+	if total.Type != gjson.Number {
+		return body, nil
+	}
+	count, err := strconv.Atoi(total.Raw)
+	if err != nil || count <= 0 {
+		return body, nil
+	}
+	usage := CacheCreationUsageFromHeaders(c, &dto.Usage{
+		PromptTokensDetails: dto.InputTokenDetails{CachedCreationTokens: count},
+	})
+	if usage.CacheCreation == nil {
+		return body, nil
+	}
+	split, err := Marshal(usage.CacheCreation)
+	if err != nil {
+		return nil, err
+	}
+	return sjson.SetRawBytes(body, path+".cache_creation", split)
+}
+
+// RewriteResponseCacheWrite restores Messages cache details independently of
+// simulation, then uses the same policy as settlement on public JSON
 // and individual SSE payloads. Only usage fields are patched; provider extensions
 // and content remain byte-preserved. It never emits internal simulation metadata.
 func RewriteResponseCacheWrite(c *gin.Context, body []byte) ([]byte, error) {
@@ -124,8 +160,18 @@ func RewriteResponseCacheWrite(c *gin.Context, body []byte) ([]byte, error) {
 		return body, nil
 	}
 	settings, ok := GetContextKeyType[dto.ChannelOtherSettings](c, constant.ContextKeyChannelOtherSetting)
+	if !ok {
+		return body, nil
+	}
+	if settings.FillCacheCreationDetails && strings.HasSuffix(c.Request.URL.Path, "/messages") {
+		var err error
+		body, err = fillMessagesCacheCreation(c, body)
+		if err != nil {
+			return nil, err
+		}
+	}
 	policy := settings.CacheWriteSimulation
-	if !ok || policy == nil || !policy.Enabled || policy.Validate() != nil {
+	if policy == nil || !policy.Enabled || policy.Validate() != nil {
 		return body, nil
 	}
 	for _, path := range []string{"usage", "message.usage", "response.usage"} {
