@@ -354,6 +354,7 @@ func ApplyVideoRetailUsage(resolution string, seconds float64, schema, retailSch
 	if fields == nil {
 		fields = make(map[string]jsplugin.UsageFieldSchema)
 	}
+	zeroPriced := billingexpr.ZeroPricedUsageKeys(expr)
 	for key := range billingexpr.UsedUsageKeys(expr) {
 		switch key {
 		case "seconds":
@@ -374,6 +375,13 @@ func ApplyVideoRetailUsage(resolution string, seconds float64, schema, retailSch
 				frozenResolution = resolution
 				facts[key] = resolution
 				fields[key] = jsplugin.UsageFieldSchema{Enum: []string{resolution}}
+			}
+		default:
+			// Model price editors retain zero-rate terms for meters other
+			// vendors provide. Only fill the retail copy, never vendor usage.
+			if _, declared := fields[key]; !declared && zeroPriced[key] && facts[key] == nil {
+				fields[key] = jsplugin.UsageFieldSchema{Type: "number"}
+				facts[key] = float64(0)
 			}
 		}
 	}

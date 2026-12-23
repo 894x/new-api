@@ -469,7 +469,7 @@ func lookupTaskPluginEndpoint(generation *pluginruntime.RoutingGeneration, metho
 // Keep the generation order for channels bound to multiple plugins.
 func (s *taskPluginEndpointSelection) eligibleBindings(candidates []pluginruntime.ProtocolBinding) ([]pluginruntime.ProtocolBinding, error) {
 	channels := []*model.Channel{s.Channel}
-	if _, pinned, _ := service.GetChannelConstraints(s.Retry.Ctx).ResolvedPin(); !pinned && len(candidates) > 1 {
+	if _, pinned, _ := service.GetChannelConstraints(s.Retry.Ctx).ResolvedPin(); !pinned && (s.Channel == nil || len(candidates) > 1) {
 		filters, err := s.Retry.SelectionFilters(s.Group)
 		if err != nil {
 			return nil, err
@@ -598,6 +598,12 @@ func pinTaskPluginEndpoint(next gin.HandlerFunc) gin.HandlerFunc {
 		if selection, ok := common.GetContextKeyType[taskPluginEndpointSelection](c, contextKeyTaskPluginEndpointSelection); ok {
 			candidates, err = selection.eligibleBindings(candidates)
 			c.Set(contextKeyTaskPluginEndpointSelection, selection)
+			if err == nil && len(candidates) == 0 && selection.Channel == nil && len(selection.Retry.AttemptedChannelIds) > 0 {
+				// Background replay exhausted the pool. The failed generation
+				// is already recorded, and there is no new validation attempt.
+				c.Abort()
+				return
+			}
 			if err != nil || len(candidates) == 0 {
 				if err != nil {
 					logger.LogError(c, common.LogText("failed to resolve eligible task plugins: %v", err))
@@ -663,6 +669,16 @@ func pinTaskPluginEndpoint(next gin.HandlerFunc) gin.HandlerFunc {
 		)
 		next(c)
 	}
+}
+
+// PinTaskPluginReplay scopes a background resubmission to the persisted
+// group and the remaining channels before any protocol decoder is called.
+func PinTaskPluginReplay(c *gin.Context, retry *service.RetryParam) {
+	c.Set(contextKeyTaskPluginEndpointSelection, taskPluginEndpointSelection{
+		Generation: pluginruntime.DefaultRegistry.Generation(),
+		Group:      retry.TokenGroup, Model: retry.ModelName, Retry: retry,
+	})
+	PinTaskPluginEndpoint()(c)
 }
 
 // PreparePluginRetry runs the shared protocol checks on the original body,

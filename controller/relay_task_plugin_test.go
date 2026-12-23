@@ -687,6 +687,7 @@ func TestRespondTaskSubmissionErrorWithoutCause(t *testing.T) {
 	constant.ErrorLogEnabled = false
 	t.Cleanup(func() { constant.ErrorLogEnabled = previousErrorLog })
 	c := taskSubmissionTestContext()
+	c.Set("role", common.RoleCommonUser)
 	taskErr := &dto.TaskError{Code: "get_channel_failed", Message: "no channel", StatusCode: http.StatusServiceUnavailable, LocalError: true}
 	require.NotPanics(t, func() { respondTaskSubmissionError(c, taskErr) })
 	assert.Equal(t, http.StatusServiceUnavailable, c.Writer.Status())

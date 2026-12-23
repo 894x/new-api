@@ -1,6 +1,7 @@
 package router
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -242,9 +243,9 @@ export function listArtifacts(){return [];}
 export function buildContentRequest(){throw new Error("no content");}
 export function buildSubmitRequest(ctx){return {url:ctx.baseUrl+"/"+meta.key,method:"POST",body:ctx.requestBody};}
 export function extractUsage(){return {video_count:1,resolution:"480p"};}
-export function parseSubmitResponse(ctx,r){return {taskId:"clip-id",taskData:r.body,immediate:{status:"SUCCESS",progress:"100%%"}};}
-export function buildQueryRequest(){throw new Error("not pending");}
-export function parseTaskResult(){throw new Error("not pending");}
+export function parseSubmitResponse(ctx,r){return {taskId:"clip-id",taskData:r.body,immediate:r.body.pending?undefined:{status:"SUCCESS",progress:"100%%"}};}
+export function buildQueryRequest(ctx){return {url:ctx.baseUrl+"/query",method:"GET"};}
+export function parseTaskResult(){return {taskId:"clip-id",status:"FAILURE",progress:"100%%",reason:"generation failed"};}
 `, key), jsplugin.Options{Log: func(string) { decoded = append(decoded, key) }})
 		require.NoError(t, err)
 	}
@@ -258,6 +259,7 @@ export function parseTaskResult(){throw new Error("not pending");}
 		{"empty pool", 503, nil},
 		{"partial", 200, []string{"/clip"}},
 		{"retry", 200, []string{"/clip", "/backup"}},
+		{"poll failure", 200, []string{"/clip", "/backup"}},
 		{"per clip", 200, []string{"/clip"}},
 		{"inherited pool", 200, []string{"/clip"}},
 		{"missing paid usage", 400, nil},
@@ -268,9 +270,11 @@ export function parseTaskResult(){throw new Error("not pending");}
 			if tc.prompt == "inherited pool" {
 				common.MemoryCacheEnabled = false
 			}
-			expr := `tier("480p", u("video_count") * 1.095890410959)`
+			// The shared model charges per clip at 480p. The selected plugin
+			// reports video_count and resolution, but no reference count.
+			expr := `u("resolution") == "480p" ? tier("480p", u("reference_video_count") * 0 + u("seconds") * 0 + u("video_count") * 1.095890410959) : tier("720p", 0.0 * u("reference_video_count") + u("seconds") * 0.205479452055 + u("video_count") * 1.095890410959)`
 			if tc.prompt == "missing paid usage" {
-				expr = `tier("480p", u("reference_video_count") * 0.1)`
+				expr = strings.Replace(expr, "0.0 *", "0.1 *", 1)
 			}
 			common.QuotaPerUnit = 100
 			require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
@@ -279,8 +283,16 @@ export function parseTaskResult(){throw new Error("not pending");}
 			}))
 			var paths []string
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				paths = append(paths, r.URL.Path)
 				w.Header().Set("Content-Type", gin.MIMEJSON)
+				if r.Method == http.MethodGet {
+					_, _ = w.Write([]byte(`{"status":"FAILURE"}`))
+					return
+				}
+				paths = append(paths, r.URL.Path)
+				if tc.prompt == "poll failure" && r.URL.Path == "/clip" {
+					_, _ = w.Write([]byte(`{"pending":true}`))
+					return
+				}
 				if tc.prompt == "retry" && r.URL.Path == "/clip" {
 					w.WriteHeader(http.StatusBadGateway)
 					_, _ = w.Write([]byte(`{"error":"unavailable"}`))
@@ -289,7 +301,7 @@ export function parseTaskResult(){throw new Error("not pending");}
 				_, _ = w.Write([]byte(`{"id":"clip-id","seconds":4}`))
 			}))
 			t.Cleanup(upstream.Close)
-			pool := model.VideoRoutingPool{MediaRetry: &dynamic_routing_setting.MediaRetry{MaxRetries: common.GetPointer(2), StatusCodes: "502"}, VideoPoolScope: model.VideoPoolScope{Model: "pool-video", RoutingGroup: "pool-a"}, Resolution: "480p", Mode: model.RoutingModePriority, WindowMinutes: 30, MinSamples: 1}
+			pool := model.VideoRoutingPool{MediaRetry: &dynamic_routing_setting.MediaRetry{MaxRetries: common.GetPointer(2), StatusCodes: "502", OnFailure: common.GetPointer(true)}, VideoPoolScope: model.VideoPoolScope{Model: "pool-video", RoutingGroup: "pool-a"}, Resolution: "480p", Mode: model.RoutingModePriority, WindowMinutes: 30, MinSamples: 1}
 			var outsideID int
 			for i, key := range keys {
 				ch := model.Channel{Type: constant.ChannelTypeTaskPlugin, Name: key, Key: "fixture", BaseURL: &upstream.URL, Models: pool.Model, Group: pool.RoutingGroup, Status: common.ChannelStatusEnabled, AutoBan: common.GetPointer(0), Priority: common.GetPointer(int64(100 - i)), Setting: common.GetPointer(fmt.Sprintf(`{"task_plugin_key":%q}`, key))}
@@ -301,7 +313,7 @@ export function parseTaskResult(){throw new Error("not pending");}
 				if key == "outside" {
 					outsideID = ch.Id
 				}
-				if key == "clip" && tc.prompt != "empty pool" || key == "backup" && (tc.prompt == "retry" || tc.prompt == "partial" || tc.prompt == "reject both") {
+				if key == "clip" && tc.prompt != "empty pool" || key == "backup" && (len(tc.paths) > 1 || tc.prompt == "partial" || tc.prompt == "reject both") {
 					pool.Channels = append(pool.Channels, model.ModelRoutingPoolChannel{ChannelID: ch.Id, Enabled: true, Priority: int64(10 - i)})
 				}
 			}
@@ -326,6 +338,15 @@ export function parseTaskResult(){throw new Error("not pending");}
 			engine.ServeHTTP(rec, req)
 			wait(t)
 			assert.Equal(t, tc.status, rec.Code, rec.Body.String())
+			if tc.prompt == "poll failure" {
+				var pending model.Task
+				require.NoError(t, model.DB.First(&pending).Error)
+				require.NotNil(t, pending.PrivateData.MediaRetry)
+				decoded = nil
+				upstreamID := pending.GetUpstreamTaskID()
+				require.NoError(t, service.UpdateVideoTasks(context.Background(), pending.Platform, map[int][]string{pending.ChannelId: {upstreamID}}, map[string]*model.Task{upstreamID: &pending}))
+				assert.NotContains(t, decoded, "clip", "the already attempted channel must not be revalidated")
+			}
 			assert.Equal(t, tc.paths, paths)
 			if tc.prompt == "reject" {
 				assert.Equal(t, []string{"clip"}, decoded)

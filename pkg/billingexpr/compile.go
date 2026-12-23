@@ -110,12 +110,13 @@ func usesRequestProbe(node ast.Node) bool {
 }
 
 type cachedEntry struct {
-	prog          *vm.Program
-	usedVars      map[string]bool
-	usedUsageKeys map[string]bool
-	requestRules  []RequestRuleTrace
-	version       int
-	fixedPricing  bool
+	prog            *vm.Program
+	usedVars        map[string]bool
+	usedUsageKeys   map[string]bool
+	zeroPricedUsage map[string]bool
+	requestRules    []RequestRuleTrace
+	version         int
+	fixedPricing    bool
 }
 
 var (
@@ -219,12 +220,13 @@ func compileEntryFromCacheByHash(exprStr, hash string) (*cachedEntry, error) {
 	}
 
 	entry := &cachedEntry{
-		prog:          prog,
-		usedVars:      extractUsedVars(prog),
-		usedUsageKeys: extractUsedUsageKeys(prog),
-		requestRules:  patcher.requestRules,
-		version:       version,
-		fixedPricing:  fixedPricing,
+		prog:            prog,
+		usedVars:        extractUsedVars(prog),
+		usedUsageKeys:   extractUsedUsageKeys(prog),
+		zeroPricedUsage: zeroPricedUsageKeys(tree.Node),
+		requestRules:    patcher.requestRules,
+		version:         version,
+		fixedPricing:    fixedPricing,
 	}
 	cacheMu.Lock()
 	if len(cache) >= maxCacheSize {
@@ -269,22 +271,84 @@ func extractUsedVars(prog *vm.Program) map[string]bool {
 	return vars
 }
 
+// ZeroPricedUsageKeys identifies literal usage references that only occur
+// directly multiplied by zero. Inspect every branch before optimization.
+// A dynamic lookup could read any key, so it disables this exception.
+func ZeroPricedUsageKeys(expression string) map[string]bool {
+	entry, err := compileEntryFromCacheByHash(expression, ExprHashString(expression))
+	if err != nil {
+		return nil
+	}
+	return entry.zeroPricedUsage
+}
+
+func zeroPricedUsageKeys(root ast.Node) map[string]bool {
+	// Count every usage call once, cancelling only calls directly paired
+	// with a literal zero. Traversal order does not matter.
+	remaining := make(map[string]int)
+	dynamic := ast.Find(root, func(node ast.Node) bool {
+		switch n := node.(type) {
+		case *ast.CallNode:
+			key, usage, literal := usageCallKey(n)
+			if usage && !literal {
+				return true
+			}
+			if usage {
+				remaining[key]++
+			}
+		case *ast.BinaryNode:
+			if n.Operator != "*" {
+				return false
+			}
+			meter, rate := n.Left, n.Right
+			if _, ok := meter.(*ast.CallNode); !ok {
+				meter, rate = rate, meter
+			}
+			if value, ok := requestRuleNumber(rate); ok && value == 0 {
+				if key, _, literal := usageCallKey(meter); literal {
+					remaining[key]--
+				}
+			}
+		}
+		return false
+	})
+	if dynamic != nil {
+		return nil
+	}
+	var keys map[string]bool
+	for key, count := range remaining {
+		if count == 0 {
+			if keys == nil {
+				keys = make(map[string]bool)
+			}
+			keys[key] = true
+		}
+	}
+	return keys
+}
+
+func usageCallKey(node ast.Node) (key string, usage, literal bool) {
+	call, ok := node.(*ast.CallNode)
+	if !ok || len(call.Arguments) != 1 {
+		return "", false, false
+	}
+	callee, ok := call.Callee.(*ast.IdentifierNode)
+	if !ok || callee.Value != "u" {
+		return "", false, false
+	}
+	arg, ok := call.Arguments[0].(*ast.StringNode)
+	if !ok {
+		return "", true, false
+	}
+	return strings.TrimSpace(arg.Value), true, true
+}
+
 func extractUsedUsageKeys(prog *vm.Program) map[string]bool {
 	keys := make(map[string]bool)
 	ast.Find(prog.Node(), func(node ast.Node) bool {
-		call, ok := node.(*ast.CallNode)
-		if !ok || len(call.Arguments) != 1 {
-			return false
+		if key, _, literal := usageCallKey(node); literal {
+			keys[key] = true
 		}
-		callee, ok := call.Callee.(*ast.IdentifierNode)
-		if !ok || callee.Value != "u" {
-			return false
-		}
-		literal, ok := call.Arguments[0].(*ast.StringNode)
-		if !ok {
-			return false
-		}
-		keys[strings.TrimSpace(literal.Value)] = true
 		return false
 	})
 	return keys

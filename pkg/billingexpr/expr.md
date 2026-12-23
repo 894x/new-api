@@ -327,6 +327,10 @@ discounts. Clearing the override restores only the channel's own discount.
 A retry keeps the public expression and refreshes the selected group's rates,
 meter and procurement data. For shared video models, the original validated
 request can supply seconds and resolution even when the vendor meters credits.
+For a missing vendor meter referenced exclusively as `u("meter") * 0` or
+`0 * u("meter")` across the entire expression, the retail calculation can
+substitute zero. Conditions, nonzero rates in other tiers and dynamic lookups
+prevent this substitution. Duration and resolution retain their normal checks.
 Settlement keeps the customer's resolution tier and uses measured quantities
 where available. The cost snapshot retains the vendor's original facts.
 A shared provider lacking a required retail field fails before submission with

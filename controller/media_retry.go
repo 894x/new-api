@@ -125,9 +125,20 @@ func resubmitMediaTask(ctx context.Context, task *model.Task) (*model.Task, *rel
 		}
 		c.Set("token_name", token.Name)
 	}
+	if state.Policy.Kind == "video" {
+		if err := service.PrepareVideoRouting(c, state.Model, state.Body); err != nil {
+			return nil, nil, err
+		}
+	}
+	p := &service.RetryParam{Ctx: c, TokenGroup: task.Group, ModelName: state.Model, RequestPath: execution.RequestPath, RequestBody: state.Body, AttemptIndex: len(state.Channels)}
+	p.SetMediaRetry(&state.Policy)
+	for _, id := range state.Channels {
+		p.MarkAttempted(id)
+		service.AppendUsedChannel(c, id)
+	}
 	switch {
 	case state.Protocol != "":
-		middleware.PinTaskPluginEndpoint()(c)
+		middleware.PinTaskPluginReplay(c, p)
 		pin, ok := common.GetContextKeyType[jsplugin.PinnedEndpoint](c, jsplugin.ContextKeyPinnedEndpoint)
 		if c.IsAborted() || !ok || pin.Protocol != state.Protocol {
 			return nil, nil, errors.New("media protocol unavailable")
@@ -151,11 +162,6 @@ func resubmitMediaTask(ctx context.Context, task *model.Task) (*model.Task, *rel
 	if _, pinned, err := service.GetChannelConstraints(c).ResolvedPin(); err != nil || pinned {
 		return nil, nil, errors.New("cannot replay a pinned task")
 	}
-	if state.Policy.Kind == "video" {
-		if err := service.PrepareVideoRouting(c, state.Model, state.Body); err != nil {
-			return nil, nil, err
-		}
-	}
 	info, err := relaycommon.GenRelayInfo(c, types.RelayFormatTask, nil, nil)
 	if err != nil {
 		return nil, nil, err
@@ -169,12 +175,6 @@ func resubmitMediaTask(ctx context.Context, task *model.Task) (*model.Task, *rel
 	}
 	info.FundedTaskQuota = &quota
 	info.TieredBillingSnapshot = task.PrivateData.BillingContext.TieredSnapshot
-	p := &service.RetryParam{Ctx: c, TokenGroup: task.Group, ModelName: state.Model, RequestPath: execution.RequestPath, RequestBody: state.Body, AttemptIndex: len(state.Channels)}
-	p.SetMediaRetry(&state.Policy)
-	for _, id := range state.Channels {
-		p.MarkAttempted(id)
-		service.AppendUsedChannel(c, id)
-	}
 	if service.HasVideoRouting(c) {
 		if _, err := service.ConfigureChannelModelCapacity(p, info); err != nil {
 			return nil, nil, err
@@ -184,6 +184,12 @@ func resubmitMediaTask(ctx context.Context, task *model.Task) (*model.Task, *rel
 	for ; p.WithinRetryLimit() && ctx.Err() == nil; p.IncreaseRetry() {
 		channel, apiErr := getChannel(c, info, p)
 		if apiErr != nil {
+			// Exhaustion already has a generation failure for each attempt.
+			// Only a new validation rejection warrants another usage entry.
+			if apiErr.StatusCode >= http.StatusBadRequest && apiErr.StatusCode < http.StatusInternalServerError {
+				service.ResetUpstreamResponseMetadata(c)
+				service.RecordTaskValidationError(c, 0, apiErr, nil, "select_channel")
+			}
 			return nil, nil, apiErr
 		}
 		if channel == nil {
@@ -217,7 +223,7 @@ func resubmitMediaTask(ctx context.Context, task *model.Task) (*model.Task, *rel
 			failure = service.TaskErrorWrapper(errors.New(result.Immediate.Reason), "generation_failed", http.StatusBadGateway, common.UpstreamAddresses(c)...)
 		}
 		if failure != nil {
-			service.FinishVideoSubmission(video, true)
+			service.FinishVideoSubmission(video, !failure.LocalError)
 			info.LastError = taskSubmissionAPIError(failure)
 			decision := decideTaskRetry(c, failure, p.RemainingRetries())
 			if generationFailed {
@@ -227,7 +233,11 @@ func resubmitMediaTask(ctx context.Context, task *model.Task) (*model.Task, *rel
 				decision = service.PolicyDecision{Action: "retry", Source: "media", Reason: "task_failed"}
 			}
 			service.RecordPolicyFailure(c, channel.Id, info.LastError, decision)
-			service.RecordRelayErrorLog(c, channel.Id, info.LastError, info, "media_retry")
+			if failure.LocalError {
+				service.RecordTaskValidationError(c, channel.Id, info.LastError, info, "media_retry")
+			} else {
+				service.RecordRelayErrorLog(c, channel.Id, info.LastError, info, "media_retry")
+			}
 			if decision.Action != "retry" {
 				return nil, nil, nil
 			}
