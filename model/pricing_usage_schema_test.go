@@ -227,11 +227,11 @@ export function parseTaskResult(){return {};}
 	require.NoError(t, err)
 	// Stored prices that read a fact the narrowed profile dropped stay saveable
 	// while unchanged; edited ones must follow the new profile.
-	stored := PricingValues{"billing_setting.billing_expr": `u("image_count")`, billing_setting.PluginBillingExprOption: map[string]any{key: `u("image_count") * 2`}}
+	stored := PricingValues{"billing_setting.billing_expr": `u("image_count")`}
 	require.NoError(t, ValidateModelPricing("profile-image", stored))
 	require.ErrorContains(t, ValidateModelPricing("profile-image", PricingValues{"billing_setting.billing_expr": `u("image_count") * 3`}), "not declared")
 	stored[billing_setting.PluginBillingExprOption] = map[string]any{key: `u("image_count") * 3`}
-	require.ErrorContains(t, ValidateModelPricing("profile-image", stored), "not declared")
+	require.ErrorContains(t, ValidateModelPricing("profile-image", stored), "unsupported pricing field")
 	InvalidatePricingCache()
 	refreshed := pricingByModel(GetPricing())
 	assert.Equal(t, map[string]jsplugin.UsageFieldSchema{"images": {Type: "number", Unit: "count"}}, refreshed["image-alias"].BillingUsageSchema)
@@ -257,28 +257,21 @@ func TestPricingExcludesProviderCostsFromSharedAndSingleProviderPrices(t *testin
 		billing_setting.PluginBillingExprOption: `{}`,
 	}))
 	prices := pricingByModel(GetPricing())
-	assert.Empty(t, prices["pricing-usage-model"].BillingPluginVariants)
+
 	assert.Equal(t, expression, prices["pricing-usage-model"].BillingExpr)
 	assert.Contains(t, prices["pricing-usage-model"].BillingUsageSchema, "seconds")
 	draft := PricingValues{"billing_setting.billing_expr": expression}
 	require.NoError(t, ValidateModelPricing("pricing-usage-model", draft))
 	draft[billing_setting.PluginBillingExprOption] = map[string]any{"pricing-beta": `tier("beta", u("credits") * 2)`}
-	require.NoError(t, ValidateModelPricing("pricing-usage-model", draft))
-	for _, invalid := range []any{map[string]any{"missing": "1"}, map[string]any{"pricing-beta": float64(1)}, map[string]any{"pricing-beta": `u("seconds")`}, map[string]any(nil), []any{}, "invalid"} {
-		draft[billing_setting.PluginBillingExprOption] = invalid
-		assert.Error(t, ValidateModelPricing("pricing-usage-model", draft))
-	}
-	draft = PricingValues{
-		"billing_setting.billing_expr":          "invalid expression(",
-		billing_setting.PluginBillingExprOption: map[string]any{"pricing-alpha": expression, "pricing-beta": `u("credits")`},
-	}
+	require.ErrorContains(t, ValidateModelPricing("pricing-usage-model", draft), "unsupported pricing field")
+	draft = PricingValues{"billing_setting.billing_expr": "invalid expression("}
 	require.ErrorContains(t, ValidateModelPricing("pricing-usage-model", draft), "compile")
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
 		billing_setting.PluginBillingExprOption: `{"pricing-beta::pricing-usage-model":"tier(\"beta\", u(\"credits\") * 2)"}`,
 	}))
 	InvalidatePricingCache()
 	priced := pricingByModel(GetPricing())["pricing-usage-model"]
-	assert.Empty(t, priced.BillingPluginVariants)
+
 	assert.Equal(t, expression, priced.BillingExpr)
 	previousPrice := ratio_setting.ModelPrice2JSONString()
 	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(previousPrice)) })
@@ -286,7 +279,7 @@ func TestPricingExcludesProviderCostsFromSharedAndSingleProviderPrices(t *testin
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"billing_setting.billing_mode": `{"pricing-usage-model":"ratio"}`}))
 	InvalidatePricingCache()
 	perCall := pricingByModel(GetPricing())["pricing-usage-model"]
-	assert.Empty(t, perCall.BillingPluginVariants)
+
 	assert.Equal(t, 1, perCall.QuotaType)
 	assert.Equal(t, 0.25, perCall.ModelPrice)
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
@@ -295,7 +288,7 @@ func TestPricingExcludesProviderCostsFromSharedAndSingleProviderPrices(t *testin
 	require.NoError(t, jsplugin.DefaultRegistry.Unregister("pricing-alpha"))
 	InvalidatePricingCache()
 	single := pricingByModel(GetPricing())["pricing-usage-model"]
-	assert.Empty(t, single.BillingPluginVariants)
+
 	encoded, err := common.Marshal(single)
 	require.NoError(t, err)
 	assert.NotContains(t, string(encoded), "billing_plugin_variants")

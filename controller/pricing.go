@@ -39,9 +39,7 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 }
 
 func GetCatalogPricing(c *gin.Context) {
-	// The public catalog always quotes the default customer group's policies
-	// across published billing groups, regardless of the viewer's identity.
-	getPricing(c, "default", true)
+	getPricing(c, "", true)
 }
 
 func GetPricing(c *gin.Context) {
@@ -72,7 +70,6 @@ func catalogModelPricing(item model.Pricing, publicGroups map[string]string) mod
 }
 
 func customerModelPricing(item model.Pricing) model.Pricing {
-	item.BillingPluginVariants = nil
 	if item.BillingExprFromAlias {
 		item.BillingMode = ""
 		item.BillingExpr = ""
@@ -104,7 +101,13 @@ func getPricing(c *gin.Context, group string, catalog bool) {
 		}
 	}
 
-	usableGroup := service.GetUserUsableGroups(group)
+	// Preserve the catalog's visibility policy. No customer group supplies
+	// prices to the catalog, even when the viewer belongs to "default".
+	visibilityGroup := group
+	if catalog {
+		visibilityGroup = "default"
+	}
+	usableGroup := service.GetUserUsableGroups(visibilityGroup)
 	if catalog {
 		// Account permissions can include private pools and the user's identity group.
 		published := setting.GetUserUsableGroupsCopy()
@@ -133,13 +136,7 @@ func getPricing(c *gin.Context, group string, catalog bool) {
 			continue
 		}
 		if group != "" {
-			ratio, matched := groupModelRatio[price.Group][price.Model]
-			if !matched {
-				ratio, matched = ratio_setting.GetGroupGroupRatio(group, price.Group)
-			}
-			if matched {
-				price.Price *= ratio
-			}
+			price = price.ForCustomer(group)
 		}
 		groupModelPrices = append(groupModelPrices, price)
 	}
@@ -153,19 +150,17 @@ func getPricing(c *gin.Context, group string, catalog bool) {
 				continue
 			}
 			delete(groupModelRatio[billingGroup], name)
-			price := customerPrices[billingGroup][name]
-			groupModelPrices = append(groupModelPrices, price.Quote(billingGroup, name))
+			fixed := customerPrices[billingGroup][name]
+			rows := ratio_setting.CaptureGroupModelPrices(name)[billingGroup]
+			prices := fixed.Overlay(group, billingGroup, name, rows)
+			for _, resolution := range slices.Sorted(maps.Keys(prices)) {
+				groupModelPrices = append(groupModelPrices, prices[resolution])
+			}
 		}
 	}
-	for billingGroup, overrides := range groupModelRatio {
+	for billingGroup := range groupModelRatio {
 		if _, usable := usableGroup[billingGroup]; !usable {
 			delete(groupModelRatio, billingGroup)
-			continue
-		}
-		if catalog {
-			maps.DeleteFunc(overrides, func(name string, _ float64) bool {
-				return !slices.Contains(enabledGroups[name], billingGroup)
-			})
 		}
 	}
 	for group := range groupRatio {
@@ -176,8 +171,6 @@ func getPricing(c *gin.Context, group string, catalog bool) {
 	autoGroups := []string{}
 	if !catalog {
 		autoGroups = service.GetUserAutoGroup(group)
-	} else if _, public := usableGroup[group]; !public {
-		group = ""
 	}
 
 	c.JSON(200, gin.H{

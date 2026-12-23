@@ -1011,6 +1011,27 @@ export function extractUsage(){return {old_units:2};}
 	}
 }
 
+func TestHistoricalTaskVideoSettlement(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, unit string
+		want            int
+	}{
+		{"group rate", service.GroupPriceVideoSecondsFact, "second", 600},
+		{"original provider expression", "seconds", "", 900},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			expr := fmt.Sprintf(`tier("video", u(%q) * 0.1)`, tc.key)
+			frozen := &billingexpr.BillingSnapshot{TaskUsageBilling: true, GroupModelPriceUnit: tc.unit, ExprString: expr, ExprHash: billingexpr.ExprHashString(expr), QuotaPerUnit: 1000, GroupRatio: 1, UsageFacts: map[string]any{tc.key: 5.0}}
+			price, err := service.ComputeTaskUsagePrice(frozen, &relaycommon.TaskInfo{
+				UsageFacts: map[string]any{"seconds": 9.0},
+				Usage:      &types.TaskUsage{Kind: types.TaskUsageKindVideoDuration, Unit: types.TaskUsageUnitSecond, Input: 3, Output: 6, Total: 9},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, price.ActualQuotaAfterGroup)
+		})
+	}
+}
+
 func TestSharedTaskBillingExpressionSelectionAndFrozenSettlement(t *testing.T) {
 	const baseExpr = `tier("base", u("seconds") * 2)`
 	const alphaExpr = `tier("alpha", u("seconds") * 3)`
@@ -1099,10 +1120,25 @@ func TestSharedTaskBillingExpressionSelectionAndFrozenSettlement(t *testing.T) {
 				snapshot := info.TieredBillingSnapshot
 				assert.Equal(t, "720P", snapshot.EstimatedTier)
 				assert.Equal(t, common.QuotaRound(3*common.QuotaPerUnit), snapshot.EstimatedQuotaAfterGroup)
-				final, err := service.ComputeTaskUsagePrice(snapshot, &relaycommon.TaskInfo{UsageFacts: map[string]any{"credits": float64(30), "seconds": float64(6), "resolution": "1080p"}})
-				require.NoError(t, err)
-				assert.Equal(t, "720P", final.MatchedTier)
-				assert.Equal(t, common.QuotaRound(3.6*common.QuotaPerUnit), final.ActualQuotaAfterGroup)
+				// A provider can bill the input and output duration together.
+				// Retail seconds must still agree with an output-only provider.
+				for _, measured := range []*relaycommon.TaskInfo{
+					{UsageFacts: map[string]any{"credits": 30.0, "seconds": 6.0, "resolution": "1080p"}},
+					{UsageFacts: map[string]any{"seconds": 13.5}, Usage: &types.TaskUsage{Kind: types.TaskUsageKindVideoDuration, Unit: types.TaskUsageUnitSecond, Input: 7.5, Output: 6, Total: 13.5}},
+				} {
+					persisted, err := common.Marshal(snapshot)
+					require.NoError(t, err)
+					var frozen billingexpr.BillingSnapshot
+					require.NoError(t, common.Unmarshal(persisted, &frozen))
+					final, err := service.ComputeTaskUsagePrice(&frozen, measured)
+					require.NoError(t, err)
+					assert.Equal(t, "720P", final.MatchedTier)
+					assert.Equal(t, common.QuotaRound(3.6*common.QuotaPerUnit), final.ActualQuotaAfterGroup)
+					assert.Equal(t, 6.0, frozen.UsageFacts["seconds"])
+					if measured.Usage != nil {
+						assert.Equal(t, 13.5, measured.UsageFacts["seconds"], "preserve the provider's cost meter")
+					}
+				}
 				return
 			}
 			field := "seconds"
@@ -1228,6 +1264,12 @@ func TestSharedEndpointBillingIgnoresPluginCosts(t *testing.T) {
 			assert.Equal(t, tc.taskFinal, settlement.ActualQuotaAfterGroup)
 			if tc.wantError != "" {
 				return
+			}
+			for _, invalid := range []float64{0, 1.5, relaykitdto.MaxImageN + 1} {
+				retained, usage, err := service.EvaluateTaskCompletionUsage(task.TieredBillingSnapshot, map[string]any{"image_count": invalid})
+				require.NoError(t, err)
+				assert.Equal(t, 2.0, usage["image_count"])
+				assert.Equal(t, tc.taskQuota, retained.ActualQuotaAfterGroup)
 			}
 			require.NotNil(t, ordinary.TieredBillingSnapshot)
 			assert.False(t, ordinary.TieredBillingSnapshot.TaskUsageBilling)

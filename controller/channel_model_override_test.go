@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -12,6 +13,68 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestChannelAndModelEditorsShareCostOverridesDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env)
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			for _, id := range []int{6101, 6102} {
+				channel := model.Channel{Id: id, Type: 1, Key: "test", Status: common.ChannelStatusEnabled, Name: "provider", Models: "shared,other", Group: "default"}
+				require.NoError(t, db.Create(&channel).Error)
+				require.NoError(t, channel.AddAbilities(nil))
+			}
+			const byModel = "/api/channel/model-routing-overrides?model=shared"
+			const byChannel = "/api/channel/6101/model-routing-overrides"
+			engine := gin.New()
+			engine.Use(func(c *gin.Context) { c.Set("role", common.RoleRootUser) })
+			engine.GET("/api/channel/:id/model-routing-overrides", GetChannelModelRoutingOverrides)
+			engine.PATCH("/api/channel/:id/model-routing-overrides", PatchChannelModelRoutingOverrides)
+			engine.GET("/api/channel/model-routing-overrides", GetModelChannelRoutingOverrides)
+			engine.PATCH("/api/channel/model-routing-overrides", PatchModelChannelRoutingOverrides)
+			request := func(method, path, body string) []model.ChannelModelRouting {
+				t.Helper()
+				rec := httptest.NewRecorder()
+				req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+				req.Header.Set("Content-Type", gin.MIMEJSON)
+				engine.ServeHTTP(rec, req)
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				var response struct {
+					Success bool                        `json:"success"`
+					Data    []model.ChannelModelRouting `json:"data"`
+				}
+				require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
+				require.True(t, response.Success, rec.Body.String())
+				require.Len(t, response.Data, 2)
+				return response.Data
+			}
+			request(http.MethodPatch, byChannel, `{"overrides":[{"model":"shared","priority_override":7,"weight_override":23,"rpm_override":40,"tpm_override":800,"cost_unit_override":"per_second","cost_price_override":0.08}]}`)
+			channels := request(http.MethodGet, byModel+"&include_plugin_costs=true", "")
+			require.Equal(t, 6101, channels[0].ChannelId)
+			assert.Equal(t, model.CostPerSecond, channels[0].CostUnit)
+			assert.Equal(t, common.GetPointer(0.08), channels[0].CostPrice)
+			assert.Nil(t, channels[1].CostPrice)
+			request(http.MethodPatch, byModel, `{"overrides":[{"channel_id":6101,"model":"shared","preserve_routing":true,"cost_unit_override":"per_request","cost_price_override":0}]}`)
+			models := request(http.MethodGet, byChannel, "")
+			require.ElementsMatch(t, []string{"shared", "other"}, []string{models[0].Model, models[1].Model})
+			for _, row := range models {
+				if row.Model == "other" {
+					assert.Nil(t, row.CostPrice)
+					continue
+				}
+				require.Equal(t, "shared", row.Model)
+				assert.Equal(t, model.CostPerRequest, row.CostUnit)
+				assert.Equal(t, common.GetPointer(0.0), row.CostPrice)
+				assert.EqualValues(t, 7, row.EffectivePriority)
+				assert.EqualValues(t, 23, row.EffectiveWeight)
+				assert.EqualValues(t, 40, row.EffectiveRPM)
+				assert.EqualValues(t, 800, row.EffectiveTPM)
+			}
+		})
+	}
+}
 
 func TestPatchChannelModelRoutingOverridesAcceptsExplicitZeroAndNull(t *testing.T) {
 	db := setupModelListControllerTestDB(t)

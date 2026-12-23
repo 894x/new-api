@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -103,6 +104,11 @@ func originalQuotaBeforeGroup(rawOriginal float64, monthlyDiscountActive bool) (
 	return originalQuota, nil
 }
 
+// ImagePriceConditions uses the client-facing Images API tier on both relays.
+func ImagePriceConditions(image *dto.ImageRequest) map[string]any {
+	return map[string]any{"size": cmp.Or(image.Size, "auto"), "quality": cmp.Or(image.Quality, "auto")}
+}
+
 func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta) (hosttypes.PriceData, error) {
 	if info != nil {
 		if matched := resolveBillingModelName(info.GetOriginModelName()); matched != "" && matched != info.OriginModelName {
@@ -124,24 +130,25 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 
 	if len(prices[info.UsingGroup]) != 0 {
 		price, found := prices.Resolve(info.UsingGroup, "")
-		if !found || price.Unit == ratio_setting.GroupModelPricePerSecond {
+		if !found {
 			return hosttypes.PriceData{}, errors.New(i18n.T(c, i18n.MsgRelayGroupPriceVideoRequired))
 		}
 		image, isImage := info.Request.(*dto.ImageRequest)
+		var conditions map[string]any
+		if isImage && image != nil && len(price.Tiers) > 0 {
+			conditions = ImagePriceConditions(image)
+		}
+		price, found = price.ResolveTier(conditions)
+		if !found {
+			return hosttypes.PriceData{}, modelPriceNotConfiguredError(c, billingModelName, info.UserId)
+		}
+		if price.Unit == ratio_setting.GroupModelPricePerSecond {
+			return hosttypes.PriceData{}, errors.New(i18n.T(c, i18n.MsgRelayGroupPriceVideoRequired))
+		}
 		if price.Unit == ratio_setting.GroupModelPricePerImage && (!isImage || image == nil) {
 			return hosttypes.PriceData{}, errors.New(i18n.T(c, i18n.MsgRelayGroupPriceImageRequired))
 		}
 		unitPrice := price.Price
-		if isImage && image != nil && len(price.Tiers) > 0 {
-			size, quality := image.Size, image.Quality
-			if size == "" {
-				size = "auto"
-			}
-			if quality == "" {
-				quality = "auto"
-			}
-			unitPrice = price.UnitPrice(map[string]any{"size": size, "quality": quality})
-		}
 		expr := fmt.Sprintf(`tier("request", fixed(%g))`, unitPrice)
 		if price.Unit == ratio_setting.GroupModelPricePerImage {
 			expr = fmt.Sprintf(`tier("image", fixed(%g)) * image_count`, unitPrice)
@@ -338,7 +345,7 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 	var success bool
 	if prices := info.CaptureGroupModelPrices(); len(prices[info.UsingGroup]) != 0 {
 		price, found := prices.Resolve(info.UsingGroup, "")
-		if !found || price.Unit != ratio_setting.GroupModelPricePerRequest {
+		if !found || price.PriceUnset || price.Unit != ratio_setting.GroupModelPricePerRequest {
 			return hosttypes.PriceData{}, modelPriceNotConfiguredError(c, info.OriginModelName, info.UserId)
 		}
 		modelPrice, success = price.Price, true

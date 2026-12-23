@@ -39,6 +39,7 @@ type ChannelModelOverridePatch struct {
 	Weight           *uint    `json:"weight_override"`
 	RPM              *int64   `json:"rpm_override" gorm:"bigint"`
 	TPM              *int64   `json:"tpm_override" gorm:"bigint"`
+	PreserveRouting  bool     `json:"preserve_routing,omitempty"`
 	KeepRPM          bool     `json:"-"`
 	KeepTPM          bool     `json:"-"`
 	CostDiscount     *float64 `json:"cost_discount_override"`
@@ -255,12 +256,8 @@ func ListChannelModelRoutings(channelId int) ([]ChannelModelRouting, error) {
 	models := normalizeChannelModels(channel)
 	routings := make([]ChannelModelRouting, 0, len(models))
 	for _, modelName := range models {
-		override, ok := overrides[modelName]
-		if ok {
-			routings = append(routings, effectiveChannelModelRouting(channel, modelName, &override))
-			continue
-		}
-		routings = append(routings, effectiveChannelModelRouting(channel, modelName, nil))
+		override := overrides[modelName]
+		routings = append(routings, effectiveChannelModelRouting(channel, modelName, &override))
 	}
 	return routings, nil
 }
@@ -294,12 +291,8 @@ func ListModelChannelRoutings(modelName string) ([]ChannelModelRouting, error) {
 	}
 	routings := make([]ChannelModelRouting, 0, len(channels))
 	for _, channel := range channels {
-		override, ok := overrideByChannel[channel.Id]
-		if ok {
-			routings = append(routings, effectiveChannelModelRouting(channel, modelName, &override))
-			continue
-		}
-		routings = append(routings, effectiveChannelModelRouting(channel, modelName, nil))
+		override := overrideByChannel[channel.Id]
+		routings = append(routings, effectiveChannelModelRouting(channel, modelName, &override))
 	}
 	sort.Slice(routings, func(i, j int) bool {
 		if routings[i].EffectivePriority != routings[j].EffectivePriority {
@@ -410,14 +403,22 @@ func PatchChannelModelOverrides(patches []ChannelModelOverridePatch) error {
 	for _, channel := range channels {
 		channelById[channel.Id] = channel
 	}
+	routingChanges := make(map[int]bool)
 	validated := make([]ChannelModelOverride, 0, len(patches))
 	for _, patch := range patches {
-		if patch.KeepRPM || patch.KeepTPM || patch.KeepCostDiscount || patch.keepUnitPrice {
+		if !patch.PreserveRouting {
+			routingChanges[patch.ChannelId] = true
+		}
+		if patch.PreserveRouting || patch.KeepRPM || patch.KeepTPM || patch.KeepCostDiscount || patch.keepUnitPrice {
 			var previous ChannelModelOverride
 			err := tx.Where("channel_id = ? AND model = ?", patch.ChannelId, strings.TrimSpace(patch.Model)).Take(&previous).Error
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				tx.Rollback()
 				return err
+			}
+			if patch.PreserveRouting {
+				patch.Priority, patch.Weight = previous.Priority, previous.Weight
+				patch.RPM, patch.TPM = previous.RPM, previous.TPM
 			}
 			if patch.KeepRPM {
 				patch.RPM = previous.RPM
@@ -459,6 +460,9 @@ func PatchChannelModelOverrides(patches []ChannelModelOverridePatch) error {
 		}
 	}
 	for _, channel := range channels {
+		if !routingChanges[channel.Id] {
+			continue
+		}
 		if err := channel.UpdateAbilities(tx); err != nil {
 			tx.Rollback()
 			return err

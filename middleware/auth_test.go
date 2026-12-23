@@ -304,6 +304,44 @@ func middlewareBearerRequest(router *gin.Engine, path, token string) *httptest.R
 	return response
 }
 
+func TestModelGroupPricesAccessTokenScopes(t *testing.T) {
+	setupDashboardAuthMiddlewareTest(t)
+	root := createMiddlewarePATUser(t, "price-root", "unused-root-legacy")
+	require.NoError(t, model.DB.Model(root).Update("role", common.RoleRootUser).Error)
+	admin := createMiddlewarePATUser(t, "price-admin", "unused-admin-legacy")
+	require.NoError(t, model.DB.Model(admin).Update("role", common.RoleAdminUser).Error)
+	reader, _ := createMiddlewareScopedToken(t, root.Id, 0, "option:read")
+	writer, _ := createMiddlewareScopedToken(t, root.Id, 0, "option:write")
+	expired, _ := createMiddlewareScopedToken(t, root.Id, time.Now().Unix()-1, "option:write")
+	nonRoot, _ := createMiddlewareScopedToken(t, admin.Id, 0, "option:write")
+	const path = "/api/option/model_pricing/groups"
+	router := gin.New()
+	for _, method := range []string{http.MethodGet, http.MethodPatch} {
+		router.Handle(method, path, RootAuth(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	}
+	for _, tc := range []struct {
+		name, method, token, code string
+		status                    int
+	}{
+		{"read", http.MethodGet, reader, "", http.StatusNoContent},
+		{"write", http.MethodPatch, writer, "", http.StatusNoContent},
+		{"read cannot write", http.MethodPatch, reader, "ACCESS_TOKEN_SCOPE_DENIED", http.StatusForbidden},
+		{"expired", http.MethodPatch, expired, "ACCESS_TOKEN_EXPIRED", http.StatusUnauthorized},
+		{"root role required", http.MethodPatch, nonRoot, "AUTH_INSUFFICIENT_PRIVILEGE", http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, path+"?model=public", nil)
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, req)
+			assert.Equal(t, tc.status, response.Code)
+			if tc.code != "" {
+				assert.Contains(t, response.Body.String(), tc.code)
+			}
+		})
+	}
+}
+
 func TestUserAuthAppliesAccessTokenRouteRules(t *testing.T) {
 	setupDashboardAuthMiddlewareTest(t)
 	gin.SetMode(gin.TestMode)

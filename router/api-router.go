@@ -264,6 +264,8 @@ func SetApiRouter(router *gin.Engine) {
 			optionRoute.PUT("/passkey/domains", controller.UpdatePasskeyDomains)
 			optionRoute.GET("/model_pricing", controller.GetModelPricingConfig)
 			optionRoute.PATCH("/model_pricing", controller.UpdateModelPricingConfig)
+			optionRoute.GET("/model_pricing/groups", controller.GetModelGroupPrices)
+			optionRoute.PATCH("/model_pricing/groups", controller.UpdateModelGroupPrices)
 			optionRoute.POST("/model_pricing/convert", controller.PreviewModelPricingConversion)
 			optionRoute.POST("/model_pricing/preview", controller.PreviewModelPricing)
 			optionRoute.POST("/payment_compliance", controller.ConfirmPaymentCompliance)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
@@ -862,16 +863,18 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 	return false
 }
 
+// GroupPriceVideoSecondsFact is still referenced by previously frozen group prices.
 const GroupPriceVideoSecondsFact = "group_model_price_seconds"
 
 func ValidGroupPriceVideoSeconds(seconds float64) bool {
 	return seconds > 0 && seconds <= relaycommon.MaxTaskDurationSeconds
 }
 
-// ComputeTaskUsagePrice uses output duration for a direct video rate. Missing
-// measured duration retains the validated reservation estimate.
+// Direct and shared video prices meter delivered seconds. A provider's own
+// seconds may include input video and must remain intact for procurement.
 func ComputeTaskUsagePrice(snap *billingexpr.BillingSnapshot, result *relaycommon.TaskInfo) (billingexpr.TieredResult, error) {
-	if snap.GroupModelPriceUnit != ratio_setting.GroupModelPricePerSecond {
+	direct := snap.GroupModelPriceUnit == ratio_setting.GroupModelPricePerSecond
+	if !direct && !snap.RetailVideoOutputSeconds {
 		return billingexpr.ComputeTaskUsageQuota(snap, result.UsageFacts)
 	}
 	var seconds float64
@@ -880,10 +883,24 @@ func ComputeTaskUsagePrice(snap *billingexpr.BillingSnapshot, result *relaycommo
 	} else {
 		seconds, _ = result.UsageFacts["seconds"].(float64)
 	}
-	if !ValidGroupPriceVideoSeconds(seconds) {
-		return billingexpr.ComputeTaskUsageQuota(snap, nil)
+	if direct {
+		if !ValidGroupPriceVideoSeconds(seconds) {
+			return billingexpr.ComputeTaskUsageQuota(snap, nil)
+		}
+		key := "seconds"
+		if !snap.RetailVideoOutputSeconds {
+			key = GroupPriceVideoSecondsFact
+		}
+		return billingexpr.ComputeTaskUsageQuota(snap, map[string]any{key: seconds})
 	}
-	return billingexpr.ComputeTaskUsageQuota(snap, map[string]any{GroupPriceVideoSecondsFact: seconds})
+	facts := make(map[string]any, len(result.UsageFacts)+1)
+	maps.Copy(facts, result.UsageFacts)
+	if ValidGroupPriceVideoSeconds(seconds) {
+		facts["seconds"] = seconds
+	} else {
+		delete(facts, "seconds")
+	}
+	return billingexpr.ComputeTaskUsageQuota(snap, facts)
 }
 
 func classifyPollHTTP(statusCode int) string {

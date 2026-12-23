@@ -349,6 +349,11 @@ func InitResources() error {
 		}
 	}
 	model.InitOptionMap()
+	if common.IsMasterNode {
+		if err := model.MigrateLegacyPluginCosts(controller.SyncTaskPluginsOnce); err != nil {
+			common.SysError(common.LogText("failed to migrate legacy plugin costs to channels: %s", err.Error()))
+		}
+	}
 
 	// 清理旧的磁盘缓存文件
 	common.CleanupOldCacheFiles()

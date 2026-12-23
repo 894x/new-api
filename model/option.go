@@ -329,6 +329,9 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if IsRetiredPricingOption(key) {
+		return errors.New("upstream costs must be configured on channels")
+	}
 	if key == legacyAccessTokenRetireAtKey {
 		return errLegacyRetireAtReadOnly
 	}
@@ -555,8 +558,18 @@ func updateOptionsBulk(values map[string]string, change *UserGroupTransition) er
 			}
 		}
 		if hasDirectPrices {
-			if err := ratio_setting.CheckGroupModelPrices(directPrices, groupRatios); err != nil {
+			rows, err := ratio_setting.ParseGroupModelPrices(directPrices, groupRatios)
+			if err != nil {
 				return err
+			}
+			for _, price := range rows {
+				prev := ratio_setting.CaptureGroupModelPrices(price.Model)[price.Group][price.Resolution]
+				if !needsPriceTierValidation(price.Tiers, prev.Tiers) {
+					continue
+				}
+				if err := validatePriceConditions(price.Tiers, CustomerPriceSchema(price.Model), price.Resolution); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -664,7 +677,7 @@ func applyGroupPricingOptions(groupRatios, modelTieredRatios string) error {
 }
 
 func updateOptionMap(key string, value string) (err error) {
-	if key == DNSPodConfigOptionKey || key == legacyAccessTokenRetireAtKey {
+	if key == DNSPodConfigOptionKey || key == legacyAccessTokenRetireAtKey || IsRetiredPricingOption(key) {
 		common.OptionMapRWMutex.Lock()
 		delete(common.OptionMap, key)
 		common.OptionMapRWMutex.Unlock()

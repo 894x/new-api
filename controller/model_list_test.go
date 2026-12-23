@@ -370,7 +370,7 @@ func TestCatalogPricingOnlyShowsPublishedKeyGroups(t *testing.T) {
 		{"group":"pool","model":"shared","price":0.1,"unit":"second"},
 		{"group":"vip","model":"shared","price":9,"unit":"request"}
 	]`))
-	user := model.User{Username: "catalog-user", Group: "customer", Status: common.UserStatusEnabled}
+	user := model.User{Username: "catalog-user", AffCode: "catalog-user", Group: "customer", Status: common.UserStatusEnabled}
 	require.NoError(t, db.Create(&user).Error)
 	for group, models := range map[string]string{
 		"standard,vip,customer,pool,blocked,stale": "shared",
@@ -408,14 +408,13 @@ func TestCatalogPricingOnlyShowsPublishedKeyGroups(t *testing.T) {
 	result := fetch("/api/pricing", false, GetCatalogPricing)
 	assert.Equal(t, result, fetch("/api/pricing", true, GetCatalogPricing), "signing in must not change public quotes or published groups")
 	assert.Equal(t, map[string]string{"standard": "Standard", "vip": "VIP"}, result.Usable)
-	assert.Equal(t, map[string]float64{"standard": 0.8, "vip": 0}, result.Ratios)
-	assert.Equal(t, map[string]map[string]float64{"standard": {"shared": 0.5}}, result.Overrides)
+	assert.Equal(t, map[string]float64{"standard": 1, "vip": 0}, result.Ratios)
+	assert.Empty(t, result.Overrides)
 	assert.Empty(t, result.CurrentGroup)
 	assert.Empty(t, result.AutoGroups)
 	assert.ElementsMatch(t, []ratio_setting.GroupModelPrice{
-		{Group: "standard", Model: "shared", Unit: "second", Price: 0.175},
-		{Group: "vip", Model: "shared", Unit: "second", Price: 0.2, CustomerFixed: true,
-			Tiers: []ratio_setting.CustomerPriceTier{{When: map[string]string{"resolution": "1080P"}, Price: common.GetPointer(0.6)}}},
+		{Group: "standard", Model: "shared", Unit: "second", Price: 0.35},
+		{Group: "vip", Model: "shared", Unit: "request", Price: 9},
 	}, result.Prices)
 	visible := pricingByModelName(result.Models)
 	assert.NotContains(t, visible, "internal-only")
@@ -431,6 +430,26 @@ func TestCatalogPricingOnlyShowsPublishedKeyGroups(t *testing.T) {
 	assert.Contains(t, account.Prices, ratio_setting.GroupModelPrice{Group: "standard", Model: "shared", Unit: "second", Price: 0.12, CustomerFixed: true})
 	assert.Equal(t, "customer", account.CurrentGroup)
 	assert.Contains(t, pricingByModelName(account.Models)["shared"].EnableGroup, "pool")
+
+	// Both user groups resolve their own quotes against exactly the same
+	// public model. An unrelated customer's contract never becomes a fallback.
+	user = model.User{Username: "catalog-default", AffCode: "catalog-default", Group: "default", Status: common.UserStatusEnabled}
+	require.NoError(t, db.Create(&user).Error)
+	account = fetch("/api/user/self/pricing", true, GetPricing)
+	assert.Equal(t, "default", account.CurrentGroup)
+	assert.Contains(t, account.Prices, ratio_setting.GroupModelPrice{Group: "standard", Model: "shared", Unit: "second", Price: 0.175})
+	assert.Contains(t, account.Prices, ratio_setting.GroupModelPrice{Group: "vip", Model: "shared", Unit: "second", Price: 0.2, CustomerFixed: true,
+		Tiers: []ratio_setting.CustomerPriceTier{{When: map[string]string{"resolution": "1080P"}, Price: common.GetPointer(0.6)}}})
+
+	user = model.User{Username: "catalog-dedicated", AffCode: "catalog-dedicated", Group: "dedicated", Status: common.UserStatusEnabled}
+	require.NoError(t, db.Create(&user).Error)
+	account = fetch("/api/user/self/pricing", true, GetPricing)
+	assert.Equal(t, "dedicated", account.CurrentGroup)
+	assert.Empty(t, account.Overrides)
+	for _, price := range result.Prices {
+		assert.Contains(t, account.Prices, price)
+	}
+	assert.Equal(t, result, fetch("/api/pricing", true, GetCatalogPricing))
 }
 
 func TestCatalogPricingUsesOnlyModelListRates(t *testing.T) {
@@ -438,17 +457,14 @@ func TestCatalogPricingUsesOnlyModelListRates(t *testing.T) {
 		ModelName:   "catalog-shared-model",
 		EnableGroup: []string{"pool", "standard"},
 		BillingMode: "tiered_expr", BillingExpr: `tier("public", u("seconds") * 0.22)`,
-		BillingPluginVariants: []model.PricingPluginVariant{{
-			PluginKey: "private-supplier", PluginName: "Private Supplier", Icon: "private.svg",
-			BillingMode: "tiered_expr", BillingExpr: `tier("base", u("seconds") * 0.4)`,
-		}},
 	}
 	catalog := catalogModelPricing(item, map[string]string{"standard": "Standard"})
-	assert.Empty(t, catalog.BillingPluginVariants)
+	encoded, err := common.Marshal(catalog)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), "billing_plugin_variants")
 	assert.False(t, catalog.ModelPriceUnset)
 	assert.Equal(t, "tiered_expr", catalog.BillingMode)
 	assert.Equal(t, `tier("public", u("seconds") * 0.22)`, catalog.BillingExpr)
-	assert.Equal(t, "private-supplier", item.BillingPluginVariants[0].PluginKey)
 	assert.Equal(t, []string{"pool", "standard"}, item.EnableGroup)
 
 	// A channel mapping can supply an expression even when the public name

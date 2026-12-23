@@ -859,10 +859,12 @@ func syncTaskPluginsOnceContext(ctx context.Context) error {
 	return nil
 }
 
-func SyncTaskPluginsOnce() {
+func SyncTaskPluginsOnce() error {
 	if err := syncTaskPluginsOnce(); err != nil {
 		common.SysError(err.Error())
+		return err
 	}
+	return nil
 }
 
 func SyncTaskPlugins() {

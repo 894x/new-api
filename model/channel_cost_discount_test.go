@@ -15,7 +15,6 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
-	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -131,6 +130,7 @@ func TestChannelCostDiscountDatabaseMatrix(t *testing.T) {
 			t.Cleanup(func() {
 				require.NoError(t, db.Migrator().DropTable(&Ability{}, &ChannelModelOverride{}, &Channel{}))
 			})
+			require.NoError(t, db.AutoMigrate(&Option{}))
 			for _, layout := range []string{"fresh", "released-rc47", "fork-before-discount", "discount-only"} {
 				t.Run(layout, func(t *testing.T) {
 					require.NoError(t, db.Migrator().DropTable(&Ability{}, &ChannelModelOverride{}, &Channel{}))
@@ -146,8 +146,41 @@ func TestChannelCostDiscountDatabaseMatrix(t *testing.T) {
 							require.NoError(t, db.Create(&preCostDiscountOverride{ChannelId: 1, Model: "model-a", Priority: common.GetPointer(int64(20))}).Error)
 						}
 					}
+					// Reproduce the released layout with a saved supplier rate and
+					// a disabled channel. It must keep its cost when enabled later.
+					const legacyRule = `u("resolution") == "1080p" ? tier("hd", u("seconds") * 0.21) : tier("base", u("seconds") * 0)`
+					legacyChannel := releasedCostDiscountChannel{
+						Type: constant.ChannelTypeTaskPlugin, Name: "Retired pricing", Key: "fixture",
+						Status: common.ChannelStatusManuallyDisabled, Models: "pricing-usage-model",
+						Setting: common.GetPointer(`{"task_plugin_key":"pricing-usage-probe"}`),
+					}
+					if layout == "released-rc47" {
+						require.NoError(t, db.Create(&legacyChannel).Error)
+						rates, err := common.Marshal(map[string]string{"pricing-usage-probe::pricing-usage-model": legacyRule})
+						require.NoError(t, err)
+						require.NoError(t, db.Create(&Option{Key: billing_setting.PluginBillingExprOption, Value: string(rates)}).Error)
+						t.Cleanup(func() {
+							require.NoError(t, db.Where(commonKeyCol+" IN ?", []string{billing_setting.PluginBillingExprOption, channelCostsMigratedKey}).Delete(&Option{}).Error)
+						})
+					}
+					loads := 0
 					for range 2 {
 						require.NoError(t, db.AutoMigrate(&Channel{}, &ChannelModelOverride{}, &Ability{}))
+						require.NoError(t, MigrateLegacyPluginCosts(func() error {
+							loads++
+							return nil
+						}))
+					}
+					if layout == "released-rc47" {
+						assert.Equal(t, 1, loads)
+						migrated, err := ListChannelModelRoutings(legacyChannel.Id)
+						require.NoError(t, err)
+						require.Len(t, migrated, 1)
+						assert.Equal(t, CostTaskExpression, migrated[0].CostUnit)
+						assert.Equal(t, legacyRule, migrated[0].CostExpression)
+						assert.Equal(t, legacyChannel.Status, migrated[0].ChannelStatus)
+					} else {
+						assert.Zero(t, loads)
 					}
 					var channel Channel
 					if layout == "fresh" {
@@ -298,21 +331,19 @@ func testUpstreamCost(t *testing.T, db *gorm.DB, channelID int) {
 	})
 	require.NoError(t, db.Model(&Channel{}).Where("id = ?", channelID).Update("invoice_vat_rate", 0.06).Error)
 	t.Run("provider cost is private and frozen separately from customer quota", func(t *testing.T) {
-		previous := config.GlobalConfig.ExportAllConfigs()
-		t.Cleanup(func() { require.NoError(t, config.GlobalConfig.LoadFromDB(previous)) })
-		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
-			billing_setting.PluginBillingExprOption: `{"video::public":"u(\"seconds\") * 0.15","video::mapped":"u(\"seconds\") * 0.4"}`,
-		}))
 		provider := Channel{Name: "cost-provider", Models: "public", Key: "test"}
 		require.NoError(t, db.Create(&provider).Error)
 		task := Task{ChannelId: provider.Id, Status: TaskStatusSuccess, Quota: 1234}
+		require.NoError(t, db.Create(&ChannelModelOverride{
+			ChannelId: provider.Id, Model: "public", CostUnit: CostTaskExpression, CostExpression: `u("seconds") * 0.15`,
+		}).Error)
 		frozen := CaptureTaskCost(provider.Id, "public")
 		require.NotNil(t, frozen)
-		frozen.ApplyPluginCost("video", "public", "mapped")
 		frozen.Request = &billingexpr.RequestInput{}
 		frozen.SetUsage(map[string]any{"seconds": float64(5)})
 		task.PrivateData.GrossProfit = frozen
-		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{billing_setting.PluginBillingExprOption: `{}`}))
+		require.NoError(t, db.Where("channel_id = ?", provider.Id).Delete(&ChannelModelOverride{}).Error)
+		assert.Empty(t, CaptureTaskCost(provider.Id, "public").Expression)
 		task.CaptureCostQuantity(map[string]any{"seconds": float64(8)})
 		other := NewLogOther()
 		recordConsumeGrossProfit(RecordConsumeLogParams{Task: &task, Quota: task.Quota, Other: other})
@@ -477,6 +508,26 @@ func testUpstreamCost(t *testing.T, db *gorm.DB, channelID int) {
 		assert.Equal(t, common.GetPointer(tc.cost), log.rootInfo["gross_profit"].(consumeGrossProfit).CostUSD)
 		assert.Equal(t, 100, job.Quota)
 		assert.NotContains(t, log.public, "gross_profit")
+	}
+	// The inline editor stores a per-request tier without a usage multiplier.
+	// An explicit zero must not fall back to the base cost or a channel discount.
+	patch.CostExpression = `u("generate_audio") == false && u("resolution") == "720p" ? tier("false·720p", 0) : tier("base", 0.12)`
+	patch.PreserveRouting = true
+	require.NoError(t, PatchChannelModelOverrides([]ChannelModelOverridePatch{patch}))
+	for _, tc := range []struct {
+		audio bool
+		want  string
+	}{{false, "0"}, {true, "0.12"}} {
+		job := Task{Status: TaskStatusSuccess, ChannelId: channelID, Quota: 100}
+		cost := CaptureTaskCost(channelID, "model-a")
+		require.NotNil(t, cost)
+		cost.Request = &billingexpr.RequestInput{}
+		cost.SetUsage(map[string]any{"resolution": "720p", "generate_audio": tc.audio, "seconds": float64(5)})
+		job.PrivateData.GrossProfit = cost
+		other := NewLogOther()
+		recordConsumeGrossProfit(RecordConsumeLogParams{Task: &job, Quota: job.Quota, Other: other})
+		assert.Equal(t, common.GetPointer(tc.want), other.rootInfo["gross_profit"].(consumeGrossProfit).CostUSD)
+		assert.Equal(t, 100, job.Quota)
 	}
 	var reset ChannelModelOverridePatch
 	require.NoError(t, common.UnmarshalJsonStr(fmt.Sprintf(`{"channel_id":%d,"model":"model-a","cost_unit_override":null,"cost_price_override":null,"cost_discount_override":null}`, channelID), &reset))

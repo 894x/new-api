@@ -347,6 +347,8 @@ export function parseTaskResult(){return {}}
 			for _, invalid := range []string{
 				`{"default":{"movie":{"unit":"second","price":0.2,"tiers":[{"when":{"resolution":"1080P","audio":"true","mode":"pro"},"price":1}]}}}`,
 				`null`, `{"default":{"movie":{"unit":"second"}}}`,
+				`{"default":{"movie":{"unit":"second","tiers":[]}}}`,
+				`{"default":{"movie":{"unit":"second","tiers":[{"when":{"resolution":"720P","audio":"true"},"unit":"request","price":0.1}]}}}`,
 				`{"default":{"movie":{"unit":"second","price":-1}}}`,
 				`{"default":{"movie":{"unit":"token","price":0.2}}}`,
 				`{"default":{"text":{"unit":"request","price":0.1}}}`,
@@ -372,16 +374,41 @@ export function parseTaskResult(){return {}}
 			require.NoError(t, db.Where(&model.Option{Key: ratio_setting.CustomerPricesOptionKey}).First(&stored).Error)
 			require.NoError(t, ratio_setting.UpdateCustomerModelPrices(stored.Value))
 			quote := ratio_setting.CaptureCustomerModelPrices("customer", "movie")["default"][""]
-			assert.Equal(t, 0.6, quote.UnitPrice(map[string]any{"resolution": "1080p", "audio": true}))
 			image := ratio_setting.CaptureCustomerModelPrices("customer", "photo")["default"][""]
-			assert.Equal(t, 2.0, image.UnitPrice(map[string]any{"output_image_type": "qima_output_2k", "image_count": 3.0}))
-			assert.Equal(t, 0.2, quote.UnitPrice(map[string]any{"resolution": "1080p", "audio": false}))
-			assert.Zero(t, quote.UnitPrice(map[string]any{"resolution": "720p", "audio": false}))
+			for _, tc := range []struct {
+				row   ratio_setting.GroupModelPrice
+				facts map[string]any
+				want  float64
+			}{
+				{quote, map[string]any{"resolution": "1080p", "audio": true}, 0.6},
+				{quote, map[string]any{"resolution": "1080p", "audio": false}, 0.2},
+				{quote, map[string]any{"resolution": "720p", "audio": false}, 0},
+				{image, map[string]any{"output_image_type": "qima_output_2k", "image_count": 3.0}, 2},
+			} {
+				price, matched := tc.row.ResolveTier(tc.facts)
+				require.True(t, matched)
+				assert.Equal(t, tc.want, price.Price)
+			}
 			assert.Equal(t, http.StatusConflict, save(initial.Revision, "text", `,"model_prices":{}`).Code)
 			assert.Equal(t, http.StatusBadRequest, save(response.Data.Revision, "movie", "").Code)
 			assert.Equal(t, http.StatusOK, save(response.Data.Revision, "text", "").Code)
 			assert.Equal(t, quote, ratio_setting.CaptureCustomerModelPrices("customer", "movie")["default"][""])
-			assert.Equal(t, http.StatusOK, save(response.Data.Revision, "text", `,"model_prices":{}`).Code)
+			// Clearing only the base must survive a database round trip without
+			// turning other combinations into an implicit zero-price contract.
+			rec = save(response.Data.Revision, "text", `,"model_prices":{"default":{"movie":{"unit":"second","tiers":[{"when":{"resolution":"720P","audio":"true"},"price":0}]}}}`)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.NoError(t, db.Where(&model.Option{Key: ratio_setting.CustomerPricesOptionKey}).First(&stored).Error)
+			require.NoError(t, ratio_setting.UpdateCustomerModelPrices(stored.Value))
+			partial, err := buildUserGroupConfig(user.Id)
+			require.NoError(t, err)
+			assert.Nil(t, partial.ModelPrices["default"]["movie"].Price)
+			row := ratio_setting.CaptureCustomerModelPrices("customer", "movie")["default"][""]
+			free, matched := row.ResolveTier(map[string]any{"resolution": "720p", "audio": true})
+			require.True(t, matched)
+			assert.Zero(t, free.Price)
+			_, matched = row.ResolveTier(map[string]any{"resolution": "1080p", "audio": true})
+			assert.False(t, matched)
+			assert.Equal(t, http.StatusOK, save(partial.Revision, "text", `,"model_prices":{}`).Code)
 			assert.Empty(t, ratio_setting.GetCustomerGroupPrices("customer"))
 			assert.Equal(t, 8.0, ratio_setting.CaptureCustomerModelPrices("other", "movie")["default"][""].Price)
 		})

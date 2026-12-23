@@ -10,11 +10,12 @@ export const meta = {
     en: "Translate the official Wan3 video API to Moyu's asynchronous video API",
     zh: "将官方 Wan3 视频接口转换为魔芋异步视频接口",
   },
-  version: "1.0.2",
+  version: "1.0.3",
   author: { name: "QuantumNous" },
   baseUrl: "https://www.moyu.info",
   models: ["wan3.0-video", "wan3.0-video-prime"],
   fetchMode: "per_task",
+  requiredCapabilities: ["duration-auto@1"],
   protocols: ["wan_video"],
   usageSchema: {
     seconds: {

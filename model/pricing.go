@@ -14,18 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/types"
 )
 
-type PricingPluginVariant struct {
-	PluginKey            string                               `json:"plugin_key"`
-	PluginName           string                               `json:"plugin_name"`
-	Icon                 string                               `json:"icon,omitempty"`
-	BillingExpr          string                               `json:"billing_expr"`
-	BillingMode          string                               `json:"billing_mode"`
-	BillingUsageSchema   map[string]jsplugin.UsageFieldSchema `json:"billing_usage_schema"`
-	BillingUsageExamples []jsplugin.UsageExample              `json:"billing_usage_examples,omitempty"`
-}
-
 type Pricing struct {
-	BillingPluginVariants  []PricingPluginVariant               `json:"billing_plugin_variants,omitempty"`
 	ModelName              string                               `json:"model_name"`
 	Description            string                               `json:"description,omitempty"`
 	Icon                   string                               `json:"icon,omitempty"`
@@ -391,6 +380,9 @@ func updatePricing() {
 				pricing.BillingMode = billingMode
 				pricing.BillingExpr = expr
 			}
+		} else if expr, ok := billing_setting.LegacyMediaRetailExpression(model, modelCategories[model] == "image" || common.IsImageGenerationModel(model), pluginGeneration.SharedModel(model)); ok {
+			pricing.BillingMode = billing_setting.BillingModeTieredExpr
+			pricing.BillingExpr = expr
 		}
 		usageSchema, usageExamples := ModelRetailUsage(pluginGeneration, model, pricing.BillingExpr)
 		pricing.BillingUsageSchema = jsplugin.CloneUsageSchema(usageSchema)

@@ -84,7 +84,8 @@ type BillingSnapshot struct {
 	RequestRules              []RequestRuleTrace `json:"request_rules,omitempty"`
 	EstimatedImageCount       *int               `json:"estimated_image_count,omitempty"`
 	TaskPluginKey             string             `json:"task_plugin_key,omitempty"`
-	RetailVideoResolution     string             `json:"retail_video_resolution,omitempty"` // Client tier before channel rewrites.
+	RetailVideoOutputSeconds  bool               `json:"retail_video_output_seconds,omitempty"` // Provider totals may include input video.
+	RetailVideoResolution     string             `json:"retail_video_resolution,omitempty"`     // Client tier before channel rewrites.
 	EstimatedBillingUnit      BillingUnit        `json:"estimated_billing_unit,omitempty"`
 	EstimatedFixedPrice       *float64           `json:"estimated_fixed_price,omitempty"`
 	PreConsumeMultiplier      float64            `json:"pre_consume_multiplier,omitempty"` // Reservation only; zero in older snapshots means 1.

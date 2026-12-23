@@ -32,43 +32,14 @@ func (channel *Channel) ChannelCostSchema(name string) (ChannelCostSchema, error
 	if !slices.Contains(normalizeChannelModels(channel), name) {
 		return ChannelCostSchema{}, errors.New("unsupported channel model")
 	}
-	upstream, _, err := channel.ResolveUpstreamModelName(name)
+	upstream, plugins, err := channel.costPlugins(name)
 	if err != nil {
 		return ChannelCostSchema{}, err
 	}
-	generation := jsplugin.DefaultRegistry.Generation()
-	var settings dto.ChannelSettings
-	if channel.Setting != nil && *channel.Setting != "" {
-		if err := common.UnmarshalJsonStr(*channel.Setting, &settings); err != nil {
-			return ChannelCostSchema{}, errors.New("invalid channel settings")
-		}
-	}
-	var plugin *jsplugin.LoadedPlugin
-	for _, candidate := range []string{upstream, name} {
-		for _, provider := range generation.PluginsByModel(candidate) {
-			if channel.Type == constant.ChannelTypeNewAPI || channel.Type == constant.ChannelTypeTaskPlugin {
-				if !settings.BindsTaskPlugin(provider.Meta.Key) {
-					continue
-				}
-			} else if !slices.Contains(provider.Meta.ChannelTypes, channel.Type) {
-				continue
-			}
-			plugin = provider
-			break
-		}
-		if plugin != nil {
-			break
-		}
-	}
-	if plugin == nil && channel.Type == constant.ChannelTypeTaskPlugin {
-		plugin, _ = generation.Get(settings.TaskPluginKey)
-		if plugin == nil {
-			return ChannelCostSchema{}, errors.New("task plugin unavailable")
-		}
-	}
-	if plugin == nil {
+	if len(plugins) == 0 {
 		return ChannelCostSchema{Mode: CostRelayExpression}, nil
 	}
+	plugin := plugins[0]
 	schema, examples := plugin.Meta.UsageForModels(upstream, name)
 	// Some video vendors report tokens for the retail price and separately
 	// report output duration. Expose the same seconds used for per-second cost.
@@ -78,6 +49,48 @@ func (channel *Channel) ChannelCostSchema(name string) (ChannelCostSchema, error
 		examples = nil
 	}
 	return ChannelCostSchema{Mode: CostTaskExpression, Usage: schema, Examples: examples}, nil
+}
+
+// A gateway channel may run several plugins depending on the request protocol.
+// Resolve mapped names first, as in the channel editor.
+func (channel *Channel) costPlugins(name string) (string, []*jsplugin.LoadedPlugin, error) {
+	upstream, _, err := channel.ResolveUpstreamModelName(name)
+	if err != nil {
+		return "", nil, err
+	}
+	generation := jsplugin.DefaultRegistry.Generation()
+	var settings dto.ChannelSettings
+	if channel.Setting != nil && *channel.Setting != "" {
+		if err := common.UnmarshalJsonStr(*channel.Setting, &settings); err != nil {
+			return "", nil, errors.New("invalid channel settings")
+		}
+	}
+	var plugins []*jsplugin.LoadedPlugin
+	for _, candidate := range []string{upstream, name} {
+		for _, provider := range generation.PluginsByModel(candidate) {
+			if channel.Type == constant.ChannelTypeNewAPI || channel.Type == constant.ChannelTypeTaskPlugin {
+				if !settings.BindsTaskPlugin(provider.Meta.Key) {
+					continue
+				}
+			} else if !slices.Contains(provider.Meta.ChannelTypes, channel.Type) {
+				continue
+			}
+			if !slices.Contains(plugins, provider) {
+				plugins = append(plugins, provider)
+			}
+		}
+		if upstream == name {
+			break
+		}
+	}
+	if len(plugins) == 0 && channel.Type == constant.ChannelTypeTaskPlugin {
+		plugin, _ := generation.Get(settings.TaskPluginKey)
+		if plugin == nil {
+			return "", nil, errors.New("task plugin unavailable")
+		}
+		plugins = append(plugins, plugin)
+	}
+	return upstream, plugins, nil
 }
 
 func (channel *Channel) validateCostExpression(patch ChannelModelOverridePatch) error {

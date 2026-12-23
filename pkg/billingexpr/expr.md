@@ -295,29 +295,34 @@ Task plugins expose validated quantities through `meta.usageSchema`. Expressions
 read those quantities with `u("key")`. Customer prices and upstream costs use
 separate expressions and snapshots.
 
-1. A fixed customer price in `customer_model_prices` is scoped to the customer
-   group, billing group and public model ID. It replaces discounts and group
-   multipliers. The base amount applies per request, video second or delivered
-   image. Task models use the enum and boolean fields declared in their
-   usage profile or default usage schema. Each override identifies a complete
-   combination of these fields. An omitted combination inherits the base price and
-   an explicit zero is free. Submission locks the rate for settlement.
-2. Otherwise resolve the direct price for the public model and selected billing group.
-   A matching resolution takes precedence over the group's default row. If
-   that group has prices but no matching or default row, reject the request.
+1. The public catalog shows the public model's prices for each published
+   Key group. An account quote and a relay request use only the current
+   customer group's overrides for the selected Key group and public model.
+   The customer group named `default` follows the same rule as every other
+   group. Its overrides are private to that group.
+2. Match the complete enum and boolean conditions in this order: customer
+   tier, model tier (including a legacy resolution price), customer base,
+   model base for that Key group. A customer can override just one tier.
+   A blank amount inherits the next applicable rate, while an explicit zero
+   is free. Customer fixed rates are final. Inherited model rates retain
+   any applicable customer discount exactly once. Use the selected rate's
+   unit (request, video second or delivered image) and lock it at submission.
+   If the group has direct prices but no matching tier or base, reject the
+   request before contacting an upstream.
 3. With no direct price, use the public model's own expression or legacy
    pricing and apply the existing group multiplier and discount rules.
    A channel mapping can supply usage metadata but never a retail price.
-4. For cost reporting, explicit channel costs and discounts take precedence.
-   Otherwise look up `billing_setting.plugin_billing_expr` by
-   `<pluginKey>::<publicModel>`, then by `<pluginKey>::<mappedModel>`.
-   Missing cost data stays unknown. No provider expressions are included
-   in customer quotes or model-price synchronization.
+4. Cost reporting uses the selected channel's override for the public model.
+   A unit price or expression replaces the channel discount. A model-specific
+   discount takes precedence over the channel-wide discount. Explicit zero
+   means free. If neither level supplies a cost, profit reporting marks the
+   cost as unknown. Procurement never changes the group quote or routing.
 
-The model editor uses a compatible usage profile for the public expression.
-Provider costs are validated against the individual plugin's profile. A cost
-entry can be removed independently of the retail expression. A disappeared
-plugin's saved cost is marked `stale` and can be retained or removed.
+The model editor uses the public expression's usage profile. The channel
+editor validates a cost expression against the selected channel's usage
+profile. On upgrade, an unambiguous legacy provider cost is copied once to
+each eligible channel and model without overwriting existing prices or
+discounts. Clearing the override restores only the channel's own discount.
 
 A retry keeps the public expression and refreshes the selected group's rates,
 meter and procurement data. For shared video models, the original validated

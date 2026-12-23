@@ -1036,8 +1036,12 @@ func (info *RelayInfo) ResolveModelGroupSpecialRatio() (float64, bool) {
 	if info == nil {
 		return 0, false
 	}
-	if info.CaptureGroupModelPrices()[info.UsingGroup][""].CustomerFixed {
-		return 1, true
+	for _, price := range info.CaptureGroupModelPrices()[info.UsingGroup] {
+		// All rows of a customer quote already contain their final rates,
+		// including legacy resolution-only models with no base row.
+		if price.CustomerFixed {
+			return 1, true
+		}
 	}
 	if !info.modelSpecialRatiosCaptured {
 		if info.PublicModelName == "" {

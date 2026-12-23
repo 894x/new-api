@@ -5,7 +5,15 @@ import (
 	"math"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 )
+
+// ValidTaskImageCount checks the normalized numeric fact supplied by a task
+// plugin. Unlike other usage quantities, zero cannot replace an image count.
+func ValidTaskImageCount(value any) bool {
+	count, ok := value.(float64)
+	return ok && count >= 1 && count <= dto.MaxImageN && math.Trunc(count) == count
+}
 
 // ComputeTaskUsageQuota overlays measured facts without discarding estimates
 // omitted by the provider. Only a successful evaluation updates the snapshot.
@@ -15,6 +23,9 @@ func ComputeTaskUsageQuota(snap *BillingSnapshot, measured map[string]any) (Tier
 		facts[key] = value
 	}
 	for key, value := range measured {
+		if key == "image_count" && !ValidTaskImageCount(value) {
+			continue
+		}
 		facts[key] = value
 	}
 	if snap.RetailVideoResolution != "" {

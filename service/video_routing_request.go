@@ -22,10 +22,11 @@ var ErrConflictingVideoResolution = errors.New("conflicting video resolution par
 
 // The original selection data survives provider-specific decoders and retries.
 type videoRequest struct {
-	resolution string
-	requested  string
-	seconds    float64
-	routes     map[videoRouteKey]*VideoRoute
+	resolution   string
+	requested    string
+	seconds      float64
+	autoDuration bool // Preserve the public auto-duration flag for pricing only.
+	routes       map[videoRouteKey]*VideoRoute
 }
 
 type videoRouteKey struct {
@@ -292,6 +293,8 @@ func (r *videoRequest) read(name string, body []byte) error {
 				if r.requested == "" && len(raw) <= 24 {
 					r.requested = raw
 				}
+			case "auto_duration":
+				r.autoDuration = r.autoDuration || v.Type == gjson.True
 			case "duration", "seconds", "duration_seconds", "durationSeconds":
 				if v.Type != gjson.Number && v.Type != gjson.String {
 					break
@@ -331,8 +334,13 @@ func PrepareVideoRouting(c *gin.Context, name string, body []byte) error {
 }
 
 // VideoRetailDimensions reads the client contract before channel rewrites.
-func VideoRetailDimensions(c *gin.Context) (string, float64) {
+func VideoRetailDimensions(c *gin.Context, modelName string) (string, float64) {
 	if request := videoRequestFor(c); request != nil {
+		// Both Wan3 models default to five output seconds. Do not substitute
+		// the input-video reservation, or treat explicit auto (-1) as omitted.
+		if request.seconds == 0 && !request.autoDuration && (modelName == "wan3.0-video" || modelName == "wan3.0-video-prime") {
+			return request.resolution, 5
+		}
 		return request.resolution, request.seconds
 	}
 	return "", 0
@@ -340,8 +348,7 @@ func VideoRetailDimensions(c *gin.Context) (string, float64) {
 
 // ApplyVideoRetailUsage supplies common video dimensions even when the
 // selected vendor measures its own costs in credits or completed clips.
-func ApplyVideoRetailUsage(c *gin.Context, schema, retailSchema map[string]jsplugin.UsageFieldSchema, facts map[string]any, expr string) (map[string]jsplugin.UsageFieldSchema, string) {
-	resolution, seconds := VideoRetailDimensions(c)
+func ApplyVideoRetailUsage(resolution string, seconds float64, schema, retailSchema map[string]jsplugin.UsageFieldSchema, facts map[string]any, expr string) (map[string]jsplugin.UsageFieldSchema, string) {
 	var frozenResolution string
 	fields := maps.Clone(schema)
 	if fields == nil {

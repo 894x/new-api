@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -21,13 +22,15 @@ const (
 )
 
 type CustomerPriceTier struct {
+	// Only account quotes may have a tier in a different unit from the base.
+	Unit  string            `json:"unit,omitempty"`
 	When  map[string]string `json:"when"`
 	Price *float64          `json:"price"`
 }
 
 type CustomerModelPrice struct {
 	Unit  string              `json:"unit"`
-	Price *float64            `json:"price"`
+	Price *float64            `json:"price,omitempty"`
 	Tiers []CustomerPriceTier `json:"tiers,omitempty"`
 }
 
@@ -52,7 +55,8 @@ func ParseCustomerModelPrices(raw string) (CustomerModelPrices, error) {
 				return nil, fmt.Errorf("invalid billing group in fixed prices")
 			}
 			for name, price := range models {
-				if !validPriceIdentifier(name) || len(name) > 255 || !validFixedPrice(price.Price) {
+				missingPrice := price.Price == nil && len(price.Tiers) == 0
+				if !validPriceIdentifier(name) || len(name) > 255 || missingPrice || (price.Price != nil && !validFixedPrice(price.Price)) {
 					return nil, fmt.Errorf("invalid fixed price for model %q", name)
 				}
 				switch price.Unit {
@@ -60,26 +64,35 @@ func ParseCustomerModelPrices(raw string) (CustomerModelPrices, error) {
 				default:
 					return nil, fmt.Errorf("invalid fixed price unit for model %q", name)
 				}
-				seen := make(map[string]bool, len(price.Tiers))
-				for _, tier := range price.Tiers {
-					if len(tier.When) == 0 || !validFixedPrice(tier.Price) {
-						return nil, fmt.Errorf("invalid price tier for model %q", name)
-					}
-					for key, value := range tier.When {
-						if !validPriceIdentifier(key) || value == "" {
-							return nil, fmt.Errorf("invalid price condition for model %q", name)
-						}
-					}
-					key, err := common.Marshal(tier.When)
-					if err != nil || seen[string(key)] {
-						return nil, fmt.Errorf("duplicate price tier for model %q", name)
-					}
-					seen[string(key)] = true
+				if err := checkFixedPriceTiers(name, price.Tiers); err != nil {
+					return nil, err
 				}
 			}
 		}
 	}
 	return prices, nil
+}
+
+// Validate the stored shape independently of the currently loaded plugins.
+// Model and customer prices share the same condition and explicit-zero rules.
+func checkFixedPriceTiers(name string, tiers []CustomerPriceTier) error {
+	seen := make(map[string]bool, len(tiers))
+	for _, tier := range tiers {
+		if tier.Unit != "" || len(tier.When) == 0 || !validFixedPrice(tier.Price) {
+			return fmt.Errorf("invalid price tier for model %q", name)
+		}
+		for key, value := range tier.When {
+			if !validPriceIdentifier(key) || value == "" {
+				return fmt.Errorf("invalid price condition for model %q", name)
+			}
+		}
+		key, err := common.Marshal(tier.When)
+		if err != nil || seen[string(key)] {
+			return fmt.Errorf("duplicate price tier for model %q", name)
+		}
+		seen[string(key)] = true
+	}
+	return nil
 }
 
 func validPriceIdentifier(s string) bool {
@@ -113,10 +126,6 @@ func GetCustomerGroupPrices(customer string) CustomerGroupPrices {
 	return nil
 }
 
-func (price CustomerModelPrice) Quote(group, name string) GroupModelPrice {
-	return GroupModelPrice{Group: group, Model: name, Price: *price.Price, Unit: price.Unit, Tiers: price.Tiers, CustomerFixed: true}
-}
-
 type GroupModelPrice struct {
 	Group         string              `json:"group"`
 	Model         string              `json:"model"`
@@ -125,6 +134,7 @@ type GroupModelPrice struct {
 	Price         float64             `json:"price"`
 	Tiers         []CustomerPriceTier `json:"tiers,omitempty"`
 	CustomerFixed bool                `json:"customer_fixed,omitempty"`
+	PriceUnset    bool                `json:"price_unset,omitempty"`
 }
 
 // GroupModelPrices is an immutable snapshot for one public model, keyed by
@@ -138,7 +148,7 @@ type groupModelPriceIndex struct {
 
 var groupModelPrices atomic.Pointer[groupModelPriceIndex]
 
-func parseGroupModelPrices(raw string) (*groupModelPriceIndex, error) {
+func buildGroupModelPriceIndex(raw string) (*groupModelPriceIndex, error) {
 	var rows []struct {
 		GroupModelPrice
 		Price *float64 `json:"price"`
@@ -149,20 +159,23 @@ func parseGroupModelPrices(raw string) (*groupModelPriceIndex, error) {
 	index := &groupModelPriceIndex{rows: make([]GroupModelPrice, 0, len(rows)), models: make(map[string]GroupModelPrices)}
 	for _, row := range rows {
 		price := row.GroupModelPrice
-		if price.CustomerFixed || price.Tiers != nil {
+		if price.CustomerFixed || price.PriceUnset {
 			return nil, fmt.Errorf("customer prices require customer group configuration")
+		}
+		if err := checkFixedPriceTiers(price.Model, price.Tiers); err != nil {
+			return nil, err
 		}
 		if price.Group == "" || strings.TrimSpace(price.Group) != price.Group || price.Model == "" || strings.TrimSpace(price.Model) != price.Model || price.Group == "auto" {
 			return nil, fmt.Errorf("Group model prices require a billing group and a public model ID")
 		}
-		if price.Unit != GroupModelPricePerRequest && price.Unit != GroupModelPricePerSecond {
-			return nil, fmt.Errorf("Group model prices require a per-request or per-second unit")
+		if price.Unit != GroupModelPricePerRequest && price.Unit != GroupModelPricePerSecond && price.Unit != GroupModelPricePerImage {
+			return nil, fmt.Errorf("Group model prices require a per-request, per-second or per-image unit")
 		}
-		if row.Price == nil || *row.Price < 0 || math.IsInf(*row.Price, 0) || math.IsNaN(*row.Price) {
+		if !validFixedPrice(row.Price) {
 			return nil, fmt.Errorf("Group model prices require a finite non-negative amount")
 		}
 		price.Price = *row.Price
-		if price.Resolution != "" && (price.Resolution == "unspecified" || !constant.ValidVideoResolution(price.Resolution)) {
+		if price.Resolution != "" && (price.Unit == GroupModelPricePerImage || price.Resolution == "unspecified" || !constant.ValidVideoResolution(price.Resolution)) {
 			return nil, fmt.Errorf("Invalid video resolution %q", price.Resolution)
 		}
 		if index.models[price.Model] == nil {
@@ -181,25 +194,30 @@ func parseGroupModelPrices(raw string) (*groupModelPriceIndex, error) {
 	return index, nil
 }
 
-func CheckGroupModelPrices(raw, groupRatiosJSON string) error {
-	index, err := parseGroupModelPrices(raw)
+func ParseGroupModelPrices(raw, groupRatiosJSON string) ([]GroupModelPrice, error) {
+	index, err := buildGroupModelPriceIndex(raw)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	groups, err := parseGroupRatiosJSON(groupRatiosJSON)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, price := range index.rows {
 		if _, exists := groups[price.Group]; !exists {
-			return fmt.Errorf("Group model price group %q is not configured in GroupRatio", price.Group)
+			return nil, fmt.Errorf("Group model price group %q is not configured in GroupRatio", price.Group)
 		}
 	}
-	return nil
+	return index.rows, nil
+}
+
+func CheckGroupModelPrices(raw, groupRatiosJSON string) error {
+	_, err := ParseGroupModelPrices(raw, groupRatiosJSON)
+	return err
 }
 
 func UpdateGroupModelPrices(raw string) error {
-	index, err := parseGroupModelPrices(raw)
+	index, err := buildGroupModelPriceIndex(raw)
 	if err == nil {
 		groupModelPrices.Store(index)
 	}
@@ -243,14 +261,107 @@ func CaptureCustomerModelPrices(customer, model string) GroupModelPrices {
 			maps.Copy(next, prices)
 			prices, detached = next, true
 		}
-		prices[group] = map[string]GroupModelPrice{"": fixed.Quote(group, model)}
+		prices[group] = fixed.Overlay(customer, group, model, prices[group])
 	}
 	return prices
 }
 
-// UnitPrice matches a complete combination of validated usage facts.
-// Missing conditions and unpriced combinations inherit the base price.
-func (price GroupModelPrice) UnitPrice(facts map[string]any) float64 {
+// ForCustomer applies the same special ratio as the relay to model rates.
+// Direct Key group prices already include their ordinary group multiplier.
+func (price GroupModelPrice) ForCustomer(customer string) GroupModelPrice {
+	ratio, found := GetGroupGroupModelRatio(customer, price.Group, price.Model)
+	if !found {
+		ratio, found = GetGroupGroupRatio(customer, price.Group)
+	}
+	if !found || ratio == 1 {
+		return price
+	}
+	price.Price *= ratio
+	price.Tiers = slices.Clone(price.Tiers)
+	for i, tier := range price.Tiers {
+		price.Tiers[i].Price = common.GetPointer(*tier.Price * ratio)
+	}
+	return price
+}
+
+// Overlay builds the final price list for exactly one customer and Key group.
+// Match a customer tier, a model tier, the customer base, then the model base.
+// A legacy resolution row is a model tier, never a general base price.
+func (fixed CustomerModelPrice) Overlay(customer, group, name string, rows map[string]GroupModelPrice) map[string]GroupModelPrice {
+	result := make(map[string]GroupModelPrice, len(rows)+1)
+	for res, row := range rows {
+		result[res] = row.ForCustomer(customer)
+	}
+	if _, ok := result[""]; !ok {
+		result[""] = GroupModelPrice{Group: group, Model: name, Unit: fixed.Unit, PriceUnset: true}
+	}
+
+	for resolution, row := range result {
+		modelTiers, modelUnit := row.Tiers, row.Unit
+		row.Tiers = nil
+		row.CustomerFixed = true
+		if resolution == "" && fixed.Price != nil {
+			row.Price, row.Unit, row.PriceUnset = *fixed.Price, fixed.Unit, false
+		}
+		for _, tier := range fixed.Tiers {
+			res := strings.ToLower(tier.When["resolution"])
+			if res != "" {
+				_, exact := rows[res]
+				if (exact && res != resolution) || (!exact && resolution != "") {
+					continue
+				}
+				if exact && len(tier.When) == 1 {
+					row.Price, row.Unit = *tier.Price, fixed.Unit
+					modelTiers = nil
+					break
+				}
+			}
+			if fixed.Unit != row.Unit {
+				tier.Unit = fixed.Unit
+			}
+			row.Tiers = append(row.Tiers, tier)
+		}
+		customerTiers := row.Tiers
+		for _, tier := range modelTiers {
+			if res := strings.ToLower(tier.When["resolution"]); res != "" {
+				if _, exact := rows[res]; exact && res != resolution {
+					continue
+				}
+			}
+			if slices.ContainsFunc(customerTiers, func(override CustomerPriceTier) bool {
+				return samePriceConditions(override.When, tier.When)
+			}) {
+				continue
+			}
+			if modelUnit != row.Unit {
+				tier.Unit = modelUnit
+			}
+			row.Tiers = append(row.Tiers, tier)
+		}
+		if row.PriceUnset && len(row.Tiers) == 0 {
+			delete(result, resolution)
+			continue
+		}
+		result[resolution] = row
+	}
+	return result
+}
+
+func samePriceConditions(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for key, value := range a {
+		if value != b[key] && !(key == "resolution" && strings.EqualFold(value, b[key])) {
+			return false
+		}
+	}
+	return true
+}
+
+// ResolveTier selects the amount and its unit together before validating the
+// billable quantity. An omitted base must never turn into a free request.
+func (price GroupModelPrice) ResolveTier(facts map[string]any) (GroupModelPrice, bool) {
 tiers:
 	for _, tier := range price.Tiers {
 		for key, expected := range tier.When {
@@ -267,7 +378,12 @@ tiers:
 				continue tiers
 			}
 		}
-		return *tier.Price
+		price.Price, price.PriceUnset = *tier.Price, false
+		if tier.Unit != "" {
+			price.Unit = tier.Unit
+		}
+		break
 	}
-	return price.Price
+	price.Tiers = nil
+	return price, !price.PriceUnset
 }

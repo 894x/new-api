@@ -14,11 +14,15 @@ import (
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
+	builtinplugins "github.com/QuantumNous/new-api/plugins"
 	"github.com/QuantumNous/new-api/relay"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/dynamic_routing_setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -51,16 +55,21 @@ func TestGroupModelImageRequestPrice(t *testing.T) {
 	SetRelayRouter(engine)
 	SetTaskPluginProtocolRouter(engine)
 	for _, scenario := range []struct {
-		group string
-		quota int
+		group   string
+		account string
+		quota   int
 	}{
-		{"pool-a", 420}, // Two delivered images, overriding the group rate and reserved n=3.
-		{"pool-b", 80},
+		{"pool-a", "pool-a", 420}, // Two delivered images, overriding the group rate and reserved n=3.
+		{"pool-b", "pool-b", 80},
+		{"pool-b", "image-rate", 160}, // Direct per-image price also settles on the two delivered images.
 	} {
-		t.Run(scenario.group, func(t *testing.T) {
-			user := model.User{Username: scenario.group, AffCode: scenario.group, Group: scenario.group, Status: common.UserStatusEnabled, Quota: 1000}
+		t.Run(scenario.account, func(t *testing.T) {
+			if scenario.account == "image-rate" {
+				require.NoError(t, ratio_setting.UpdateGroupModelPrices(`[{"group":"pool-b","model":"gpt-image-1","unit":"image","price":0.08}]`))
+			}
+			user := model.User{Username: scenario.account, AffCode: scenario.account, Group: scenario.group, Status: common.UserStatusEnabled, Quota: 1000}
 			require.NoError(t, model.DB.Create(&user).Error)
-			token := model.Token{UserId: user.Id, Key: "image" + strings.ReplaceAll(scenario.group, "-", ""), Group: scenario.group, Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 1000}
+			token := model.Token{UserId: user.Id, Key: "image" + strings.ReplaceAll(scenario.account, "-", ""), Group: scenario.group, Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 1000}
 			require.NoError(t, model.DB.Create(&token).Error)
 			request := httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(`{"model":"gpt-image-1","prompt":"A tree","size":"1024x1024","quality":"high","n":3}`))
 			request.Header.Set("Authorization", "Bearer "+token.Key)
@@ -74,6 +83,611 @@ func TestGroupModelImageRequestPrice(t *testing.T) {
 			assert.Equal(t, 1000-scenario.quota, token.RemainQuota)
 		})
 	}
+}
+
+func setupRetailPlugins(t *testing.T, builtins ...string) {
+	t.Helper()
+	require.NoError(t, i18n.Init())
+	hidden := operation_setting.ShouldHideErrorDetails()
+	operation_setting.UpdateHideErrorDetails(false)
+	t.Cleanup(func() { operation_setting.UpdateHideErrorDetails(hidden) })
+	registry, factory := pluginruntime.DefaultRegistry, service.GetTaskAdaptorFunc
+	previousPrices, err := common.Marshal(ratio_setting.CustomerModelPricesCopy())
+	require.NoError(t, err)
+	previousRows := ratio_setting.ListGroupModelPrices()
+	if previousRows == nil {
+		previousRows = []ratio_setting.GroupModelPrice{}
+	}
+	previousGroupPrices, err := common.Marshal(previousRows)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		pluginruntime.DefaultRegistry, service.GetTaskAdaptorFunc = registry, factory
+		require.NoError(t, ratio_setting.UpdateCustomerModelPrices(string(previousPrices)))
+		require.NoError(t, ratio_setting.UpdateGroupModelPrices(string(previousGroupPrices)))
+		model.InvalidatePricingCache()
+	})
+	pluginruntime.DefaultRegistry = pluginruntime.NewRegistry()
+	service.GetTaskAdaptorFunc = func(p constant.TaskPlatform) service.TaskPollingAdaptor { return relay.GetTaskAdaptor(p) }
+	service.InitHttpClient()
+	t.Setenv("ASSET_STORAGE_ENABLED", "false")
+	for _, key := range builtins {
+		source, err := builtinplugins.Source(key)
+		require.NoError(t, err)
+		_, err = pluginruntime.DefaultRegistry.RegisterFactory(source, pluginruntime.Options{Key: key})
+		require.NoError(t, err)
+	}
+}
+
+func setupRetailAccount(t *testing.T, name, category string) (model.User, model.Token, func(*testing.T)) {
+	t.Helper()
+	wait := setupModelSpecialRatioE2E(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Model{}, &model.Vendor{}, &model.Task{}))
+	require.NoError(t, model.MigrateGrossProfit(model.DB))
+	require.NoError(t, model.DB.Create(&model.Model{ModelName: name, ModelCategory: category}).Error)
+	user := model.User{Username: "retail", AffCode: "retail", Group: "default", Status: common.UserStatusEnabled, Quota: 1000}
+	require.NoError(t, model.DB.Create(&user).Error)
+	token := model.Token{UserId: user.Id, Key: "retailparity", Group: "pool-a", Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 1000}
+	require.NoError(t, model.DB.Create(&token).Error)
+	require.NoError(t, ratio_setting.UpdateGroupModelPrices("[]"))
+	require.NoError(t, ratio_setting.UpdateCustomerModelPrices("{}"))
+	return user, token, wait
+}
+
+type retailCatalogQuote struct {
+	Models      []model.Pricing                 `json:"data"`
+	Prices      []ratio_setting.GroupModelPrice `json:"group_model_prices"`
+	Ratios      map[string]map[string]float64   `json:"group_model_ratio"`
+	GroupRatios map[string]float64              `json:"group_ratio"`
+}
+
+func retailTestRouter(t *testing.T, upstream *httptest.Server, userID int, publicModel, selected string, channels ...string) (*gin.Engine, int, retailCatalogQuote) {
+	t.Helper()
+	var selectedID int
+	for _, name := range channels {
+		ch := model.Channel{Type: constant.ChannelTypeOpenAI, Name: name, Key: "provider", BaseURL: &upstream.URL, Models: publicModel, Group: "pool-a", Status: common.ChannelStatusEnabled}
+		if name != "openai" {
+			ch.Type = constant.ChannelTypeTaskPlugin
+			ch.Setting = common.GetPointer(fmt.Sprintf(`{"task_plugin_key":%q}`, name))
+		}
+		if name == selected {
+			ch.Priority = common.GetPointer(int64(10))
+		}
+		require.NoError(t, model.DB.Create(&ch).Error)
+		require.NoError(t, ch.AddAbilities(nil))
+		if name == selected {
+			selectedID = ch.Id
+		}
+	}
+	model.InitChannelCache()
+	model.RefreshPricing()
+	engine := gin.New()
+	// The native Wan handler normally dispatches by channel type. Pin the
+	// plugin identity here to compare both meters without changing routing.
+	if publicModel == "wan3.0-video" {
+		generation := pluginruntime.DefaultRegistry.Generation()
+		plugin, ok := generation.Get(selected)
+		require.True(t, ok)
+		engine.Use(func(c *gin.Context) {
+			c.Set(pluginruntime.ContextKeyPinnedPlugin, pluginruntime.PinnedPlugin{Generation: generation, Plugin: plugin})
+			c.Set("expected_task_plugin_key", selected)
+			c.Next()
+		})
+	}
+	engine.Use(func(c *gin.Context) { c.Set(common.RequestIdKey, "retail-parity"); c.Next() })
+	SetRelayRouter(engine)
+	SetVideoRouter(engine)
+	SetTaskPluginProtocolRouter(engine)
+	engine.GET("/api/pricing", controller.GetCatalogPricing)
+	catalog := httptest.NewRecorder()
+	engine.ServeHTTP(catalog, httptest.NewRequest(http.MethodGet, "/api/pricing", nil))
+	require.Equal(t, http.StatusOK, catalog.Code)
+	var quote retailCatalogQuote
+	require.NoError(t, common.Unmarshal(catalog.Body.Bytes(), &quote))
+	require.Len(t, quote.Models, 1)
+	assert.NotContains(t, catalog.Body.String(), "procurement")
+	assert.NotContains(t, catalog.Body.String(), "billing_plugin_variants")
+	assert.ElementsMatch(t, ratio_setting.ListGroupModelPrices(), quote.Prices, "the public list must only contain the model's rates")
+	assert.Empty(t, quote.Ratios)
+	engine.GET("/api/user/self/pricing", func(c *gin.Context) {
+		c.Set("id", userID)
+		controller.GetPricing(c)
+	})
+	self := httptest.NewRecorder()
+	engine.ServeHTTP(self, httptest.NewRequest(http.MethodGet, "/api/user/self/pricing", nil))
+	require.Equal(t, http.StatusOK, self.Code)
+	var account retailCatalogQuote
+	require.NoError(t, common.Unmarshal(self.Body.Bytes(), &account))
+	require.Len(t, account.Models, 1)
+	return engine, selectedID, account
+}
+
+// Exercise the public catalog, the ordinary Images relay and two distinct
+// plugin meters with the same customer, API key group and delivered images.
+func TestCatalogImageRetailParity(t *testing.T) {
+	setupRetailPlugins(t)
+	for _, key := range []string{"image-alpha", "image-beta"} {
+		_, err := pluginruntime.DefaultRegistry.RegisterFactory(fmt.Sprintf(`
+export const meta={apiVersion:1,key:"%[1]s",name:"%[1]s",version:"1.0.0",author:{name:"Test"},models:["gpt-image-1"],fetchMode:"per_task",protocols:["openai_image"],capabilities:["image"],usageSchema:{image_count:{type:"number",unit:"count",description:{en:"Image generation unit price",zh:"图片生成单价"}},quality:{enum:["standard","high"]}}};
+export const protocols={openai_image:{decodeRequest(ctx){return {kind:"submit",model:ctx.model,action:"image_generation",requestBody:{n:ctx.body.value.n}};},render(ctx,task){return {data:task.data.data};}}};
+export function buildSubmitRequest(ctx){return {url:ctx.baseUrl+"/%[1]s",method:"POST",body:ctx.requestBody};}
+export function extractUsage(ctx){
+  const facts={image_count:ctx.requestBody.n};
+  if (ctx.usagePurpose==="facts" && meta.key==="image-beta") facts.quality="standard";
+  return facts;
+}
+export function parseSubmitResponse(ctx,r){return {taskId:ctx.publicTaskId,taskData:r.body,immediate:{status:"SUCCESS",progress:"100%%"}};}
+export function extractUsageOnComplete(task,result,body){return {image_count:body.data.filter(x=>x.b64_json).length};}
+export function extractUsageOnSubmit(ctx,body){return {image_count:body.data.filter(x=>x.b64_json).length};}
+export function buildQueryRequest(){throw new Error("not pending");}
+export function parseTaskResult(){throw new Error("not pending");}
+`, key), pluginruntime.Options{})
+		require.NoError(t, err)
+	}
+	const direct = `[{"group":"pool-a","model":"gpt-image-1","unit":"image","price":0.08}]`
+	const tiers = `[{"group":"pool-a","model":"gpt-image-1","unit":"image","price":0.08,"tiers":[{"when":{"size":"1024x1024","quality":"high"},"price":0.12},{"when":{"size":"auto","quality":"low"},"price":0}]}]`
+	const contract = `{"default":{"pool-a":{"gpt-image-1":{"unit":"image","price":0.15,"tiers":[{"when":{"size":"1024x1024","quality":"high"},"price":0.21}]}}}}`
+	const expr = `tier("images", fixed(0.04)) * image_count`
+	for _, tc := range []struct {
+		name, groups, customers, expression string
+		quoted                              float64
+		reserve, settled                    int
+	}{
+		{"default tier", tiers, contract, expr, 0.21, 630, 420},
+		{"discounted group tier", tiers, `{}`, expr, 0.06, 180, 120},
+		{"free group tier", `[{"group":"pool-a","model":"gpt-image-1","unit":"image","price":0.08,"tiers":[{"when":{"size":"1024x1024","quality":"high"},"price":0}]}]`, `{}`, expr, 0, 0, 0},
+		{"group tier fallback", `[{"group":"pool-a","model":"gpt-image-1","unit":"image","price":0.08,"tiers":[{"when":{"size":"auto","quality":"low"},"price":0.12}]}]`, `{}`, expr, 0.04, 120, 80},
+		{"discounted model tier before customer base", tiers, `{"default":{"pool-a":{"gpt-image-1":{"unit":"image","price":0.1,"tiers":[{"when":{"size":"auto","quality":"low"},"price":0.15}]}}}}`, expr, 0.06, 180, 120},
+		{"model image tier keeps its unit", tiers, `{"default":{"pool-a":{"gpt-image-1":{"unit":"request","price":0.25}}}}`, expr, 0.06, 180, 120},
+		{"customer request tier keeps its unit", tiers, `{"default":{"pool-a":{"gpt-image-1":{"unit":"request","tiers":[{"when":{"size":"1024x1024","quality":"high"},"price":0.25}]}}}}`, expr, 0.25, 250, 250},
+		{"discounted group", direct, `{}`, expr, 0.04, 120, 80},
+		{"group without base", direct, `{}`, "", 0.04, 120, 80},
+		{"free override", direct, `{"default":{"pool-a":{"gpt-image-1":{"unit":"image","price":0}}}}`, expr, 0, 0, 0},
+		{"base image", `[]`, `{}`, expr, 0.02, 60, 40},
+		{"base request", `[]`, `{}`, `tier("request", fixed(0.16))`, 0.08, 80, 80},
+		{"legacy image", `[]`, `{}`, "", 0.02, 60, 40},
+		{"legacy fractional image", `[]`, `{}`, "", 0.00575, 17, 12},
+	} {
+		for _, selected := range []string{"openai", "image-alpha", "image-beta"} {
+			t.Run(tc.name+"/"+selected, func(t *testing.T) {
+				user, token, wait := setupRetailAccount(t, "gpt-image-1", "image")
+				require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{}`))
+				require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{}`))
+				if tc.expression == "" && tc.groups == `[]` {
+					require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(fmt.Sprintf(`{"gpt-image-1":%g}`, tc.quoted*2)))
+				}
+				options := map[string]string{
+					ratio_setting.GroupGroupModelRatioOptionKey: `{"default":{"pool-a":{"gpt-image-1":0.5}}}`,
+				}
+				if tc.expression != "" {
+					options["billing_setting.billing_mode"] = `{"gpt-image-1":"tiered_expr"}`
+					exprs, err := common.Marshal(map[string]string{"gpt-image-1": tc.expression})
+					require.NoError(t, err)
+					options["billing_setting.billing_expr"] = string(exprs)
+				}
+				require.NoError(t, config.GlobalConfig.LoadFromDB(options))
+				require.NoError(t, ratio_setting.UpdateGroupModelPrices(tc.groups))
+				require.NoError(t, ratio_setting.UpdateCustomerModelPrices(tc.customers))
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					path := "/" + selected
+					if selected == "openai" {
+						path = "/v1/images/generations"
+					}
+					assert.Equal(t, path, r.URL.Path)
+					var wallet model.User
+					var key model.Token
+					assert.NoError(t, model.DB.First(&wallet, user.Id).Error)
+					assert.NoError(t, model.DB.First(&key, token.Id).Error)
+					assert.Equal(t, 1000-tc.reserve, wallet.Quota)
+					assert.Equal(t, 1000-tc.reserve, key.RemainQuota)
+					w.Header().Set("Content-Type", gin.MIMEJSON)
+					_, _ = w.Write([]byte(`{"created":1,"data":[{"b64_json":"YQ=="},{"b64_json":"Yg=="}]}`))
+				}))
+				t.Cleanup(upstream.Close)
+				engine, selectedID, quote := retailTestRouter(t, upstream, user.Id, "gpt-image-1", selected, "openai", "image-alpha", "image-beta")
+				cost := map[string]string{
+					"image-alpha": `tier("procurement", u("image_count") * 0.7)`,
+					"image-beta":  `tier("procurement", 9)`,
+				}[selected]
+				if cost != "" {
+					require.NoError(t, model.DB.Create(&model.ChannelModelOverride{ChannelId: selectedID, Model: "gpt-image-1", CostUnit: model.CostTaskExpression, CostExpression: cost}).Error)
+				}
+				if tc.groups != `[]` {
+					require.Len(t, quote.Prices, 1)
+					price := quote.Prices[0]
+					resolved, found := price.ResolveTier(map[string]any{"size": "1024x1024", "quality": "high"})
+					require.True(t, found)
+					if tc.name == "customer request tier keeps its unit" {
+						assert.Equal(t, "request", resolved.Unit)
+					} else {
+						assert.Equal(t, "image", resolved.Unit)
+					}
+					if price.CustomerFixed {
+						assert.NoError(t, model.ValidateCustomerPriceTiers(ratio_setting.GetCustomerGroupPrices("default"), nil))
+					}
+					assert.Equal(t, tc.quoted, resolved.Price)
+					if tc.groups == tiers && tc.customers == `{}` {
+						base, ok := price.ResolveTier(map[string]any{"quality": "medium", "size": "auto"})
+						require.True(t, ok)
+						assert.Equal(t, 0.04, base.Price)
+						free, ok := price.ResolveTier(map[string]any{"quality": "low", "size": "auto"})
+						require.True(t, ok)
+						assert.Zero(t, free.Price)
+						assert.Equal(t, 0.12, *ratio_setting.CaptureGroupModelPrices("gpt-image-1")[token.Group][""].Tiers[0].Price)
+					}
+				} else {
+					assert.Empty(t, quote.Prices)
+					assert.Equal(t, 0.5, quote.Ratios[token.Group]["gpt-image-1"])
+					delivered := 2
+					amount, _, err := billingexpr.RunExprWithRequest(quote.Models[0].BillingExpr, billingexpr.TokenParams{}, billingexpr.RequestInput{ImageCount: &delivered})
+					require.NoError(t, err)
+					assert.Equal(t, tc.settled, common.QuotaRound(amount/1_000_000*common.QuotaPerUnit*quote.Ratios[token.Group]["gpt-image-1"]))
+					if tc.expression != "" {
+						assert.Equal(t, tc.expression, quote.Models[0].BillingExpr)
+					} else {
+						assert.Equal(t, tc.quoted, quote.Models[0].ModelPrice*0.5)
+					}
+				}
+				req := httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(`{"model":"gpt-image-1","prompt":"A tree","size":"1024x1024","quality":"high","n":3}`))
+				req.Header.Set("Authorization", "Bearer "+token.Key)
+				req.Header.Set("Content-Type", gin.MIMEJSON)
+				rec := httptest.NewRecorder()
+				engine.ServeHTTP(rec, req)
+				wait(t)
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				require.NoError(t, model.DB.First(&user, user.Id).Error)
+				require.NoError(t, model.DB.First(&token, token.Id).Error)
+				assert.Equal(t, 1000-tc.settled, user.Quota)
+				assert.Equal(t, 1000-tc.settled, token.RemainQuota)
+				var logs []model.Log
+				require.NoError(t, model.LOG_DB.Where("token_id = ? AND type = ?", token.Id, model.LogTypeConsume).Find(&logs).Error)
+				require.Len(t, logs, 1)
+				assert.Equal(t, tc.settled, logs[0].Quota)
+				assert.Equal(t, selectedID, logs[0].ChannelId)
+				if selected != "openai" {
+					var task model.Task
+					require.NoError(t, model.DB.First(&task).Error)
+					assert.Equal(t, tc.settled, task.Quota)
+					require.NotNil(t, task.PrivateData.GrossProfit)
+					assert.Equal(t, cost, task.PrivateData.GrossProfit.Expression)
+				}
+			})
+		}
+	}
+}
+
+func TestCatalogWanVideoRetailParity(t *testing.T) {
+	setupRetailPlugins(t, "alibaba", "moyu-wan3")
+	const name = "wan3.0-video"
+	const modelTiers = `[{"group":"pool-a","model":"wan3.0-video","unit":"second","price":0.03,"tiers":[{"when":{"resolution":"720P"},"price":0.06},{"when":{"resolution":"1080P"},"price":0.09}]}]`
+	const path = "/api/v1/services/aigc/video-generation/video-synthesis"
+	const body = `{"model":"wan3.0-video","input":{"prompt":"animate","media":[{"type":"reference_video","url":"https://example.com/reference.mp4"}]},"parameters":{"resolution":"720P","duration":5}}`
+	const expr = `u("resolution") == "720P" ? tier("720P", u("seconds") * 0.02) : tier("other", u("seconds") * 0.03)`
+	for _, tc := range []struct {
+		meter             string
+		reserved, charged int
+	}{
+		{"group", 250, 300},
+		{"group tier", 300, 360},
+		{"default group override", 200, 240},
+		{"default group model tier", 450, 540},
+		{"independent group", 300, 360},
+		{"specific customer", 200, 240},
+		{"specific model", 450, 540},
+		{"customer base", 100, 120},
+		{"model base", 150, 180},
+		{"free customer tier", 0, 0},
+		{"legacy resolution", 450, 540},
+		{"legacy override", 200, 240},
+		{"mixed units", 450, 540},
+		{"closed gap", 0, 0},
+		{"default duration", 250, 300},
+		{"automatic duration", 600, 120},
+		{"expression", 200, 240},
+		{"request", 120, 120},
+		{"legacy ratio", 200, 240},
+	} {
+		for _, key := range []string{"alibaba", "moyu-wan3"} {
+			t.Run(tc.meter+"/"+key, func(t *testing.T) {
+				user, token, wait := setupRetailAccount(t, name, "video")
+				require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{}`))
+				require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"wan3.0-video":0.02}`))
+				requestBody := body
+				switch tc.meter {
+				case "default group override", "default group model tier", "independent group":
+					// Hold the Key group, model and configured prices constant. Only
+					// members of the default customer group get its 720P rate.
+					require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{}`))
+					require.NoError(t, ratio_setting.UpdateGroupModelPrices(modelTiers))
+					require.NoError(t, ratio_setting.UpdateCustomerModelPrices(`{"default":{"pool-a":{"wan3.0-video":{"unit":"second","price":0.02,"tiers":[{"when":{"resolution":"720P"},"price":0.04}]}}}}`))
+					if tc.meter == "independent group" {
+						user.Group = "independent"
+						require.NoError(t, model.DB.Model(&user).Select("Group").Updates(&model.User{Group: user.Group}).Error)
+					} else if tc.meter == "default group model tier" {
+						requestBody = strings.Replace(body, "720P", "1080P", 1)
+					}
+				case "specific customer", "specific model", "customer base", "model base", "free customer tier", "legacy resolution", "legacy override", "mixed units", "closed gap":
+					user.Group = "企业客户-retail"
+					require.NoError(t, model.DB.Model(&user).Select("Group").Updates(&model.User{Group: user.Group}).Error)
+					require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{}`))
+					modelPrices := modelTiers
+					customer := `{"unit":"second","price":0.02,"tiers":[{"when":{"resolution":"720P"},"price":0.04}]}`
+					switch tc.meter {
+					case "specific model", "mixed units", "legacy resolution", "closed gap":
+						requestBody = strings.Replace(body, "720P", "1080P", 1)
+					case "customer base", "model base":
+						requestBody = strings.Replace(body, "720P", "480P", 1)
+					}
+					switch tc.meter {
+					case "model base", "closed gap":
+						customer = `{"unit":"second","tiers":[{"when":{"resolution":"720P"},"price":0.04}]}`
+						if tc.meter == "closed gap" {
+							modelPrices = "[]"
+						}
+					case "mixed units":
+						customer = `{"unit":"request","price":0.02}`
+					case "free customer tier":
+						customer = `{"unit":"second","price":0.02,"tiers":[{"when":{"resolution":"720p"},"price":0}]}`
+					case "legacy resolution", "legacy override":
+						modelPrices = `[{"group":"pool-a","model":"wan3.0-video","resolution":"720p","unit":"second","price":0.06},{"group":"pool-a","model":"wan3.0-video","resolution":"1080p","unit":"second","price":0.09}]`
+					}
+					require.NoError(t, ratio_setting.UpdateGroupModelPrices(modelPrices))
+					require.NoError(t, ratio_setting.UpdateCustomerModelPrices(fmt.Sprintf(`{"default":{"pool-a":{"wan3.0-video":{"unit":"second","price":0.11}}},"企业客户-retail":{"pool-a":{"wan3.0-video":%s}}}`, customer)))
+				case "group tier":
+					require.NoError(t, ratio_setting.UpdateGroupModelPrices(`[{"group":"pool-a","model":"wan3.0-video","unit":"second","price":0.03,"tiers":[{"when":{"resolution":"720P"},"price":0.06}]}]`))
+				case "group", "default duration", "automatic duration":
+					price := 0.05
+					switch tc.meter {
+					case "default duration":
+						requestBody = strings.Replace(body, `,"duration":5`, "", 1)
+					case "automatic duration":
+						requestBody = strings.Replace(body, `"duration":5`, `"duration":-1`, 1)
+						price = 0.02
+					}
+					require.NoError(t, ratio_setting.UpdateGroupModelPrices(fmt.Sprintf(`[{"group":"pool-a","model":"wan3.0-video","resolution":"720p","unit":"second","price":%g}]`, price)))
+				case "expression":
+					data, err := common.Marshal(map[string]string{name: expr})
+					require.NoError(t, err)
+					require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+						"billing_setting.billing_mode": `{"wan3.0-video":"tiered_expr"}`,
+						"billing_setting.billing_expr": string(data),
+					}))
+				case "request":
+					require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"wan3.0-video":0.06}`))
+				}
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", gin.MIMEJSON)
+					if tc.meter == "closed gap" {
+						t.Error("an unpriced resolution reached an upstream")
+					}
+					switch r.URL.Path {
+					case path:
+						assert.Equal(t, "alibaba", key)
+						_, _ = w.Write([]byte(`{"output":{"task_id":"ali-id","task_status":"PENDING"}}`))
+					case "/api/v1/tasks/ali-id":
+						_, _ = w.Write([]byte(`{"output":{"task_id":"ali-id","task_status":"SUCCEEDED","video_url":"https://example.com/result.mp4"},"usage":{"input_video_duration":7.5,"output_video_duration":6}}`))
+					case "/v1/video/generations":
+						assert.Equal(t, "moyu-wan3", key)
+						_, _ = w.Write([]byte(`{"task_id":"moyu-id"}`))
+					case "/v1/video/generations/moyu-id":
+						_, _ = w.Write([]byte(`{"task_id":"moyu-id","status":"SUCCESS","video_url":"https://example.com/result.mp4","usage":{"output_duration":6}}`))
+					default:
+						t.Errorf("unexpected path %s", r.URL.Path)
+						http.NotFound(w, r)
+					}
+				}))
+				t.Cleanup(upstream.Close)
+				engine, selectedID, quote := retailTestRouter(t, upstream, user.Id, name, key, "alibaba", "moyu-wan3")
+				assert.Equal(t, 2.0, quote.GroupRatios[token.Group])
+				switch tc.meter {
+				case "default group override", "default group model tier", "independent group",
+					"specific customer", "specific model", "customer base", "model base", "free customer tier", "legacy resolution", "legacy override", "mixed units":
+					resolution := "720P"
+					if strings.Contains(requestBody, "1080P") {
+						resolution = "1080P"
+					}
+					if strings.Contains(requestBody, "480P") {
+						resolution = "480P"
+					}
+					rows := ratio_setting.GroupModelPrices{token.Group: {}}
+					for _, price := range quote.Prices {
+						rows[token.Group][price.Resolution] = price
+					}
+					row, found := rows.Resolve(token.Group, strings.ToLower(resolution))
+					require.True(t, found)
+					rate, priced := row.ResolveTier(map[string]any{"resolution": resolution})
+					require.True(t, priced)
+					assert.Equal(t, "second", rate.Unit)
+					assert.InDelta(t, float64(tc.charged)/6000, rate.Price, 1e-8)
+				case "group tier":
+					require.Len(t, quote.Prices, 1)
+					tier, found := quote.Prices[0].ResolveTier(map[string]any{"resolution": "720p"})
+					require.True(t, found)
+					assert.Equal(t, 0.06, tier.Price)
+					base, found := quote.Prices[0].ResolveTier(map[string]any{"resolution": "1080P"})
+					require.True(t, found)
+					assert.Equal(t, 0.03, base.Price)
+				case "group":
+					require.Len(t, quote.Prices, 1)
+					assert.Equal(t, 0.05, quote.Prices[0].Price)
+					assert.Equal(t, "720p", quote.Prices[0].Resolution)
+				case "default duration", "automatic duration":
+					require.Len(t, quote.Prices, 1)
+					assert.Equal(t, tc.charged, common.QuotaRound(quote.Prices[0].Price*6*common.QuotaPerUnit))
+				case "expression":
+					assert.Equal(t, expr, quote.Models[0].BillingExpr)
+				case "request":
+					assert.Equal(t, 0.06, quote.Models[0].ModelPrice)
+				case "legacy ratio":
+					for tier, unitPrice := range map[string]float64{"480P": 0.01, "720P": 0.02, "1080P": 0.04} {
+						cost, _, err := billingexpr.RunExprWithRequest(quote.Models[0].BillingExpr, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: map[string]any{"resolution": tier, "seconds": 6.0}})
+						require.NoError(t, err)
+						assert.InDelta(t, unitPrice*6, cost, 1e-10)
+						if tier == "720P" {
+							assert.Equal(t, tc.charged, common.QuotaRound(cost*common.QuotaPerUnit*quote.GroupRatios[token.Group]))
+						}
+					}
+				}
+				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(requestBody))
+				req.Header.Set("Content-Type", gin.MIMEJSON)
+				req.Header.Set("Authorization", "Bearer "+token.Key)
+				rec := httptest.NewRecorder()
+				engine.ServeHTTP(rec, req)
+				if tc.meter == "closed gap" {
+					require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+					var count int64
+					require.NoError(t, model.DB.Model(&model.Task{}).Count(&count).Error)
+					assert.Zero(t, count)
+					require.NoError(t, model.DB.First(&user, user.Id).Error)
+					require.NoError(t, model.DB.First(&token, token.Id).Error)
+					assert.Equal(t, 1000, user.Quota)
+					assert.Equal(t, 1000, token.RemainQuota)
+					return
+				}
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				var task model.Task
+				require.NoError(t, model.DB.First(&task).Error)
+				assert.Equal(t, selectedID, task.ChannelId)
+				assert.Equal(t, tc.reserved, task.Quota)
+				id := task.GetUpstreamTaskID()
+				require.NoError(t, service.UpdateVideoTasks(context.Background(), task.Platform, map[int][]string{selectedID: {id}}, map[string]*model.Task{id: &task}))
+				wait(t)
+				var final model.Task
+				require.NoError(t, model.DB.First(&final, task.ID).Error)
+				require.Equal(t, model.TaskStatus(model.TaskStatusSuccess), final.Status)
+				assert.Equal(t, tc.charged, final.Quota)
+				var logs []model.Log
+				require.NoError(t, model.LOG_DB.Where("token_id = ? AND type IN ?", token.Id, []int{model.LogTypeConsume, model.LogTypeRefund}).Order("id").Find(&logs).Error)
+				require.NotEmpty(t, logs)
+				net := 0
+				for _, row := range logs {
+					assert.Equal(t, selectedID, row.ChannelId)
+					assert.Equal(t, name, row.ModelName)
+					if row.Type == model.LogTypeRefund {
+						net -= row.Quota
+					} else {
+						net += row.Quota
+					}
+				}
+				assert.Equal(t, tc.charged, net)
+				if tc.meter == "group" {
+					var details struct {
+						Facts map[string]any `json:"usage_facts"`
+					}
+					require.NoError(t, common.UnmarshalJsonStr(logs[0].Other, &details))
+					assert.Equal(t, 5.0, details.Facts["seconds"], "display only the public reservation duration")
+					require.NoError(t, common.UnmarshalJsonStr(logs[len(logs)-1].Other, &details))
+					assert.Equal(t, 6.0, details.Facts["seconds"], "the final charge must use delivered seconds")
+				}
+				assertWan3E2EBalances(t, user.Id, token.Id, 1000-tc.charged, tc.charged, 1)
+			})
+		}
+	}
+}
+
+func TestWanDurationAdmissionBeforePricing(t *testing.T) {
+	setupRetailPlugins(t, "alibaba", "moyu-wan3")
+	const native = "/api/v1/services/aigc/video-generation/video-synthesis"
+	const omitted = `{"model":"wan3.0-video","input":{"prompt":"animate"},"parameters":{"resolution":"720P"}}`
+	for _, tc := range []struct {
+		name, path, body         string
+		required                 string
+		status, forward, reserve int
+	}{
+		{"native omitted", native, omitted, "", 200, 5, 100},
+		{"channel requires duration", native, omitted, "channel", 400, 0, 0},
+		{"model requires duration", native, omitted, "model", 400, 0, 0},
+		{"native zero", native, `{"model":"wan3.0-video","input":{"prompt":"animate"},"parameters":{"resolution":"720P","duration":0}}`, "", 400, 0, 0},
+		{"OpenAI omitted", "/v1/videos", `{"model":"wan3.0-video","prompt":"animate","resolution":"720P"}`, "", 200, 5, 100},
+		{"OpenAI automatic", "/v1/videos", `{"model":"wan3.0-video","prompt":"animate","resolution":"720P","auto_duration":true}`, "", 200, -1, 600},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			user, token, wait := setupRetailAccount(t, "wan3.0-video", "video")
+			require.NoError(t, ratio_setting.UpdateGroupModelPrices(`[{"group":"pool-a","model":"wan3.0-video","unit":"second","price":0.02}]`))
+			var calls atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				var payload struct {
+					Parameters struct {
+						Duration int `json:"duration"`
+					} `json:"parameters"`
+				}
+				assert.NoError(t, common.DecodeJson(r.Body, &payload))
+				assert.Equal(t, tc.forward, payload.Parameters.Duration)
+				w.Header().Set("Content-Type", gin.MIMEJSON)
+				_, _ = w.Write([]byte(`{"output":{"task_id":"native-id","task_status":"PENDING"}}`))
+			}))
+			t.Cleanup(upstream.Close)
+			ch := model.Channel{Type: constant.ChannelTypeAli, Name: "wan-duration", Key: "test-key", BaseURL: &upstream.URL, Models: "wan3.0-video", Group: token.Group, Status: common.ChannelStatusEnabled}
+			required := &dto.ParameterCapabilityConfig{
+				Defaults: map[string]dto.ParameterCapability{"duration": {Required: common.GetPointer(true), ParticipateInSelection: common.GetPointer(true)}},
+			}
+			switch tc.required {
+			case "channel":
+				ch.SetOtherSettings(dto.ChannelOtherSettings{ParameterCapabilities: required})
+			case "model":
+				common.OptionMapRWMutex.Lock()
+				saved := common.OptionMap
+				common.OptionMap = make(map[string]string)
+				common.OptionMapRWMutex.Unlock()
+				t.Cleanup(func() {
+					common.OptionMapRWMutex.Lock()
+					common.OptionMap = saved
+					common.OptionMapRWMutex.Unlock()
+				})
+				require.NoError(t, model.SaveModelRequestPolicy(model.ModelRequestPolicy{Model: ch.Models, ParameterCapabilities: required}))
+			}
+			require.NoError(t, model.DB.Create(&ch).Error)
+			require.NoError(t, ch.AddAbilities(nil))
+			model.InitChannelCache()
+			model.RefreshPricing()
+			engine := gin.New()
+			SetVideoRouter(engine)
+			SetTaskPluginProtocolRouter(engine)
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Authorization", "Bearer "+token.Key)
+			req.Header.Set("Content-Type", gin.MIMEJSON)
+			rec := httptest.NewRecorder()
+			engine.ServeHTTP(rec, req)
+			wait(t)
+			assert.Equal(t, tc.status, rec.Code, rec.Body.String())
+			if tc.reserve == 0 {
+				assert.Zero(t, calls.Load())
+			} else {
+				assert.EqualValues(t, 1, calls.Load())
+			}
+			require.NoError(t, model.DB.First(&user, user.Id).Error)
+			require.NoError(t, model.DB.First(&token, token.Id).Error)
+			assert.Equal(t, 1000-tc.reserve, user.Quota)
+			assert.Equal(t, 1000-tc.reserve, token.RemainQuota)
+		})
+	}
+}
+
+func TestCatalogSeedreamImagePrice(t *testing.T) {
+	setupRetailPlugins(t, "doubao")
+	const name = "doubao-seedream-5-0-lite-260128"
+	user, token, wait := setupRetailAccount(t, name, "image")
+	require.NoError(t, ratio_setting.UpdateGroupModelPrices(`[{"group":"pool-a","model":"doubao-seedream-5-0-lite-260128","unit":"image","price":0.08}]`))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/v3/images/generations", r.URL.Path)
+		var key model.Token
+		assert.NoError(t, model.DB.First(&key, token.Id).Error)
+		assert.Equal(t, 680, key.RemainQuota)
+		w.Header().Set("Content-Type", gin.MIMEJSON)
+		_, _ = w.Write([]byte(`{"data":[{"url":"https://example.com/a.png","size":"1024x1024"},{"url":"https://example.com/b.png","size":"2048x2048"}],"usage":{"generated_images":2}}`))
+	}))
+	t.Cleanup(upstream.Close)
+	engine, _, quote := retailTestRouter(t, upstream, user.Id, name, "doubao", "doubao")
+	require.Len(t, quote.Prices, 1)
+	assert.Equal(t, 0.08, quote.Prices[0].Price)
+	req := httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(`{"model":"doubao-seedream-5-0-lite-260128","prompt":"a tree","size":"2K","sequential_image_generation":"auto","sequential_image_generation_options":{"max_images":4}}`))
+	req.Header.Set("Content-Type", gin.MIMEJSON)
+	req.Header.Set("Authorization", "Bearer "+token.Key)
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	wait(t)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assertWan3E2EBalances(t, user.Id, token.Id, 840, 160, 1)
 }
 
 func TestPluginTerminalBillingEndToEnd(t *testing.T) {
@@ -156,7 +770,6 @@ func TestPluginTerminalBillingEndToEnd(t *testing.T) {
 			}
 			const expressionModel = "billing-fixture"
 			if tc.mapped {
-				settings["billing_setting.plugin_billing_expr"] = `{"billing-fixture::billing-target":"tier(\"cost\", u(\"seconds\") * 5)"}`
 				require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"billing-fixture":0.003}`))
 			}
 			if tc.expression {
@@ -282,12 +895,24 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 			}
 			require.NoError(t, model.DB.Create(&ch).Error)
 			require.NoError(t, ch.AddAbilities(nil))
+			if tc.mapped {
+				require.NoError(t, model.DB.Create(&model.ChannelModelOverride{
+					ChannelId: ch.Id, Model: "billing-fixture", CostUnit: model.CostTaskExpression,
+					CostExpression: `tier("cost", u("seconds") * 5)`,
+				}).Error)
+			}
 			var retryChannel model.Channel
 			if tc.retryChange != "" {
 				retryChannel = ch
 				retryChannel.Id, retryChannel.Name, retryChannel.Priority = 0, "billing-fixture-retry", common.GetPointer(int64(1))
 				require.NoError(t, model.DB.Create(&retryChannel).Error)
 				require.NoError(t, retryChannel.AddAbilities(nil))
+				if tc.mapped && !tc.monthly {
+					require.NoError(t, model.DB.Create(&model.ChannelModelOverride{
+						ChannelId: retryChannel.Id, Model: "billing-fixture", CostUnit: model.CostTaskExpression,
+						CostExpression: `tier("retry", u("seconds") * 7)`,
+					}).Error)
+				}
 			}
 			if media {
 				common.RetryTimes = 0
@@ -368,8 +993,20 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 				assert.Equal(t, "billing-fixture", task.Properties.OriginModelName)
 				assert.Equal(t, "billing-target", task.Properties.UpstreamModelName)
 				require.NotNil(t, task.PrivateData.GrossProfit)
-				assert.Equal(t, model.CostTaskExpression, task.PrivateData.GrossProfit.CostUnit)
-				assert.Equal(t, `tier("cost", u("seconds") * 5)`, task.PrivateData.GrossProfit.Expression)
+				cost := task.PrivateData.GrossProfit
+				switch {
+				case tc.retryChange == "":
+					assert.Equal(t, model.CostTaskExpression, cost.CostUnit)
+					assert.Equal(t, `tier("cost", u("seconds") * 5)`, cost.Expression)
+				case tc.monthly:
+					// An unpriced retry inherits neither the first attempt's cost nor any plugin price.
+					assert.Empty(t, cost.CostUnit)
+					assert.Empty(t, cost.Expression)
+					assert.Equal(t, "discount_unconfigured", cost.Reason)
+				default:
+					assert.Equal(t, model.CostTaskExpression, cost.CostUnit)
+					assert.Equal(t, `tier("retry", u("seconds") * 7)`, cost.Expression)
+				}
 				require.NotNil(t, task.PrivateData.BillingContext)
 				require.NotNil(t, task.PrivateData.BillingContext.TieredSnapshot)
 				assert.Equal(t, "billing-fixture", task.PrivateData.BillingContext.TieredSnapshot.ModelName)

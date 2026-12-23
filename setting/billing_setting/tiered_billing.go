@@ -19,27 +19,25 @@ import (
 )
 
 const (
-	BillingModeRatio        = "ratio"
-	BillingModeTieredExpr   = "tiered_expr"
-	BillingModeField        = "billing_mode"
-	BillingExprField        = "billing_expr"
+	BillingModeRatio      = "ratio"
+	BillingModeTieredExpr = "tiered_expr"
+	BillingModeField      = "billing_mode"
+	BillingExprField      = "billing_expr"
+	// PluginBillingExprOption identifies archived settings read only by the channel-cost migration.
 	PluginBillingExprOption = "billing_setting.plugin_billing_expr"
 	maxTaskExprSmokeTests   = 64
 )
 
 // BillingSetting is managed by config.GlobalConfig.Register.
-// DB keys: billing_setting.billing_mode, billing_setting.billing_expr,
-// billing_setting.plugin_billing_expr
+// DB keys: billing_setting.billing_mode, billing_setting.billing_expr
 type BillingSetting struct {
-	BillingMode       map[string]string `json:"billing_mode"`
-	BillingExpr       map[string]string `json:"billing_expr"`
-	PluginBillingExpr map[string]string `json:"plugin_billing_expr"`
+	BillingMode map[string]string `json:"billing_mode"`
+	BillingExpr map[string]string `json:"billing_expr"`
 }
 
 var billingSetting = BillingSetting{
-	BillingMode:       make(map[string]string),
-	BillingExpr:       make(map[string]string),
-	PluginBillingExpr: make(map[string]string),
+	BillingMode: make(map[string]string),
+	BillingExpr: make(map[string]string),
 }
 
 func init() {
@@ -84,40 +82,31 @@ func GetBuiltinBillingExpr(model string) (string, bool) {
 	return expression, ok
 }
 
-func PluginBillingExprKey(pluginKey, model string) string {
-	return pluginKey + "::" + model
-}
-
-func SplitPluginBillingExprKey(key string) (plugin, model string, ok bool) {
-	plugin, model, ok = strings.Cut(key, "::")
-	if !ok || !jsplugin.ValidPluginKey(plugin) || strings.TrimSpace(model) == "" {
-		return "", "", false
-	}
-	return plugin, model, true
-}
-
-func GetPluginBillingExprCopy() map[string]string {
-	return maps.Clone(billingSetting.PluginBillingExpr)
-}
-
-func GetPluginBillingExpr(pluginKey, model string) (string, bool) {
-	expression, ok := billingSetting.PluginBillingExpr[PluginBillingExprKey(pluginKey, model)]
-	return expression, ok
-}
-
-// ResolvePluginCostExpr only selects an explicitly configured procurement
-// rate. The model list price is never a substitute for missing cost data.
-func ResolvePluginCostExpr(pluginKey, model, mappedModel string) (string, bool) {
-	if pluginKey == "" {
+// LegacyMediaRetailExpression represents an existing public rate in the
+// same units on the catalog and the task relay. It never writes settings.
+// Ordinary images historically multiply ModelPrice by the delivered count.
+// A shared per-call price has no provider-specific duration or quality factor.
+func LegacyMediaRetailExpression(name string, image, shared bool) (string, bool) {
+	if !image && !shared {
 		return "", false
 	}
-	if expr, ok := GetPluginBillingExpr(pluginKey, model); ok {
-		return expr, true
+	if price, ok := ratio_setting.GetModelPrice(name, false); ok {
+		if image {
+			return fmt.Sprintf(`tier("image", fixed(%g)) * image_count`, price), true
+		}
+		return fmt.Sprintf(`tier("request", fixed(%g))`, price), true
 	}
-	if mappedModel != "" && mappedModel != model {
-		return GetPluginBillingExpr(pluginKey, mappedModel)
+	if !shared || (name != "wan3.0-video" && name != "wan3.0-video-prime") {
+		return "", false
 	}
-	return "", false
+	// The legacy Wan3 ratio encodes twice the per-second price at 480P.
+	// Keep the original 1x / 2x / 4x public tiers, regardless of which
+	// provider measures the job in video seconds or completed requests.
+	ratio, ok, _ := ratio_setting.GetModelRatio(name)
+	if !ok {
+		return "", false
+	}
+	return fmt.Sprintf(`u("resolution") == "480P" ? tier("480P", u("seconds") * %g) : u("resolution") == "720P" ? tier("720P", u("seconds") * %g) : tier("1080P", u("seconds") * %g)`, ratio/2, ratio, ratio*2), true
 }
 
 // The two engines have different units. Only translate the exact fixed-price
