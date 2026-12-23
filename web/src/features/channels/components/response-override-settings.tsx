@@ -16,11 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Code, Wand2 } from '@/components/icons'
 import { useState } from 'react'
 import { useFormContext } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
+import { Code, Wand2 } from '@/components/icons'
 import { JsonCodeEditor } from '@/components/json-code-editor'
 import { Button } from '@/components/ui/button'
 import {
@@ -44,9 +44,13 @@ export function ResponseOverrideSettings(props: { disabled?: boolean }) {
       name: 'response_header_override',
       label: t('Response Header Override'),
       description: t(
-        'Set headers on successful responses with string values, or use null to remove them. Global blocks take priority.'
+        'Use a string to set a header, null to remove it, or from_body to read a field from a non-streaming JSON response. Global blocks take priority.'
       ),
-      template: { 'X-Source': 'gateway', 'X-Debug': null },
+      template: {
+        'X-Source': 'gateway',
+        'X-Debug': null,
+        'X-Response-Id': { from_body: 'id' },
+      },
     },
     {
       name: 'response_body_override',
@@ -55,7 +59,10 @@ export function ResponseOverrideSettings(props: { disabled?: boolean }) {
         'Apply rules to successful JSON responses and each JSON event in an SSE stream. Billing is unchanged.'
       ),
       template: {
-        operations: [{ mode: 'delete', path: 'system_fingerprint' }],
+        operations: [
+          { mode: 'delete', path: 'system_fingerprint' },
+          { mode: 'copy_from_header', from: 'X-Region', path: 'region' },
+        ],
       },
     },
   ] as const

@@ -13,9 +13,15 @@ import (
 
 // ResponseOverride is compiled once per channel attempt, including for SSE.
 type ResponseOverride struct {
-	Headers    map[string]*string
-	fields     map[string]any
-	operations []ParamOperation
+	Headers         map[string]*string
+	HeadersFromBody map[string]string
+	BodyHeaderNames []string
+	fields          map[string]any
+	operations      []ParamOperation
+}
+
+func validResponseOverrideHeaderName(name string) bool {
+	return dto.CanForwardStreamResponseHeader(name) && name != "*" && !strings.EqualFold(name, common.RequestIdKey)
 }
 
 func CompileResponseOverride(setting dto.ChannelSettings) (*ResponseOverride, error) {
@@ -29,21 +35,37 @@ func CompileResponseOverride(setting dto.ChannelSettings) (*ResponseOverride, er
 	rules := &ResponseOverride{Headers: make(map[string]*string, len(headers)), fields: body}
 	for name, value := range headers {
 		name = http.CanonicalHeaderKey(name)
-		if !dto.CanForwardStreamResponseHeader(name) || name == "*" || strings.EqualFold(name, common.RequestIdKey) {
+		if !validResponseOverrideHeaderName(name) {
 			return nil, fmt.Errorf("invalid or gateway-managed response header: %q", name)
 		}
 		if _, duplicate := rules.Headers[name]; duplicate {
+			return nil, fmt.Errorf("duplicate response header: %q", name)
+		}
+		if _, duplicate := rules.HeadersFromBody[name]; duplicate {
 			return nil, fmt.Errorf("duplicate response header: %q", name)
 		}
 		if value == nil {
 			rules.Headers[name] = nil
 			continue
 		}
-		text, ok := value.(string)
-		if !ok || !httpguts.ValidHeaderFieldValue(text) {
-			return nil, fmt.Errorf("response header %q requires a valid string or null", name)
+		switch v := value.(type) {
+		case string:
+			if !httpguts.ValidHeaderFieldValue(v) {
+				return nil, fmt.Errorf("invalid value for response header %q", name)
+			}
+			rules.Headers[name] = &v
+		case map[string]any:
+			path, ok := v["from_body"].(string)
+			if !ok || len(v) != 1 || strings.TrimSpace(path) == "" {
+				return nil, fmt.Errorf("response header %q requires a non-empty from_body path", name)
+			}
+			if rules.HeadersFromBody == nil {
+				rules.HeadersFromBody = make(map[string]string)
+			}
+			rules.HeadersFromBody[name] = strings.TrimSpace(path)
+		default:
+			return nil, fmt.Errorf("response header %q requires a string, null, or from_body reference", name)
 		}
-		rules.Headers[name] = &text
 	}
 
 	if _, exists := body["operations"]; !exists {
@@ -53,8 +75,16 @@ func CompileResponseOverride(setting dto.ChannelSettings) (*ResponseOverride, er
 	if !ok {
 		return nil, fmt.Errorf("invalid response_body_override operations")
 	}
-	for i, op := range ops {
-		if err := validateResponseOperation(op); err != nil {
+	for i := range ops {
+		op := &ops[i]
+		if op.Mode == "copy_from_header" {
+			op.From = http.CanonicalHeaderKey(strings.TrimSpace(op.From))
+			if !validResponseOverrideHeaderName(op.From) {
+				return nil, fmt.Errorf("response_body_override operation %d: invalid or gateway-managed source header %q", i+1, op.From)
+			}
+			rules.BodyHeaderNames = append(rules.BodyHeaderNames, op.From)
+		}
+		if err := validateResponseOperation(*op); err != nil {
 			return nil, fmt.Errorf("response_body_override operation %d: %w", i+1, err)
 		}
 	}
@@ -64,6 +94,9 @@ func CompileResponseOverride(setting dto.ChannelSettings) (*ResponseOverride, er
 }
 
 func validateResponseOperation(op ParamOperation) error {
+	if op.Mode == "copy_from_header" {
+		op.Mode = "set"
+	}
 	switch op.Mode {
 	case "move", "copy":
 		if strings.TrimSpace(op.From) == "" || strings.TrimSpace(op.To) == "" {
@@ -100,12 +133,26 @@ func validateResponseOperation(op ParamOperation) error {
 	return err
 }
 
-// ApplyBody uses the same literal keys and ordered operations as request
-// overrides, without exposing any request headers or credentials to the rules.
-func (r *ResponseOverride) ApplyBody(data []byte) ([]byte, error) {
+// ApplyBody applies literal fields and ordered operations using the original
+// response header values captured before the response was committed.
+func (r *ResponseOverride) ApplyBody(data []byte, headers map[string]string) ([]byte, error) {
 	result, err := applyOperationsLegacy(data, r.fields, nil)
 	if err != nil || len(r.operations) == 0 {
 		return result, err
 	}
-	return applyOperations(result, r.operations, nil)
+	operations := r.operations
+	if len(r.BodyHeaderNames) > 0 {
+		operations = make([]ParamOperation, 0, len(r.operations))
+		for _, op := range r.operations {
+			if op.Mode == "copy_from_header" {
+				value, exists := headers[op.From]
+				if !exists {
+					continue
+				}
+				op.Mode, op.Value = "set", value
+			}
+			operations = append(operations, op)
+		}
+	}
+	return applyOperations(result, operations, nil)
 }

@@ -7,20 +7,24 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"golang.org/x/net/http/httpguts"
 )
 
 type responseOverrideWriter struct {
 	gin.ResponseWriter
-	ctx          *gin.Context
-	rules        *relaycommon.ResponseOverride
-	overrideBody bool
-	warned       bool
+	ctx             *gin.Context
+	rules           *relaycommon.ResponseOverride
+	overrideBody    bool
+	originalHeaders map[string]string
+	warned          bool
 }
 
 func bindResponseOverride(c *gin.Context, setting dto.ChannelSettings) {
@@ -40,26 +44,56 @@ func bindResponseOverride(c *gin.Context, setting dto.ChannelSettings) {
 
 func (w *responseOverrideWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-func (w *responseOverrideWriter) applyHeaders() {
+func (w *responseOverrideWriter) applyHeaders(body []byte) {
 	if w.Written() || w.Status() < 200 || w.Status() >= 300 {
 		return
 	}
+	headers := w.Header()
+	if len(w.rules.BodyHeaderNames) > 0 {
+		w.originalHeaders = make(map[string]string, len(w.rules.BodyHeaderNames))
+		for _, name := range w.rules.BodyHeaderNames {
+			values := headers.Values(name)
+			if len(values) > 0 && !operation_setting.ShouldBlockUpstreamResponseHeader(name) {
+				w.originalHeaders[name] = values[0]
+			}
+		}
+	}
 	for name, value := range w.rules.Headers {
 		if value == nil || operation_setting.ShouldBlockUpstreamResponseHeader(name) {
-			w.Header().Del(name)
+			headers.Del(name)
 		} else {
-			w.Header().Set(name, *value)
+			headers.Set(name, *value)
+		}
+	}
+	if len(body) == 0 {
+		return
+	}
+	for name, path := range w.rules.HeadersFromBody {
+		if operation_setting.ShouldBlockUpstreamResponseHeader(name) {
+			headers.Del(name)
+			continue
+		}
+		result := gjson.GetBytes(body, path)
+		switch result.Type {
+		case gjson.String, gjson.Number, gjson.True, gjson.False:
+			value := result.Raw
+			if result.Type == gjson.String {
+				value = result.Str
+			}
+			if httpguts.ValidHeaderFieldValue(value) {
+				headers.Set(name, value)
+			}
 		}
 	}
 }
 
 func (w *responseOverrideWriter) WriteHeaderNow() {
-	w.applyHeaders()
+	w.applyHeaders(nil)
 	w.ResponseWriter.WriteHeaderNow()
 }
 
 func (w *responseOverrideWriter) Flush() {
-	w.applyHeaders()
+	w.applyHeaders(nil)
 	w.ResponseWriter.Flush()
 }
 
@@ -68,32 +102,22 @@ func (w *responseOverrideWriter) WriteString(s string) (int, error) {
 }
 
 func (w *responseOverrideWriter) Write(data []byte) (int, error) {
-	w.applyHeaders()
-	if !w.overrideBody || w.Status() < 200 || w.Status() >= 300 || w.Header().Get("Content-Encoding") != "" {
+	canReadBody := w.overrideBody || (len(w.rules.HeadersFromBody) > 0 && !w.Written())
+	if !canReadBody || w.Status() < 200 || w.Status() >= 300 || w.Header().Get("Content-Encoding") != "" {
+		w.applyHeaders(nil)
 		return w.ResponseWriter.Write(data)
 	}
 
-	// The relay emits one complete JSON document or SSE segment per write.
-	// Never accumulate a stream, modify framing, or inspect binary media.
-	media, _, _ := strings.Cut(w.Header().Get("Content-Type"), ";")
-	media = strings.ToLower(strings.TrimSpace(media))
-	payload := bytes.TrimSpace(data)
-	stream := media == "text/event-stream"
-	switch {
-	case stream:
-		line, ok := bytes.CutPrefix(data, []byte("data:"))
-		if !ok {
-			return w.ResponseWriter.Write(data)
-		}
-		payload = bytes.TrimSpace(line)
-	case media == "", media == "application/json", strings.HasSuffix(media, "+json"):
-	default:
+	payload, stream := responseOverridePayload(data, w.Header().Get("Content-Type"))
+	var headerSource []byte
+	if !stream && !common.GetContextKeyBool(w.ctx, constant.ContextKeyIsStream) {
+		headerSource = payload
+	}
+	w.applyHeaders(headerSource)
+	if !w.overrideBody || len(payload) == 0 {
 		return w.ResponseWriter.Write(data)
 	}
-	if len(payload) == 0 || (payload[0] != '{' && payload[0] != '[') || !gjson.ValidBytes(payload) {
-		return w.ResponseWriter.Write(data)
-	}
-	updated, err := w.rules.ApplyBody(payload)
+	updated, err := w.rules.ApplyBody(payload, w.originalHeaders)
 	if err != nil || !gjson.ValidBytes(updated) {
 		if !w.warned {
 			logger.LogWarn(w.ctx, "response override did not match the payload shape, keeping original output")
@@ -128,4 +152,28 @@ func (w *responseOverrideWriter) Write(data []byte) (int, error) {
 		return 0, io.ErrShortWrite
 	}
 	return len(data), nil
+}
+
+func responseOverridePayload(data []byte, contentType string) ([]byte, bool) {
+	// The relay emits one complete JSON document or SSE segment per write.
+	// Never accumulate a stream, modify framing, or inspect binary media.
+	media, _, _ := strings.Cut(contentType, ";")
+	media = strings.ToLower(strings.TrimSpace(media))
+	payload := bytes.TrimSpace(data)
+	stream := media == "text/event-stream"
+	switch {
+	case stream:
+		line, ok := bytes.CutPrefix(data, []byte("data:"))
+		if !ok {
+			return nil, true
+		}
+		payload = bytes.TrimSpace(line)
+	case media == "", media == "application/json", strings.HasSuffix(media, "+json"):
+	default:
+		return nil, false
+	}
+	if len(payload) == 0 || (payload[0] != '{' && payload[0] != '[') || !gjson.ValidBytes(payload) {
+		return nil, stream
+	}
+	return payload, stream
 }

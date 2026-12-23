@@ -605,6 +605,8 @@ export const STATIC_I18N_KEYS = [
   // Upstream model updates
   'Upstream Model Updates',
   'Sync Fields',
+  'Copy Response Header to Field',
+  'Use up to 64 unique, non-reserved header names with strings, null, or from_body references.',
   'Add Models',
   'Remove Models',
   'Select All Visible',

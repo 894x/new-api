@@ -112,6 +112,84 @@ func TestChannelResponseOverrideSSEAfterRetry(t *testing.T) {
 	assert.Equal(t, "yes", recorder.Result().Header.Get("X-Second"))
 }
 
+func TestChannelResponseOverrideReferencesJSON(t *testing.T) {
+	originalBlocks := operation_setting.GetErrorSetting().BlockedResponseHeaders
+	require.NoError(t, operation_setting.UpdateBlockedResponseHeaders([]string{"X-Blocked"}))
+	t.Cleanup(func() {
+		require.NoError(t, operation_setting.UpdateBlockedResponseHeaders(originalBlocks))
+	})
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	bindResponseOverride(c, dto.ChannelSettings{
+		ResponseHeaderOverride: map[string]any{
+			"X-Region":  map[string]any{"from_body": "id"},
+			"X-Count":   map[string]any{"from_body": "count"},
+			"X-Enabled": map[string]any{"from_body": "enabled"},
+			"X-Invalid": map[string]any{"from_body": "invalid"},
+			"X-Missing": map[string]any{"from_body": "missing"},
+			"X-Object":  map[string]any{"from_body": "object"},
+			"X-Blocked": map[string]any{"from_body": "id"},
+		},
+		ResponseBodyOverride: map[string]any{"operations": []any{
+			map[string]any{"mode": "copy_from_header", "from": "x-region", "path": "id"},
+			map[string]any{"mode": "copy_from_header", "from": "X-Blocked", "path": "blocked"},
+			map[string]any{"mode": "copy_from_header", "from": "X-Absent", "path": "id"},
+		}},
+	})
+	upstream := &http.Response{StatusCode: http.StatusOK, Header: http.Header{
+		"Content-Type": {"application/json"}, "X-Region": {"west"}, "X-Blocked": {"private"},
+		"X-Invalid": {"keep"}, "X-Missing": {"keep"}, "X-Object": {"keep"},
+	}}
+	service.IOCopyBytesGracefully(c, upstream, []byte(`{"id":"source-id","count":0,"enabled":false,"invalid":"a\nb","object":{"nested":true}}`))
+
+	result := recorder.Result()
+	assert.JSONEq(t, `{"id":"west","count":0,"enabled":false,"invalid":"a\nb","object":{"nested":true}}`, recorder.Body.String())
+	assert.Equal(t, "source-id", result.Header.Get("X-Region"))
+	assert.Equal(t, "0", result.Header.Get("X-Count"))
+	assert.Equal(t, "false", result.Header.Get("X-Enabled"))
+	assert.Equal(t, "keep", result.Header.Get("X-Invalid"))
+	assert.Equal(t, "keep", result.Header.Get("X-Missing"))
+	assert.Equal(t, "keep", result.Header.Get("X-Object"))
+	assert.Empty(t, result.Header.Get("X-Blocked"))
+	assert.Equal(t, int64(recorder.Body.Len()), result.ContentLength)
+}
+
+func TestChannelResponseOverrideReferencesSSE(t *testing.T) {
+	for _, pingFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ping before first event: %t", pingFirst), func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			bindResponseOverride(c, dto.ChannelSettings{
+				ResponseHeaderOverride: map[string]any{
+					"X-Event-Id": map[string]any{"from_body": "id"},
+					"X-Region":   "overridden",
+				},
+				ResponseBodyOverride: map[string]any{"operations": []any{
+					map[string]any{"mode": "copy_from_header", "from": "X-Region", "path": "region"},
+				}},
+			})
+			c.Header("X-Region", "west")
+			helper.SetEventStreamHeaders(c)
+			var prefix string
+			if pingFirst {
+				require.NoError(t, helper.PingData(c))
+				require.True(t, recorder.Flushed)
+				prefix = ": PING\n\n"
+			}
+			require.NoError(t, helper.StringData(c, `{"id":"first"}`))
+			assert.Equal(t, prefix+"data: {\"id\":\"first\",\"region\":\"west\"}\n\n", recorder.Body.String())
+			require.NoError(t, helper.StringData(c, `{"id":"next"}`))
+			require.NoError(t, helper.Done(c))
+			assert.True(t, strings.HasSuffix(recorder.Body.String(), "data: {\"id\":\"next\",\"region\":\"west\"}\n\ndata: [DONE]\n\n"))
+			assert.Empty(t, recorder.Result().Header.Get("X-Event-Id"))
+			assert.Equal(t, "overridden", recorder.Result().Header.Get("X-Region"))
+		})
+	}
+}
+
 func TestChannelResponseOverrideBypass(t *testing.T) {
 	for _, tc := range []struct {
 		name, media, body string
@@ -145,9 +223,14 @@ func TestChannelResponseOverrideValidation(t *testing.T) {
 		`{"response_header_override":{"Set-Cookie":"bad"}}`,
 		`{"response_header_override":{"X-Oneapi-Request-Id":null}}`,
 		`{"response_header_override":{"X-Test":false}}`,
+		`{"response_header_override":{"X-Test":{"from_body":""}}}`,
+		`{"response_header_override":{"X-Test":{"from_body":"id","extra":true}}}`,
+		`{"response_header_override":{"X-Test":{"from_body":"id"},"x-test":"static"}}`,
 		`{"response_header_override":{"X-Test":"one","x-test":"two"}}`,
 		`{"response_body_override":{"operations":"invalid"}}`,
 		`{"response_body_override":{"operations":[{"mode":"set_header","path":"X-Test"}]}}`,
+		`{"response_body_override":{"operations":[{"mode":"copy_from_header","from":"Set-Cookie","path":"cookie"}]}}`,
+		`{"response_body_override":{"operations":[{"mode":"copy_from_header","from":"X-Test"}]}}`,
 		`{"response_body_override":{"operations":[{"mode":"set"}]}}`,
 		`{"response_body_override":{"operations":[{"mode":"regex_replace","path":"model","from":"["}]}}`,
 	} {

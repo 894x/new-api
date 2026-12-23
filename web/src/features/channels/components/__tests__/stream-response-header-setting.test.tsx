@@ -89,19 +89,26 @@ describe('channel response overrides', () => {
     )
     const templates = screen.getAllByRole('button', { name: 'Fill Template' })
     await user.click(templates[0])
+    await user.click(templates[1])
     await user.click(screen.getByRole('button', { name: 'Visual edit' }))
     const editor = within(
       await screen.findByRole('dialog', { name: 'Response Body Override' })
     )
-    await user.click(editor.getByRole('button', { name: 'Fill Template' }))
     await user.click(editor.getByRole('button', { name: 'Save' }))
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(saved).toHaveBeenCalledOnce()
     expect(JSON.parse(saved.mock.calls[0][0])).toMatchObject({
       stream_response_headers: ['X-Existing'],
-      response_header_override: { 'X-Source': 'gateway', 'X-Debug': null },
+      response_header_override: {
+        'X-Source': 'gateway',
+        'X-Debug': null,
+        'X-Response-Id': { from_body: 'id' },
+      },
       response_body_override: {
-        operations: [{ mode: 'delete', path: 'system_fingerprint' }],
+        operations: [
+          { mode: 'delete', path: 'system_fingerprint' },
+          { mode: 'copy_from_header', from: 'X-Region', path: 'region' },
+        ],
       },
     })
   })
@@ -161,6 +168,8 @@ describe('channel response overrides', () => {
   it.each([
     ['response_header_override', '{"Set-Cookie":"bad"}'],
     ['response_header_override', '{"X-Test":false}'],
+    ['response_header_override', '{"X-Test":{"from_body":""}}'],
+    ['response_header_override', '{"X-Test":{"from_body":false}}'],
     ['response_header_override', '{"X-Test":"a","x-test":"b"}'],
     ['response_header_override', JSON.stringify({ 'X-Test': 'a\r\nb' })],
     ['response_body_override', '[]'],
@@ -169,6 +178,10 @@ describe('channel response overrides', () => {
       '{"operations":[{"mode":"set_header","path":"X-Test"}]}',
     ],
     ['response_body_override', '{"operations":[{"mode":"delete"}]}'],
+    [
+      'response_body_override',
+      '{"operations":[{"mode":"copy_from_header","from":"Set-Cookie","path":"cookie"}]}',
+    ],
   ])('rejects invalid %s %s', (field, value) => {
     const result = channelFormSchema.safeParse({ ...defaults, [field]: value })
     expect(result.error?.issues.map((issue) => issue.path[0])).toContain(field)

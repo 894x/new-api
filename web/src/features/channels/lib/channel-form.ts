@@ -163,6 +163,16 @@ function isOptionalJsonObject(value: string | undefined): boolean {
   }
 }
 
+function isResponseOverrideHeaderName(name: string): boolean {
+  const key = name.toLowerCase()
+  return (
+    /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/.test(name) &&
+    key !== '*' &&
+    key !== 'x-oneapi-request-id' &&
+    !GATEWAY_MANAGED_STREAM_HEADERS.has(key)
+  )
+}
+
 function isOptionalResponseHeaderOverride(value: string | undefined): boolean {
   if (!isOptionalJsonObject(value)) return false
   const entries = Object.entries(parseOptionalJson(value) ?? {})
@@ -170,26 +180,28 @@ function isOptionalResponseHeaderOverride(value: string | undefined): boolean {
   if (entries.length > 64) return false
   for (const [name, header] of entries) {
     const key = name.toLowerCase()
-    if (
-      !/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/.test(name) ||
-      key === '*' ||
-      key === 'x-oneapi-request-id' ||
-      GATEWAY_MANAGED_STREAM_HEADERS.has(key) ||
-      names.has(key)
-    ) {
-      return false
-    }
-    if (
-      header !== null &&
-      (typeof header !== 'string' ||
+    if (!isResponseOverrideHeaderName(name) || names.has(key)) return false
+    names.add(key)
+    if (header === null) continue
+    if (typeof header === 'string') {
+      if (
         [...header].some((char) => {
           const code = char.charCodeAt(0)
           return (code < 32 && code !== 9) || code === 127
-        }))
+        })
+      ) {
+        return false
+      }
+      continue
+    }
+    if (
+      !isJsonObjectValue(header) ||
+      Object.keys(header).length !== 1 ||
+      typeof header.from_body !== 'string' ||
+      !header.from_body.trim()
     ) {
       return false
     }
-    names.add(key)
   }
   return true
 }
@@ -200,6 +212,7 @@ export const RESPONSE_BODY_MODES = new Set([
   'append',
   'prepend',
   'copy',
+  'copy_from_header',
   'move',
   'replace',
   'regex_replace',
@@ -233,6 +246,14 @@ function isOptionalResponseBodyOverride(value: string | undefined): boolean {
           op.from.trim() &&
           typeof op.to === 'string' &&
           op.to.trim()
+        )
+      }
+      if (op.mode === 'copy_from_header') {
+        return (
+          typeof op.from === 'string' &&
+          isResponseOverrideHeaderName(op.from.trim()) &&
+          typeof op.path === 'string' &&
+          op.path.trim() !== ''
         )
       }
       return (
@@ -381,7 +402,7 @@ export const channelFormSchema = z
       .optional()
       .refine(
         isOptionalResponseHeaderOverride,
-        'Use up to 64 unique, non-reserved header names with string or null values.'
+        'Use up to 64 unique, non-reserved header names with strings, null, or from_body references.'
       ),
     response_body_override: z
       .string()

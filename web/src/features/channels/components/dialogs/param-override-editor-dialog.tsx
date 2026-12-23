@@ -17,15 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
-  ChevronDown,
-  ChevronUp,
-  Copy,
-  GripVertical,
-  Plus,
-  Search,
-  Trash2,
-} from '@/components/icons'
-import {
   type DragEvent,
   type KeyboardEvent,
   useCallback,
@@ -37,6 +28,15 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
+import {
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  GripVertical,
+  Plus,
+  Search,
+  Trash2,
+} from '@/components/icons'
 import { JsonCodeEditor } from '@/components/json-code-editor'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -109,6 +109,7 @@ const OPERATION_MODE_OPTIONS = [
   { label: 'Append to End', value: 'append' },
   { label: 'Prepend to Start', value: 'prepend' },
   { label: 'Copy Field', value: 'copy' },
+  { label: 'Copy Response Header to Field', value: 'copy_from_header' },
   { label: 'Move Field', value: 'move' },
   { label: 'String Replace', value: 'replace' },
   { label: 'Regex Replace', value: 'regex_replace' },
@@ -175,6 +176,7 @@ const MODE_META: Record<
   append: { path: true, value: true, keepOrigin: true },
   prepend: { path: true, value: true, keepOrigin: true },
   copy: { from: true, to: true },
+  copy_from_header: { path: true, from: true, keepOrigin: true },
   move: { from: true, to: true },
   replace: { path: true, from: true, to: false },
   regex_replace: { path: true, from: true, to: false },
@@ -208,6 +210,7 @@ const VALUE_REQUIRED_MODES = new Set([
 
 const FROM_REQUIRED_MODES = new Set([
   'copy',
+  'copy_from_header',
   'move',
   'replace',
   'regex_replace',
@@ -656,6 +659,7 @@ const getModeFromLabel = (mode: string): string => {
 const getModeFromPlaceholder = (mode: string): string => {
   if (mode === 'replace') return 'openai/'
   if (mode === 'regex_replace') return '^gpt-'
+  if (mode === 'copy_from_header') return 'X-Region'
   if (mode === 'copy_header' || mode === 'move_header') return 'Authorization'
   return 'model'
 }
@@ -2278,10 +2282,10 @@ function RuleEditor(ruleEditorProps: RuleEditorProps) {
           <div className='space-y-1.5'>
             <label className='text-xs font-medium'>{t('Operation Type')}</label>
             <Combobox
-              options={OPERATION_MODE_OPTIONS.filter(
-                (o) =>
-                  !ruleEditorProps.responseBody ||
-                  RESPONSE_BODY_MODES.has(o.value)
+              options={OPERATION_MODE_OPTIONS.filter((o) =>
+                ruleEditorProps.responseBody
+                  ? RESPONSE_BODY_MODES.has(o.value)
+                  : o.value !== 'copy_from_header'
               ).map((o) => ({
                 value: o.value,
                 label: t(o.label),
@@ -2445,7 +2449,9 @@ function RuleEditor(ruleEditorProps: RuleEditorProps) {
             {(meta.from || meta.to === false) && (
               <div className='space-y-1.5'>
                 <label className='text-xs font-medium'>
-                  {t(getModeFromLabel(mode))}
+                  {mode === 'copy_from_header'
+                    ? t('Source Response Header')
+                    : t(getModeFromLabel(mode))}
                 </label>
                 <Input
                   value={operation.from}
