@@ -396,7 +396,7 @@ func testWan3ChannelBillingLifecycle(t *testing.T, historical bool, prefix strin
 	assert.EqualValues(t, usedBeforeFailure, channel.UsedQuota)
 
 	var logs []model.Log
-	require.NoError(t, model.DB.Where("user_id = ?", user.Id).Order("id ASC").Find(&logs).Error)
+	require.NoError(t, model.DB.Where("user_id = ? AND type IN ?", user.Id, []int{model.LogTypeConsume, model.LogTypeRefund}).Order("id ASC").Find(&logs).Error)
 	require.Len(t, logs, 6)
 	assert.Equal(t, []int{
 		standardReserved,

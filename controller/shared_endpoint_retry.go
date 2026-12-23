@@ -29,6 +29,7 @@ type endpointRetry struct {
 	plugin        bool
 	param         *service.RetryParam
 	next          *model.Channel
+	nextGroup     string
 	previous      *relaycommon.RelayInfo
 	tpmReserved   bool
 }
@@ -114,7 +115,7 @@ func (r *endpointRetry) prepare(c *gin.Context) bool {
 	r.plugin = !r.plugin
 	if r.plugin {
 		c.Set(jsplugin.ContextKeyRelayEndpoint, nil)
-		middleware.PreparePluginRetry(c)
+		middleware.PreparePluginRetry(c, r.param, r.nextGroup, ch)
 		if c.IsAborted() {
 			return false
 		}
@@ -193,7 +194,7 @@ func (r *endpointRetry) selectChannel(c *gin.Context, info *relaycommon.RelayInf
 	filter.TaskPluginKey = r.endpoint.Plugin.Meta.Key
 	plugin, _ := model.ChannelSatisfiesFilters(ch, p.ModelName, []dto.ChannelFilter{filter})
 	if plugin != r.plugin {
-		r.param, r.previous, r.next = p, info, ch
+		r.param, r.previous, r.next, r.nextGroup = p, info, ch, group
 		return nil, group, nil
 	}
 	return ch, group, nil

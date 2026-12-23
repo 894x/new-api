@@ -1433,6 +1433,7 @@
     "Channel quality is shown separately for each pool.": "Channel quality is shown separately for each pool.",
     "Channel re-enabled alerts": "Channel re-enabled alerts",
     "Channel recovery changed allocation": "Channel recovery changed allocation",
+    "Channel rejection reasons": "Channel rejection reasons",
     "Channel restored by health checks": "Channel restored by health checks",
     "Channel routing for {{username}}. Changes apply only to this user and the selected model.": "Channel routing for {{username}}. Changes apply only to this user and the selected model.",
     "Channel routing pools": "Channel routing pools",

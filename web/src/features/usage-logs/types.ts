@@ -198,6 +198,12 @@ export interface LogOtherData {
     }
     // Reject / intercept reason (admin only)
     reject_reason?: string
+    channel_rejections?: {
+      channel_id: number
+      channel_name: string
+      plugin: string
+      reason: string
+    }[]
     task_plugin?: TaskPluginInfo
   }
   root_info?: {

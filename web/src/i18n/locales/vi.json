@@ -1433,6 +1433,7 @@
     "Channel quality is shown separately for each pool.": "Chất lượng kênh được hiển thị riêng cho từng nhóm.",
     "Channel re-enabled alerts": "Cảnh báo kích hoạt lại kênh",
     "Channel recovery changed allocation": "Điều chỉnh phân bổ sau khi kênh phục hồi",
+    "Channel rejection reasons": "Lý do từ chối theo kênh",
     "Channel restored by health checks": "Kênh được khôi phục sau kiểm tra",
     "Channel routing for {{username}}. Changes apply only to this user and the selected model.": "Định tuyến cho {{username}}. Thay đổi chỉ áp dụng cho người dùng này và mô hình đã chọn.",
     "Channel routing pools": "Nhóm liên kết với kênh",

@@ -198,9 +198,18 @@ func (t *Task) AfterFind(_ *gorm.DB) error {
 }
 
 type TaskExecutionSnapshot struct {
-	RequestID   string              `json:"request_id,omitempty"`
-	RequestPath string              `json:"request_path,omitempty"`
-	TaskPlugin  *TaskPluginSnapshot `json:"task_plugin,omitempty"`
+	RequestID         string              `json:"request_id,omitempty"`
+	RequestPath       string              `json:"request_path,omitempty"`
+	TaskPlugin        *TaskPluginSnapshot `json:"task_plugin,omitempty"`
+	ChannelRejections []ChannelRejection  `json:"channel_rejections,omitempty"`
+}
+
+// ChannelRejection records a local plugin decision, never an upstream attempt.
+type ChannelRejection struct {
+	ChannelID   int    `json:"channel_id"`
+	ChannelName string `json:"channel_name"`
+	Plugin      string `json:"plugin"`
+	Reason      string `json:"reason"`
 }
 
 // TaskPluginSnapshot contains credential-free identity only. Plugin source,

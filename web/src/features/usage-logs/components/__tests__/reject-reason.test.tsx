@@ -66,6 +66,20 @@ function renderDetails(isAdmin: boolean): void {
         log={makeLog({
           admin_info: {
             reject_reason: 'blocked by channel policy',
+            channel_rejections: [
+              {
+                channel_id: 145,
+                channel_name: 'Clip',
+                plugin: 'clip',
+                reason: 'watermark is unsupported',
+              },
+              {
+                channel_id: 222,
+                channel_name: 'Backup',
+                plugin: 'backup',
+                reason: 'resolution is unsupported',
+              },
+            ],
           },
         })}
         isAdmin={isAdmin}
@@ -90,6 +104,11 @@ describe('usage log reject reason', () => {
 
     expect(screen.getByText('Reject Reason')).toBeInTheDocument()
     expect(screen.getByText('blocked by channel policy')).toBeInTheDocument()
+    expect(screen.getByText('Channel rejection reasons')).toBeInTheDocument()
+    expect(screen.getByText('#145 Clip')).toBeInTheDocument()
+    expect(screen.getByText('watermark is unsupported')).toBeInTheDocument()
+    expect(screen.getByText('#222 Backup')).toBeInTheDocument()
+    expect(screen.getByText('resolution is unsupported')).toBeInTheDocument()
   })
 
   test('hides the nested admin reject reason from non-admin users', () => {
@@ -97,5 +116,8 @@ describe('usage log reject reason', () => {
 
     expect(screen.queryByText('Reject Reason')).toBeNull()
     expect(screen.queryByText('blocked by channel policy')).toBeNull()
+    expect(screen.queryByText('Channel rejection reasons')).toBeNull()
+    expect(screen.queryByText('#145 Clip')).toBeNull()
+    expect(screen.queryByText('watermark is unsupported')).toBeNull()
   })
 })

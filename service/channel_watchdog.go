@@ -80,7 +80,7 @@ func RunChannelHealthWatchdog() (*ChannelWatchdogSummary, error) {
 
 // notifyWecomBotChannelUnhealthy 推送渠道不健康聚合告警，附最近错误摘要。
 func notifyWecomBotChannelUnhealthy(channelId int, channelName string, count int64, window time.Duration, suppressed int, threshold int) {
-	logs, _, err := model.GetAllLogs(model.LogFilter{Type: model.LogTypeError, StartTimestamp: time.Now().Add(-window).Unix(), EndTimestamp: time.Now().Unix(), Channel: channelId}, 0, 3)
+	logs, _, err := model.GetAllLogs(model.LogFilter{Type: model.LogTypeError, ExcludeLocalValidation: true, StartTimestamp: time.Now().Add(-window).Unix(), EndTimestamp: time.Now().Unix(), Channel: channelId}, 0, 3)
 	lines := []string{
 		fmt.Sprintf("渠道：%s（#%d）", channelName, channelId),
 		fmt.Sprintf("窗口：%s 内错误 %d 次（阈值 %d）", window, count, threshold),

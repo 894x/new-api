@@ -1033,6 +1033,21 @@ func executeTaskSubmissionWith(
 	}
 
 	if taskErr != nil {
+		if taskErr.LocalError && taskErr.Code != "request_cancelled" {
+			channelID, logInfo := c.GetInt("channel_id"), relayInfo
+			logStage := stage
+			switch {
+			case stage == "select_channel":
+				// A failed retry selection has no channel or upstream of its own.
+				service.ResetUpstreamResponseMetadata(c)
+				channelID, logInfo = 0, nil
+			case taskErr.Code == "model_price_error" || taskErr.Code == "plugin_usage_invalid":
+				logStage = "billing_preparation"
+			case stage == "submit":
+				logStage = "task_validation"
+			}
+			service.RecordTaskValidationError(c, channelID, taskSubmissionAPIError(taskErr), logInfo, logStage)
+		}
 		diagnostics.failed(stage, "task_error", taskErr, false)
 		return nil, taskErr
 	}
@@ -1438,6 +1453,9 @@ func taskSubmissionAPIError(taskErr *taskdto.TaskError) *types.NewAPIError {
 	err := taskErr.Error
 	if err == nil {
 		err = errors.New(taskErr.Message)
+	}
+	if taskErr.LocalError {
+		return types.NewErrorWithStatusCode(err, types.ErrorCode(taskErr.Code), taskErr.StatusCode, types.ErrOptionWithSkipRetry())
 	}
 	return types.NewOpenAIError(err, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode)
 }

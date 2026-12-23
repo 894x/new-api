@@ -1433,6 +1433,7 @@
     "Channel quality is shown separately for each pool.": "各渠道池的渠道质量分别展示。",
     "Channel re-enabled alerts": "渠道恢复启用告警",
     "Channel recovery changed allocation": "渠道恢复后调整分配",
+    "Channel rejection reasons": "渠道拒绝原因",
     "Channel restored by health checks": "渠道经健康检测后恢复",
     "Channel routing for {{username}}. Changes apply only to this user and the selected model.": "为 {{username}} 配置渠道路由。修改仅对该用户和所选模型生效。",
     "Channel routing pools": "渠道关联池",

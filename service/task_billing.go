@@ -250,7 +250,7 @@ func appendTaskLogInfo(task *model.Task, other *model.LogOther) {
 		other.SetAdmin("video_routing", task.PrivateData.VideoRouting)
 	}
 	if task.PrivateData.Execution != nil {
-		AppendTaskPluginAuditInfo(other, task.PrivateData.Execution.TaskPlugin)
+		appendTaskExecutionAuditInfo(other, task.PrivateData.Execution)
 	}
 	if task.PrivateData.UpstreamTaskID == "" && task.PrivateData.NodeName == "" {
 		return

@@ -1,11 +1,33 @@
 package service
 
 import (
+	"slices"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/gin-gonic/gin"
 )
+
+const channelRejectionsKey = "task_plugin_channel_rejections"
+
+// RecordChannelRejections keeps the first rejection for each channel and
+// plugin across repeated validation of the same client request.
+func RecordChannelRejections(ctx *gin.Context, entries []model.ChannelRejection) {
+	if len(entries) == 0 {
+		return
+	}
+	previous, _ := common.GetContextKeyType[[]model.ChannelRejection](ctx, channelRejectionsKey)
+	result := slices.Clone(previous)
+	for _, entry := range entries {
+		if !slices.ContainsFunc(result, func(old model.ChannelRejection) bool {
+			return old.ChannelID == entry.ChannelID && old.Plugin == entry.Plugin
+		}) {
+			result = append(result, entry)
+		}
+	}
+	ctx.Set(channelRejectionsKey, result)
+}
 
 // TaskExecutionSnapshotFromContext captures immutable request and plugin
 // provenance at submission time. It never copies plugin source or payloads.
@@ -16,6 +38,7 @@ func TaskExecutionSnapshotFromContext(ctx *gin.Context) *model.TaskExecutionSnap
 	snapshot := &model.TaskExecutionSnapshot{
 		RequestID: ctx.GetString(common.RequestIdKey),
 	}
+	snapshot.ChannelRejections, _ = common.GetContextKeyType[[]model.ChannelRejection](ctx, channelRejectionsKey)
 	if ctx.Request != nil && ctx.Request.URL != nil {
 		snapshot.RequestPath = ctx.Request.URL.Path
 	}
@@ -43,7 +66,7 @@ func TaskExecutionSnapshotFromContext(ctx *gin.Context) *model.TaskExecutionSnap
 		}
 	}
 
-	if snapshot.RequestID == "" && snapshot.RequestPath == "" && snapshot.TaskPlugin == nil {
+	if snapshot.RequestID == "" && snapshot.RequestPath == "" && snapshot.TaskPlugin == nil && len(snapshot.ChannelRejections) == 0 {
 		return nil
 	}
 	return snapshot
@@ -87,6 +110,13 @@ func AppendTaskPluginContextAuditInfo(ctx *gin.Context, other *model.LogOther) {
 	execution := TaskExecutionSnapshotFromContext(ctx)
 	if execution == nil {
 		return
+	}
+	appendTaskExecutionAuditInfo(other, execution)
+}
+
+func appendTaskExecutionAuditInfo(other *model.LogOther, execution *model.TaskExecutionSnapshot) {
+	if len(execution.ChannelRejections) > 0 {
+		other.SetAdmin("channel_rejections", execution.ChannelRejections)
 	}
 	AppendTaskPluginAuditInfo(other, execution.TaskPlugin)
 }

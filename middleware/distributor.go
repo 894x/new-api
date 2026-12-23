@@ -100,7 +100,7 @@ func Distribute() func(c *gin.Context) {
 		if shouldSelectChannel || (pinned && !bound) {
 			usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 			var selectErr *service.ChannelSelectError
-			if value, exists := c.Get(contextKeyTaskPluginEndpointSelection); exists && !pinned && !needsVideoSelection {
+			if value, exists := c.Get(contextKeyTaskPluginEndpointSelection); exists && usingGroup != "auto" && !pinned && !needsVideoSelection {
 				if selected, ok := value.(taskPluginEndpointSelection); ok && selected.Model == modelRequest.Model && selected.Channel != nil && selected.Channel.Status == common.ChannelStatusEnabled {
 					if matches, _ := model.ChannelSatisfiesFilters(selected.Channel, modelRequest.Model, constraints.Filters); matches {
 						channel = selected.Channel
@@ -120,19 +120,7 @@ func Distribute() func(c *gin.Context) {
 				})
 			}
 			if selectErr != nil {
-				if selectErr.FilterKind == taskdto.FilterTaskPluginIdentity {
-					logTaskPluginChannelDecision(c, selectErr.Channel, modelRequest.Model, "channel_rejected", "identity_mismatch")
-				}
-				message := selectErr.Message
-				if selectErr.NoAvailableChannel {
-					if selectErr.Channel == nil && abortIfModelMissing(c, usingGroup, modelRequest.Model) {
-						return
-					}
-					message = noAvailableChannelMessage(c, usingGroup, modelRequest.Model)
-				} else if selectErr.MessageID != "" {
-					message = i18n.T(c, selectErr.MessageID, selectErr.Params)
-				}
-				abortWithOpenAiMessage(c, selectErr.StatusCode, message, selectErr.Code)
+				abortChannelSelection(c, usingGroup, modelRequest.Model, selectErr)
 				return
 			}
 		}
@@ -150,6 +138,31 @@ func Distribute() func(c *gin.Context) {
 			service.RecordChannelAffinity(c, channel.Id)
 		}
 	}
+}
+
+func abortChannelSelection(c *gin.Context, usingGroup, modelName string, selectErr *service.ChannelSelectError) {
+	if selectErr.FilterKind == taskdto.FilterTaskPluginIdentity {
+		logTaskPluginChannelDecision(c, selectErr.Channel, modelName, "channel_rejected", "identity_mismatch")
+	}
+	message := selectErr.Message
+	if selectErr.NoAvailableChannel {
+		if selectErr.Channel == nil && abortIfModelMissing(c, usingGroup, modelName) {
+			return
+		}
+		message = noAvailableChannelMessage(c, usingGroup, modelName)
+	} else if selectErr.MessageID != "" {
+		message = i18n.T(c, selectErr.MessageID, selectErr.Params)
+	}
+	if _, shared := c.Get(contextKeyTaskPluginEndpointSelection); shared || service.HasVideoRouting(c) || c.GetString("expected_task_plugin_key") != "" {
+		c.Set("original_model", modelName)
+		code := selectErr.Code
+		if code == "" {
+			code = types.ErrorCodeGetChannelFailed
+		}
+		apiErr := types.NewErrorWithStatusCode(errors.New(message), code, selectErr.StatusCode, types.ErrOptionWithSkipRetry())
+		service.RecordTaskValidationError(c, 0, apiErr, nil, "select_channel")
+	}
+	abortWithOpenAiMessage(c, selectErr.StatusCode, message, selectErr.Code)
 }
 
 // Only a normal selection miss can become a protocol-specific client error.

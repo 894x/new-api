@@ -1433,6 +1433,7 @@
     "Channel quality is shown separately for each pool.": "La qualité des canaux est affichée séparément pour chaque pool.",
     "Channel re-enabled alerts": "Alertes de réactivation des canaux",
     "Channel recovery changed allocation": "Répartition ajustée après rétablissement du canal",
+    "Channel rejection reasons": "Motifs de rejet par canal",
     "Channel restored by health checks": "Canal rétabli après vérification",
     "Channel routing for {{username}}. Changes apply only to this user and the selected model.": "Routage pour {{username}}. Les modifications concernent uniquement cet utilisateur et le modèle choisi.",
     "Channel routing pools": "Pools associés au canal",

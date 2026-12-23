@@ -320,8 +320,8 @@ func testMiniMaxH3OfficialV2Lifecycle(t *testing.T, historical bool) {
 	assert.Equal(t, 1, *persistedTask.Usage.InputImages)
 	var tasksAfterValidRequest int64
 	require.NoError(t, model.DB.Model(&model.Task{}).Count(&tasksAfterValidRequest).Error)
-	var logsAfterValidRequest int64
-	require.NoError(t, model.DB.Model(&model.Log{}).Count(&logsAfterValidRequest).Error)
+	var lastValidLog model.Log
+	require.NoError(t, model.LOG_DB.Last(&lastValidLog).Error)
 
 	providerRejectedRequest, err := http.NewRequest(
 		http.MethodPost,
@@ -514,7 +514,12 @@ func testMiniMaxH3OfficialV2Lifecycle(t *testing.T, historical bool) {
 	var tasksAfterRejectedRequests int64
 	require.NoError(t, model.DB.Model(&model.Task{}).Count(&tasksAfterRejectedRequests).Error)
 	assert.Equal(t, tasksAfterValidRequest, tasksAfterRejectedRequests)
-	var logsAfterRejectedRequests int64
-	require.NoError(t, model.DB.Model(&model.Log{}).Count(&logsAfterRejectedRequests).Error)
-	assert.Equal(t, logsAfterValidRequest, logsAfterRejectedRequests)
+	var rejections []model.Log
+	require.NoError(t, model.LOG_DB.Where("id > ?", lastValidLog.Id).Order("id ASC").Find(&rejections).Error)
+	require.NotEmpty(t, rejections)
+	for _, log := range rejections {
+		assert.Equal(t, model.LogTypeError, log.Type)
+		assert.Zero(t, log.Quota)
+	}
+	assert.Contains(t, rejections[len(rejections)-1].Content, "between 4 and 15")
 }

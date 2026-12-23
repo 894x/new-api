@@ -1433,6 +1433,7 @@
     "Channel quality is shown separately for each pool.": "Качество каналов показано отдельно для каждого пула.",
     "Channel re-enabled alerts": "Оповещения о возобновлении работы каналов",
     "Channel recovery changed allocation": "Распределение изменено после восстановления канала",
+    "Channel rejection reasons": "Причины отклонения по каналам",
     "Channel restored by health checks": "Канал восстановлен после проверки",
     "Channel routing for {{username}}. Changes apply only to this user and the selected model.": "Маршрутизация для {{username}}. Изменения применяются только к этому пользователю и выбранной модели.",
     "Channel routing pools": "Пулы этого канала",

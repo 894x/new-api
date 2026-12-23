@@ -380,6 +380,35 @@ func filterChannelsByRequestPathAndModel(routings []cachedChannelRouting, reques
 	return filtered
 }
 
+// ListEligibleChannels resolves the channel bindings for the same candidate
+// set used by selection, before priority and weight choose a winner.
+func ListEligibleChannels(group, name string, filters ChannelSelectionFilters) ([]*Channel, error) {
+	if !common.MemoryCacheEnabled {
+		abilities, err := listDBChannelCandidates(group, name, filters)
+		if err != nil || len(abilities) == 0 {
+			return nil, err
+		}
+		ids := make([]int, 0, len(abilities))
+		for _, ability := range abilities {
+			ids = append(ids, ability.ChannelId)
+		}
+		return GetChannelsByIds(ids)
+	}
+	channelSyncLock.RLock()
+	defer channelSyncLock.RUnlock()
+	routes, err := listCachedChannelCandidates(group, name, filters)
+	if err != nil {
+		return nil, err
+	}
+	channels := make([]*Channel, 0, len(routes))
+	for _, route := range routes {
+		if ch := channelsIDM[route.ChannelId]; ch != nil {
+			channels = append(channels, ch)
+		}
+	}
+	return channels, nil
+}
+
 func CacheGetChannel(id int) (*Channel, error) {
 	if !common.MemoryCacheEnabled {
 		return GetChannelById(id, true)

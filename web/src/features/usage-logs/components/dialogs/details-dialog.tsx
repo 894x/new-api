@@ -1037,6 +1037,29 @@ export function DetailsDialog(props: DetailsDialogProps) {
           </DetailSection>
         )}
 
+        {props.isAdmin && !!adminInfo?.channel_rejections?.length && (
+          <DetailSection label={t('Channel rejection reasons')}>
+            {adminInfo.channel_rejections.map((entry) => (
+              <DetailRow
+                key={`${entry.channel_id}-${entry.plugin}`}
+                label={
+                  <span className='block wrap-anywhere'>
+                    #{entry.channel_id} {entry.channel_name}
+                  </span>
+                }
+                value={
+                  <>
+                    <span className='text-muted-foreground mr-2 font-mono'>
+                      {entry.plugin}
+                    </span>
+                    <span>{entry.reason}</span>
+                  </>
+                }
+              />
+            ))}
+          </DetailSection>
+        )}
+
         {/* Violation fee info */}
         {isViolation && other && (
           <DetailSection

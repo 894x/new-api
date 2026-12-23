@@ -153,6 +153,20 @@ func RecordRelayErrorLog(c *gin.Context, channelID int, err *types.NewAPIError, 
 	if !constant.ErrorLogEnabled && (channelID <= 0 || rule == nil || rule.MaxRetries == 0 || model.LOG_DB == nil) {
 		return
 	}
+	recordRelayErrorLog(c, channelID, err, relayInfo, stage, false)
+}
+
+// RecordTaskValidationError keeps authenticated task rejections in usage
+// history even when upstream error logging is disabled. Local validation
+// has no channel-health effects and can fail before a channel is selected.
+func RecordTaskValidationError(c *gin.Context, channelID int, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo, stage string) {
+	if c == nil || c.GetInt("id") <= 0 || model.LOG_DB == nil || !types.IsRecordErrorLog(err) {
+		return
+	}
+	recordRelayErrorLog(c, channelID, err, relayInfo, stage, true)
+}
+
+func recordRelayErrorLog(c *gin.Context, channelID int, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo, stage string, localValidation bool) {
 	const recordedErrorsKey = "relay_recorded_error_logs"
 	event := relayErrorLogEvent{ChannelID: channelID, Code: err.GetErrorCode(), StatusCode: err.StatusCode, Message: err.Error()}
 	if relayInfo != nil {
@@ -192,6 +206,9 @@ func RecordRelayErrorLog(c *gin.Context, channelID int, err *types.NewAPIError, 
 		}
 	}
 	other.SetAdmin("failure_stage", stage)
+	if localValidation {
+		other.SetAdmin("local_validation", true)
+	}
 	if relayInfo != nil && MediaRetryPolicy(c) != nil {
 		other.SetAdmin("attempt", relayInfo.RetryIndex+1)
 		if relayInfo.TaskRelayInfo != nil && relayInfo.PublicTaskID != "" {

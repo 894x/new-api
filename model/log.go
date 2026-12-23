@@ -632,21 +632,25 @@ func GetLogStatusCodeStats(ctx context.Context, startTimestamp, endTimestamp int
 // LogFilter holds the search filters for the usage log list.
 // Username and Channel are administrator filters.
 type LogFilter struct {
-	Type              int
-	StatusCode        int
-	StartTimestamp    int64
-	EndTimestamp      int64
-	ModelName         string
-	Username          string
-	TokenName         string
-	Channel           int
-	Group             string
-	RequestId         string
-	UpstreamRequestId string
+	ExcludeLocalValidation bool
+	Type                   int
+	StatusCode             int
+	StartTimestamp         int64
+	EndTimestamp           int64
+	ModelName              string
+	Username               string
+	TokenName              string
+	Channel                int
+	Group                  string
+	RequestId              string
+	UpstreamRequestId      string
 }
 
 func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	var err error
+	if f.ExcludeLocalValidation {
+		tx = excludeLocalValidation(tx)
+	}
 	if f.StatusCode != 0 {
 		tx = tx.Where("logs.status_code = ?", f.StatusCode)
 	}
@@ -1231,11 +1235,17 @@ type ChannelErrorCount struct {
 	Count     int64 `json:"count"`
 }
 
+// Local validation errors have a channel for diagnostics but provide no
+// evidence about upstream health. Other is compact JSON text on all dialects.
+func excludeLocalValidation(tx *gorm.DB) *gorm.DB {
+	return tx.Where("logs.other IS NULL OR logs.other NOT LIKE ?", `%"local_validation":true%`)
+}
+
 // GetChannelErrorCounts 统计自 startTimestamp 起各渠道的错误日志数，只统计
 // 已启用渠道交给调用方判断，这里只做聚合。
 func GetChannelErrorCounts(startTimestamp int64) ([]ChannelErrorCount, error) {
 	var counts []ChannelErrorCount
-	err := LOG_DB.Model(&Log{}).
+	err := excludeLocalValidation(LOG_DB.Model(&Log{})).
 		Select("channel_id, COUNT(*) as count").
 		Where("type = ? AND created_at >= ? AND channel_id > 0", LogTypeError, startTimestamp).
 		Group("channel_id").

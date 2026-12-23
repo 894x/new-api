@@ -36,9 +36,12 @@ const contextKeyTaskPluginEndpointModel = "task_plugin_endpoint_model_request"
 const contextKeyTaskPluginEndpointSelection = "task_plugin_endpoint_channel_selection"
 
 type taskPluginEndpointSelection struct {
-	Generation *pluginruntime.RoutingGeneration
-	Channel    *model.Channel
-	Model      string
+	Generation       *pluginruntime.RoutingGeneration
+	Channel          *model.Channel
+	Group            string
+	Retry            *service.RetryParam
+	Model            string
+	ChannelsByPlugin map[string][]*model.Channel
 }
 
 var errTaskPluginUnsupportedMediaType = errors.New("unsupported task plugin media type")
@@ -371,7 +374,8 @@ func RouteTaskPluginEndpoint() gin.HandlerFunc {
 
 		if endpoint.Protocol == "openai_video" || endpoint.Protocol == pluginruntime.ProtocolVideoGenerations || endpoint.Protocol == pluginruntime.ProtocolWanVideo {
 			if err := prepareVideoSelection(c, request); err != nil {
-				abortWithOpenAiMessage(c, http.StatusBadRequest, err.Error())
+				c.Set("original_model", request.Model)
+				abortTaskPluginValidation(c, http.StatusBadRequest, err.Error())
 				return
 			}
 		}
@@ -395,37 +399,36 @@ func RouteTaskPluginEndpoint() gin.HandlerFunc {
 			// size, including file parts, before competing across handlers.
 			storage, err := common.GetBodyStorage(c)
 			if err != nil {
-				abortWithOpenAiMessage(c, invalidRequestStatus(err), i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
+				c.Set("original_model", request.Model)
+				abortTaskPluginValidation(c, invalidRequestStatus(err), i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
 				return
 			}
 			request.RequestBodySize = common.GetPointer(storage.Size())
 		}
-		selectionCtx := c
-		if group == "auto" {
-			// The initial pass chooses the handler only. Canonicalization,
-			// decoder filtering and origin pins can change the eligible groups.
-			// Distribute must start with the original cursor and group.
-			selectionCtx = c.Copy()
+		// The initial pass chooses the handler only. Each probe must start
+		// with the original auto-group cursor, including canonical spellings.
+		probe := func(name string) *service.RetryParam {
+			ctx := c
+			if group == "auto" {
+				ctx = c.Copy()
+			}
+			return &service.RetryParam{
+				Ctx: ctx, ModelName: name, TokenGroup: group,
+				RequestBody: request.RequestBody, RequestBodySize: request.RequestBodySize,
+				DynamicRoutingEligible: isDynamicRoutingRequestEligible(c.Request.URL.Path, request.Stream),
+				RequestPath:            c.Request.URL.Path, Retry: common.GetPointer(0),
+			}
 		}
-		channel, _, selectErr := service.SelectChannelForRequest(selectionCtx, request.Model, &service.RetryParam{
-			Ctx:                    selectionCtx,
-			ModelName:              request.Model,
-			TokenGroup:             group,
-			RequestBody:            request.RequestBody,
-			RequestBodySize:        request.RequestBodySize,
-			DynamicRoutingEligible: isDynamicRoutingRequestEligible(c.Request.URL.Path, request.Stream),
-			RequestPath:            c.Request.URL.Path,
-			Retry:                  common.GetPointer(0),
-		})
-		selection := taskPluginEndpointSelection{Generation: generation, Model: request.Model}
-		if group != "auto" && selectErr == nil {
-			selection.Channel = channel
+		retry := probe(request.Model)
+		channel, selectedGroup, selectErr := service.SelectChannelForRequest(retry.Ctx, retry.ModelName, retry)
+		if selectErr != nil && request.Model != endpoint.Model {
+			retry = probe(endpoint.Model)
+			channel, selectedGroup, selectErr = service.SelectChannelForRequest(retry.Ctx, retry.ModelName, retry)
 		}
+		selection := taskPluginEndpointSelection{Generation: generation, Model: retry.ModelName, Channel: channel, Group: selectedGroup, Retry: retry}
 		c.Set(contextKeyTaskPluginEndpointSelection, selection)
 		if selectErr != nil {
-			// Keep the existing plugin diagnostics and canonical-model lookup
-			// when selection cannot resolve the client's original spelling.
-			pinEndpoint(c)
+			abortChannelSelection(c, group, retry.ModelName, selectErr)
 			return
 		}
 		filter.Kind = dto.FilterTaskPluginIdentity
@@ -462,6 +465,86 @@ func lookupTaskPluginEndpoint(generation *pluginruntime.RoutingGeneration, metho
 	}, true
 }
 
+// Only run a decoder if at least one eligible channel can execute it.
+// Keep the generation order for channels bound to multiple plugins.
+func (s *taskPluginEndpointSelection) eligibleBindings(candidates []pluginruntime.ProtocolBinding) ([]pluginruntime.ProtocolBinding, error) {
+	channels := []*model.Channel{s.Channel}
+	if _, pinned, _ := service.GetChannelConstraints(s.Retry.Ctx).ResolvedPin(); !pinned && len(candidates) > 1 {
+		filters, err := s.Retry.SelectionFilters(s.Group)
+		if err != nil {
+			return nil, err
+		}
+		channels, err = model.ListEligibleChannels(s.Group, s.Model, filters)
+		if err != nil {
+			return nil, err
+		}
+	}
+	eligible := make([]pluginruntime.ProtocolBinding, 0, len(candidates))
+	s.ChannelsByPlugin = make(map[string][]*model.Channel, len(candidates))
+	for _, binding := range candidates {
+		meta := binding.Plugin.Meta
+		filter := dto.ChannelFilter{Kind: dto.FilterTaskPluginIdentity, TaskPluginKey: meta.Key, TaskPluginChannelTypes: meta.ChannelTypes}
+		for _, ch := range channels {
+			if ch == nil || ch.Status != common.ChannelStatusEnabled || s.Retry.HasAttempted(ch.Id) {
+				continue
+			}
+			if matches, _ := model.ChannelSatisfiesFilters(ch, s.Model, []dto.ChannelFilter{filter}); matches {
+				s.ChannelsByPlugin[meta.Key] = append(s.ChannelsByPlugin[meta.Key], ch)
+			}
+		}
+		if len(s.ChannelsByPlugin[meta.Key]) > 0 {
+			eligible = append(eligible, binding)
+		}
+	}
+	return eligible, nil
+}
+
+func (s taskPluginEndpointSelection) channelRejections(accepted []pluginruntime.ProtocolBinding, failures []string, rejectedPlugins map[string][]string) []model.ChannelRejection {
+	// A gateway channel can bind several plugins. If any of them accepted
+	// this request, the channel is still eligible for distribution.
+	acceptedIDs := make(map[int]bool)
+	for _, binding := range accepted {
+		for _, ch := range s.ChannelsByPlugin[binding.Plugin.Meta.Key] {
+			acceptedIDs[ch.Id] = true
+		}
+	}
+	var entries []model.ChannelRejection
+	for _, detail := range failures {
+		reason := common.MaskSensitiveInfo(detail)
+		for _, key := range rejectedPlugins[detail] {
+			for _, ch := range s.ChannelsByPlugin[key] {
+				if !acceptedIDs[ch.Id] {
+					entries = append(entries, model.ChannelRejection{
+						ChannelID: ch.Id, ChannelName: ch.Name, Plugin: key, Reason: reason,
+					})
+				}
+			}
+		}
+	}
+	return entries
+}
+
+func abortTaskPluginValidation(c *gin.Context, status int, message string, codes ...types.ErrorCode) {
+	selection, _ := common.GetContextKeyType[taskPluginEndpointSelection](c, contextKeyTaskPluginEndpointSelection)
+	channelID := 0
+	if selection.Model != "" {
+		c.Set("original_model", selection.Model)
+	}
+	if selection.Channel != nil {
+		channelID = selection.Channel.Id
+		if selection.Group != "" && common.GetContextKeyString(c, constant.ContextKeyUsingGroup) == "auto" {
+			common.SetContextKey(c, constant.ContextKeyAutoGroup, selection.Group)
+		}
+	}
+	code := types.ErrorCodeInvalidRequest
+	if len(codes) > 0 && codes[0] != "" {
+		code = codes[0]
+	}
+	apiErr := types.NewErrorWithStatusCode(errors.New(message), code, status, types.ErrOptionWithSkipRetry())
+	service.RecordTaskValidationError(c, channelID, apiErr, nil, "plugin_validation")
+	abortWithOpenAiMessage(c, status, message, codes...)
+}
+
 // PinTaskPluginEndpoint decides shared-endpoint ownership without executing
 // plugin code. Invalid or unidentifiable ordinary requests deliberately fall
 // through so the existing endpoint remains responsible for its validation.
@@ -485,7 +568,7 @@ func pinTaskPluginEndpoint(next gin.HandlerFunc) gin.HandlerFunc {
 		modelRequest, err := getModelFromRequest(c)
 		if err != nil {
 			if _, _, protocolPath := pluginruntime.LookupHostProtocolOperation(c.Request.Method, c.Request.URL.Path); protocolPath {
-				abortWithOpenAiMessage(c, invalidRequestStatus(err), i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
+				abortTaskPluginValidation(c, invalidRequestStatus(err), i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
 				return
 			}
 			next(c)
@@ -505,13 +588,24 @@ func pinTaskPluginEndpoint(next gin.HandlerFunc) gin.HandlerFunc {
 		}
 		if claimedModel != pinnedEndpoint.Model {
 			if rewriteErr := rewriteTaskPluginJSONModel(c, pinnedEndpoint.Model); rewriteErr != nil {
-				abortWithOpenAiMessage(c, http.StatusBadRequest, "Invalid task protocol request")
+				abortTaskPluginValidation(c, http.StatusBadRequest, "Invalid task protocol request")
 				return
 			}
 		}
 		modelRequest.Model = pinnedEndpoint.Model
 		c.Set(contextKeyTaskPluginEndpointModel, *modelRequest)
 		candidates := pinnedEndpoint.Candidates
+		if selection, ok := common.GetContextKeyType[taskPluginEndpointSelection](c, contextKeyTaskPluginEndpointSelection); ok {
+			candidates, err = selection.eligibleBindings(candidates)
+			c.Set(contextKeyTaskPluginEndpointSelection, selection)
+			if err != nil || len(candidates) == 0 {
+				if err != nil {
+					logger.LogError(c, common.LogText("failed to resolve eligible task plugins: %v", err))
+				}
+				abortTaskPluginValidation(c, http.StatusServiceUnavailable, noAvailableChannelMessage(c, selection.Group, selection.Model), types.ErrorCodeModelNotFound)
+				return
+			}
+		}
 		binding := candidates[0]
 		if definition, known := pluginruntime.HostProtocol(binding.Protocol); known && len(definition.DefinedModes()) > 0 {
 			stream, background := jsonBodyBoolFlags(c)
@@ -543,7 +637,7 @@ func pinTaskPluginEndpoint(next gin.HandlerFunc) gin.HandlerFunc {
 				}
 			}
 			if len(filtered) == 0 {
-				abortWithOpenAiMessage(c, http.StatusBadRequest, unsupportedProtocolFormMessage(unfiltered, binding.Protocol, stream, background))
+				abortTaskPluginValidation(c, http.StatusBadRequest, unsupportedProtocolFormMessage(unfiltered, binding.Protocol, stream, background))
 				return
 			}
 			candidates = filtered
@@ -574,17 +668,25 @@ func pinTaskPluginEndpoint(next gin.HandlerFunc) gin.HandlerFunc {
 // PreparePluginRetry runs the shared protocol checks on the original body,
 // using the generation captured by RouteTaskPluginEndpoint. The HTTP chain
 // (authentication, rate limits and initial distribution) has already run.
-func PreparePluginRetry(c *gin.Context) {
+func PreparePluginRetry(c *gin.Context, retry *service.RetryParam, group string, channel *model.Channel) {
+	selection, ok := common.GetContextKeyType[taskPluginEndpointSelection](c, contextKeyTaskPluginEndpointSelection)
+	if !ok {
+		abortTaskPluginValidation(c, http.StatusServiceUnavailable, "Task protocol unavailable")
+		return
+	}
+	service.ResetUpstreamResponseMetadata(c)
+	selection.Retry, selection.Group, selection.Channel = retry, group, channel
+	c.Set(contextKeyTaskPluginEndpointSelection, selection)
 	pinTaskPluginEndpoint(func(c *gin.Context) {
 		endpoint, ok := common.GetContextKeyType[pluginruntime.PinnedEndpoint](c, pluginruntime.ContextKeyPinnedEndpoint)
 		if !ok || endpoint.Plugin == nil {
-			abortWithOpenAiMessage(c, http.StatusBadRequest, "Task protocol unavailable")
+			abortTaskPluginValidation(c, http.StatusBadRequest, "Task protocol unavailable")
 			return
 		}
 		if endpoint.Protocol == "openai_responses" {
 			var body any
 			if common.UnmarshalBodyReusable(c, &body) != nil || service.RejectAssetReferences(body) != nil {
-				abortWithOpenAiMessage(c, http.StatusBadRequest, "Invalid task protocol request")
+				abortTaskPluginValidation(c, http.StatusBadRequest, "Invalid task protocol request")
 				return
 			}
 		}
@@ -678,7 +780,7 @@ func prepareTaskPluginEndpoint(next gin.HandlerFunc) gin.HandlerFunc {
 			return
 		}
 		if !ok || pinned.Generation == nil || pinned.Plugin == nil {
-			abortWithOpenAiMessage(c, http.StatusInternalServerError, "Task protocol request failed")
+			abortTaskPluginValidation(c, http.StatusInternalServerError, "Task protocol request failed")
 			return
 		}
 		logger.LogDebug(
@@ -696,7 +798,7 @@ func prepareTaskPluginEndpoint(next gin.HandlerFunc) gin.HandlerFunc {
 					pinned.Generation.Number,
 					pinned.Plugin.Meta.Key),
 			)
-			abortWithOpenAiMessage(c, http.StatusNotImplemented, "Task protocol bridge is not available")
+			abortTaskPluginValidation(c, http.StatusNotImplemented, "Task protocol bridge is not available")
 			return
 		}
 		requestContext, err := buildTaskPluginRouteRequest(c)
@@ -711,7 +813,7 @@ func prepareTaskPluginEndpoint(next gin.HandlerFunc) gin.HandlerFunc {
 			if errors.Is(err, errTaskPluginUnsupportedMediaType) {
 				status = http.StatusUnsupportedMediaType
 			}
-			abortWithOpenAiMessage(c, status, err.Error())
+			abortTaskPluginValidation(c, status, err.Error())
 			return
 		}
 		if body, ok := requestContext.Body.(map[string]any); ok {
@@ -742,7 +844,7 @@ func prepareTaskPluginEndpoint(next gin.HandlerFunc) gin.HandlerFunc {
 			if len(pinned.Operation.BodyKinds) == 1 && pinned.Operation.BodyKinds[0] == pluginruntime.BodyJSON {
 				detail = "this route requires a JSON body"
 			}
-			abortWithOpenAiMessage(c, http.StatusUnsupportedMediaType, detail)
+			abortTaskPluginValidation(c, http.StatusUnsupportedMediaType, detail)
 			return
 		}
 		stream := false
@@ -757,7 +859,7 @@ func prepareTaskPluginEndpoint(next gin.HandlerFunc) gin.HandlerFunc {
 							pinned.Generation.Number,
 							pinned.Plugin.Meta.Key),
 					)
-					abortWithOpenAiMessage(c, http.StatusBadRequest, "stream must be a boolean")
+					abortTaskPluginValidation(c, http.StatusBadRequest, "stream must be a boolean")
 					return
 				}
 			}
@@ -829,13 +931,17 @@ func prepareTaskPluginEndpoint(next gin.HandlerFunc) gin.HandlerFunc {
 				protocolContext = candidateContext
 			}
 		}
+		if len(failures) > 0 {
+			selection, _ := common.GetContextKeyType[taskPluginEndpointSelection](c, contextKeyTaskPluginEndpointSelection)
+			service.RecordChannelRejections(c, selection.channelRejections(accepted, failures, rejectedPlugins))
+		}
 		if len(accepted) == 0 {
 			if len(candidates) > 1 {
 				for index, detail := range failures {
 					failures[index] = strings.Join(rejectedPlugins[detail], ", ") + ": " + detail
 				}
 			}
-			abortWithOpenAiMessage(c, http.StatusBadRequest, strings.Join(failures, "; "))
+			abortTaskPluginValidation(c, http.StatusBadRequest, strings.Join(failures, "; "))
 			return
 		}
 		pinned.Candidates = accepted
@@ -857,7 +963,7 @@ func prepareTaskPluginEndpoint(next gin.HandlerFunc) gin.HandlerFunc {
 						pinned.Generation.Number,
 						pinned.Plugin.Meta.Key),
 				)
-				abortWithOpenAiMessage(c, http.StatusBadRequest, taskPluginInvalidRouteResult)
+				abortTaskPluginValidation(c, http.StatusBadRequest, taskPluginInvalidRouteResult)
 				return
 			}
 		}
@@ -887,7 +993,7 @@ func prepareTaskPluginEndpoint(next gin.HandlerFunc) gin.HandlerFunc {
 					pinned.Plugin.Meta.Key,
 					intentErr.Code),
 			)
-			abortWithOpenAiMessage(c, intentErr.StatusCode, intentErr.Message, types.ErrorCode(intentErr.Code))
+			abortTaskPluginValidation(c, intentErr.StatusCode, intentErr.Message, types.ErrorCode(intentErr.Code))
 			return
 		}
 		logger.LogDebug(

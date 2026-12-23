@@ -99,6 +99,7 @@ func resubmitMediaTask(ctx context.Context, task *model.Task) (*model.Task, *rel
 	c.Set("id", task.UserId)
 	c.Set("original_model", state.Model)
 	c.Set(common.RequestIdKey, execution.RequestID)
+	service.RecordChannelRejections(c, execution.ChannelRejections)
 	c.Set("token_id", task.PrivateData.TokenId)
 	common.SetContextKey(c, constant.ContextKeyTokenGroup, task.Group)
 	common.SetContextKey(c, constant.ContextKeyUsingGroup, task.Group)

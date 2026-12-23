@@ -1433,6 +1433,7 @@
     "Channel quality is shown separately for each pool.": "チャネル品質はプールごとに個別に表示されます。",
     "Channel re-enabled alerts": "チャネル再有効化アラート",
     "Channel recovery changed allocation": "チャネル復旧に伴い配分を変更",
+    "Channel rejection reasons": "チャネルごとの拒否理由",
     "Channel restored by health checks": "ヘルスチェックによりチャネルが復旧",
     "Channel routing for {{username}}. Changes apply only to this user and the selected model.": "{{username}} のチャネルルーティングを設定します。変更はこのユーザーと選択したモデルにのみ適用されます。",
     "Channel routing pools": "チャネルの関連プール",
