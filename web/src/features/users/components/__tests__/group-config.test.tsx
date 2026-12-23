@@ -456,103 +456,146 @@ describe('User group quick configuration', () => {
     ).toBeEnabled()
   })
 
-  it('switches a model from a ratio to a final per-second price with complete model tiers', async () => {
-    const operator = userEvent.setup()
-    const configured = {
-      ...sharedConfig,
-      model_discounts: { default: { movie: 0.5 } },
-    }
-    vi.mocked(api.get).mockImplementation(async (url) => {
-      if (url === '/api/user/42/group-config/price-schema') {
+  it.each(['0.2', ''])(
+    'saves a per-second override and an optional base of "%s" without converting blanks to zero',
+    async (basePrice) => {
+      const operator = userEvent.setup()
+      const configured = {
+        ...sharedConfig,
+        model_discounts: { default: { movie: 0.5 } },
+      }
+      vi.mocked(api.get).mockImplementation(async (url) => {
+        if (url === '/api/user/42/group-config/price-schema') {
+          return {
+            data: {
+              success: true,
+              data: {
+                resolution: { enum: ['720P', '1080P'] },
+                audio: { type: 'boolean', enum: ['false', 'true'] },
+              },
+            },
+          }
+        }
         return {
           data: {
             success: true,
-            data: {
-              resolution: { enum: ['720P', '1080P'] },
-              audio: { type: 'boolean', enum: ['false', 'true'] },
-            },
+            data:
+              url === '/api/channel/models_enabled' ? ['movie'] : configured,
           },
         }
-      }
-      return {
-        data: {
-          success: true,
-          data: url === '/api/channel/models_enabled' ? ['movie'] : configured,
-        },
-      }
-    })
-    vi.mocked(api.put).mockResolvedValue({ data: { success: true } })
-    renderGroupConfig()
-    await operator.click(
-      await screen.findByRole('button', { name: 'Edit model pricing' })
-    )
-    const editor = within(
-      screen.getByRole('group', { name: 'Edit model pricing' })
-    )
-    const mode = editor.getByRole('combobox', { name: 'Pricing mode' })
-    expect(mode).toHaveValue('ratio')
-    expect(editor.queryByRole('tab')).not.toBeInTheDocument()
-    expect(
-      within(mode)
-        .getAllByRole('option')
-        .map((option) => option.getAttribute('value'))
-    ).toEqual(['ratio', 'request', 'second', 'image'])
-    await operator.selectOptions(mode, 'second')
-    const submit = editor.getByRole('button', { name: 'Apply' })
-    expect(submit).toBeDisabled()
-    const base = editor.getByRole('textbox', { name: /Unit price/ })
-    fireEvent.change(base, { target: { value: '0.2' } })
-    const tiers = await editor.findByRole('button', {
-      name: '4 tiers · 0 priced separately',
-    })
-    expect(tiers).toHaveAttribute('aria-expanded', 'false')
-    await operator.click(tiers)
-    const tier = editor.getByRole('textbox', {
-      name: 'audio: true · resolution: 1080P',
-    })
-    fireEvent.change(tier, { target: { value: '0' } })
-    expect(
-      editor.getByRole('button', { name: '4 tiers · 1 priced separately' })
-    ).toHaveAttribute('aria-expanded', 'true')
-    await operator.selectOptions(mode, 'ratio')
-    expect(editor.getByRole('spinbutton', { name: 'Ratio' })).toHaveValue(0.5)
-    expect(editor.queryByText(/priced separately/)).not.toBeInTheDocument()
-    await operator.selectOptions(mode, 'second')
-    expect(editor.getByRole('textbox', { name: /Unit price/ })).toHaveValue(
-      '0.2'
-    )
-    expect(
-      await editor.findByRole('button', {
-        name: '4 tiers · 1 priced separately',
       })
-    ).toBeVisible()
-    await operator.click(submit)
-    expect(api.put).not.toHaveBeenCalled()
-    await operator.click(screen.getByRole('button', { name: 'Save changes' }))
-    await waitFor(() =>
-      expect(api.put).toHaveBeenCalledWith(
-        '/api/user/42/group-config',
-        expect.objectContaining({
-          discounts: { default: 0.8 },
-          model_discounts: {},
-          model_prices: {
-            default: {
-              movie: {
-                unit: 'second',
-                price: 0.2,
-                tiers: [
-                  {
-                    when: { resolution: '1080P', audio: 'true' },
-                    price: 0,
-                  },
-                ],
+      vi.mocked(api.put).mockResolvedValue({ data: { success: true } })
+      renderGroupConfig()
+      await operator.click(
+        await screen.findByRole('button', { name: 'Edit model pricing' })
+      )
+      const editor = within(
+        screen.getByRole('group', { name: 'Edit model pricing' })
+      )
+      const mode = editor.getByRole('combobox', { name: 'Pricing mode' })
+      expect(mode).toHaveTextContent('Ratio')
+      expect(editor.queryByRole('tab')).not.toBeInTheDocument()
+      await operator.click(mode)
+      const list = await screen.findByRole('listbox')
+      expect(
+        within(list)
+          .getAllByRole('option')
+          .map((option) => option.textContent)
+      ).toEqual([
+        'Ratio',
+        expect.stringMatching(/\/ request$/),
+        expect.stringMatching(/\/ second$/),
+        expect.stringMatching(/\/ image$/),
+      ])
+      await operator.click(
+        within(list).getByRole('option', { name: /\/ second$/ })
+      )
+      const submit = editor.getByRole('button', { name: 'Apply' })
+      expect(submit).toBeDisabled()
+      const base = editor.getByRole('textbox', { name: /Unit price/ })
+      if (basePrice) fireEvent.change(base, { target: { value: basePrice } })
+      const tiers = await editor.findByRole('button', {
+        name: '4 tiers · 0 priced separately',
+      })
+      expect(tiers).toHaveAttribute('aria-expanded', 'false')
+      await operator.click(tiers)
+      const tier = editor.getByRole('textbox', {
+        name: 'audio: true · resolution: 1080P',
+      })
+      expect(tier).toHaveAttribute('placeholder', 'Inherit')
+      fireEvent.change(tier, { target: { value: '0' } })
+      expect(submit).toBeEnabled()
+      expect(
+        editor.getByRole('button', { name: '4 tiers · 1 priced separately' })
+      ).toHaveAttribute('aria-expanded', 'true')
+      await operator.click(mode)
+      await operator.click(await screen.findByRole('option', { name: 'Ratio' }))
+      expect(editor.getByRole('spinbutton', { name: 'Ratio' })).toHaveValue(0.5)
+      expect(editor.queryByText(/priced separately/)).not.toBeInTheDocument()
+      await operator.click(mode)
+      await operator.click(
+        await screen.findByRole('option', { name: /\/ second$/ })
+      )
+      expect(editor.getByRole('textbox', { name: /Unit price/ })).toHaveValue(
+        basePrice
+      )
+      expect(
+        await editor.findByRole('button', {
+          name: '4 tiers · 1 priced separately',
+        })
+      ).toBeVisible()
+      await operator.click(submit)
+      if (!basePrice) {
+        const reopen = screen.getByRole('button', {
+          name: 'Edit model pricing',
+        })
+        expect(reopen).toHaveTextContent('Inherit')
+        await operator.click(reopen)
+        const saved = within(
+          screen.getByRole('group', { name: 'Edit model pricing' })
+        )
+        expect(saved.getByRole('textbox', { name: /Unit price/ })).toHaveValue(
+          ''
+        )
+        await operator.click(
+          await saved.findByRole('button', {
+            name: '4 tiers · 1 priced separately',
+          })
+        )
+        expect(
+          saved.getByRole('textbox', {
+            name: 'audio: true · resolution: 1080P',
+          })
+        ).toHaveValue('0')
+        await operator.click(saved.getByRole('button', { name: 'Apply' }))
+      }
+      expect(api.put).not.toHaveBeenCalled()
+      await operator.click(screen.getByRole('button', { name: 'Save changes' }))
+      await waitFor(() =>
+        expect(api.put).toHaveBeenCalledWith(
+          '/api/user/42/group-config',
+          expect.objectContaining({
+            discounts: { default: 0.8 },
+            model_discounts: {},
+            model_prices: {
+              default: {
+                movie: {
+                  unit: 'second',
+                  ...(basePrice ? { price: 0.2 } : {}),
+                  tiers: [
+                    {
+                      when: { resolution: '1080P', audio: 'true' },
+                      price: 0,
+                    },
+                  ],
+                },
               },
             },
-          },
-        })
+          })
+        )
       )
-    )
-  })
+    }
+  )
 
   it('restores image prices, clears a tier to inherit and replaces the fixed price with a ratio', async () => {
     const configured = {
@@ -591,7 +634,7 @@ describe('User group quick configuration', () => {
       screen.getByRole('group', { name: 'Edit model pricing' })
     )
     const mode = editor.getByRole('combobox', { name: 'Pricing mode' })
-    expect(mode).toHaveValue('image')
+    expect(mode).toHaveTextContent(/\/ image$/)
     await operator.click(
       await editor.findByRole('button', {
         name: '2 tiers · 1 priced separately',
@@ -603,7 +646,8 @@ describe('User group quick configuration', () => {
     expect(
       editor.getByRole('button', { name: '2 tiers · 0 priced separately' })
     ).toBeVisible()
-    await operator.selectOptions(mode, 'ratio')
+    await operator.click(mode)
+    await operator.click(await screen.findByRole('option', { name: 'Ratio' }))
     fireEvent.change(editor.getByRole('spinbutton', { name: 'Ratio' }), {
       target: { value: '0.7' },
     })

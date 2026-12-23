@@ -64,8 +64,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { ModelRoutingOverridesEditor } from '@/features/channels/components/model-routing-overrides-editor'
-import { ModelPricingPanel } from '@/features/model-pricing/model-pricing-panel'
+import { ModelPriceManagement } from '@/features/model-pricing/model-price-management'
 import {
   requireServerSuccess,
   createServerError,
@@ -117,7 +116,10 @@ export function ModelMutateDrawer(props: {
   const [pricingVisited, setPricingVisited] = useState(
     props.initialSection === 'pricing'
   )
-  const [pricingDirty, setPricingDirty] = useState(false)
+  const [retailDirty, setRetailDirty] = useState(false)
+  const [connectionsDirty, setConnectionsDirty] = useState(false)
+  const [connectionsVisited, setConnectionsVisited] = useState(false)
+  const pricingDirty = retailDirty || connectionsDirty
   const [requestPolicyDirty, setRequestPolicyDirty] = useState(false)
   const [requestPolicyVisited, setRequestPolicyVisited] = useState(false)
   const [pendingPricingName, setPendingPricingName] = useState<string | null>(
@@ -152,13 +154,17 @@ export function ModelMutateDrawer(props: {
     enabled: props.open && isEditing,
   })
   const savedModel = modelQuery.data ?? currentRow
+  const selectedModelName =
+    savedModel?.name_rule === 0 ? savedModel.model_name : pricingName
 
   useEffect(() => {
     if (!props.open) return
     setSection(props.initialSection ?? 'metadata')
     setPricingVisited(props.initialSection === 'pricing')
     setPricingName('')
-    setPricingDirty(false)
+    setRetailDirty(false)
+    setConnectionsDirty(false)
+    setConnectionsVisited(false)
     setRequestPolicyDirty(false)
     setRequestPolicyVisited(false)
     setPendingPricingName(null)
@@ -282,6 +288,7 @@ export function ModelMutateDrawer(props: {
             onValueChange={(value) => {
               setSection(value)
               if (value === 'pricing') setPricingVisited(true)
+              if (value === 'connections') setConnectionsVisited(true)
               if (value === 'parameters') setRequestPolicyVisited(true)
             }}
             className='shrink-0 px-4'
@@ -704,54 +711,50 @@ export function ModelMutateDrawer(props: {
               </SheetFooter>
             </>
           )}
+          {props.open &&
+            savedModel &&
+            savedModel.name_rule !== 0 &&
+            (section === 'pricing' || section === 'connections') && (
+              <div className='space-y-2 p-4'>
+                <p className='text-muted-foreground text-sm'>
+                  {t(
+                    'Select a concrete model to configure pricing. Metadata matching does not propagate prices.'
+                  )}
+                </p>
+                <Combobox
+                  value={pricingName}
+                  onValueChange={(value) => {
+                    if (pricingDirty) {
+                      setPendingPricingName(value ?? '')
+                      setCloseConfirm(true)
+                    } else {
+                      setPricingName(value ?? '')
+                    }
+                  }}
+                  options={(savedModel.matched_models ?? []).map((name) => ({
+                    value: name,
+                    label: name,
+                  }))}
+                  aria-label={t('Select model')}
+                  className='w-full'
+                  placeholder={t('Select model')}
+                />
+              </div>
+            )}
           {props.open && pricingVisited && savedModel && (
             <div
+              hidden={section !== 'pricing'}
               className={
                 section === 'pricing'
                   ? 'flex min-h-0 flex-1 flex-col'
                   : 'hidden'
               }
             >
-              {savedModel.name_rule !== 0 && (
-                <div className='space-y-2 p-4'>
-                  <p className='text-muted-foreground text-sm'>
-                    {t(
-                      'Select a concrete model to configure pricing. Metadata matching does not propagate prices.'
-                    )}
-                  </p>
-                  <Combobox
-                    value={pricingName}
-                    onValueChange={(value) => {
-                      if (pricingDirty) {
-                        setPendingPricingName(value ?? '')
-                        setCloseConfirm(true)
-                      } else {
-                        setPricingName(value ?? '')
-                      }
-                    }}
-                    options={(savedModel.matched_models ?? []).map((name) => ({
-                      value: name,
-                      label: name,
-                    }))}
-                    aria-label={t('Select model')}
-                    className='w-full'
-                    placeholder={t('Select model')}
-                  />
-                </div>
-              )}
-              {(savedModel.name_rule === 0 || pricingName) && (
-                <ModelPricingPanel
-                  onDirtyChange={setPricingDirty}
-                  key={
-                    savedModel.name_rule === 0
-                      ? savedModel.model_name
-                      : pricingName
-                  }
-                  modelName={
-                    savedModel.name_rule === 0
-                      ? savedModel.model_name
-                      : pricingName
-                  }
+              {selectedModelName && (
+                <ModelPriceManagement
+                  onDirtyChange={setRetailDirty}
+                  key={selectedModelName}
+                  modelName={selectedModelName}
                 />
               )}
             </div>
@@ -773,14 +776,22 @@ export function ModelMutateDrawer(props: {
               </Suspense>
             </div>
           )}
-          {props.open && section === 'connections' && savedModel && (
-            <div className='min-h-0 flex-1 overflow-auto'>
-              <ModelConnections model={savedModel} />
-              {savedModel.name_rule === 0 && (
-                <div className='p-4'>
-                  <ModelRoutingOverridesEditor model={savedModel.model_name} />
-                </div>
-              )}
+          {props.open && connectionsVisited && savedModel && (
+            <div
+              hidden={section !== 'connections'}
+              className={
+                section === 'connections'
+                  ? 'min-h-0 flex-1 overflow-auto'
+                  : 'hidden'
+              }
+            >
+              <ModelConnections
+                key={selectedModelName}
+                model={savedModel}
+                modelName={selectedModelName}
+                onDirtyChange={setConnectionsDirty}
+                active={section === 'connections'}
+              />
             </div>
           )}
         </SheetContent>
@@ -796,7 +807,8 @@ export function ModelMutateDrawer(props: {
           if (pendingPricingName !== null) {
             setPricingName(pendingPricingName)
             setPendingPricingName(null)
-            setPricingDirty(false)
+            setRetailDirty(false)
+            setConnectionsDirty(false)
           } else {
             props.onOpenChange(false)
           }

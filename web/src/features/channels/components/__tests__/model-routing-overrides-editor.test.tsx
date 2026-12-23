@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider, initReactI18next } from 'react-i18next'
 import { afterEach, describe, expect, test, vi } from 'vitest'
@@ -122,6 +123,26 @@ afterEach(() => {
 })
 
 describe('model routing overrides editor', () => {
+  test('aligns channel cost, priority, weight and capacity controls even with extra usage lines', async () => {
+    installRoutingFixture()
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+    renderEditor()
+    const channel = await screen.findByRole('row', { name: /Enabled channel/ })
+    expect(channel).toHaveClass('[&>td]:align-top')
+    expect(screen.getByText('Enabled channel')).toHaveClass(
+      'min-h-8',
+      'items-center'
+    )
+    expect(screen.getByText('Reserved 200')).toBeVisible()
+    expect(
+      screen.getByRole('button', {
+        name: 'Conditional pricing · Enabled channel',
+      })
+    ).toBeVisible()
+  })
+
   test('shows live usage, pending tokens and available capacity against saved limits while editing', async () => {
     installRoutingFixture()
     useAuthStore
@@ -171,7 +192,10 @@ describe('model routing overrides editor', () => {
       screen.getByLabelText('Upstream cost discount · Enabled channel'),
       { target: { value: '0.5' } }
     )
-    fireEvent.change(mode, { target: { value: 'per_second' } })
+    const user = userEvent.setup()
+    expect(mode).toHaveTextContent('Discount ratio')
+    await user.click(mode)
+    await user.click(await screen.findByRole('option', { name: 'Per Second' }))
     const amount = screen.getByLabelText('Unit price (€) · Enabled channel')
     expect(amount).toHaveValue(null)
     const save = screen.getByRole('button', { name: 'Save routing overrides' })
@@ -186,6 +210,7 @@ describe('model routing overrides editor', () => {
             expect.objectContaining({
               cost_unit_override: 'per_second',
               cost_price_override: 0.125,
+              preserve_routing: true,
               cost_discount_override: null,
             }),
           ],

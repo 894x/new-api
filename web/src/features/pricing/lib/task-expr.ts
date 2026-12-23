@@ -370,7 +370,7 @@ function generateTaskTierCall(
   return `tier(${JSON.stringify(tier.label)}, ${generateTaskTierBody(tier, numberFields)})`
 }
 
-function generateTaskCondition(
+export function generateTaskCondition(
   conditions: TaskVisualCondition[],
   schema: BillingUsageSchema
 ): string {

@@ -107,6 +107,17 @@ function renderSettingsSidebar({
   return router
 }
 
+it('keeps group pricing in billing settings and offers channel costs only from models', async () => {
+  vi.spyOn(api, 'get').mockRejectedValue(new Error('Offline'))
+  renderSettingsSidebar({ path: '/system-settings/billing/group-pricing' })
+  expect(
+    await screen.findByRole('link', { name: 'Group Pricing' })
+  ).toBeVisible()
+  expect(
+    screen.queryByRole('link', { name: 'Channel costs' })
+  ).not.toBeInTheDocument()
+})
+
 it('keeps the main navigation when opening a settings page and returning to channels', async () => {
   vi.spyOn(api, 'get').mockRejectedValue(new Error('Offline'))
   const user = userEvent.setup()

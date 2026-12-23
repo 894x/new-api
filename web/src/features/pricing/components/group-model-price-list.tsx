@@ -43,15 +43,18 @@ export function GroupModelPriceList(props: {
         const group = props.selectedGroup === price.group ? '' : price.group
         const base =
           price.resolution ||
-          (!group || price.tiers?.length ? t('Default') : '')
+          (!group || price.tiers?.length ? t('Base Price') : '')
         const rows = [
-          { label: base, amount: price.price },
+          ...(price.price_unset
+            ? []
+            : [{ label: base, amount: price.price, unit: price.unit }]),
           ...(price.tiers ?? []).map((tier) => ({
             label: fixedPriceConditions(tier.when),
             amount: tier.price,
+            unit: tier.unit ?? price.unit,
           })),
         ]
-        return rows.map(({ label, amount }, index) => (
+        return rows.map(({ label, amount, unit }, index) => (
           <div
             key={JSON.stringify([price.group, price.resolution, index])}
             className='grid grid-cols-1 items-baseline gap-x-3 @min-[16rem]:grid-cols-[minmax(0,1fr)_auto]'
@@ -60,8 +63,7 @@ export function GroupModelPriceList(props: {
               {[group, label].filter(Boolean).join(' · ')}
             </dt>
             <dd className='shrink-0 tabular-nums'>
-              {formatTaskUsageUnitPrice(amount, options)} ·{' '}
-              {unitLabels[price.unit]}
+              {formatTaskUsageUnitPrice(amount, options)} · {unitLabels[unit]}
             </dd>
           </div>
         ))

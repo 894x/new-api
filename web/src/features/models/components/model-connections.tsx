@@ -22,69 +22,92 @@ import { StaticDataTable } from '@/components/data-table'
 import { EmptyState } from '@/components/empty-state'
 import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge } from '@/components/status-badge'
+import { ModelRoutingOverridesEditor } from '@/features/channels/components/model-routing-overrides-editor'
+import {
+  ADMIN_PERMISSION_ACTIONS,
+  ADMIN_PERMISSION_RESOURCES,
+  hasPermission,
+} from '@/lib/admin-permissions'
+import { useAuthStore } from '@/stores/auth-store'
 
 import type { Model } from '../types'
 import { ModelSquareStatus } from './model-square-status'
 
-export function ModelConnections(props: { model: Model }) {
+export function ModelConnections(props: {
+  model: Model
+  modelName: string
+  active: boolean
+  onDirtyChange: (dirty: boolean) => void
+}) {
   const { t } = useTranslation()
+  const canReadChannels = useAuthStore((state) =>
+    hasPermission(
+      state.auth.user,
+      ADMIN_PERMISSION_RESOURCES.CHANNEL,
+      ADMIN_PERMISSION_ACTIONS.READ
+    )
+  )
   return (
-    <div className='min-h-0 flex-1 space-y-6 overflow-auto p-4'>
+    <div className='min-w-0 space-y-4 p-4'>
       <p className='text-muted-foreground text-sm'>
         {t(
           'Channel availability and group access are derived from enabled channels. Importing metadata does not create a callable channel.'
         )}
       </p>
       <ModelSquareStatus model={props.model} detail />
-      <section className='space-y-3'>
-        <h3 className='font-medium'>{t('Bound Channels')}</h3>
-        {props.model.bound_channels?.length ? (
-          <StaticDataTable
-            data={props.model.bound_channels}
-            columns={[
-              {
-                id: 'name',
-                header: t('Channel'),
-                cell: (channel) => channel.name,
-              },
-              {
-                id: 'type',
-                header: t('Type'),
-                cell: (channel) => channel.type,
-              },
-            ]}
-          />
-        ) : (
-          <EmptyState title={t('No available channels')} />
-        )}
-      </section>
-      <section className='space-y-3'>
-        <h3 className='font-medium'>{t('Enable Groups')}</h3>
-        <div className='flex flex-wrap gap-2'>
-          {props.model.enable_groups?.map((group) => (
-            <GroupBadge key={group} group={group} />
-          ))}
-          {!props.model.enable_groups?.length && (
-            <span className='text-muted-foreground text-sm'>
-              {t('No enabled groups')}
-            </span>
+      {(!props.modelName || !canReadChannels) && (
+        <section className='space-y-3'>
+          <h3 className='font-medium'>{t('Bound Channels')}</h3>
+          {props.model.bound_channels?.length ? (
+            <StaticDataTable
+              data={props.model.bound_channels}
+              columns={[
+                {
+                  id: 'name',
+                  header: t('Channel'),
+                  cell: (channel) => channel.name,
+                },
+                {
+                  id: 'type',
+                  header: t('Type'),
+                  cell: (channel) => channel.type,
+                },
+              ]}
+            />
+          ) : (
+            <EmptyState title={t('No available channels')} />
           )}
-        </div>
-      </section>
-      <section className='space-y-3'>
-        <h3 className='font-medium'>{t('Supported endpoints')}</h3>
-        <div className='flex flex-wrap gap-2'>
-          {props.model.supported_endpoints?.map((endpoint) => (
-            <StatusBadge key={endpoint} variant='neutral' label={endpoint} />
-          ))}
-          {!props.model.supported_endpoints?.length && (
-            <span className='text-muted-foreground text-sm'>
-              {t('No endpoints inferred from channels')}
-            </span>
-          )}
-        </div>
-      </section>
-      {props.model.name_rule !== 0 && (
+        </section>
+      )}
+      <div className='grid gap-3 sm:grid-cols-2'>
+        <section className='space-y-2'>
+          <h3 className='font-medium'>{t('Enable Groups')}</h3>
+          <div className='flex flex-wrap gap-2'>
+            {props.model.enable_groups?.map((group) => (
+              <GroupBadge key={group} group={group} />
+            ))}
+            {!props.model.enable_groups?.length && (
+              <span className='text-muted-foreground text-sm'>
+                {t('No enabled groups')}
+              </span>
+            )}
+          </div>
+        </section>
+        <section className='space-y-2'>
+          <h3 className='font-medium'>{t('Supported endpoints')}</h3>
+          <div className='flex flex-wrap gap-2'>
+            {props.model.supported_endpoints?.map((endpoint) => (
+              <StatusBadge key={endpoint} variant='neutral' label={endpoint} />
+            ))}
+            {!props.model.supported_endpoints?.length && (
+              <span className='text-muted-foreground text-sm'>
+                {t('No endpoints inferred from channels')}
+              </span>
+            )}
+          </div>
+        </section>
+      </div>
+      {props.model.name_rule !== 0 && !props.modelName && (
         <section className='space-y-3'>
           <h3 className='font-medium'>{t('Matched models')}</h3>
           <div className='flex flex-wrap gap-2'>
@@ -93,6 +116,14 @@ export function ModelConnections(props: { model: Model }) {
             ))}
           </div>
         </section>
+      )}
+      {props.modelName && canReadChannels && (
+        <ModelRoutingOverridesEditor
+          model={props.modelName}
+          active={props.active}
+          showAllInitially
+          onDirtyChange={props.onDirtyChange}
+        />
       )}
     </div>
   )

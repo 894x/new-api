@@ -18,7 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
-export const groupModelPriceSchema = z.object({
+import { fixedModelPriceSchema } from './group-model-special-ratios'
+
+export const groupModelPriceSchema = fixedModelPriceSchema.extend({
   group: z
     .string()
     .trim()
@@ -29,8 +31,6 @@ export const groupModelPriceSchema = z.object({
     .string()
     .regex(/^(?:[1-9][0-9]{2,3}p|[1-9][0-9]?k)?$/)
     .optional(),
-  unit: z.enum(['request', 'second']),
-  price: z.number().finite().nonnegative(),
 })
 
 export const groupModelPricesSchema = z
@@ -43,3 +43,6 @@ export const groupModelPricesSchema = z
   })
 
 export type GroupModelPrice = z.infer<typeof groupModelPriceSchema>
+export type GroupModelPriceDraft = Omit<GroupModelPrice, 'price'> & {
+  price: number | null
+}

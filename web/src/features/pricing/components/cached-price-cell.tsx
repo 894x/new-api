@@ -30,6 +30,7 @@ import {
 } from '../lib/dynamic-price'
 import {
   catalogPricingModel,
+  getGroupPricing,
   isModelPriceUnset,
   isTokenBasedModel,
 } from '../lib/model-helpers'
@@ -37,10 +38,36 @@ import { formatPrice, stripTrailingZeros } from '../lib/price'
 import type { PricingModel } from '../types'
 import type { ModelPriceCellOptions } from './model-price-cell'
 
-export function CachedPriceCell(props: {
+type CachedPriceCellProps = {
   model: PricingModel
   options: ModelPriceCellOptions
-}) {
+}
+
+export function CachedPriceCell(props: CachedPriceCellProps) {
+  const { model, options } = props
+  const { prices, inherited } = getGroupPricing(model, options.selectedGroup)
+  if (!prices.length) return <BaseCachedPriceCell {...props} />
+  if (!inherited.length || (!model.billing_expr && model.cache_ratio == null)) {
+    return <span className='text-muted-foreground/30 text-xs'>—</span>
+  }
+  return (
+    <div className='min-w-0 space-y-2'>
+      {inherited.map((group) => (
+        <div key={group} className='min-w-0'>
+          <span className='text-muted-foreground text-xs break-words'>
+            {group}
+          </span>
+          <BaseCachedPriceCell
+            model={model}
+            options={{ ...options, selectedGroup: group }}
+          />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function BaseCachedPriceCell(props: CachedPriceCellProps) {
   const { t } = useTranslation()
   const {
     tokenUnit = DEFAULT_TOKEN_UNIT,
@@ -79,15 +106,7 @@ export function CachedPriceCell(props: {
     ]
   )
 
-  if (
-    isModelPriceUnset(model) ||
-    model.group_model_prices?.some(
-      (price) =>
-        !selectedGroup ||
-        selectedGroup === 'all' ||
-        selectedGroup === price.group
-    )
-  ) {
+  if (isModelPriceUnset(model)) {
     return <span className='text-muted-foreground/30 text-xs'>—</span>
   }
 

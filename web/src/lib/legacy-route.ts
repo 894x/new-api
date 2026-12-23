@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 const legacyOrigin = 'https://legacy-route.invalid'
 
 const legacyConsoleRoutes: Record<string, string> = {
+  '/system-settings/billing/model-pricing': '/models/metadata',
   '/console': '/dashboard',
   '/console/models': '/models',
   '/console/deployment': '/models/deployments',
@@ -40,7 +41,7 @@ const legacySettingsTabs: Record<string, string> = {
   chats: '/system-settings/content/chat',
   drawing: '/system-settings/content/drawing',
   payment: '/system-settings/billing/payment',
-  ratio: '/system-settings/billing/model-pricing',
+  ratio: '/models/metadata',
   ratelimit: '/system-settings/security/rate-limit',
   models: '/system-settings/models/global',
   'model-deployment': '/system-settings/models/model-deployment',

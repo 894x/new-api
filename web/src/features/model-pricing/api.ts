@@ -24,7 +24,6 @@ import {
 } from '@tanstack/react-query'
 import { t } from 'i18next'
 
-import { pluginExpressionsEqual } from '@/features/pricing/lib/plugin-pricing'
 import type {
   BillingUsageSchema,
   BillingUsageExample,
@@ -49,20 +48,8 @@ export type ModelPricingDescription = {
   cache_write_mode?: CacheWriteMode
 }
 
-export type ModelPricingPluginVariant = {
-  plugin_key: string
-  plugin_name: string
-  icon?: string
-  usage_schema: BillingUsageSchema
-  usage_examples?: BillingUsageExample[]
-  configured: string
-  effective: string
-  compatible: boolean
-  stale?: boolean
-}
-
 export type ModelPricingEntry = ModelPricingDescription & {
-  plugin_variants?: ModelPricingPluginVariant[]
+  usage_examples?: BillingUsageExample[]
   model_name: string
   version: string
   configured: PricingValues
@@ -79,6 +66,7 @@ export type ModelPricingChange = {
   expected_version: string
   pricing: PricingValues
   reset?: boolean
+  retail_only?: boolean
 }
 
 export type ModelPricingConversion = Partial<ModelPricingDescription> & {
@@ -151,6 +139,7 @@ export async function invalidateModelPricing(client: QueryClient) {
     client.invalidateQueries({ queryKey: ['model-pricing-preview'] }),
     client.invalidateQueries({ queryKey: ['system-options'] }),
     client.invalidateQueries({ queryKey: ['pricing'] }),
+    client.invalidateQueries({ queryKey: ['token-cost-pricing'] }),
     client.invalidateQueries({ queryKey: ['models'] }),
   ])
 }
@@ -187,14 +176,16 @@ export function buildPricingChanges(
   for (const name of new Set([...previous.keys(), ...next.keys()])) {
     const oldValues = previous.get(name) ?? {}
     const newValues = next.get(name) ?? {}
-    const dirty = PRICING_KEYS.filter((key) =>
-      key === 'billing_setting.plugin_billing_expr'
-        ? !pluginExpressionsEqual(oldValues[key], newValues[key])
-        : oldValues[key] !== newValues[key]
+    const dirty = PRICING_KEYS.filter(
+      (key) => oldValues[key] !== newValues[key]
     )
     if (!dirty.length) continue
     const entry = entries.get(name)
-    const pricing = { ...entry?.configured }
+    const pricing: PricingValues = {}
+    for (const key of PRICING_KEYS) {
+      const saved = entry?.configured[key]
+      if (saved !== undefined) pricing[key] = saved
+    }
     for (const key of dirty) {
       delete pricing[key]
       if (newValues[key] !== undefined) {
@@ -207,6 +198,8 @@ export function buildPricingChanges(
         newValues['billing_setting.billing_expr']
     }
     changes.push({
+      // Older servers need this flag to leave archived supplier data intact.
+      retail_only: true,
       model_name: name,
       expected_version: entry?.version ?? snapshot.empty_version,
       pricing,

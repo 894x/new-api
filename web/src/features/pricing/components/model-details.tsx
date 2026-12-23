@@ -759,9 +759,7 @@ export function PriceSection(props: {
           </div>
         ) : (
           <p className='text-muted-foreground text-sm'>
-            {dynamicSummary.hasUnconfiguredProviders
-              ? t('Not configured')
-              : t('Dynamic Pricing')}
+            {t('Dynamic Pricing')}
           </p>
         )}
         {dynamicSummary.secondaryEntries.length > 0 && (

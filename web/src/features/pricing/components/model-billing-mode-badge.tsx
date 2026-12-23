@@ -23,10 +23,12 @@ import { cn } from '@/lib/utils'
 
 import { getBillingModeLabelKey } from '../lib/billing-mode'
 import { isDynamicPricingModel } from '../lib/dynamic-price'
+import { getGroupPricing } from '../lib/model-helpers'
 import type { PricingModel } from '../types'
 
 interface ModelBillingModeBadgeProps {
   model: PricingModel
+  selectedGroup?: string
   appearance?: 'default' | 'caption'
   className?: string
 }
@@ -34,11 +36,29 @@ interface ModelBillingModeBadgeProps {
 export function ModelBillingModeBadge(props: ModelBillingModeBadgeProps) {
   const { t } = useTranslation()
   const labelKey = getBillingModeLabelKey(props.model)
-  const label = t(labelKey)
+  const { prices, inherited } = getGroupPricing(
+    props.model,
+    props.selectedGroup
+  )
+  let label = t(labelKey)
+  if (prices.length) {
+    const unit = prices[0].unit
+    if (inherited.length || prices.some((price) => price.unit !== unit)) {
+      label = t('Pricing by Group')
+    } else {
+      label = {
+        image: t('Per image'),
+        second: t('Per second'),
+        request: t('Per Request'),
+      }[unit]
+    }
+  }
   const isCaption = props.appearance === 'caption'
   let variant: StatusVariant = 'purple'
 
-  if (isDynamicPricingModel(props.model)) {
+  if (prices.length) {
+    variant = 'purple'
+  } else if (isDynamicPricingModel(props.model)) {
     variant = 'warning'
   } else if (labelKey === 'Token-based') {
     variant = 'info'

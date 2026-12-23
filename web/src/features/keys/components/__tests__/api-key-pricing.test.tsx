@@ -122,6 +122,28 @@ it('does not show provider rates or a fallback amount for a task without public 
   expect(screen.getAllByText('Not configured').length).toBeGreaterThan(0)
 })
 
+it('uses the quoted Key group price without a conflicting base price or group multiplier', () => {
+  renderPrice({
+    id: 5,
+    model_name: 'group-image',
+    quota_type: 1,
+    model_price: 7.5,
+    model_ratio: 1,
+    completion_ratio: 1,
+    enable_groups: ['default'],
+    group_ratio: { default: 3 },
+    group_model_prices: [
+      { group: 'default', model: 'group-image', unit: 'image', price: 0.08 },
+    ],
+  })
+
+  expect(screen.getByText(/Group Pricing/)).toBeVisible()
+  expect(screen.getByText(/0\.08.*Per image/)).toBeVisible()
+  expect(
+    screen.queryByText(/3x|Group ratio|Base Price|7\.5|0\.24/)
+  ).not.toBeInTheDocument()
+})
+
 it('shows the customer image price and overrides without applying a ratio again', () => {
   renderPrice({
     id: 4,
@@ -139,16 +161,51 @@ it('shows the customer image price and overrides without applying a ratio again'
         model: 'image',
         unit: 'image',
         price: 0.15,
-        tiers: [{ when: { size: '1024x1024', quality: 'high' }, price: 0.21 }],
+        tiers: [
+          { when: { size: '1024x1024', quality: 'high' }, price: 0.21 },
+          {
+            when: { size: 'auto', quality: 'low' },
+            price: 0.19,
+            unit: 'request',
+          },
+        ],
       },
     ],
   })
 
   expect(screen.getByText(/Fixed price/)).toBeVisible()
-  expect(
-    screen.queryByText(/0.5x|Group ratio|Base Price/)
-  ).not.toBeInTheDocument()
+  expect(screen.queryByText(/0\.5x|Group ratio|7\.5/)).not.toBeInTheDocument()
+  expect(screen.getByText('default · Base Price')).toBeVisible()
+  expect(screen.queryByText('Base Price')).not.toBeInTheDocument()
   expect(screen.getByText(/0\.15.*Per image/)).toBeVisible()
   expect(screen.getByText(/quality: high · size: 1024x1024/)).toBeVisible()
   expect(screen.getByText(/0\.21.*Per image/)).toBeVisible()
+  expect(screen.getByText(/0\.19.*Per request/)).toBeVisible()
+})
+
+it('does not advertise omitted base prices as free on a customer quote', () => {
+  renderPrice({
+    id: 6,
+    model_name: 'video',
+    quota_type: 1,
+    model_price: 7.5,
+    model_ratio: 1,
+    completion_ratio: 1,
+    enable_groups: ['default'],
+    group_ratio: { default: 0.5 },
+    group_model_prices: [
+      {
+        group: 'default',
+        model: 'video',
+        unit: 'second',
+        price: 0,
+        price_unset: true,
+        customer_fixed: true,
+        tiers: [{ when: { resolution: '720P' }, price: 0.4 }],
+      },
+    ],
+  })
+  expect(screen.getAllByText(/Per second/)).toHaveLength(1)
+  expect(screen.getByText(/0\.4.*Per second/)).toBeVisible()
+  expect(screen.getByText(/resolution: 720P/)).toBeVisible()
 })

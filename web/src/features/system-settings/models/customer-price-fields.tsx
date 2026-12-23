@@ -27,7 +27,13 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 import { Label } from '@/components/ui/label'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import {
   formatPricingAmount,
   type PricingCurrency,
@@ -59,7 +65,9 @@ function conditionKey(when: Record<string, string>) {
 
 export function CustomerPriceFields(props: {
   modelField: ReactNode
-  ratioField: ReactNode
+  ratioField?: ReactNode
+  availableUnits?: FixedModelPrice['unit'][]
+  expandTiers?: boolean
   value: CustomerPriceDraft
   currency: PricingCurrency
   schema: BillingUsageSchema
@@ -67,8 +75,9 @@ export function CustomerPriceFields(props: {
 }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(!!props.expandTiers)
   const { unit, price, tiers } = props.value
+  const customerOverride = props.ratioField !== undefined
   const combinations =
     unit !== 'ratio' && Object.keys(props.schema).length
       ? getTaskEnumCombinations(props.schema)
@@ -90,10 +99,10 @@ export function CustomerPriceFields(props: {
           <div className='min-w-0'>
             <PricingAmountInput
               aria-label={t('Unit price ({{currency}})', { currency })}
-              className='min-w-0 tabular-nums'
+              className='h-9 min-w-0 tabular-nums'
               currency={props.currency}
-              placeholder='0.0000'
-              required
+              placeholder={customerOverride ? t('Inherit') : '0.0000'}
+              required={!customerOverride || tiers.length === 0}
               value={price}
               onChange={(next) =>
                 props.onChange({ ...props.value, price: next })
@@ -101,33 +110,41 @@ export function CustomerPriceFields(props: {
             />
           </div>
         )}
-        <NativeSelect
-          className='max-w-40 min-w-24'
-          aria-label={t('Pricing mode')}
+        <Select<CustomerPriceDraft['unit']>
           value={unit}
-          onChange={(event) => {
-            const next = event.target.value
-            if (
-              next === 'ratio' ||
-              next === 'second' ||
-              next === 'image' ||
-              next === 'request'
-            ) {
+          onValueChange={(next) => {
+            if (next && next !== unit) {
               props.onChange({ ...props.value, unit: next })
             }
           }}
         >
-          <NativeSelectOption value='ratio'>{t('Ratio')}</NativeSelectOption>
-          <NativeSelectOption value='request'>
-            {t('{{currency}} / request', { currency })}
-          </NativeSelectOption>
-          <NativeSelectOption value='second'>
-            {t('{{currency}} / second', { currency })}
-          </NativeSelectOption>
-          <NativeSelectOption value='image'>
-            {t('{{currency}} / image', { currency })}
-          </NativeSelectOption>
-        </NativeSelect>
+          <SelectTrigger
+            className='max-w-40 min-w-24 data-[size=default]:h-9'
+            aria-label={t('Pricing mode')}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align='end'>
+            {customerOverride && (
+              <SelectItem value='ratio'>{t('Ratio')}</SelectItem>
+            )}
+            <SelectItem value='request'>
+              {t('{{currency}} / request', { currency })}
+            </SelectItem>
+            {(!props.availableUnits ||
+              props.availableUnits.includes('second')) && (
+              <SelectItem value='second'>
+                {t('{{currency}} / second', { currency })}
+              </SelectItem>
+            )}
+            {(!props.availableUnits ||
+              props.availableUnits.includes('image')) && (
+              <SelectItem value='image'>
+                {t('{{currency}} / image', { currency })}
+              </SelectItem>
+            )}
+          </SelectContent>
+        </Select>
       </div>
       {combinations.length > 0 && (
         <Collapsible open={open} onOpenChange={setOpen}>
@@ -169,7 +186,10 @@ export function CustomerPriceFields(props: {
                     className='tabular-nums'
                     value={custom ? String(custom.price) : ''}
                     placeholder={
-                      formatPricingAmount(price, props.currency) || t('Inherit')
+                      customerOverride
+                        ? t('Inherit')
+                        : formatPricingAmount(price, props.currency) ||
+                          t('Inherit')
                     }
                     onChange={(next) => {
                       const updated = new Map(overrides)
@@ -187,10 +207,10 @@ export function CustomerPriceFields(props: {
           </CollapsibleContent>
         </Collapsible>
       )}
-      {unit !== 'ratio' && (
+      {unit !== 'ratio' && customerOverride && (
         <p className='text-muted-foreground text-xs'>
           {t(
-            'Fixed prices replace all ratios. Leave a tier blank to use the base price. Enter 0 for free.'
+            'A blank tier uses the matching model tier, then the customer base price, then the model base price. Customer prices are final. Enter 0 for free.'
           )}
         </p>
       )}

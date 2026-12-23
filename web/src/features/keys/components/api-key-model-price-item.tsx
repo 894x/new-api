@@ -50,14 +50,15 @@ export function ApiKeyModelPriceItem(props: ApiKeyModelPriceItemProps) {
   const { t } = useTranslation()
   const model = catalogPricingModel(props.entry.model)
   const groupRatio = model.group_ratio || props.pricing.groupRatio
-  const fixedGroups = new Set(
-    model.group_model_prices
-      ?.filter((price) => price.customer_fixed)
-      .map((price) => price.group)
+  const directGroups = new Map(
+    model.group_model_prices?.map((price) => [
+      price.group,
+      price.customer_fixed,
+    ])
   )
   const showBasePrice =
     !isModelPriceUnset(model) &&
-    props.entry.groups.some((group) => !fixedGroups.has(group))
+    props.entry.groups.some((group) => !directGroups.has(group))
   return (
     <AccordionItem value={model.model_name}>
       <AccordionTrigger className='gap-3 py-4'>
@@ -65,14 +66,17 @@ export function ApiKeyModelPriceItem(props: ApiKeyModelPriceItemProps) {
           <span className='font-mono break-all'>{model.model_name}</span>
           <span className='flex flex-wrap gap-1.5'>
             {props.entry.groups.map((group) => {
-              if (fixedGroups.has(group)) {
+              if (directGroups.has(group)) {
                 return (
                   <Badge
                     key={group}
                     variant='secondary'
                     className='h-auto max-w-full break-all whitespace-normal'
                   >
-                    {group} · {t('Fixed price')}
+                    {group} ·{' '}
+                    {directGroups.get(group)
+                      ? t('Fixed price')
+                      : t('Group Pricing')}
                   </Badge>
                 )
               }

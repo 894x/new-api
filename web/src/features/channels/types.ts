@@ -129,7 +129,7 @@ export type ModelRoutingOverridePatch = Pick<
   | 'cost_unit_override'
   | 'cost_price_override'
   | 'cost_expression_override'
->
+> & { preserve_routing?: boolean }
 
 // ============================================================================
 // Channel Settings Types

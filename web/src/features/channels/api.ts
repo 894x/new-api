@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
+
 import type {
   BillingUsageSchema,
   BillingUsageExample,
@@ -193,6 +195,26 @@ export async function getChannelCostSchema(channelId: number, model: string) {
     channelActionConfig({ params: { model } })
   )
   return requireServerSuccess(response.data).data
+}
+
+export function useChannelCostSchema(channelId: number, model: string) {
+  return useQuery({
+    queryKey: ['channels', 'cost-schema', channelId, model],
+    queryFn: async () => {
+      const schema = await getChannelCostSchema(channelId, model)
+      const usage: BillingUsageSchema = {}
+      for (const [name, field] of Object.entries(schema.usage_schema ?? {})) {
+        // Both editors use string selection keys, but expressions compare booleans.
+        usage[name] =
+          field.type === 'boolean'
+            ? { ...field, enum: ['false', 'true'] }
+            : field
+      }
+      return { ...schema, usage_schema: usage }
+    },
+    retry: false,
+    meta: { errorToast: false },
+  })
 }
 
 export async function getChannelModelRoutingOverrides(

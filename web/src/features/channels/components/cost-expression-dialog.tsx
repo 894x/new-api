@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
 import { useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -28,35 +27,31 @@ import {
 } from '@/features/pricing/lib/billing-expr'
 import { compileBillingExpression } from '@/features/pricing/lib/billing-expression/parser'
 import type { BillingUsageSchema } from '@/features/pricing/types'
-import { TaskUsagePricingEditor } from '@/features/system-settings/models/task-usage-pricing-editor'
-import { TieredPricingEditor } from '@/features/system-settings/models/tiered-pricing-editor'
+import { ModelExpressionEditor } from '@/features/system-settings/models/model-expression-editor'
 
-import { getChannelCostSchema } from '../api'
+import { useChannelCostSchema } from '../api'
+import { channelCostEditorExpression } from '../lib/channel-cost-tiers'
 import type { CostExpressionMode, ModelRoutingOverride } from '../types'
 
 export default function CostExpressionDialog(props: {
   row: ModelRoutingOverride
+  unit: string
   value: string
   onClose: () => void
   onApply: (mode: CostExpressionMode, value: string) => void
 }) {
   const { t } = useTranslation()
   const editor = useRef<HTMLDivElement>(null)
-  const [draft, setDraft] = useState(() =>
-    splitBillingExprAndRequestRules(props.value)
-  )
-  const query = useQuery({
-    queryKey: [
-      'channels',
-      'cost-schema',
-      props.row.channel_id,
-      props.row.model,
-    ],
-    queryFn: () => getChannelCostSchema(props.row.channel_id, props.row.model),
-    retry: false,
-    meta: { errorToast: false },
-  })
+  const [edited, setEdited] = useState<ReturnType<
+    typeof splitBillingExprAndRequestRules
+  > | null>(null)
+  const query = useChannelCostSchema(props.row.channel_id, props.row.model)
   const schema = query.data
+  const draft =
+    edited ??
+    splitBillingExprAndRequestRules(
+      schema ? channelCostEditorExpression(props, schema) : ''
+    )
   const expression = combineBillingExpr(
     draft.billingExpr,
     draft.requestRuleExpr
@@ -67,19 +62,16 @@ export default function CostExpressionDialog(props: {
   const editorProps = {
     ...draft,
     onBillingExprChange: (billingExpr: string) =>
-      setDraft((current) => ({ ...current, billingExpr })),
+      setEdited((current) => ({ ...(current ?? draft), billingExpr })),
     onRequestRuleExprChange: (requestRuleExpr: string) =>
-      setDraft((current) => ({ ...current, requestRuleExpr })),
+      setEdited((current) => ({ ...(current ?? draft), requestRuleExpr })),
   }
   const usage: BillingUsageSchema = {}
   for (const [name, field] of Object.entries(schema?.usage_schema ?? {})) {
-    // The shared matrix uses string selection keys. Keep the boolean type
-    // so generated expressions and the request simulator use true/false.
     usage[name] =
       field.type === 'boolean'
         ? {
             ...field,
-            enum: ['false', 'true'],
             enumLabels: { false: t('No'), true: t('Yes') },
           }
         : field
@@ -144,16 +136,13 @@ export default function CostExpressionDialog(props: {
               'This expression calculates the channel cost in USD. It does not change customer charges. Apply the draft, then save the channel settings.'
             )}
           </p>
-          {schema.mode === 'task_expr' ? (
-            <TaskUsagePricingEditor
-              {...editorProps}
-              procurement
-              usageSchema={usage}
-              usageExamples={examples}
-            />
-          ) : (
-            <TieredPricingEditor {...editorProps} modelName={props.row.model} />
-          )}
+          <ModelExpressionEditor
+            {...editorProps}
+            procurement
+            modelName={props.row.model}
+            usageSchema={schema.mode === 'task_expr' ? usage : undefined}
+            usageExamples={examples}
+          />
           {invalid && (
             <p role='alert' className='text-destructive text-sm'>
               {t('Invalid expression syntax')}

@@ -38,6 +38,7 @@ type DialogType =
   | 'create-vendor'
   | 'vendors'
   | 'price-sync'
+  | 'bulk-pricing'
   | 'update-vendor'
   | 'missing-models'
   | 'sync-wizard'

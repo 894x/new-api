@@ -39,15 +39,16 @@ import {
 import { parseTags } from '../lib/filters'
 import {
   catalogPricingModel,
+  getGroupPricing,
   isModelPriceUnset,
   isTokenBasedModel,
 } from '../lib/model-helpers'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, PriceType, TokenUnit } from '../types'
-import { GroupModelPriceList } from './group-model-price-list'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
+import { ModelPriceCell } from './model-price-cell'
 
 export type ModelCardProps = {
   model: PricingModel
@@ -118,19 +119,19 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     [model, dynamicPriceOptions, currency]
   )
   let priceSummary: ReactNode
-  const directPrices = props.model.group_model_prices?.filter(
-    (price) =>
-      !props.selectedGroup ||
-      props.selectedGroup === 'all' ||
-      props.selectedGroup === price.group
-  )
-  if (directPrices?.length) {
+  const { prices: directPrices } = getGroupPricing(model, props.selectedGroup)
+  if (directPrices.length) {
     priceSummary = (
       <div className='col-span-full'>
-        <GroupModelPriceList
-          prices={directPrices}
-          selectedGroup={props.selectedGroup}
-          options={dynamicPriceOptions}
+        <ModelPriceCell
+          model={model}
+          options={{
+            tokenUnit,
+            priceRate,
+            usdExchangeRate,
+            showRechargePrice,
+            selectedGroup: props.selectedGroup,
+          }}
         />
       </div>
     )
@@ -357,7 +358,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           aria-label={t('Pricing')}
           className='mt-auto flex min-w-0 flex-col gap-1.5 rounded-xl bg-[var(--studio-code-tray)] px-3 py-2.5'
         >
-          {!directPrices?.length && (
+          {!directPrices.length && (
             <ModelBillingModeBadge model={model} appearance='caption' />
           )}
           <div className='grid grid-cols-[repeat(auto-fit,minmax(88px,1fr))] gap-x-3 gap-y-2'>

@@ -59,6 +59,7 @@ import {
 } from '@/stores/system-config-store'
 
 import { ModelsDialogs } from '../components/models-dialogs'
+import { ModelsPrimaryButtons } from '../components/models-primary-buttons'
 import { ModelsProvider } from '../components/models-provider'
 import { ModelsTable } from '../components/models-table'
 import type { Model } from '../types'
@@ -90,6 +91,7 @@ const clients: QueryClient[] = []
 function Page() {
   return (
     <ModelsProvider>
+      <ModelsPrimaryButtons />
       <ModelsTable />
       <ModelsDialogs />
     </ModelsProvider>
@@ -129,6 +131,7 @@ async function renderList(
 ) {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 100 })
   const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/option/') return { data: { success: true, data: [] } }
     if (url === '/api/channel/model-routing-overrides') {
       return { data: { success: true, data: [] } }
     }
@@ -382,9 +385,9 @@ it('keeps prices and channel explanations readable in the mobile card and detail
     name: 'View pricing for catalog-only',
   })
   expect(within(price).getByText('1.25')).toHaveClass('whitespace-normal')
-  expect(within(price).getByText('USD / 1M tokens')).toHaveClass(
-    'whitespace-normal'
-  )
+  expect(screen.getByText('Pricing (USD)')).toBeVisible()
+  expect(price).toHaveTextContent('1M tokens')
+  expect(price).not.toHaveTextContent('USD')
   expect(screen.getByText('Channels 0 · Groups 0')).toHaveClass(
     'whitespace-normal'
   )
@@ -593,7 +596,7 @@ it.each([
     name: 'free-request',
     effective: { ModelPrice: 0 },
     catalog: { quota_type: 1, model_price: 0 },
-    text: 'Per-request0USD/request',
+    text: 'Per-request0',
   },
   {
     name: 'free-tokens',
@@ -639,9 +642,22 @@ it.each([
         }}
       />
     )
-    expect(button.textContent).toBe(
-      screen.getByRole('group', { name: 'Catalog price' }).textContent
-    )
+    const publicPrice = screen.getByRole('group', { name: 'Catalog price' })
+    expect(publicPrice.textContent?.replaceAll(/\s/g, '')).toContain(text)
+    expect(publicPrice).toHaveTextContent('USD')
+    expect(button).not.toHaveTextContent('USD')
+    if (name === 'free-request') {
+      expect(within(button).getByText('Per-request').parentElement).toHaveClass(
+        'sm:justify-between'
+      )
+    }
+    expect(
+      screen.getByRole('columnheader', { name: 'Pricing (USD)' })
+    ).toBeVisible()
+    if (name === 'tier-expression') {
+      expect(button).toHaveTextContent('2 tiers')
+      expect(publicPrice).toHaveTextContent('2 tiers')
+    }
   }
 )
 
@@ -678,9 +694,59 @@ it('shows task tier ranges in the schema unit and converts site currency only on
   })
   expect(button).toHaveTextContent(/2.8.*5.6/)
   expect(button).toHaveTextContent('/s')
-  expect(button).toHaveTextContent('CNY')
+  expect(
+    screen.getByRole('columnheader', { name: 'Pricing (CNY)' })
+  ).toBeVisible()
+  expect(button).not.toHaveTextContent('CNY')
+  expect(button).not.toHaveTextContent('seconds')
+  expect(button).toHaveTextContent('2 tiers')
   expect(button).not.toHaveTextContent('¥')
   expect(button).not.toHaveTextContent('1M tokens')
+})
+
+it('shows localized task subjects and keeps each price with its own unit', async () => {
+  await i18n.changeLanguage('zhCN')
+  await renderList([channel], {
+    pricing: [
+      {
+        model_name: channel.model_name,
+        version: 'v1',
+        configured: {},
+        effective: {
+          'billing_setting.billing_mode': 'tiered_expr',
+          'billing_setting.billing_expr':
+            'tier("base", u("input_images") * 0.5344 + u("input_video_seconds") * 0.8684)',
+        },
+        usage_schema: {
+          input_images: {
+            type: 'number',
+            unit: 'count',
+            unitLabel: { en: 'image', zh: '张' },
+            description: { en: 'Image input unit price', zh: '图片输入单价' },
+          },
+          input_video_seconds: {
+            type: 'number',
+            unit: 'second',
+            description: { en: 'Video input unit price', zh: '视频输入单价' },
+          },
+        },
+      },
+    ],
+  })
+  const button = screen.getByRole('button', { name: /channel-only.*定价/ })
+  expect(button).toHaveClass('min-w-0', 'sm:min-w-56')
+  expect(button).toHaveTextContent(/图片输入单价\s*0\.5344\/张/)
+  expect(button).toHaveTextContent(/视频输入单价\s*0\.8684\/秒/)
+  expect(button).not.toHaveTextContent('input_')
+  expect(button).not.toHaveTextContent('USD')
+  const user = userEvent.setup()
+  await user.click(button)
+  const drawer = await screen.findByRole('dialog')
+  expect(await within(drawer).findByText('0.5344/张')).toBeVisible()
+  expect(within(drawer).queryByText('input_images')).not.toBeInTheDocument()
+  expect(
+    within(drawer).queryByText('input_video_seconds')
+  ).not.toBeInTheDocument()
 })
 
 it('opens the effective expression breakdown from the price without creating metadata', async () => {
@@ -817,7 +883,7 @@ it('shades only the pinned edges that overlap other columns', async () => {
     new DOMRect(500, 0, 150, 30)
   )
   const pricing = vi.spyOn(
-    screen.getByRole('columnheader', { name: 'Pricing' }),
+    screen.getByRole('columnheader', { name: 'Pricing (USD)' }),
     'getBoundingClientRect'
   )
   const policy = vi.spyOn(
@@ -930,8 +996,8 @@ it('keeps an active visibility filter when its server result is empty', async ()
 })
 
 it.each([
-  { type: 'CUSTOM' as const, caption: '🐱 / 1M tokens' },
-  { type: 'TOKENS' as const, caption: 'USD / 1M tokens' },
+  { type: 'CUSTOM' as const, caption: '🐱' },
+  { type: 'TOKENS' as const, caption: 'USD' },
 ])(
   'uses one currency caption in $type mode without replacing prices with quota counts',
   async ({ type, caption }) => {
@@ -959,9 +1025,54 @@ it.each([
     expect(button.textContent?.replaceAll(/\s/g, '')).toContain(
       'Input0.5Output1'
     )
-    expect(within(button).getByText(caption)).toBeVisible()
-    if (type === 'CUSTOM') {
-      expect(button.textContent?.match(/🐱/g)).toHaveLength(1)
-    }
+    expect(
+      screen.getByRole('columnheader', { name: `Pricing (${caption})` })
+    ).toBeVisible()
+    expect(button).not.toHaveTextContent(caption)
+    expect(button).toHaveTextContent('1M tokens')
   }
 )
+
+it('opens bulk retail maintenance from the model list and resets only retail rates', async () => {
+  const user = userEvent.setup()
+  const model = {
+    model_name: channel.model_name,
+    version: 'v1',
+    configured: {
+      ModelPrice: 1,
+      'billing_setting.plugin_billing_expr': { beta: '2' },
+    },
+    effective: { ModelPrice: 1 },
+  }
+  await renderList([channel], { pricing: [model] })
+  const patch = vi
+    .spyOn(api, 'patch')
+    .mockResolvedValue({ data: { success: true } })
+  await user.click(screen.getByRole('button', { name: 'Open menu' }))
+  await user.click(
+    await screen.findByRole('menuitem', { name: 'Bulk retail pricing' })
+  )
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Bulk retail pricing',
+  })
+  expect(
+    await within(dialog).findByRole('tab', { name: 'Tool prices' })
+  ).toBeVisible()
+  await user.click(
+    await within(dialog).findByRole('button', { name: 'Reset prices' })
+  )
+  await user.click(await screen.findByRole('button', { name: 'Reset' }))
+  await waitFor(() =>
+    expect(patch).toHaveBeenCalledWith('/api/option/model_pricing', {
+      changes: [
+        {
+          model_name: channel.model_name,
+          expected_version: 'v1',
+          pricing: {},
+          reset: true,
+          retail_only: true,
+        },
+      ],
+    })
+  )
+})

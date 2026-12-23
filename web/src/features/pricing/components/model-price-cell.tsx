@@ -19,7 +19,9 @@ For commercial licensing, please contact support@quantumnous.com
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Badge } from '@/components/ui/badge'
 import { getCurrencyLabel } from '@/lib/currency'
+import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { DEFAULT_TOKEN_UNIT } from '../constants'
@@ -30,9 +32,13 @@ import {
   getDynamicPricingSummary,
   isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
-import { catalogPricingModel, isTokenBasedModel } from '../lib/model-helpers'
+import {
+  catalogPricingModel,
+  getGroupPricing,
+  isTokenBasedModel,
+} from '../lib/model-helpers'
 import { formatPrice, formatRequestPrice } from '../lib/price'
-import { taskUsageUnitLabel } from '../lib/task-price-display'
+import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, TokenUnit } from '../types'
 import { GroupModelPriceList } from './group-model-price-list'
 
@@ -44,11 +50,44 @@ export type ModelPriceCellOptions = {
   selectedGroup?: string
 }
 
-export function ModelPriceCell(props: {
+type ModelPriceCellProps = {
   model: PricingModel
   options?: ModelPriceCellOptions
   showExpression?: boolean
-}) {
+  variant?: 'default' | 'model-list'
+}
+
+export function ModelPriceCell(props: ModelPriceCellProps) {
+  const { model, options } = props
+  const { prices, inherited } = getGroupPricing(model, options?.selectedGroup)
+  if (!prices.length) return <BaseModelPriceCell {...props} />
+
+  return (
+    <div className='min-w-0 space-y-2'>
+      <GroupModelPriceList
+        prices={prices}
+        selectedGroup={options?.selectedGroup}
+        options={{
+          ...options,
+          tokenUnit: options?.tokenUnit ?? DEFAULT_TOKEN_UNIT,
+        }}
+      />
+      {inherited.map((group) => (
+        <div key={group} className='min-w-0 space-y-1'>
+          <span className='text-muted-foreground text-sm break-words'>
+            {group}
+          </span>
+          <BaseModelPriceCell
+            {...props}
+            options={{ ...options, selectedGroup: group }}
+          />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function BaseModelPriceCell(props: ModelPriceCellProps) {
   const { t, i18n } = useTranslation()
   const model = useMemo(() => catalogPricingModel(props.model), [props.model])
   const currency = useSystemConfigStore((state) => state.config.currency)
@@ -85,21 +124,6 @@ export function ModelPriceCell(props: {
       currency,
     ]
   )
-  const directPrices = props.model.group_model_prices?.filter(
-    (price) =>
-      !options.selectedGroup ||
-      options.selectedGroup === 'all' ||
-      options.selectedGroup === price.group
-  )
-  if (directPrices?.length) {
-    return (
-      <GroupModelPriceList
-        prices={directPrices}
-        selectedGroup={options.selectedGroup}
-        options={{ ...options, tokenUnit, showCurrencySymbol: true }}
-      />
-    )
-  }
   if (model.model_price_unset || isUnconfiguredTaskUsageModel(model)) {
     return (
       <span className='text-muted-foreground text-sm'>
@@ -107,11 +131,15 @@ export function ModelPriceCell(props: {
       </span>
     )
   }
-  let metrics: Array<{ label: string; value: string }>
-  let caption = t('{{currency}} / {{unit}} tokens', {
-    currency: currencyLabel,
-    unit: tokenUnitLabel,
-  })
+  const inModelList = props.variant === 'model-list'
+  let metrics: Array<{ key: string; label: string; value: string }>
+  let caption = inModelList
+    ? t('{{unit}} tokens', { unit: tokenUnitLabel })
+    : t('{{currency}} / {{unit}} tokens', {
+        currency: currencyLabel,
+        unit: tokenUnitLabel,
+      })
+  const details: string[] = []
 
   if (dynamic) {
     if (dynamic.isSpecialExpression) {
@@ -144,11 +172,19 @@ export function ModelPriceCell(props: {
         if (hasRequestPrice && entry.unit === 'token') {
           suffix = `/${t('{{unit}} tokens', { unit: tokenUnitLabel })}`
         }
+        let label: string
+        if (entry.labelKind === 'schema') {
+          const fallback =
+            inModelList && dynamic.primaryEntries.length === 1
+              ? t('Price')
+              : entry.shortLabel
+          label = taskPriceLabel(entry.description, fallback, i18n.language)
+        } else {
+          label = t(entry.shortLabel)
+        }
         return {
-          label:
-            entry.labelKind === 'schema'
-              ? entry.shortLabel
-              : t(entry.shortLabel),
+          key: entry.key,
+          label,
           value: `${entry.formattedRange ?? entry.formatted}${suffix}`,
         }
       })
@@ -159,13 +195,15 @@ export function ModelPriceCell(props: {
         </span>
       )
     }
-    if (dynamic.isTaskUsage || hasRequestPrice) caption = currencyLabel
-    if (dynamic.isTimePricing) caption += ` · ${t('Current period price')}`
+    if (dynamic.isTaskUsage || hasRequestPrice) {
+      caption = inModelList ? '' : currencyLabel
+    }
+    if (dynamic.isTimePricing) details.push(t('Current period price'))
     if (dynamic.isMixedBilling) {
-      caption += ` · ${t('Token or per-call pricing')}`
+      details.push(t('Token or per-call pricing'))
     }
     if (dynamic.tierCount > 1) {
-      caption += ` · ${t('{{count}} tiers', { count: dynamic.tierCount })}`
+      details.push(t('{{count}} tiers', { count: dynamic.tierCount }))
     }
   } else {
     const tokenBased = isTokenBasedModel(props.model)
@@ -183,6 +221,7 @@ export function ModelPriceCell(props: {
     if (tokenBased) {
       metrics = [
         {
+          key: 'input',
           label: t('Input'),
           value: formatPrice(
             props.model,
@@ -196,6 +235,7 @@ export function ModelPriceCell(props: {
           ),
         },
         {
+          key: 'output',
           label: t('Output'),
           value: formatPrice(
             props.model,
@@ -212,6 +252,7 @@ export function ModelPriceCell(props: {
     } else {
       metrics = [
         {
+          key: 'request',
           label: t('Per-request'),
           value: formatRequestPrice(
             props.model,
@@ -223,27 +264,39 @@ export function ModelPriceCell(props: {
           ),
         },
       ]
-      caption = `${currencyLabel} / ${t('request')}`
+      caption = inModelList ? '' : `${currencyLabel} / ${t('request')}`
     }
   }
+  const stacked = inModelList && (dynamic?.isTaskUsage || metrics.length === 1)
+  const description = [caption, ...details].filter(Boolean).join(' · ')
   return (
     <span className='block w-full max-w-full min-w-0 space-y-1.5'>
       <span
-        className={metrics.length > 1 ? 'grid grid-cols-2 gap-x-4' : 'grid'}
+        className={cn(
+          'grid',
+          stacked && 'gap-y-1',
+          !stacked && metrics.length > 1 && 'grid-cols-2 gap-x-4'
+        )}
       >
         {metrics.map((metric) => (
           <span
-            key={metric.label}
-            className='flex min-w-0 flex-col items-start gap-y-0.5 sm:flex-row sm:flex-wrap sm:items-baseline sm:gap-x-1.5'
+            key={metric.key}
+            className={cn(
+              'flex min-w-0 flex-col items-start gap-y-0.5 sm:flex-row sm:flex-wrap sm:items-baseline sm:gap-x-1.5',
+              stacked && 'sm:justify-between'
+            )}
           >
             <span
-              className='text-muted-foreground min-w-0 truncate text-xs font-normal'
+              className='text-muted-foreground max-w-full min-w-0 truncate text-xs font-normal'
               title={metric.label}
             >
               {metric.label}
             </span>
             <span
-              className='min-w-0 font-mono text-sm break-words whitespace-normal tabular-nums'
+              className={cn(
+                'min-w-0 font-mono text-sm break-words whitespace-normal tabular-nums',
+                inModelList && 'text-foreground font-semibold'
+              )}
               title={metric.value}
             >
               {metric.value}
@@ -251,12 +304,29 @@ export function ModelPriceCell(props: {
           </span>
         ))}
       </span>
-      <span
-        className='text-muted-foreground block text-xs font-normal break-words whitespace-normal sm:truncate'
-        title={caption}
-      >
-        {caption}
-      </span>
+      {inModelList ? (
+        description && (
+          <span className='text-muted-foreground flex flex-wrap items-center gap-1.5 text-xs whitespace-normal'>
+            {caption}
+            {details.map((detail) => (
+              <Badge
+                key={detail}
+                variant='secondary'
+                className='text-primary bg-primary/10 h-auto max-w-full whitespace-normal'
+              >
+                {detail}
+              </Badge>
+            ))}
+          </span>
+        )
+      ) : (
+        <span
+          className='text-muted-foreground block text-xs font-normal break-words whitespace-normal sm:truncate'
+          title={description}
+        >
+          {description}
+        </span>
+      )}
     </span>
   )
 }

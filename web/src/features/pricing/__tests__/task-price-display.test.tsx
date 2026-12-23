@@ -28,7 +28,9 @@ import {
   useSystemConfigStore,
 } from '@/stores/system-config-store'
 
+import { CachedPriceCell } from '../components/cached-price-cell'
 import { DynamicPricingBreakdown } from '../components/dynamic-pricing-breakdown'
+import { ModelBillingModeBadge } from '../components/model-billing-mode-badge'
 import { ModelCard } from '../components/model-card'
 import {
   GroupPricingSection,
@@ -68,6 +70,12 @@ it('shows the selected billing group video prices without reapplying its multipl
       {
         group: 'premium',
         model: 'video-fixture',
+        unit: 'second',
+        price: 0.25,
+      },
+      {
+        group: 'premium',
+        model: 'video-fixture',
         resolution: '1080p',
         unit: 'second',
         price: 0.35,
@@ -77,9 +85,68 @@ it('shows the selected billing group video prices without reapplying its multipl
   render(
     <ModelPriceCell model={video} options={{ selectedGroup: 'premium' }} />
   )
+  expect(screen.getByText('Base Price')).toBeVisible()
+  expect(screen.queryByText('Default')).not.toBeInTheDocument()
+  expect(screen.getByText(/\$0\.25.*Per second/)).toBeVisible()
   expect(screen.getByText('1080p')).toBeVisible()
   expect(screen.getByText(/\$0\.35.*Per second/)).toBeVisible()
   expect(screen.queryByText(/0\.45|0\.175/)).not.toBeInTheDocument()
+})
+
+it('shows direct and inherited Key group rates together on cards and in both price columns', () => {
+  const mixed: PricingModel = {
+    id: 2,
+    model_name: 'mixed-prices',
+    quota_type: 0,
+    model_ratio: 2,
+    completion_ratio: 2,
+    cache_ratio: 0.1,
+    enable_groups: ['direct', 'inherited'],
+    group_ratio: { direct: 0.01, inherited: 0.5 },
+    group_model_prices: [
+      { model: 'mixed-prices', group: 'direct', unit: 'image', price: 0.35 },
+    ],
+  }
+  const view = render(
+    <>
+      <ModelCard model={mixed} onClick={vi.fn()} tokenUnit='M' />
+      <ModelPriceCell
+        model={mixed}
+        options={{ selectedGroup: 'all', tokenUnit: 'M' }}
+      />
+      <CachedPriceCell
+        model={mixed}
+        options={{ selectedGroup: 'all', tokenUnit: 'M' }}
+      />
+      <ModelBillingModeBadge model={mixed} />
+    </>
+  )
+  expect(screen.getAllByText(/\$0\.35.*Per image/)).toHaveLength(2)
+  expect(screen.getAllByText('inherited')).toHaveLength(3)
+  expect(screen.getAllByText('2')).toHaveLength(2)
+  expect(screen.getAllByText('4')).toHaveLength(2)
+  expect(screen.getByText('$0.2')).toBeVisible()
+  expect(screen.getByText('Pricing by Group')).toBeVisible()
+  expect(view.container).not.toHaveTextContent('0.004')
+  view.rerender(
+    <>
+      <ModelPriceCell model={mixed} options={{ selectedGroup: 'direct' }} />
+      <CachedPriceCell model={mixed} options={{ selectedGroup: 'direct' }} />
+      <ModelBillingModeBadge model={mixed} selectedGroup='direct' />
+    </>
+  )
+  expect(screen.getByText('Per image')).toBeVisible()
+  expect(screen.getByText(/\$0\.35.*Per image/)).toBeVisible()
+  expect(view.container).not.toHaveTextContent('inherited')
+  expect(view.container).not.toHaveTextContent('$0.2')
+  view.rerender(
+    <ModelPriceCell
+      model={mixed}
+      options={{ selectedGroup: 'inherited', tokenUnit: 'M' }}
+    />
+  )
+  expect(screen.getByText('2')).toBeVisible()
+  expect(screen.queryByText(/0\.35/)).not.toBeInTheDocument()
 })
 
 it('shows an explicit free request price alongside token prices with distinct units', () => {
@@ -176,6 +243,48 @@ function renderCatalogDetails(
     </QueryClientProvider>
   )
 }
+
+it('quotes legacy image fees per delivered image and applies the group ratio once', () => {
+  const image: PricingModel = {
+    id: 3,
+    model_name: 'gpt-image-1',
+    quota_type: 1,
+    model_ratio: 0,
+    completion_ratio: 0,
+    model_price: 0.0115,
+    billing_mode: 'tiered_expr',
+    billing_expr: 'tier("image", fixed(0.0115)) * image_count',
+    enable_groups: ['default'],
+    group_ratio: { default: 0.5 },
+  }
+  const { container } = renderCatalogDetails(image)
+  expect(container).toHaveTextContent('0.00575')
+  expect(container).toHaveTextContent(/image/i)
+  expect(container).not.toHaveTextContent(
+    /0\.0115|Per request|Special billing expression/
+  )
+})
+
+it('shows the same three Wan video tiers used by the output-seconds meter', () => {
+  const { container } = renderCatalogDetails({
+    ...model,
+    model_name: 'wan3.0-video',
+    model_ratio: 0.02,
+    group_ratio: { default: 2 },
+    billing_expr:
+      'u("resolution") == "480P" ? tier("480P", u("seconds") * 0.01) : u("resolution") == "720P" ? tier("720P", u("seconds") * 0.02) : tier("1080P", u("seconds") * 0.04)',
+    billing_usage_schema: {
+      seconds: { type: 'number', unit: 'second' },
+      resolution: { enum: ['480P', '720P', '1080P'] },
+    },
+  })
+  for (const amount of ['$0.02', '$0.04', '$0.08']) {
+    expect(container).toHaveTextContent(amount)
+  }
+  expect(container).not.toHaveTextContent(
+    /Special billing expression|Per request/
+  )
+})
 
 it('shows only eligible Key group prices, taking direct prices before model ratios', async () => {
   const user = userEvent.setup()

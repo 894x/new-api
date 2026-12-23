@@ -368,7 +368,8 @@ function taskConditions(
 function taskTier(
   node: ExpressionNode,
   conditions: TaskTier['conditions'],
-  schema: BillingUsageSchema
+  schema: BillingUsageSchema,
+  allowRequestCost: boolean
 ): TaskTier | null {
   if (
     node.kind !== 'call' ||
@@ -421,7 +422,9 @@ function taskTier(
     if ((definition.unit === 'token') !== scaled) return null
     unitPrices[field] = nonnegativePriceLiteral(term.right) ?? 0
   }
-  if (Object.keys(unitPrices).length === 0) return null
+  if (!Object.keys(unitPrices).length && !(allowRequestCost && hasConstant)) {
+    return null
+  }
   return { label: node.args[0].value, conditions, constant, unitPrices }
 }
 
@@ -432,7 +435,8 @@ function taskTier(
 export function readTaskTierChain(
   node: ExpressionNode,
   schema: BillingUsageSchema,
-  includeBoolean: boolean
+  includeBoolean: boolean,
+  allowRequestCost = false
 ): TaskTier[] | null {
   const tiers: TaskTier[] = []
   let remaining = node
@@ -454,14 +458,14 @@ export function readTaskTierChain(
         )
       )
     if (reachable) {
-      const tier = taskTier(remaining.yes, conditions, schema)
+      const tier = taskTier(remaining.yes, conditions, schema, allowRequestCost)
       if (!tier) return null
       if (conditions.length === 0) return [...tiers, tier]
       tiers.push(tier)
     }
     remaining = remaining.no
   }
-  const fallback = taskTier(remaining, [], schema)
+  const fallback = taskTier(remaining, [], schema, allowRequestCost)
   if (!fallback) return null
   return [...tiers, fallback]
 }

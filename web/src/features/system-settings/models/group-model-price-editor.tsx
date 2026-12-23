@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -25,21 +24,19 @@ import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { getEnabledModels } from '@/features/channels/api'
-import { PricingAmountInput } from '@/features/model-pricing/pricing-amount-input'
+import type { BillingUsageSchema } from '@/features/pricing/types'
 import { getBillingCurrencyDisplay } from '@/lib/currency'
-import { requireServerSuccess } from '@/lib/server-error-message'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
-import { safeJsonParse } from '../utils/json-parser'
-import type { GroupModelPrice } from './lib/group-model-prices'
-
-type Draft = Omit<GroupModelPrice, 'price'> & { price: number | null }
+import { CustomerPriceFields } from './customer-price-fields'
+import type { GroupModelPriceDraft } from './lib/group-model-prices'
 
 export function GroupModelPriceEditor(props: {
-  value: string
+  value: GroupModelPriceDraft[]
   groups: string[]
-  onChange: (value: string) => void
+  modelName: string
+  schema: BillingUsageSchema
+  onChange: (value: GroupModelPriceDraft[]) => void
 }) {
   const { t } = useTranslation()
   const id = useId()
@@ -51,120 +48,123 @@ export function GroupModelPriceEditor(props: {
     symbol: display.symbol,
     exchangeRate: display.exchangeRate,
   }
-  const modelQuery = useQuery({
-    queryKey: ['enabled-models'],
-    queryFn: async () => requireServerSuccess(await getEnabledModels()),
-  })
-  const parsed = safeJsonParse<Draft[]>(props.value, {
-    fallback: [],
-    silent: true,
-  })
-  const rows = Array.isArray(parsed)
-    ? parsed.filter((row) => row != null && typeof row === 'object')
-    : []
+  const rows = props.value
   while (rowKeys.current.keys.length < rows.length) {
     rowKeys.current.keys.push(rowKeys.current.next++)
   }
-  const options = (values: string[]) =>
-    values.map((value) => ({ value, label: value }))
-  const update = (index: number, change: Partial<Draft>) =>
+  const options = props.groups.map((value) => ({ value, label: value }))
+  const update = (index: number, change: Partial<GroupModelPriceDraft>) =>
     props.onChange(
-      JSON.stringify(
-        rows.map((row, i) => (i === index ? { ...row, ...change } : row))
-      )
+      rows.map((row, i) => (i === index ? { ...row, ...change } : row))
     )
 
   return (
     <section className='space-y-3 rounded-xl border p-4' aria-labelledby={id}>
       <h3 id={id} className='font-medium'>
-        {t('Direct group model prices')}
+        {t('Direct group model prices')} · {props.modelName}
       </h3>
       <p className='text-muted-foreground text-sm'>
         {t(
-          'Leave resolution blank to set the default price. Customer group discounts still apply.'
+          'These prices apply to this Key group. A customer price overrides the matching tier or base price. Enter 0 for free.'
         )}
       </p>
       {rows.map((row, index) => {
         const key = rowKeys.current.keys[index]
         const prefix = `${id}-${key}`
+        const resolutions = props.schema.resolution?.enum
+        const showResolution =
+          row.resolution !== undefined ||
+          (!resolutions?.length &&
+            !Object.keys(props.schema).length &&
+            row.unit !== 'image')
+        let schema = props.schema
+        // Older prices can be keyed by resolution. Only offer combinations
+        // that the corresponding row can match at submission.
+        if (resolutions?.length) {
+          const choices = resolutions.filter((value) => {
+            if (row.resolution) return value.toLowerCase() === row.resolution
+            return !rows.some(
+              (other) =>
+                other.group === row.group &&
+                other.resolution === value.toLowerCase()
+            )
+          })
+          schema = choices.length
+            ? { ...schema, resolution: { ...schema.resolution, enum: choices } }
+            : {}
+        }
         return (
           <fieldset
             key={key}
-            className='grid grid-cols-2 items-end gap-3 rounded-lg border p-3 xl:grid-cols-[1fr_1.4fr_1fr_1fr_1fr_auto]'
+            className='grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2 rounded-lg border p-3'
           >
-            <div className='min-w-0 space-y-1.5'>
-              <Label htmlFor={`${prefix}-group`}>{t('Billing group')}</Label>
-              <Combobox
-                id={`${prefix}-group`}
-                value={row.group || null}
-                options={options(props.groups)}
-                onValueChange={(value) => update(index, { group: value ?? '' })}
-              />
-            </div>
-            <div className='min-w-0 space-y-1.5'>
-              <Label htmlFor={`${prefix}-model`}>{t('Public model ID')}</Label>
-              <Combobox
-                id={`${prefix}-model`}
-                value={row.model || null}
-                options={options(modelQuery.data?.data ?? [])}
-                allowCustomValue
-                onValueChange={(value) =>
-                  update(index, { model: value?.trim() ?? '' })
-                }
-              />
-            </div>
-            <div className='space-y-1.5'>
-              <Label htmlFor={`${prefix}-resolution`}>{t('Resolution')}</Label>
-              <Input
-                id={`${prefix}-resolution`}
-                value={row.resolution ?? ''}
-                placeholder={t('Default')}
-                onChange={(event) =>
-                  update(index, {
-                    resolution: event.target.value.trim().toLowerCase(),
-                  })
-                }
-              />
-            </div>
-            <div className='min-w-0 space-y-1.5'>
-              <Label htmlFor={`${prefix}-unit`}>{t('Unit')}</Label>
-              <Combobox
-                id={`${prefix}-unit`}
-                value={row.unit}
-                options={[
-                  { value: 'request', label: t('Per request') },
-                  { value: 'second', label: t('Per second') },
-                ]}
-                onValueChange={(value) => {
-                  if (value === 'request' || value === 'second') {
-                    update(index, { unit: value })
-                  }
-                }}
-              />
-            </div>
-            <div className='space-y-1.5'>
-              <Label htmlFor={`${prefix}-price`}>
-                {t('Unit price ({{currency}})', { currency: currency.label })}
-              </Label>
-              <PricingAmountInput
-                id={`${prefix}-price`}
-                value={row.price == null ? '' : String(row.price)}
-                currency={currency}
-                onChange={(usd) =>
-                  update(index, { price: usd === '' ? null : Number(usd) })
-                }
-              />
-            </div>
+            <CustomerPriceFields
+              modelField={
+                <div className='flex min-w-0 flex-wrap items-start gap-2'>
+                  <div className='min-w-0 flex-1 basis-32'>
+                    <Label className='sr-only' htmlFor={`${prefix}-group`}>
+                      {t('Key group')}
+                    </Label>
+                    <Combobox
+                      id={`${prefix}-group`}
+                      placeholder={t('Key group')}
+                      value={row.group || null}
+                      options={options}
+                      onValueChange={(value) =>
+                        update(index, { group: value ?? '' })
+                      }
+                    />
+                  </div>
+                  {showResolution && (
+                    <div className='min-w-0 flex-1 basis-32'>
+                      <Label
+                        className='sr-only'
+                        htmlFor={`${prefix}-resolution`}
+                      >
+                        {t('Resolution')}
+                      </Label>
+                      <Input
+                        id={`${prefix}-resolution`}
+                        className='h-9'
+                        disabled={row.unit === 'image' || !!row.tiers?.length}
+                        value={row.resolution ?? ''}
+                        placeholder={t('Resolution')}
+                        onChange={(event) =>
+                          update(index, {
+                            resolution: event.target.value.trim().toLowerCase(),
+                          })
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+              }
+              value={{
+                unit: row.unit,
+                price: row.price == null ? '' : String(row.price),
+                tiers: row.tiers ?? [],
+              }}
+              currency={currency}
+              schema={schema}
+              onChange={(next) => {
+                if (next.unit === 'ratio') return
+                update(index, {
+                  unit: next.unit,
+                  price: next.price === '' ? null : Number(next.price),
+                  tiers: next.tiers.length ? next.tiers : undefined,
+                  ...(next.unit === 'image' ? { resolution: undefined } : {}),
+                })
+              }}
+            />
             <Button
               type='button'
               variant='ghost'
               size='icon'
+              className='size-9'
               aria-label={t('Remove')}
               onClick={() => {
                 rowKeys.current.keys.splice(index, 1)
-                props.onChange(
-                  JSON.stringify(rows.filter((_, i) => i !== index))
-                )
+                props.onChange(rows.filter((_, i) => i !== index))
               }}
             >
               <Trash2 />
@@ -177,12 +177,10 @@ export function GroupModelPriceEditor(props: {
         size='sm'
         variant='outline'
         onClick={() =>
-          props.onChange(
-            JSON.stringify([
-              ...rows,
-              { group: '', model: '', unit: 'request', price: null },
-            ])
-          )
+          props.onChange([
+            ...rows,
+            { group: '', model: props.modelName, unit: 'request', price: null },
+          ])
         }
       >
         <Plus /> {t('Add model price')}

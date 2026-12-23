@@ -55,6 +55,7 @@ import { modelPricingDisplay, pricingFromDraft, pricingRow } from './pricing'
 export function ModelPricingPanel(props: {
   modelName: string
   onDirtyChange?: (dirty: boolean) => void
+  header?: React.ReactNode
 }) {
   const { t } = useTranslation()
   const currencyConfig = useSystemConfigStore((state) => state.config.currency)
@@ -65,6 +66,11 @@ export function ModelPricingPanel(props: {
   const query = useModelPricing([props.modelName], Boolean(props.modelName))
   const save = useSaveModelPricing()
   const [entry, setEntry] = useState<ModelPricingEntry | null>(null)
+  const [dirty, setDirty] = useState(false)
+  const onDirtyChange = props.onDirtyChange
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [onDirtyChange, dirty])
   const [resetOpen, setResetOpen] = useState(false)
   const editor = useRef<ModelPricingEditorPanelHandle>(null)
   const editData = useMemo(() => {
@@ -82,22 +88,29 @@ export function ModelPricingPanel(props: {
     const loaded = query.data?.entries.find(
       (item) => item.model_name === props.modelName
     )
-    if (loaded && (!entry || entry.model_name !== props.modelName)) {
+    if (
+      loaded &&
+      (!entry ||
+        entry.model_name !== props.modelName ||
+        (!dirty && loaded.version !== entry.version))
+    ) {
       setEntry(loaded)
     }
-  }, [query.data, entry, props.modelName])
+  }, [query.data, entry, props.modelName, dirty])
 
   const persist = async (reset = false) => {
     if (!entry) return
     try {
       const draft = reset ? null : await editor.current?.commitDraft()
       if (!reset && !draft) return
+      const pricing = draft ? pricingFromDraft(draft) : {}
       await save.mutateAsync([
         {
           model_name: entry.model_name,
           expected_version: entry.version,
-          pricing: draft ? pricingFromDraft(draft) : {},
+          pricing,
           reset,
+          retail_only: true,
         },
       ])
       const refreshed = await query.refetch()
@@ -164,17 +177,18 @@ export function ModelPricingPanel(props: {
         ref={editor}
         editData={editData}
         usageSchema={entry.usage_schema}
-        pluginVariants={entry.plugin_variants}
-        onDirtyChange={props.onDirtyChange}
+        usageExamples={entry.usage_examples}
+        onDirtyChange={setDirty}
         onSave={() => persist()}
         isSaving={save.isPending}
         className='rounded-none'
         scrollHeader={
           <>
+            {props.header}
             <div className='flex flex-wrap items-center justify-between gap-2'>
               <div className='min-w-0 flex-1 break-words'>
                 <p className='text-muted-foreground text-xs'>
-                  {Object.keys(entry.configured).length
+                  {Object.keys(entry.configured).length > 0
                     ? t('Stored configuration with effective defaults')
                     : t('Using built-in or default pricing')}
                 </p>
@@ -190,11 +204,7 @@ export function ModelPricingPanel(props: {
             </div>
             <section aria-label={t('Current Billing')} className='space-y-3'>
               <h3 className='text-muted-foreground text-xs'>
-                {!effectivePricing.billing_usage_schema &&
-                entry.plugin_variants?.length ? (
-                  <>{t('Ordinary OpenAI')} · </>
-                ) : null}
-                {t('Current Billing')}
+                {t('Base Price')}
               </h3>
               <div className='max-w-xs'>
                 <ModelPriceCell

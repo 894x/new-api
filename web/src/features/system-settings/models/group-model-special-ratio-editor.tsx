@@ -34,7 +34,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { getEnabledModels } from '@/features/channels/api'
 import { formatPricingAmount } from '@/features/model-pricing/currency'
-import type { FixedModelPrice } from '@/features/pricing/types'
+import type { CustomerModelPrice } from '@/features/pricing/types'
 import { getCustomerPriceSchema } from '@/features/users/api'
 import { toIntlLocale } from '@/i18n/languages'
 import {
@@ -63,7 +63,7 @@ type ModelRule = {
   group: string
   model: string
   ratio?: number
-  fixed?: FixedModelPrice
+  fixed?: CustomerModelPrice
 }
 type Props = {
   value: BillingGroupModelRatios
@@ -76,8 +76,8 @@ type Props = {
       customer?: {
         userId: number
         onEditingChange: (editing: boolean) => void
-        prices: Record<string, FixedModelPrice>
-        onChange: (prices: Record<string, FixedModelPrice>) => void
+        prices: Record<string, CustomerModelPrice>
+        onChange: (prices: Record<string, CustomerModelPrice>) => void
       }
     }
   | { fixedGroup?: never; groupOptions: string[]; customer?: never }
@@ -164,7 +164,11 @@ export function GroupModelSpecialRatioEditor(props: Props) {
     !draft?.ratio.trim() || !Number.isFinite(ratio) || ratio < 0
   let error = ''
   if (draft) {
-    if (!(fixed ? priceDraft.price : draft.ratio).trim()) {
+    if (
+      fixed
+        ? !priceDraft.price.trim() && priceDraft.tiers.length === 0
+        : !draft.ratio.trim()
+    ) {
       error = t('Value is required')
     } else if (
       fixed
@@ -230,7 +234,9 @@ export function GroupModelSpecialRatioEditor(props: Props) {
         prices[draft.model] = {
           unit: priceDraft.unit,
           tiers: priceDraft.tiers,
-          price: Number(priceDraft.price),
+          ...(priceDraft.price.trim()
+            ? { price: Number(priceDraft.price) }
+            : {}),
         }
       }
       props.customer.onChange(prices)
@@ -415,8 +421,10 @@ export function GroupModelSpecialRatioEditor(props: Props) {
                   <span className='text-muted-foreground text-xs tabular-nums'>
                     {row.fixed ? (
                       <>
-                        {formatPricingAmount(row.fixed.price, currency)} ·{' '}
-                        {units[row.fixed.unit]}
+                        {row.fixed.price == null
+                          ? t('Inherit')
+                          : formatPricingAmount(row.fixed.price, currency)}{' '}
+                        · {units[row.fixed.unit]}
                       </>
                     ) : (
                       <>

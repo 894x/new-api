@@ -36,8 +36,10 @@ import {
 } from '@/features/model-pricing/api'
 import { modelPricingDisplay } from '@/features/model-pricing/pricing'
 import { ModelPriceCell } from '@/features/pricing/components/model-price-cell'
+import { getBillingCurrencyDisplay } from '@/lib/currency'
 import { formatTimestampToDate } from '@/lib/format'
 import { getModelIcon } from '@/lib/lobe-icon'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { getNameRuleConfig } from '../constants'
 import { parseModelTags, formatEndpointsDisplay } from '../lib'
@@ -59,6 +61,10 @@ export function useModelsColumns(
 ): ColumnDef<Model>[] {
   const { t } = useTranslation()
   const canPrice = useCanEditModelPricing()
+  const currency = useSystemConfigStore((state) => {
+    const display = getBillingCurrencyDisplay(state.config.currency)
+    return display.kind === 'currency' ? display.currencyCode : display.symbol
+  })
   const { setCurrentRow, setOpen } = useModels()
   const vendorMap = useMemo(
     () => new Map(vendors.map((vendor) => [vendor.id, vendor])),
@@ -157,9 +163,9 @@ export function useModelsColumns(
       },
       {
         id: 'pricing',
-        header: t('Pricing'),
+        header: canPrice ? `${t('Pricing')} (${currency})` : t('Pricing'),
         meta: { label: t('Pricing') },
-        size: 225,
+        size: 245,
         enableSorting: false,
         cell: ({ row }) => {
           if (!canPrice) {
@@ -189,7 +195,7 @@ export function useModelsColumns(
           return (
             <Button
               variant='ghost'
-              className='h-auto w-full max-w-full min-w-0 justify-start px-0 py-1 text-left font-normal hover:bg-transparent'
+              className='h-auto w-full max-w-full min-w-0 justify-start px-0 py-1 text-left font-normal hover:bg-transparent sm:min-w-56'
               aria-label={t('View pricing for {{model}}', {
                 model: row.original.model_name,
               })}
@@ -199,6 +205,7 @@ export function useModelsColumns(
               }}
             >
               <ModelPriceCell
+                variant='model-list'
                 model={modelPricingDisplay(
                   entry ?? {
                     model_name: row.original.model_name,
@@ -403,5 +410,14 @@ export function useModelsColumns(
         meta: { mobileHidden: true },
       },
     ]
-  }, [t, canPrice, vendorMap, priceMap, pricingState, setCurrentRow, setOpen])
+  }, [
+    t,
+    canPrice,
+    currency,
+    vendorMap,
+    priceMap,
+    pricingState,
+    setCurrentRow,
+    setOpen,
+  ])
 }

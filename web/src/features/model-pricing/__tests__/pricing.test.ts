@@ -111,6 +111,7 @@ describe('shared model pricing', () => {
       {
         model_name: 'edited',
         expected_version: 'v1',
+        retail_only: true,
         pricing: { ModelPrice: 2, 'billing_setting.billing_mode': 'ratio' },
       },
     ])
@@ -144,94 +145,55 @@ describe('shared model pricing', () => {
   })
 })
 
-it('tracks nested provider prices by model, preserves :: in model names, and ignores key order', () => {
+it('does not import legacy provider prices into a model price snapshot or write them back on save', () => {
   const key = 'billing_setting.plugin_billing_expr'
-  const before = pricingOptions({
-    [key]: JSON.stringify({
-      'alpha::shared::model': 'u("seconds")',
-      'beta::shared::model': 'u("credits")',
-      'alpha::other': '1',
-    }),
+  const options = pricingOptions({
+    [key]: JSON.stringify({ 'alpha::shared::model': 'u("seconds")' }),
+    ModelPrice: '{"shared::model":0.4}',
   })
+  expect(options).not.toHaveProperty([key])
+  const legacy = { ModelPrice: 0.4, [key]: { alpha: 'u("seconds")' } }
   const snapshot: ModelPricingConfig = {
-    options: before,
+    options,
     empty_version: 'empty',
     entries: [
       {
         model_name: 'shared::model',
         version: 'v1',
-        configured: { [key]: { alpha: 'u("seconds")', beta: 'u("credits")' } },
+        configured: legacy,
         effective: {},
       },
     ],
   }
-  const reordered = {
-    ...before,
-    [key]: JSON.stringify({
-      'alpha::other': '1',
-      'beta::shared::model': 'u("credits")',
-      'alpha::shared::model': 'u("seconds")',
-    }),
-  }
-  expect(buildPricingChanges(snapshot, before, reordered)).toEqual([])
-  const after = {
-    ...before,
-    [key]: JSON.stringify({
-      'beta::shared::model': 'u("credits") * 2',
-      'alpha::other': '1',
-    }),
-  }
-  expect(buildPricingChanges(snapshot, before, after)).toEqual([
+  const changed = applyPricingDraft(options, {
+    name: 'shared::model',
+    billingMode: 'per-request',
+    price: '0.08',
+  })
+  expect(buildPricingChanges(snapshot, options, changed)).toEqual([
     {
       model_name: 'shared::model',
       expected_version: 'v1',
-      pricing: { [key]: { beta: 'u("credits") * 2' } },
+      retail_only: true,
+      pricing: { ModelPrice: 0.08, 'billing_setting.billing_mode': 'ratio' },
     },
   ])
-  const draft = pricingRow('shared::model', snapshot.entries[0].configured)
-  expect(pricingFromDraft(draft)[key]).toEqual(
-    snapshot.entries[0].configured[key]
-  )
-  expect(
-    pricingRow('alpha::model', {
-      ModelPrice: 0.25,
-      'billing_setting.plugin_billing_expr': { beta: 'u("images")' },
-    })
-  ).toMatchObject({
-    name: 'alpha::model',
-    price: '0.25',
-    billingMode: 'per-request',
-  })
 })
 
-it('retains provider overrides during model-only price synchronization', () => {
-  const key = 'billing_setting.plugin_billing_expr'
-  const options = pricingOptions({
-    [key]: JSON.stringify({ 'alpha::example': 'u("seconds") * 2' }),
+it('syncs and copies only model prices even when an older draft contains supplier data', () => {
+  const options = pricingOptions({ ModelPrice: '{"target":2}' })
+  const draft = {
+    name: 'source',
+    billingMode: 'per-request' as const,
+    price: '1',
+    pluginBillingExpr: { alpha: '3' },
+  }
+  const copied = applyPricingDraft(options, draft, ['source', 'target'])
+  expect(JSON.parse(copied.ModelPrice)).toEqual({ source: 1, target: 1 })
+  expect(copied).not.toHaveProperty(['billing_setting.plugin_billing_expr'])
+  const synced = applyPriceSyncSelections(copied, {
+    source: { model_price: 0.5 },
   })
-  const after = applyPriceSyncSelections(options, {
-    example: { billing_expr: 'tier("base", u("seconds"))' },
-  })
-  expect(after[key]).toEqual(options[key])
-})
-
-it('commits source provider edits while preserving target providers during batch copy', () => {
-  const key = 'billing_setting.plugin_billing_expr'
-  const options = pricingOptions({
-    [key]: JSON.stringify({ 'alpha::source': '1', 'beta::target': '2' }),
-  })
-  const after = applyPricingDraft(
-    options,
-    {
-      name: 'source',
-      billingMode: 'tiered_expr',
-      billingExpr: 'tier("base", u("seconds"))',
-      pluginBillingExpr: { alpha: '3' },
-    },
-    ['source', 'target']
-  )
-  expect(JSON.parse(after[key])).toEqual({
-    'alpha::source': '3',
-    'beta::target': '2',
-  })
+  expect(JSON.parse(synced.ModelPrice)).toEqual({ source: 0.5, target: 1 })
+  expect(synced).not.toHaveProperty(['billing_setting.plugin_billing_expr'])
 })

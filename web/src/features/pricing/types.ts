@@ -66,7 +66,13 @@ export type FixedModelPrice = {
   tiers?: ModelPriceTier[]
 }
 
-export type DirectGroupModelPrice = FixedModelPrice & {
+export type CustomerModelPrice = Omit<FixedModelPrice, 'price'> & {
+  price?: number | null
+}
+
+export type DirectGroupModelPrice = Omit<FixedModelPrice, 'tiers'> & {
+  price_unset?: boolean
+  tiers?: (ModelPriceTier & { unit?: FixedModelPrice['unit'] })[]
   customer_fixed?: boolean
   group: string
   model: string

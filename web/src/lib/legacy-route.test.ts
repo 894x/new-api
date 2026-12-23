@@ -55,6 +55,12 @@ describe('legacy frontend route migration', () => {
     )
   })
 
+  test('opens the model list from a saved channel-cost settings link', () => {
+    expect(
+      resolveLegacyRoute('/system-settings/billing/model-pricing?from=bookmark')
+    ).toBe('/models/metadata?from=bookmark')
+  })
+
   test('maps legacy settings tabs and retains unrelated parameters', () => {
     const settingsTabs = {
       operation: '/system-settings/operations/behavior',
@@ -62,7 +68,7 @@ describe('legacy frontend route migration', () => {
       chats: '/system-settings/content/chat',
       drawing: '/system-settings/content/drawing',
       payment: '/system-settings/billing/payment',
-      ratio: '/system-settings/billing/model-pricing',
+      ratio: '/models/metadata',
       ratelimit: '/system-settings/security/rate-limit',
       models: '/system-settings/models/global',
       'model-deployment': '/system-settings/models/model-deployment',

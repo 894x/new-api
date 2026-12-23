@@ -16,7 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { AlertCircle, AlertTriangle, Settings } from '@/components/icons'
+import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -35,9 +37,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { ReactNode } from 'react'
-import { useTranslation } from 'react-i18next'
-
+import { AlertCircle, AlertTriangle, Settings } from '@/components/icons'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { useAuthStore } from '@/stores/auth-store'
@@ -92,7 +92,7 @@ export function MessageError({
               onClick={() => window.open(MODEL_PRICING_SETTINGS_PATH, '_blank')}
             >
               <Settings className='mr-1 h-3.5 w-3.5' />
-              {t('Go to Settings')}
+              {t('Model List')}
             </Button>
           )}
           {actions}

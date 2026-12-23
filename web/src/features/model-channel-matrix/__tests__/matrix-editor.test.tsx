@@ -23,6 +23,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { afterEach, expect, test, vi } from 'vitest'
 
@@ -202,9 +203,13 @@ test('read-only access exposes effective configuration without editable controls
   ).not.toBeInTheDocument()
 })
 
-test.each(['per_second', 'per_image', 'per_request'])(
+test.each([
+  ['per_second', 'Per Second'],
+  ['per_image', 'Per image'],
+  ['per_request', 'Per Request'],
+])(
   'switching to %s requires a CNY amount and saves the USD equivalent',
-  async (unit) => {
+  async (unit, label) => {
     useSystemConfigStore.getState().setConfig({
       currency: {
         ...DEFAULT_CURRENCY_CONFIG,
@@ -219,9 +224,9 @@ test.each(['per_second', 'per_image', 'per_request'])(
     fireEvent.change(screen.getByLabelText('Upstream cost discount'), {
       target: { value: '0.4' },
     })
-    fireEvent.change(screen.getByRole('combobox', { name: 'Pricing mode' }), {
-      target: { value: unit },
-    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('combobox', { name: 'Pricing mode' }))
+    await user.click(await screen.findByRole('option', { name: label }))
     const amount = screen.getByLabelText('Unit price (CNY)')
     expect(amount).toHaveValue('')
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -314,9 +319,9 @@ test('prices video by resolution and audio in the shared editor, then submits on
     .spyOn(api, 'patch')
     .mockResolvedValue({ data: { success: true, data: [] } })
   renderEditor()
-  fireEvent.change(screen.getByRole('combobox', { name: 'Pricing mode' }), {
-    target: { value: 'expression' },
-  })
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('combobox', { name: 'Pricing mode' }))
+  await user.click(await screen.findByRole('option', { name: 'Expression' }))
   const editor = await screen.findByRole(
     'dialog',
     { name: 'Upstream cost expression' },

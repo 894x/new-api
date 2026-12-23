@@ -477,6 +477,7 @@ describe('pricing synchronization', () => {
         {
           model_name: 'm',
           expected_version: 'v2',
+          retail_only: true,
           pricing: {
             'billing_setting.billing_mode': 'tiered_expr',
             'billing_setting.billing_expr': expression,
@@ -818,11 +819,13 @@ it('applies bulk changes only to existing selections, allows row overrides and s
         {
           model_name: 'a',
           expected_version: 'empty',
+          retail_only: true,
           pricing: { 'billing_setting.billing_mode': 'ratio', ModelPrice: 1 },
         },
         {
           model_name: 'b',
           expected_version: 'empty',
+          retail_only: true,
           pricing: {
             'billing_setting.billing_mode': 'ratio',
             ModelRatio: 24.5,
@@ -833,6 +836,7 @@ it('applies bulk changes only to existing selections, allows row overrides and s
         {
           model_name: 'c',
           expected_version: 'empty',
+          retail_only: true,
           pricing: { 'billing_setting.billing_mode': 'ratio', ModelPrice: 21 },
         },
       ]),

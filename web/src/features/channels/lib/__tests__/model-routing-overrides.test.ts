@@ -18,7 +18,18 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, it } from 'vitest'
 
+import { evaluateBillingExpression } from '@/features/pricing/lib/billing-expression/runtime'
+import type {
+  BillingUsageSchema,
+  FixedModelPrice,
+} from '@/features/pricing/types'
+
 import type { ModelRoutingOverride } from '../../types'
+import {
+  channelCostEditorExpression,
+  channelCostExpression,
+  readChannelCostTiers,
+} from '../channel-cost-tiers'
 import {
   collectChangedModelRoutingOverrides,
   createModelRoutingOverrideDraftState,
@@ -45,6 +56,99 @@ const row: ModelRoutingOverride = {
   effective_priority: 10,
   effective_weight: 3,
 }
+
+describe('channel cost tiers', () => {
+  const schema: BillingUsageSchema = {
+    seconds: { type: 'number', unit: 'second' },
+    image_count: { type: 'number', unit: 'count' },
+    audio: { type: 'boolean', enum: ['false', 'true'] },
+    resolution: { enum: ['720P', '1080P'] },
+  }
+
+  it.each([
+    ['tiered_expr', 'per_image', '0.04', 120000],
+    ['tiered_expr', 'per_request', '0.04', 40000],
+    ['task_expr', 'per_image', '0.04', 0.12],
+    ['task_expr', 'per_request', '0.04', 0.04],
+    ['task_expr', 'per_second', '0', 0],
+  ] as const)(
+    'preserves %s %s cost when opening a fixed price as an expression',
+    (mode, unit, value, expected) => {
+      const source = channelCostEditorExpression(
+        { row, unit, value },
+        { mode, usage_schema: schema }
+      )
+      const result = evaluateBillingExpression(source, {
+        imageCount: 3,
+        usage: { image_count: 3, seconds: 5 },
+      })
+      expect(result.status).toBe('success')
+      if (result.status === 'success') {
+        expect(result.cost).toBeCloseTo(expected, 12)
+      }
+    }
+  )
+
+  it('does not guess a price for an unavailable meter, a discount or an obsolete plugin price', () => {
+    const mode = { mode: 'task_expr' } as const
+    const channel = {
+      ...row,
+      plugin_costs: { first: 'tier("a", 1)' },
+    }
+    for (const [unit, value] of [
+      ['per_second', '0.1'],
+      ['', '0.6'],
+      ['', ''],
+    ]) {
+      expect(
+        channelCostEditorExpression({ row: channel, unit, value }, mode)
+      ).toBe('')
+    }
+  })
+
+  it.each([
+    { unit: 'second', charged: 1.25, inherited: 0.5 },
+    { unit: 'image', charged: 0.75, inherited: 0.3 },
+    { unit: 'request', charged: 0.25, inherited: 0.1 },
+  ] as const)(
+    'round-trips per-$unit rates, free tiers and the unnamed fallback',
+    ({ unit, charged, inherited }) => {
+      const price: FixedModelPrice = {
+        unit,
+        price: 0.1,
+        tiers: [
+          { when: { audio: 'true', resolution: '1080P' }, price: 0.25 },
+          { when: { audio: 'false', resolution: '720P' }, price: 0 },
+        ],
+      }
+      const expression = channelCostExpression(price, schema)
+      expect(readChannelCostTiers(expression, schema)).toEqual(price)
+      for (const [audio, resolution, expected] of [
+        [true, '1080P', charged],
+        [false, '720P', 0],
+        [false, '1080P', inherited],
+      ] as const) {
+        const result = evaluateBillingExpression(expression, {
+          usage: { audio, resolution, seconds: 5, image_count: 3 },
+        })
+        expect(result.status).toBe('success')
+        if (result.status === 'success') {
+          expect(result.cost).toBeCloseTo(expected, 12)
+        }
+      }
+    }
+  )
+
+  it.each([
+    'tier("extra", 0.1 + u("seconds") * 0.02)',
+    'tier("mixed", u("image_count") * 0.25 + u("seconds") * 0.1)',
+    'tier("base", u("seconds") * 0.02) * (param("hd") == true ? 2 : 1)',
+    'u("resolution") == "720P" ? tier("partial", u("seconds") * 0.1) : tier("base", u("seconds") * 0.2)',
+    'tier("custom", u("other_meter") * 0.1)',
+  ])('does not flatten advanced expression %s into simple tiers', (source) => {
+    expect(readChannelCostTiers(source, schema)).toBeNull()
+  })
+})
 
 describe('model routing override serialization', () => {
   it('preserves decimal cost discounts, explicit free cost and resets', () => {

@@ -16,6 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { lazy, Suspense } from 'react'
+
+import { LoadingState } from '@/components/loading-state'
+
 import { DescriptionDialog } from './dialogs/description-dialog'
 import { MissingModelsDialog } from './dialogs/missing-models-dialog'
 import { ModelDocumentEditorDialog } from './dialogs/model-document-editor-dialog'
@@ -26,6 +30,8 @@ import { VendorMutateDialog } from './dialogs/vendor-mutate-dialog'
 import { ModelChannelCapabilitiesDrawer } from './drawers/model-channel-capabilities-drawer'
 import { ModelMutateDrawer } from './drawers/model-mutate-drawer'
 import { useModels } from './models-provider'
+
+const BulkPricingDialog = lazy(() => import('./dialogs/bulk-pricing-dialog'))
 
 export function ModelsDialogs() {
   const {
@@ -39,6 +45,11 @@ export function ModelsDialogs() {
 
   return (
     <>
+      {open === 'bulk-pricing' && (
+        <Suspense fallback={<LoadingState />}>
+          <BulkPricingDialog onClose={() => setOpen(null)} />
+        </Suspense>
+      )}
       <PriceSyncDialog
         open={open === 'price-sync'}
         onOpenChange={(value) => !value && setOpen(null)}

@@ -23,16 +23,6 @@ import type {
   Table as TanStackTable,
 } from '@tanstack/react-table'
 import {
-  Check,
-  CheckCircle2,
-  Copy,
-  Gauge,
-  Info,
-  Loader2,
-  Settings,
-  Trash2,
-} from '@/components/icons'
-import {
   type ChangeEvent,
   useCallback,
   useEffect,
@@ -57,6 +47,16 @@ import {
   sideDrawerFormClassName,
   sideDrawerHeaderClassName,
 } from '@/components/drawer-layout'
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Gauge,
+  Info,
+  Loader2,
+  Settings,
+  Trash2,
+} from '@/components/icons'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -1255,12 +1255,10 @@ function FailureResultContent({
             variant='outline'
             size='sm'
             className='h-7 w-fit px-2 text-xs'
-            onClick={() =>
-              window.open('/system-settings/billing/model-pricing', '_blank')
-            }
+            onClick={() => window.open('/models/metadata', '_blank')}
           >
             <Settings className='mr-1 h-3 w-3 shrink-0' />
-            {t('Go to Settings')}
+            {t('Model List')}
           </Button>
         )}
         {details && (

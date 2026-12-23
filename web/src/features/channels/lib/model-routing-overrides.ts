@@ -349,11 +349,13 @@ export function collectChangedModelRoutingOverrides(
       errors.push({ key, field: 'cost_discount_override' })
       continue
     }
-    if (
+    const sameRouting =
       priorityOverride === row.priority_override &&
       weightOverride === row.weight_override &&
       (capacity.rpm_override ?? null) === (row.rpm_override ?? null) &&
-      (capacity.tpm_override ?? null) === (row.tpm_override ?? null) &&
+      (capacity.tpm_override ?? null) === (row.tpm_override ?? null)
+    if (
+      sameRouting &&
       (cost.cost_unit_override ?? null) === (row.cost_unit_override ?? null) &&
       (cost.cost_expression_override ?? null) ===
         (row.cost_expression_override ?? null) &&
@@ -366,6 +368,7 @@ export function collectChangedModelRoutingOverrides(
     }
 
     changedOverrides.push({
+      ...(sameRouting ? { preserve_routing: true } : {}),
       ...capacity,
       ...cost,
       channel_id: row.channel_id,

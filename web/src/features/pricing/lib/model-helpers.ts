@@ -58,6 +58,28 @@ export function getAvailableGroups(
     .filter((g) => allGroups || modelEnableGroups.includes(g))
 }
 
+/** Split eligible Key groups before quoting. A direct rate replaces the
+ * base model rate only in its own group, including when its price is zero. */
+export function getGroupPricing(model: PricingModel, selectedGroup?: string) {
+  const enabled = model.enable_groups ?? []
+  const groups = (
+    enabled.includes(FILTER_ALL)
+      ? Object.keys(model.group_ratio ?? {})
+      : enabled
+  ).filter(
+    (group) =>
+      !EXCLUDED_GROUPS.includes(group) &&
+      (!selectedGroup ||
+        selectedGroup === FILTER_ALL ||
+        group === selectedGroup)
+  )
+  const prices = (model.group_model_prices ?? []).filter((price) =>
+    groups.includes(price.group)
+  )
+  const direct = new Set(prices.map((price) => price.group))
+  return { prices, inherited: groups.filter((group) => !direct.has(group)) }
+}
+
 /**
  * Read a configured group ratio while preserving valid zero ratios.
  */

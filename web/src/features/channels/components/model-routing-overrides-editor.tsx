@@ -17,15 +17,21 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Loader2, RotateCcw } from '@/components/icons'
+import { ChevronDown, Loader2, RotateCcw } from '@/components/icons'
+import { LoadingState } from '@/components/loading-state'
 import { RateLimitUsage } from '@/components/rate-limit-usage'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -50,6 +56,7 @@ import {
   patchModelChannelRoutingOverrides,
 } from '../api'
 import { channelsQueryKeys } from '../lib/channel-actions'
+import { getChannelTypeLabel } from '../lib/channel-utils'
 import {
   collectChangedModelRoutingOverrides,
   createModelRoutingOverrideDraftState,
@@ -69,7 +76,16 @@ import type {
 import { ChannelStatusFilter } from './channel-status-filter'
 import { UpstreamCostFields } from './upstream-cost-fields'
 
+const ChannelCostTiers = lazy(() =>
+  import('./channel-cost-tiers').then((module) => ({
+    default: module.ChannelCostTiers,
+  }))
+)
+
 type ModelRoutingOverridesEditorProps = {
+  active?: boolean
+  showAllInitially?: boolean
+  onDirtyChange?: (dirty: boolean) => void
   channelId?: number
   model?: string
   disabled?: boolean
@@ -79,6 +95,10 @@ type ModelRoutingOverridesEditorProps = {
 const EMPTY_MODEL_ROUTING_OVERRIDES: ModelRoutingOverride[] = []
 
 type ModelRoutingOverrideRowProps = {
+  expanded: boolean
+  editingCost: boolean
+  onExpand: (open: boolean) => void
+  onEditCost: () => void
   row: ModelRoutingOverride
   draft: ModelRoutingOverrideDraft
   showChannel: boolean
@@ -109,130 +129,192 @@ function ModelRoutingOverrideRow(props: ModelRoutingOverrideRowProps) {
       : (draftWeight ?? props.row.default_weight)
 
   return (
-    <TableRow>
-      <TableCell className='min-w-40 whitespace-normal'>
-        <div className='flex flex-col gap-1'>
-          <span className='font-medium break-all'>{rowLabel}</span>
-          {props.showChannel && (
-            <Badge
-              variant={props.row.channel_status === 1 ? 'secondary' : 'outline'}
-            >
-              {props.row.channel_status === 1 ? t('Enabled') : t('Disabled')}
-            </Badge>
-          )}
-        </div>
-      </TableCell>
-      <TableCell className='min-w-36'>
-        <Input
-          type='number'
-          step={1}
-          value={props.draft.priority_override}
-          placeholder={`${t('Inherit')} (${props.row.default_priority})`}
-          aria-label={`${t('Priority')} · ${rowLabel}`}
-          aria-invalid={props.priorityInvalid}
-          disabled={props.disabled}
-          onChange={(event) =>
-            props.onChange('priority_override', event.target.value)
-          }
-        />
-        <div className='text-muted-foreground mt-1 text-xs'>
-          {t('Effective')}: {effectivePriority}
-        </div>
-      </TableCell>
-      <TableCell className='min-w-36'>
-        <Input
-          type='number'
-          min={0}
-          max={MAX_MODEL_ROUTING_WEIGHT}
-          step={1}
-          value={props.draft.weight_override}
-          placeholder={`${t('Inherit')} (${props.row.default_weight})`}
-          aria-label={`${t('Weight')} · ${rowLabel}`}
-          aria-invalid={props.weightInvalid}
-          disabled={props.disabled}
-          onChange={(event) =>
-            props.onChange('weight_override', event.target.value)
-          }
-        />
-        <div className='text-muted-foreground mt-1 text-xs'>
-          {t('Effective')}: {effectiveWeight}
-        </div>
-      </TableCell>
-      {(['rpm', 'tpm'] as const).map((kind) => {
-        const field = `${kind}_override` as const
-        const value = parseRoutingOverrideInput(props.draft[field] ?? '')
-        const invalid = kind === 'rpm' ? props.rpmInvalid : props.tpmInvalid
-        const effective =
-          value === undefined || invalid
-            ? (props.row[`effective_${kind}`] ?? 0)
-            : (value ?? props.row[`default_${kind}`] ?? 0)
-        return (
-          <TableCell key={kind} className='min-w-36'>
-            <Input
-              type='number'
-              min={0}
-              max={Number.MAX_SAFE_INTEGER}
-              step={1}
-              value={props.draft[field] ?? ''}
-              placeholder={`${t('Inherit')} (${props.row[`default_${kind}`] ?? 0})`}
-              aria-label={`${kind === 'rpm' ? t('RPM') : t('TPM')} · ${rowLabel}`}
-              aria-invalid={invalid}
-              disabled={props.disabled}
-              onChange={(event) => props.onChange(field, event.target.value)}
-            />
-            <div className='text-muted-foreground mt-1 text-xs'>
-              {t('Effective')}: {effective}
-            </div>
-            <RateLimitUsage
-              snapshot={props.row.capacity}
-              kind={kind}
-              limit={props.row[`effective_${kind}`] ?? 0}
-            />
-            {invalid && (
-              <p className='text-destructive text-xs' role='alert'>
-                {t('Use a non-negative safe integer; 0 means unlimited.')}
-              </p>
+    <Collapsible
+      render={<TableBody />}
+      open={props.expanded}
+      onOpenChange={props.onExpand}
+    >
+      <TableRow className='[&>td]:align-top'>
+        <TableCell className='min-w-32 whitespace-normal max-sm:px-2 sm:min-w-40'>
+          <div className='flex flex-col gap-1'>
+            <span className='flex min-h-8 items-center font-medium break-all'>
+              {rowLabel}
+            </span>
+            {props.showChannel && (
+              <div className='text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs'>
+                <Badge
+                  variant={
+                    props.row.channel_status === 1 ? 'secondary' : 'outline'
+                  }
+                >
+                  {props.row.channel_status === 1
+                    ? t('Enabled')
+                    : t('Disabled')}
+                </Badge>
+                <span>
+                  #{props.row.channel_id} ·{' '}
+                  {t(getChannelTypeLabel(props.row.channel_type))}
+                </span>
+              </div>
             )}
-          </TableCell>
-        )
-      })}
-      <TableCell className='min-w-60'>
-        <UpstreamCostFields
-          row={props.row}
-          rowLabel={rowLabel}
-          unit={props.draft.cost_unit_override ?? ''}
-          value={props.draft.cost_discount_override ?? ''}
-          invalid={props.costDiscountInvalid}
-          disabled={props.disabled}
-          onChange={(value) => props.onChange('cost_discount_override', value)}
-          onUnitChange={(unit, value = '') => {
-            props.onChange('cost_unit_override', unit)
-            props.onChange('cost_discount_override', value)
-          }}
-        />
-      </TableCell>
-      <TableCell className='w-16 text-right'>
-        <Button
-          type='button'
-          variant='ghost'
-          size='icon-sm'
-          aria-label={`${t('Reset')} · ${rowLabel}`}
-          title={t('Reset to channel defaults')}
-          disabled={
-            props.disabled ||
-            (props.draft.priority_override === '' &&
-              props.draft.weight_override === '' &&
-              !props.draft.rpm_override &&
-              !props.draft.tpm_override &&
-              !props.draft.cost_unit_override &&
-              !props.draft.cost_discount_override)
-          }
-          onClick={props.onReset}
-        >
-          <RotateCcw aria-hidden='true' />
-        </Button>
-      </TableCell>
-    </TableRow>
+          </div>
+        </TableCell>
+        <TableCell className='min-w-54 max-sm:px-1.5 sm:min-w-68'>
+          <UpstreamCostFields
+            row={props.row}
+            rowLabel={rowLabel}
+            unit={props.draft.cost_unit_override ?? ''}
+            value={props.draft.cost_discount_override ?? ''}
+            invalid={props.costDiscountInvalid}
+            disabled={props.disabled || props.expanded}
+            onChange={(value) =>
+              props.onChange('cost_discount_override', value)
+            }
+            onUnitChange={(unit, value = '') => {
+              props.onChange('cost_unit_override', unit)
+              props.onChange('cost_discount_override', value)
+            }}
+          />
+          <CollapsibleTrigger
+            disabled={props.disabled || props.editingCost}
+            aria-label={`${t('Conditional pricing')} · ${rowLabel}`}
+            render={
+              <Button
+                type='button'
+                size='sm'
+                variant='ghost'
+                className='text-primary mt-1 h-auto max-w-full gap-1 px-0 py-1'
+              />
+            }
+          >
+            <ChevronDown
+              aria-hidden
+              className={props.expanded ? 'size-3.5' : 'size-3.5 -rotate-90'}
+            />
+            {t('Conditional pricing')}
+          </CollapsibleTrigger>
+        </TableCell>
+        <TableCell className='min-w-36'>
+          <Input
+            type='number'
+            step={1}
+            value={props.draft.priority_override}
+            placeholder={`${t('Inherit')} (${props.row.default_priority})`}
+            aria-label={`${t('Priority')} · ${rowLabel}`}
+            aria-invalid={props.priorityInvalid}
+            disabled={props.disabled}
+            onChange={(event) =>
+              props.onChange('priority_override', event.target.value)
+            }
+          />
+          <div className='text-muted-foreground mt-1 text-xs'>
+            {t('Effective')}: {effectivePriority}
+          </div>
+        </TableCell>
+        <TableCell className='min-w-36'>
+          <Input
+            type='number'
+            min={0}
+            max={MAX_MODEL_ROUTING_WEIGHT}
+            step={1}
+            value={props.draft.weight_override}
+            placeholder={`${t('Inherit')} (${props.row.default_weight})`}
+            aria-label={`${t('Weight')} · ${rowLabel}`}
+            aria-invalid={props.weightInvalid}
+            disabled={props.disabled}
+            onChange={(event) =>
+              props.onChange('weight_override', event.target.value)
+            }
+          />
+          <div className='text-muted-foreground mt-1 text-xs'>
+            {t('Effective')}: {effectiveWeight}
+          </div>
+        </TableCell>
+        {(['rpm', 'tpm'] as const).map((kind) => {
+          const field = `${kind}_override` as const
+          const value = parseRoutingOverrideInput(props.draft[field] ?? '')
+          const invalid = kind === 'rpm' ? props.rpmInvalid : props.tpmInvalid
+          const effective =
+            value === undefined || invalid
+              ? (props.row[`effective_${kind}`] ?? 0)
+              : (value ?? props.row[`default_${kind}`] ?? 0)
+          return (
+            <TableCell key={kind} className='min-w-36'>
+              <Input
+                type='number'
+                min={0}
+                max={Number.MAX_SAFE_INTEGER}
+                step={1}
+                value={props.draft[field] ?? ''}
+                placeholder={`${t('Inherit')} (${props.row[`default_${kind}`] ?? 0})`}
+                aria-label={`${kind === 'rpm' ? t('RPM') : t('TPM')} · ${rowLabel}`}
+                aria-invalid={invalid}
+                disabled={props.disabled}
+                onChange={(event) => props.onChange(field, event.target.value)}
+              />
+              <div className='text-muted-foreground mt-1 text-xs'>
+                {t('Effective')}: {effective}
+              </div>
+              <RateLimitUsage
+                snapshot={props.row.capacity}
+                kind={kind}
+                limit={props.row[`effective_${kind}`] ?? 0}
+              />
+              {invalid && (
+                <p className='text-destructive text-xs' role='alert'>
+                  {t('Use a non-negative safe integer; 0 means unlimited.')}
+                </p>
+              )}
+            </TableCell>
+          )
+        })}
+        <TableCell className='w-16 text-right'>
+          <Button
+            type='button'
+            variant='ghost'
+            size='icon'
+            aria-label={`${t('Reset')} · ${rowLabel}`}
+            title={t('Reset to channel defaults')}
+            disabled={
+              props.disabled ||
+              props.expanded ||
+              (props.draft.priority_override === '' &&
+                props.draft.weight_override === '' &&
+                !props.draft.rpm_override &&
+                !props.draft.tpm_override &&
+                !props.draft.cost_unit_override &&
+                !props.draft.cost_discount_override)
+            }
+            onClick={props.onReset}
+          >
+            <RotateCcw aria-hidden='true' />
+          </Button>
+        </TableCell>
+      </TableRow>
+      <CollapsibleContent render={<TableRow />}>
+        <TableCell colSpan={7} className='px-2 whitespace-normal'>
+          {props.expanded && (
+            <div className='bg-muted/40 sticky left-2 w-[calc(100cqw-1rem)] max-w-full rounded-lg p-3'>
+              <Suspense fallback={<LoadingState />}>
+                <ChannelCostTiers
+                  row={props.row}
+                  unit={props.draft.cost_unit_override ?? ''}
+                  value={props.draft.cost_discount_override ?? ''}
+                  disabled={props.disabled}
+                  onEdit={props.onEditCost}
+                  onCancel={() => props.onExpand(false)}
+                  onApply={(unit, value) => {
+                    props.onChange('cost_unit_override', unit)
+                    props.onChange('cost_discount_override', value)
+                    props.onExpand(false)
+                  }}
+                />
+              </Suspense>
+            </div>
+          )}
+        </TableCell>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
@@ -262,7 +344,9 @@ export function ModelRoutingOverridesEditor(
       if (props.channelId !== undefined) {
         return getChannelModelRoutingOverrides(props.channelId)
       }
-      if (props.model) return getModelChannelRoutingOverrides(props.model)
+      if (props.model) {
+        return getModelChannelRoutingOverrides(props.model)
+      }
       throw new Error('A channel ID or model is required')
     },
     refetchInterval: (query) =>
@@ -271,7 +355,10 @@ export function ModelRoutingOverridesEditor(
       )
         ? 5000
         : false,
-    enabled: canRead && (props.channelId !== undefined || Boolean(props.model)),
+    enabled:
+      props.active !== false &&
+      canRead &&
+      (props.channelId !== undefined || Boolean(props.model)),
   })
 
   if (!canRead) {
@@ -314,6 +401,8 @@ export function ModelRoutingOverridesEditor(
   return (
     <ModelRoutingOverrideRows
       key={showChannel ? props.model : props.channelId}
+      onDirtyChange={props.onDirtyChange}
+      showAllInitially={!!props.showAllInitially}
       rows={routingQuery.data?.data ?? EMPTY_MODEL_ROUTING_OVERRIDES}
       usageUnavailable={routingQuery.isError}
       queryKey={queryKey}
@@ -328,6 +417,8 @@ export function ModelRoutingOverridesEditor(
 }
 
 type ModelRoutingOverrideRowsProps = {
+  onDirtyChange?: (dirty: boolean) => void
+  showAllInitially: boolean
   rows: ModelRoutingOverride[]
   usageUnavailable: boolean
   queryKey: readonly unknown[]
@@ -342,10 +433,24 @@ type ModelRoutingOverrideRowsProps = {
 function ModelRoutingOverrideRows(props: ModelRoutingOverrideRowsProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [showAllChannels, setShowAllChannels] = useState(false)
+  const [showAllChannels, setShowAllChannels] = useState(props.showAllInitially)
+  const [expandedCost, setExpandedCost] = useState<string | null>(null)
+  const [editingCost, setEditingCost] = useState(false)
   const [draftState, setDraftState] = useState(() =>
     createModelRoutingOverrideDraftState(props.rows)
   )
+  useEffect(() => {
+    if (
+      expandedCost &&
+      !props.rows.some(
+        (row) =>
+          getModelRoutingOverrideKey(row.channel_id, row.model) === expandedCost
+      )
+    ) {
+      setExpandedCost(null)
+      setEditingCost(false)
+    }
+  }, [expandedCost, props.rows])
   useEffect(() => {
     setDraftState((currentState) =>
       mergeModelRoutingOverrideDraftState(props.rows, currentState)
@@ -355,6 +460,14 @@ function ModelRoutingOverrideRows(props: ModelRoutingOverrideRowsProps) {
     () => collectChangedModelRoutingOverrides(props.rows, draftState.drafts),
     [draftState.drafts, props.rows]
   )
+  const changed =
+    editingCost ||
+    serialization.overrides.length > 0 ||
+    serialization.errors.length > 0
+  const onDirtyChange = props.onDirtyChange
+  useEffect(() => {
+    onDirtyChange?.(changed)
+  }, [changed, onDirtyChange])
   const invalidFields = useMemo(
     () =>
       new Set(
@@ -449,12 +562,21 @@ function ModelRoutingOverrideRows(props: ModelRoutingOverrideRowsProps) {
               'Unit prices use the site currency and replace the channel discount. Leave the discount blank to inherit it.'
             )}
           </p>
+          {props.showChannel && (
+            <p className='text-muted-foreground text-sm'>
+              {t(
+                'Upstream costs are used only for profit reporting. They do not affect routing or customer prices.'
+              )}
+            </p>
+          )}
         </div>
         {props.showChannel && props.rows.length > 0 && (
-          <ChannelStatusFilter
-            showAll={showAllChannels}
-            onShowAllChange={setShowAllChannels}
-          />
+          <fieldset disabled={editingCost}>
+            <ChannelStatusFilter
+              showAll={showAllChannels}
+              onShowAllChange={setShowAllChannels}
+            />
+          </fieldset>
         )}
       </div>
 
@@ -487,59 +609,63 @@ function ModelRoutingOverrideRows(props: ModelRoutingOverrideRowsProps) {
       )}
 
       {visibleRows.length > 0 && (
-        <div className='overflow-x-auto rounded-lg border'>
+        <div className='@container overflow-x-auto rounded-lg border'>
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>
+                <TableHead className='max-sm:px-2'>
                   {props.showChannel ? t('Channel') : t('Model')}
+                </TableHead>
+                <TableHead className='max-sm:px-1.5'>
+                  {t('Upstream cost')}
                 </TableHead>
                 <TableHead>{t('Priority')}</TableHead>
                 <TableHead>{t('Weight')}</TableHead>
                 <TableHead>{t('RPM')}</TableHead>
                 <TableHead>{t('TPM')}</TableHead>
-                <TableHead>{t('Upstream cost')}</TableHead>
                 <TableHead>
                   <span className='sr-only'>{t('Reset')}</span>
                 </TableHead>
               </TableRow>
             </TableHeader>
-            <TableBody>
-              {visibleRows.map((row) => {
-                const key = getModelRoutingOverrideKey(
-                  row.channel_id,
-                  row.model
-                )
-                const draft = draftState.drafts[key]
-                if (!draft) return null
-                return (
-                  <ModelRoutingOverrideRow
-                    key={key}
-                    row={
-                      props.usageUnavailable
-                        ? { ...row, capacity: undefined }
-                        : row
-                    }
-                    draft={draft}
-                    showChannel={props.showChannel}
-                    disabled={
-                      !props.canWrite || props.disabled || mutation.isPending
-                    }
-                    priorityInvalid={invalidFields.has(
-                      `${key}:priority_override`
-                    )}
-                    weightInvalid={invalidFields.has(`${key}:weight_override`)}
-                    rpmInvalid={invalidFields.has(`${key}:rpm_override`)}
-                    tpmInvalid={invalidFields.has(`${key}:tpm_override`)}
-                    costDiscountInvalid={invalidFields.has(
-                      `${key}:cost_discount_override`
-                    )}
-                    onChange={(field, value) => updateDraft(row, field, value)}
-                    onReset={() => resetDraft(row)}
-                  />
-                )
-              })}
-            </TableBody>
+            {visibleRows.map((row) => {
+              const key = getModelRoutingOverrideKey(row.channel_id, row.model)
+              const draft = draftState.drafts[key]
+              if (!draft) return null
+              return (
+                <ModelRoutingOverrideRow
+                  key={key}
+                  expanded={expandedCost === key}
+                  editingCost={editingCost}
+                  onExpand={(open) => {
+                    setExpandedCost(open ? key : null)
+                    setEditingCost(false)
+                  }}
+                  onEditCost={() => setEditingCost(true)}
+                  row={
+                    props.usageUnavailable
+                      ? { ...row, capacity: undefined }
+                      : row
+                  }
+                  draft={draft}
+                  showChannel={props.showChannel}
+                  disabled={
+                    !props.canWrite || props.disabled || mutation.isPending
+                  }
+                  priorityInvalid={invalidFields.has(
+                    `${key}:priority_override`
+                  )}
+                  weightInvalid={invalidFields.has(`${key}:weight_override`)}
+                  rpmInvalid={invalidFields.has(`${key}:rpm_override`)}
+                  tpmInvalid={invalidFields.has(`${key}:tpm_override`)}
+                  costDiscountInvalid={invalidFields.has(
+                    `${key}:cost_discount_override`
+                  )}
+                  onChange={(field, value) => updateDraft(row, field, value)}
+                  onReset={() => resetDraft(row)}
+                />
+              )
+            })}
           </Table>
         </div>
       )}
@@ -557,6 +683,7 @@ function ModelRoutingOverrideRows(props: ModelRoutingOverrideRowsProps) {
             size='sm'
             disabled={
               mutation.isPending ||
+              editingCost ||
               serialization.errors.length > 0 ||
               serialization.overrides.length === 0
             }

@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,8 +19,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Plus, MoreHorizontal, List, AlertCircle } from '@/components/icons'
-import { useTranslation } from 'react-i18next'
-
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -95,6 +95,11 @@ export function ModelsPrimaryButtons() {
           <MoreHorizontal className='h-4 w-4' />
         </DropdownMenuTrigger>
         <DropdownMenuContent align='end' className='w-56'>
+          {canPrice && (
+            <DropdownMenuItem onClick={() => setOpen('bulk-pricing')}>
+              {t('Bulk retail pricing')}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onClick={handleMissingModels}>
             {t('Missing Models')}
             <DropdownMenuShortcut>

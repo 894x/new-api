@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { z } from 'zod'
 
 import type { EarlyChunkPool } from '@/features/model-routing/early-chunk'
-import type { FixedModelPrice } from '@/features/pricing/types'
+import type { CustomerModelPrice } from '@/features/pricing/types'
 import type { AdminPermissionMatrix } from '@/lib/admin-permissions'
 
 // ============================================================================
@@ -249,7 +249,7 @@ export interface UserGroupConfig {
   group_user_count: number
   discounts: Record<string, number>
   model_discounts?: Record<string, Record<string, number>>
-  model_prices?: Record<string, Record<string, FixedModelPrice>>
+  model_prices?: Record<string, Record<string, CustomerModelPrice>>
   rate_limit_enabled: boolean
   global_rate_limit_enabled: boolean
   rate_limit: UserGroupRateLimit
@@ -261,7 +261,7 @@ export interface UpdateUserGroupConfigPayload {
   revision: string
   discounts: Record<string, number>
   model_discounts?: Record<string, Record<string, number>>
-  model_prices?: Record<string, Record<string, FixedModelPrice>>
+  model_prices?: Record<string, Record<string, CustomerModelPrice>>
   rate_limit_enabled: boolean
   rate_limit: UserGroupRateLimit
 }

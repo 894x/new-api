@@ -77,7 +77,6 @@ import {
 import { SettingsPageActionsPortal } from '../components/settings-page-context'
 import { safeJsonParse } from '../utils/json-parser'
 import { safeNumberFieldProps } from '../utils/numeric-field'
-import { GroupModelPriceEditor } from './group-model-price-editor'
 import { GroupModelTieredRatioEditor } from './group-model-tiered-ratio-editor'
 import {
   GroupRatioVisualEditor,
@@ -90,7 +89,6 @@ type GroupFormValues = {
   UserUsableGroups: string
   GroupGroupRatio: string
   GroupGroupModelRatio?: string
-  GroupModelPrices?: string
   AutoGroups: string
   MaxTokenAutoGroups: number
   DefaultUseAutoGroup: boolean
@@ -306,22 +304,6 @@ export const GroupRatioForm = memo(function GroupRatioForm({
               }
             />
 
-            {section === 'pricing' && (
-              <FormField
-                control={form.control}
-                name='GroupModelPrices'
-                render={({ field, fieldState }) => (
-                  <FormItem data-invalid={fieldState.invalid}>
-                    <GroupModelPriceEditor
-                      value={field.value ?? '[]'}
-                      groups={pricingGroupNames}
-                      onChange={field.onChange}
-                    />
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            )}
             <FormField
               control={form.control}
               name='ModelTieredRatios'
@@ -569,25 +551,6 @@ export const GroupRatioForm = memo(function GroupRatioForm({
               )}
             />
 
-            <FormField
-              control={form.control}
-              name='GroupModelPrices'
-              render={({ field, fieldState }) => (
-                <FormItem data-invalid={fieldState.invalid}>
-                  <FormLabel>{t('Direct group model prices')}</FormLabel>
-                  <FormControl>
-                    <JsonCodeEditor
-                      value={field.value ?? '[]'}
-                      onChange={field.onChange}
-                      name={field.name}
-                      onBlur={field.onBlur}
-                      textareaRef={field.ref}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
             <FormField
               control={form.control}
               name='ModelTieredRatios'

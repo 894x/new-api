@@ -1,3 +1,5 @@
+import { SettingsPage } from '../components/settings-page'
+import type { BillingSettings } from '../types'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,8 +18,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { SettingsPage } from '../components/settings-page'
-import type { BillingSettings } from '../types'
+import { pricingDefaults } from './pricing-defaults'
 import {
   BILLING_DEFAULT_SECTION,
   getBillingSectionContent,
@@ -39,30 +40,7 @@ const defaultBillingSettings: BillingSettings = {
   'general_setting.custom_currency_exchange_rate': 1,
   DisplayInCurrencyEnabled: true,
   DisplayTokenStatEnabled: true,
-  ModelPrice: '',
-  ModelRatio: '',
-  CacheRatio: '',
-  CreateCacheRatio: '',
-  CompletionRatio: '',
-  ImageRatio: '',
-  AudioRatio: '',
-  AudioCompletionRatio: '',
-  ExposeRatioEnabled: false,
-  'billing_setting.billing_mode': '{}',
-  'billing_setting.billing_expr': '{}',
-  'billing_setting.plugin_billing_expr': '{}',
-  'tool_price_setting.prices': '{}',
-  TopupGroupRatio: '',
-  GroupRatio: '',
-  UserUsableGroups: '',
-  GroupGroupRatio: '',
-  'group_ratio_setting.group_group_model_ratio': '{}',
-  AutoGroups: '',
-  MaxTokenAutoGroups: 5,
-  DefaultUseAutoGroup: false,
-  'group_ratio_setting.group_special_usable_group': '{}',
-  'group_ratio_setting.model_tiered_ratios': '{}',
-  group_model_prices: '[]',
+  ...pricingDefaults,
   PayAddress: '',
   EpayId: '',
   EpayKey: '',
