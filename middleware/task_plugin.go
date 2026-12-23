@@ -466,6 +466,10 @@ func lookupTaskPluginEndpoint(generation *pluginruntime.RoutingGeneration, metho
 // plugin code. Invalid or unidentifiable ordinary requests deliberately fall
 // through so the existing endpoint remains responsible for its validation.
 func PinTaskPluginEndpoint() gin.HandlerFunc {
+	return pinTaskPluginEndpoint((*gin.Context).Next)
+}
+
+func pinTaskPluginEndpoint(next gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		generation := pluginruntime.DefaultRegistry.Generation()
 		if value, exists := c.Get(contextKeyTaskPluginEndpointSelection); exists {
@@ -474,7 +478,7 @@ func PinTaskPluginEndpoint() gin.HandlerFunc {
 			}
 		}
 		if generation == nil {
-			c.Next()
+			next(c)
 			return
 		}
 
@@ -484,19 +488,19 @@ func PinTaskPluginEndpoint() gin.HandlerFunc {
 				abortWithOpenAiMessage(c, invalidRequestStatus(err), i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
 				return
 			}
-			c.Next()
+			next(c)
 			return
 		}
 		claimedModel := modelRequest.Model
 		if strings.TrimSpace(claimedModel) == "" {
 			c.Set(contextKeyTaskPluginEndpointModel, *modelRequest)
-			c.Next()
+			next(c)
 			return
 		}
 		pinnedEndpoint, found := lookupTaskPluginEndpoint(generation, c.Request.Method, c.Request.URL.Path, claimedModel)
 		if !found {
 			c.Set(contextKeyTaskPluginEndpointModel, *modelRequest)
-			c.Next()
+			next(c)
 			return
 		}
 		if claimedModel != pinnedEndpoint.Model {
@@ -563,8 +567,29 @@ func PinTaskPluginEndpoint() gin.HandlerFunc {
 			binding.Protocol,
 			pinnedEndpoint.Model,
 		)
-		c.Next()
+		next(c)
 	}
+}
+
+// PreparePluginRetry runs the shared protocol checks on the original body,
+// using the generation captured by RouteTaskPluginEndpoint. The HTTP chain
+// (authentication, rate limits and initial distribution) has already run.
+func PreparePluginRetry(c *gin.Context) {
+	pinTaskPluginEndpoint(func(c *gin.Context) {
+		endpoint, ok := common.GetContextKeyType[pluginruntime.PinnedEndpoint](c, pluginruntime.ContextKeyPinnedEndpoint)
+		if !ok || endpoint.Plugin == nil {
+			abortWithOpenAiMessage(c, http.StatusBadRequest, "Task protocol unavailable")
+			return
+		}
+		if endpoint.Protocol == "openai_responses" {
+			var body any
+			if common.UnmarshalBodyReusable(c, &body) != nil || service.RejectAssetReferences(body) != nil {
+				abortWithOpenAiMessage(c, http.StatusBadRequest, "Invalid task protocol request")
+				return
+			}
+		}
+		prepareTaskPluginEndpoint(func(*gin.Context) {})(c)
+	})(c)
 }
 
 func jsonBodyBoolFlags(c *gin.Context) (stream, background bool) {
@@ -641,11 +666,15 @@ func TaskPluginEndpointOnly(handler gin.HandlerFunc) gin.HandlerFunc {
 // PrepareTaskPluginEndpoint normalizes a claimed shared request through the
 // candidates pinned before distribution, retaining only plugins that accept it.
 func PrepareTaskPluginEndpoint() gin.HandlerFunc {
+	return prepareTaskPluginEndpoint((*gin.Context).Next)
+}
+
+func prepareTaskPluginEndpoint(next gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		pinnedValue, exists := c.Get(pluginruntime.ContextKeyPinnedEndpoint)
 		pinned, ok := pinnedValue.(pluginruntime.PinnedEndpoint)
 		if !exists {
-			c.Next()
+			next(c)
 			return
 		}
 		if !ok || pinned.Generation == nil || pinned.Plugin == nil {
@@ -874,7 +903,7 @@ func PrepareTaskPluginEndpoint() gin.HandlerFunc {
 			bodyReplaced,
 			time.Since(hookStarted).Milliseconds(),
 		)
-		c.Next()
+		next(c)
 	}
 }
 

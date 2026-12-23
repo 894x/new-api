@@ -348,6 +348,17 @@ func (info *RelayInfo) ResolveGroupModelDiscount() (groupdiscount.Snapshot, bool
 	return info.GroupModelDiscountResolver.Resolve(info.UsingGroup)
 }
 
+// InheritRetryState keeps dispatch history and frozen customer policy across handlers.
+// Provider-specific usage, request DTOs and cost snapshots must be rebuilt.
+func (info *RelayInfo) InheritRetryState(previous *RelayInfo) {
+	info.upstreamAttempts = previous.UpstreamAttempts()
+	info.groupModelPrices, info.groupPricesCaptured = previous.groupModelPrices, previous.groupPricesCaptured
+	info.modelSpecialRatios, info.modelSpecialRatiosCaptured = previous.modelSpecialRatios, previous.modelSpecialRatiosCaptured
+	info.GroupModelDiscountResolver = previous.GroupModelDiscountResolver
+	info.GroupModelDiscountResolverOriginModel = previous.GroupModelDiscountResolverOriginModel
+	info.StartTime = previous.StartTime
+}
+
 // CaptureGroupModelPrices keeps one price configuration through channel retries.
 func (info *RelayInfo) CaptureGroupModelPrices() ratio_setting.GroupModelPrices {
 	if !info.groupPricesCaptured {

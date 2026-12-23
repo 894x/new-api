@@ -161,6 +161,14 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 
 	usage, newAPIError := adaptor.DoResponse(c, httpResp, info)
 	if newAPIError != nil {
+		// An unreadable successful response may already represent billable images.
+		// A configured 5xx retry must not submit that generation a second time.
+		if httpResp != nil && httpResp.StatusCode/100 == 2 {
+			switch newAPIError.GetErrorCode() {
+			case types.ErrorCodeReadResponseBodyFailed, types.ErrorCodeBadResponseBody:
+				types.ErrOptionWithSkipRetry()(newAPIError)
+			}
+		}
 		// reset status code 重置状态码
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 		return newAPIError

@@ -195,14 +195,14 @@ func GetTaskAdaptor(platform constant.TaskPlatform) channel.TaskAdaptor {
 // from one registry generation before the adaptor is returned.
 func getTaskAdaptorForRequest(c *gin.Context, platform constant.TaskPlatform) (constant.TaskPlatform, channel.TaskAdaptor) {
 	if c != nil {
-		if value, exists := c.Get(pluginruntime.ContextKeyPinnedPlugin); exists {
+		if value, exists := c.Get(pluginruntime.ContextKeyPinnedPlugin); exists && value != nil {
 			if pinned, ok := value.(pluginruntime.PinnedPlugin); ok && pinned.Plugin != nil {
 				platform = constant.TaskPlatform(pinned.Plugin.Meta.Key)
 				return platform, jspluginadaptor.New(pinned.Plugin)
 			}
 			return platform, nil
 		}
-		if value, exists := c.Get(pluginruntime.ContextKeyPinnedEndpoint); exists {
+		if value, exists := c.Get(pluginruntime.ContextKeyPinnedEndpoint); exists && value != nil {
 			if pinned, ok := value.(pluginruntime.PinnedEndpoint); ok && pinned.Plugin != nil {
 				platform = constant.TaskPlatform(pinned.Plugin.Meta.Key)
 				return platform, jspluginadaptor.New(pinned.Plugin)

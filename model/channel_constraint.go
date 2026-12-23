@@ -121,6 +121,10 @@ func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilte
 		if filter.TaskPluginRelayOnly {
 			return ch.Type != constant.ChannelTypeTaskPlugin && !pluginChannel
 		}
+		if pluginChannel && filter.AcceptedPluginIdentity != nil {
+			identity := *filter.AcceptedPluginIdentity
+			return identity.Kind == dto.FilterTaskPluginIdentity && channelMatchesFilter(ch, modelName, identity)
+		}
 		// Ordinary channels and matching plugin channels compete using the same
 		// group, priority, weight, affinity, and pin rules. Unrelated type-105
 		// plugins cannot execute this endpoint.

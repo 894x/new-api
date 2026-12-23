@@ -48,8 +48,11 @@ type ChannelFilter struct {
 	TaskPluginKey          string
 	TaskPluginKeys         []string
 	TaskPluginChannelTypes []int
-	// TaskPluginRelayOnly excludes endpoint candidates after an ordinary relay
-	// channel wins selection, so retries keep using the same protocol handler.
+	// Handler-local filters keep an ordinary attempt out of plugin channels.
+	// During shared selection, any plugin must have passed its decoder if
+	// endpoint preparation already ran. This is request-only state.
+	AcceptedPluginIdentity *ChannelFilter `json:"-"`
+
 	TaskPluginRelayOnly bool
 	// Nil for endpoints whose ordinary channels use the synchronous relay.
 	VideoRelayChannelTypes []int

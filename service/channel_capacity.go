@@ -92,7 +92,7 @@ func ConfigureChannelModelCapacity(param *RetryParam, info *relaycommon.RelayInf
 		enabled = enabled || candidate.RPM > 0 || candidate.TPM > 0
 		tokens = tokens || candidate.TPM > 0
 	}
-	if enabled {
+	if enabled && param.Capacity == nil {
 		param.Capacity = &ChannelCapacityState{blocked: make(map[int]struct{}), eligible: make(map[int]struct{})}
 		param.Ctx.Set(channelCapacityContextKey, param)
 	}

@@ -234,7 +234,7 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 			}
 		}
 	}
-	if _, exists := c.Get("task_request"); !exists {
+	if request, exists := c.Get("task_request"); !exists || request == nil {
 		if strings.Contains(c.GetHeader("Content-Type"), "application/json") {
 			var request map[string]any
 			if err := common.UnmarshalBodyReusable(c, &request); err != nil || request == nil {
@@ -741,8 +741,12 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 	streaming := a.submit != nil && a.submit.ResponseType == "sse"
 	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	acceptedStream := streaming || mediaType == "text/event-stream"
+	rejected := false
 	defer func() {
-		if acceptedStream && taskErr != nil {
+		// After a 2xx, a broken response or parser cannot prove that no
+		// billable task was created. Only an explicit business rejection
+		// below can safely re-enter the configured retry policy.
+		if (acceptedStream || !rejected) && taskErr != nil {
 			taskErr.NoRetry = true
 		}
 	}()
@@ -799,6 +803,7 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 		if code == "" {
 			code = "upstream_error"
 		}
+		rejected = true
 		return nil, service.TaskErrorWrapper(fmt.Errorf("%s", parsed.Error.Message), code, status)
 	}
 	if err != nil || strings.TrimSpace(parsed.TaskID) == "" {
@@ -1921,7 +1926,7 @@ func (a *TaskAdaptor) buildSubmit(c *gin.Context, info *relaycommon.RelayInfo) (
 		info.Action = descriptor.Action
 	}
 	if descriptor.Model != "" {
-		if _, pinnedEndpoint := c.Get(pluginruntime.ContextKeyPinnedEndpoint); pinnedEndpoint {
+		if endpoint, pinnedEndpoint := c.Get(pluginruntime.ContextKeyPinnedEndpoint); pinnedEndpoint && endpoint != nil {
 			resolvedModel := c.GetString("resolved_task_model")
 			if resolvedModel == "" || descriptor.Model != resolvedModel {
 				logger.LogDebug(

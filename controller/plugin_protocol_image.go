@@ -73,6 +73,9 @@ func serveTaskPluginImageProtocol(c *gin.Context, pinned pluginruntime.PinnedEnd
 		}
 		outcome, taskErr = deps.submit(c, relayInfo)
 	}()
+	if sharedRetry(c).switching() {
+		return
+	}
 	if clientRequest.Context().Err() != nil {
 		// The client is gone. A durable task keeps its settlement and consume
 		// log; an asynchronous one is finished by the background poller.

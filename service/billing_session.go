@@ -929,6 +929,23 @@ func (s *BillingSession) shouldTrust(c *gin.Context) bool {
 	}
 }
 
+// ResumeBilling moves the open reservation to a freshly validated handler.
+// Keep the funding object and admission/refund identifiers for the entire
+// client request. A closed or ambiguous session must never dispatch again.
+func (s *BillingSession) ResumeBilling(next *relaycommon.RelayInfo) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := s.relayInfo
+	if old == nil || next == nil || next.Billing != nil || old.UserId != next.UserId || old.TokenId != next.TokenId || old.RequestId != next.RequestId ||
+		s.requiresReconciliation || s.fundingSettled || s.settled || s.refunded || s.refundStarted {
+		return ErrBillingSessionRequiresReconciliation
+	}
+	s.relayInfo = next
+	next.Billing = s
+	s.syncRelayInfo()
+	return nil
+}
+
 // syncRelayInfo 将 BillingSession 的状态同步到 RelayInfo 的兼容字段上。
 func (s *BillingSession) syncRelayInfo() {
 	info := s.relayInfo

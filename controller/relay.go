@@ -239,7 +239,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		RequestBodySize:        selectionRequestBodySizePointer,
 		Retry:                  common.GetPointer(0),
 	}
-	if err := retryParam.ConfigureMediaRetry(); err != nil {
+	handoff := sharedRetry(c)
+	if handoff != nil && handoff.previous != nil {
+		retryParam = handoff.param
+	} else if err := retryParam.ConfigureMediaRetry(); err != nil {
 		newAPIError = types.NewError(err, types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 		return
 	}
@@ -250,7 +253,16 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		return
 	}
 	failureStage = "billing_preparation"
+	if handoff != nil && handoff.previous != nil {
+		if err := handoff.resume(relayInfo); err != nil {
+			newAPIError = types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+			return
+		}
+	}
 	if newAPIError = relay.PrepareRequestBilling(c, relayInfo); newAPIError != nil {
+		if relayInfo.Billing != nil {
+			relayInfo.Billing.Refund(c)
+		}
 		return
 	}
 	defer func() {
@@ -274,7 +286,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		retryParam.Capacity.PromptTokens = int64(capacityPromptTokens)
 	}
 
-	if tpmLimit > 0 {
+	if tpmLimit > 0 && (handoff == nil || !handoff.tpmReserved) {
 		failureStage = "request_tpm"
 		allowed, retryAfter, limitErr := service.ReserveModelRequestTPM(c, relayInfo.UserId, tpmLimit, tokens)
 		if limitErr != nil {
@@ -295,6 +307,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 	}
 
+	if handoff != nil && tpmLimit > 0 {
+		handoff.tpmReserved = true
+	}
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
 
@@ -302,6 +317,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		retryIndex := retryParam.AttemptIndex
 		channel, channelErr := getChannel(c, relayInfo, retryParam)
 		if channel == nil && channelErr == nil {
+			if handoff.switching() {
+				newAPIError = nil
+				return
+			}
 			// An empty fallback search is not another upstream attempt.
 			newAPIError = relayInfo.LastError
 			break
@@ -548,7 +567,7 @@ var upgrader = websocket.Upgrader{
 	},
 }
 
-// getChannel returns (nil, nil) only when a failed attempt has no fallback.
+// getChannel returns (nil, nil) for an empty fallback or a pending handler switch.
 // Callers keep the original relay or task error in that case.
 func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service.RetryParam) (*model.Channel, *types.NewAPIError) {
 	retryParam.Ctx = c
@@ -586,7 +605,7 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		service.RequestPolicy(c).BeginAttempt(channel, info.UsingGroup)
 		return channel, nil
 	}
-	channel, selectGroup, err := service.CacheGetRandomSatisfiedChannel(retryParam)
+	channel, selectGroup, err := sharedRetry(c).selectChannel(c, info, retryParam)
 	if err != nil {
 		if errors.Is(err, model.ErrParameterCapabilityUnsupported) {
 			if violation, ok := relaycommon.AsParameterCapabilityViolation(err); ok {
@@ -601,7 +620,7 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		return nil, types.NewError(errors.New(i18n.T(c, i18n.MsgRelayRetryGetChannelFailed, map[string]any{"Group": selectGroup, "Model": info.OriginModelName, "Error": err.Error()})), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}
 	if channel == nil {
-		if info.LastError != nil {
+		if info.LastError != nil || sharedRetry(c).switching() {
 			return nil, nil
 		}
 		return nil, types.NewError(errors.New(i18n.T(c, i18n.MsgRelayRetryNoAvailableChannel, map[string]any{"Group": selectGroup, "Model": info.OriginModelName})), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
@@ -716,10 +735,10 @@ func RelayNotFound(c *gin.Context) {
 	})
 }
 
-// RelayTaskPluginEndpoint keeps unclaimed shared-endpoint traffic on its
+// dispatchTaskPluginEndpoint keeps unclaimed shared-endpoint traffic on its
 // existing handler while claimed requests enter the generation-pinned
 // host-owned protocol bridge.
-func RelayTaskPluginEndpoint(c *gin.Context, fallback gin.HandlerFunc) {
+func dispatchTaskPluginEndpoint(c *gin.Context, fallback gin.HandlerFunc) {
 	pinnedValue, exists := c.Get(pluginruntime.ContextKeyPinnedEndpoint)
 	if !exists {
 		fallback(c)
@@ -791,6 +810,9 @@ func RelayTask(c *gin.Context) {
 	}
 
 	outcome, taskErr := executeTaskSubmission(c, relayInfo)
+	if sharedRetry(c).switching() {
+		return
+	}
 	if taskErr != nil {
 		respondTaskSubmissionError(c, taskErr)
 		return
@@ -828,7 +850,7 @@ func executeTaskSubmissionWith(
 			service.FinishVideoSubmission(videoAttempt, false)
 			service.ReleaseUndispatchedCapacity(c, relayInfo, true)
 		}
-		if !durable && !settlementStarted && relayInfo.Billing != nil {
+		if !durable && !settlementStarted && relayInfo.Billing != nil && !sharedRetry(c).switching() {
 			diagnostics.refund(stage)
 			relayInfo.Billing.Refund(c)
 		}
@@ -855,10 +877,16 @@ func executeTaskSubmissionWith(
 		Retry:           common.GetPointer(0),
 	}
 
-	if err := retryParam.ConfigureMediaRetry(); err != nil {
+	handoff := sharedRetry(c)
+	if handoff != nil && handoff.previous != nil {
+		retryParam = handoff.param
+		if err := handoff.resume(relayInfo); err != nil {
+			return nil, service.TaskErrorWrapperLocal(err, "billing_session_failed", http.StatusInternalServerError)
+		}
+	} else if err := retryParam.ConfigureMediaRetry(); err != nil {
 		return nil, service.TaskErrorWrapperLocal(err, "get_channel_failed", http.StatusServiceUnavailable)
 	}
-	if service.HasVideoRouting(c) {
+	if service.HasVideoRouting(c) || handoff != nil {
 		if _, err := service.ConfigureChannelModelCapacity(retryParam, relayInfo); err != nil {
 			logger.LogWarn(c, common.LogText("video capacity lookup failed: %s", err.Error()))
 			return nil, service.TaskErrorWrapperLocal(errors.New(i18n.T(c, i18n.MsgVideoRouteUnavailable)), "video_capacity_unavailable", http.StatusServiceUnavailable)
@@ -894,6 +922,9 @@ func executeTaskSubmissionWith(
 			var channelErr *types.NewAPIError
 			channel, channelErr = getChannel(c, relayInfo, retryParam)
 			if channel == nil && channelErr == nil {
+				if handoff.switching() {
+					return nil, nil
+				}
 				stage = "submit"
 				break
 			}

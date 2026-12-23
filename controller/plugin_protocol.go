@@ -305,6 +305,9 @@ func serveTaskPluginProtocol(
 		logger.LogDebug(c, "task_plugin subsystem=protocol event=submission_start generation=%d plugin=%q protocol=%q stream=%t", generation, pluginKey, protocolRequest.Protocol, protocolRequest.Stream)
 		outcome, taskErr = deps.submit(c, relayInfo)
 	}()
+	if sharedRetry(c).switching() {
+		return
+	}
 
 	if clientRequest.Context().Err() != nil {
 		logger.LogDebug(c, "task_plugin subsystem=protocol event=client_disconnected generation=%d plugin=%q stage=%s", generation, pluginKey, submissionStage)

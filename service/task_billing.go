@@ -88,6 +88,9 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 	// A retryable async task has no winning channel until terminal settlement.
 	// Preserve reservation accounting here and emit its usage row there.
 	if task == nil || task.PrivateData.MediaRetry == nil {
+		if info.UpstreamAttempts() > 1 {
+			AppendRelayLogAdminInfo(c, info, other)
+		}
 		model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
 			Task:      task,
 			ChannelId: info.ChannelId,
