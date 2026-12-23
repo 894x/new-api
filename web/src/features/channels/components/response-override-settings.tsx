@@ -1,3 +1,7 @@
+import { useId, useState } from 'react'
+import { useFormContext } from 'react-hook-form'
+import { useTranslation } from 'react-i18next'
+
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,10 +21,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Code, Wand2 } from '@/components/icons'
-import { useState } from 'react'
-import { useFormContext } from 'react-hook-form'
-import { useTranslation } from 'react-i18next'
-
 import { JsonCodeEditor } from '@/components/json-code-editor'
 import { Button } from '@/components/ui/button'
 import {
@@ -31,6 +31,7 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form'
+import { SettingsSwitchField } from '@/features/system-settings/components/settings-form-layout'
 
 import type { ChannelFormValues } from '../lib/channel-form'
 import { ParamOverrideEditorDialog } from './dialogs/param-override-editor-dialog'
@@ -38,6 +39,7 @@ import { ParamOverrideEditorDialog } from './dialogs/param-override-editor-dialo
 export function ResponseOverrideSettings(props: { disabled?: boolean }) {
   const { t } = useTranslation()
   const form = useFormContext<ChannelFormValues>()
+  const cacheDetailsId = useId()
   const [editing, setEditing] = useState(false)
   const fields = [
     {
@@ -62,6 +64,22 @@ export function ResponseOverrideSettings(props: { disabled?: boolean }) {
 
   return (
     <>
+      <FormField
+        control={form.control}
+        name='fill_cache_creation_details'
+        render={({ field }) => (
+          <SettingsSwitchField
+            controlId={cacheDetailsId}
+            label={t('Automatically fill cache creation details')}
+            description={t(
+              'For Messages, fill missing 5-minute and 1-hour cache writes only when upstream headers match the total. Billing is unchanged.'
+            )}
+            checked={field.value === true}
+            onCheckedChange={field.onChange}
+            disabled={props.disabled}
+          />
+        )}
+      />
       {fields.map((setting) => (
         <FormField
           key={setting.name}

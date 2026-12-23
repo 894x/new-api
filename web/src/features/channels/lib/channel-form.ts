@@ -416,6 +416,7 @@ export const channelFormSchema = z
     tls_insecure_skip_verify: z.boolean().optional(),
     pass_through_body_enabled: z.boolean().optional(),
     responses_websocket_enabled: z.boolean().optional(),
+    fill_cache_creation_details: z.boolean().optional(),
     cache_write_simulation_enabled: z.boolean().optional(),
     cache_write_simulation_threshold: z
       .number()
@@ -707,6 +708,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   tls_insecure_skip_verify: false,
   pass_through_body_enabled: false,
   responses_websocket_enabled: false,
+  fill_cache_creation_details: false,
   cache_write_simulation_enabled: false,
   cache_write_simulation_threshold: 1024,
   cache_write_simulation_percentage: 100,
@@ -847,6 +849,7 @@ export function transformChannelToFormDefaults(
   let upstreamModelUpdateIgnoredModels = ''
   let advancedCustom = ''
   let parameterCapabilities = ''
+  let fillCacheCreationDetails = false
   let cacheWriteSimulation = {
     cache_write_simulation_enabled: false,
     cache_write_simulation_threshold: 1024,
@@ -857,6 +860,7 @@ export function transformChannelToFormDefaults(
   if (channel.settings) {
     try {
       const parsed = JSON.parse(channel.settings)
+      fillCacheCreationDetails = parsed.fill_cache_creation_details === true
       if (parsed.cache_write_simulation) {
         const policy = parsed.cache_write_simulation
         cacheWriteSimulation = {
@@ -942,6 +946,7 @@ export function transformChannelToFormDefaults(
     setting: channel.setting || '',
     param_override: channel.param_override || '',
     parameter_capabilities: parameterCapabilities,
+    fill_cache_creation_details: fillCacheCreationDetails,
     ...cacheWriteSimulation,
     header_override: channel.header_override || '',
     settings: channel.settings || '{}',
@@ -1232,6 +1237,12 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     delete settingsObj.parameter_capabilities
   }
   delete settingsObj.video_capabilities
+
+  if (formData.fill_cache_creation_details) {
+    settingsObj.fill_cache_creation_details = true
+  } else {
+    delete settingsObj.fill_cache_creation_details
+  }
 
   if (formData.cache_write_simulation_enabled) {
     settingsObj.cache_write_simulation = {

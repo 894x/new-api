@@ -33,6 +33,85 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestMessagesCacheCreationFromUpstreamHeaders(t *testing.T) {
+	enabled := dto.ChannelOtherSettings{FillCacheCreationDetails: true}
+	t.Run("channel settings are isolated", func(t *testing.T) {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+		headers := http.Header{}
+		headers.Set("Msh-Usage-Cache-Write-Tokens-5m", "4")
+		headers.Set("Msh-Usage-Cache-Write-Tokens-1h", "6")
+		service.CaptureUpstreamResponseHeaders(ctx, headers)
+		const source = `{"usage":{"cache_creation_input_tokens":10}}`
+		for _, setting := range []string{`{}`, `{"fill_cache_creation_details":true}`, `{"fill_cache_creation_details":false}`} {
+			var settings dto.ChannelOtherSettings
+			require.NoError(t, common.UnmarshalJsonStr(setting, &settings))
+			common.SetContextKey(ctx, constant.ContextKeyChannelOtherSetting, settings)
+			input := []byte(source)
+			result, err := common.RewriteResponseCacheWrite(ctx, input)
+			require.NoError(t, err)
+			assert.Equal(t, source, string(input))
+			if setting == `{"fill_cache_creation_details":true}` {
+				assert.JSONEq(t, `{"usage":{"cache_creation_input_tokens":10,"cache_creation":{"ephemeral_5m_input_tokens":4,"ephemeral_1h_input_tokens":6}}}`, string(result))
+			} else {
+				assert.Equal(t, source, string(result))
+			}
+		}
+	})
+	const usage = `{"cache_creation_input_tokens":2304,"cache_read_input_tokens":64,"input_tokens":5,"output_tokens":39}`
+	for _, tc := range []struct{ event, body, path string }{
+		{"message", `{"type":"message","usage":` + usage + `}`, "usage"},
+		{"message_start", `{"type":"message_start","message":{"usage":` + usage + `}}`, "message.usage"},
+		{"message_delta", `{"type":"message_delta","usage":` + usage + `}`, "usage"},
+	} {
+		t.Run(tc.event, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(rec)
+			common.SetContextKey(ctx, constant.ContextKeyChannelOtherSetting, enabled)
+			ctx.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+			headers := http.Header{}
+			headers.Set("Msh-Usage-Cache-Write-Tokens-5m", "2304")
+			headers.Set("Msh-Usage-Cache-Write-Tokens-1h", "0")
+			service.CaptureUpstreamResponseHeaders(ctx, headers)
+			if tc.event == "message" {
+				service.IOCopyBytesGracefully(ctx, nil, []byte(tc.body))
+			} else {
+				require.NoError(t, helper.ClaudeChunkData(ctx, dto.ClaudeResponse{Type: tc.event}, tc.body))
+			}
+			body := rec.Body.String()
+			if tc.event != "message" {
+				_, data, found := strings.Cut(body, "data:")
+				require.True(t, found)
+				body = strings.TrimSpace(data)
+			}
+			assert.JSONEq(t, `{"input_tokens":5,"output_tokens":39,"cache_read_input_tokens":64,"cache_creation_input_tokens":2304,"cache_creation":{"ephemeral_5m_input_tokens":2304,"ephemeral_1h_input_tokens":0}}`, gjson.Get(body, tc.path).Raw)
+		})
+	}
+	for _, tc := range []struct{ name, hour, fields string }{
+		{"missing header", "", `"cache_creation_input_tokens":2304`},
+		{"invalid header", "bad", `"cache_creation_input_tokens":2304`},
+		{"mismatch", "10", `"cache_creation_input_tokens":2304`},
+		{"no write total", "0", `"output_tokens":39`},
+		{"existing split", "0", `"cache_creation_input_tokens":2304,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":2304}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			common.SetContextKey(ctx, constant.ContextKeyChannelOtherSetting, enabled)
+			ctx.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+			headers := http.Header{}
+			headers.Set("Msh-Usage-Cache-Write-Tokens-5m", "2304")
+			if tc.hour != "" {
+				headers.Set("Msh-Usage-Cache-Write-Tokens-1h", tc.hour)
+			}
+			service.CaptureUpstreamResponseHeaders(ctx, headers)
+			body := `{"usage":{` + tc.fields + `}}`
+			got, err := common.RewriteResponseCacheWrite(ctx, []byte(body))
+			require.NoError(t, err)
+			assert.Equal(t, body, string(got))
+		})
+	}
+}
+
 func TestCacheWriteSimulationBoundariesAndUsageConservation(t *testing.T) {
 	for _, tc := range []struct {
 		name                      string

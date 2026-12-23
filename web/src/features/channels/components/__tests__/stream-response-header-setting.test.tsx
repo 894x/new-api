@@ -29,6 +29,8 @@ import {
   CHANNEL_FORM_DEFAULT_VALUES,
   channelFormSchema,
   transformChannelToFormDefaults,
+  transformFormDataToCreatePayload,
+  transformFormDataToUpdatePayload,
   type ChannelFormValues,
 } from '../../lib/channel-form'
 import { channelSchema } from '../../types'
@@ -43,6 +45,7 @@ const defaults: ChannelFormValues = {
 }
 
 function SettingsForm(props: {
+  onValues?: (values: ChannelFormValues) => void
   values?: ChannelFormValues
   disabled?: boolean
   onSave: (value: string) => void
@@ -54,9 +57,10 @@ function SettingsForm(props: {
   return (
     <Form {...form}>
       <form
-        onSubmit={form.handleSubmit((values) =>
+        onSubmit={form.handleSubmit((values) => {
+          props.onValues?.(values)
           props.onSave(buildSettingJSON(values))
-        )}
+        })}
       >
         <StreamResponseHeaderSetting disabled={props.disabled} />
         <ResponseOverrideSettings disabled={props.disabled} />
@@ -67,6 +71,56 @@ function SettingsForm(props: {
 }
 
 describe('channel response overrides', () => {
+  it('opts in to cache creation details and clears the setting on edit', async () => {
+    const user = userEvent.setup()
+    const name = 'Automatically fill cache creation details'
+    const saved = vi.fn()
+    const first = render(<SettingsForm onSave={vi.fn()} onValues={saved} />)
+    const toggle = screen.getByRole('switch', { name })
+    expect(toggle).not.toBeChecked()
+    toggle.focus()
+    await user.keyboard(' ')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(saved).toHaveBeenCalledOnce()
+    const created = transformFormDataToCreatePayload(
+      saved.mock.calls[0][0]
+    ).channel
+    expect(JSON.parse(created.settings ?? '{}')).toMatchObject({
+      fill_cache_creation_details: true,
+    })
+    first.unmount()
+    const channel = channelSchema.parse({
+      ...created,
+      other: '',
+      remark: '',
+      id: 7,
+      status: 1,
+      created_time: 0,
+      test_time: 0,
+      response_time: 0,
+      balance_updated_time: 0,
+    })
+    render(
+      <SettingsForm
+        values={transformChannelToFormDefaults(channel)}
+        onSave={vi.fn()}
+        onValues={saved}
+      />
+    )
+    const edit = screen.getByRole('switch', { name })
+    expect(edit).toBeChecked()
+    await user.click(edit)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(saved).toHaveBeenCalledTimes(2)
+    const updated = transformFormDataToUpdatePayload(
+      saved.mock.calls[1][0],
+      channel.id
+    )
+    expect(JSON.parse(updated.settings ?? '{}')).not.toHaveProperty(
+      'fill_cache_creation_details'
+    )
+  })
+
   it('saves response header and body templates without changing stream passthrough', async ({
     onTestFinished,
   }) => {
@@ -146,6 +200,11 @@ describe('channel response overrides', () => {
 
   it('locks the JSON editors, templates and visual editor together', () => {
     render(<SettingsForm disabled onSave={vi.fn()} />)
+    expect(
+      screen.getByRole('switch', {
+        name: 'Automatically fill cache creation details',
+      })
+    ).toHaveAttribute('aria-disabled', 'true')
     for (const input of screen.getAllByRole('textbox', {
       name: /Response (Header|Body) Override/,
     })) {
