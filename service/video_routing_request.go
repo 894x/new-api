@@ -96,18 +96,6 @@ func NormalizeVideoResolution(name, value string) string {
 			return "1080p"
 		}
 	}
-	dims := strconv.Itoa(width) + "x" + strconv.Itoa(height)
-	// HappyWan's non-widescreen sizes do not follow the short-edge rule.
-	if name == "happywan" {
-		switch dims {
-		case "640x640", "752x560", "992x432":
-			return "480p"
-		case "960x960", "1112x834", "1470x630":
-			return "720p"
-		case "1440x1440", "1664x1248", "2206x946":
-			return "1080p"
-		}
-	}
 	if scenoraDefaultResolution(name) != "" {
 		switch height {
 		case 1440:
@@ -143,6 +131,7 @@ func NormalizeVideoResolution(name, value string) string {
 			return "480p"
 		}
 	}
+	dims := strconv.Itoa(width) + "x" + strconv.Itoa(height)
 	if strings.HasPrefix(name, "wan") {
 		switch dims {
 		case "624x624":
@@ -339,14 +328,6 @@ func PrepareVideoRouting(c *gin.Context, name string, body []byte) error {
 	}
 	if request.resolution == "" {
 		request.resolution = defaultVideoResolution(name)
-		// The shared Videos endpoints default to 720p. Only Bailian serves
-		// HappyWan on the Wan and Responses protocols, which default to 1080p.
-		if name == "happywan" && c.Request != nil {
-			path := c.Request.URL.Path
-			if strings.HasPrefix(path, "/ali/") || path == "/api/v1/services/aigc/video-generation/video-synthesis" || path == "/v1/responses" {
-				request.resolution = "1080p"
-			}
-		}
 	}
 	c.Set(videoRequestKey, request)
 	return nil

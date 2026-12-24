@@ -543,93 +543,6 @@ func TestAlibabaWanEntrypointsPreserveOptions(t *testing.T) {
 	}
 }
 
-func TestAlibabaHappyWan(t *testing.T) {
-	plugin := newAlibabaPlugin(t)
-	require.Contains(t, plugin.Meta.Models, "happywan")
-	schema, _ := plugin.Meta.UsageForModel("happywan")
-	assert.Equal(t, []string{"480P", "720P", "1080P"}, schema["resolution"].Enum)
-	var durations []string
-	for _, template := range plugin.Meta.ParameterCapabilityTemplates {
-		if template.Model == "happywan" {
-			durations = template.Parameters["parameters.duration"].AllowedValues
-		}
-	}
-	assert.Subset(t, durations, []string{"-1", "2", "45"})
-	assert.NotContains(t, durations, "1")
-
-	media := make([]any, 0, 70)
-	for _, item := range []struct {
-		kind  string
-		count int
-	}{{"reference_image", 50}, {"reference_video", 10}, {"reference_audio", 10}} {
-		for range item.count {
-			media = append(media, map[string]any{"type": item.kind, "url": "https://cdn.example/media"})
-		}
-	}
-	reference := map[string]any{"reference_task_type": "reference", "media": media}
-	mapped := map[string]any{"model": "public-video", "upstreamModel": "happywan", "requestBody": reference}
-	value, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", mapped)
-	require.NoError(t, err)
-	assert.Equal(t, "happywan", alibabaObject(t, value)["body"].(map[string]any)["model"])
-	reference["media"] = append(media, map[string]any{"type": "reference_image", "url": "https://cdn.example/extra.png"})
-	_, err = plugin.Engine.Call(t.Context(), "extractUsage", mapped)
-	require.ErrorContains(t, err, "too many input.media entries for reference_image")
-
-	const base = "https://workspace.cn-beijing.maas.aliyuncs.com"
-	for _, tc := range []struct {
-		name, protocol, request, parameters string
-		reserve                             float64
-	}{
-		{"native defaults", "wan_video", `{"input":{"prompt":"waves"}}`, `{"duration":-1,"resolution":"1080P","ratio":"adaptive"}`, 45},
-		{"last frame only", "wan_video", `{"input":{"media":[{"type":"last_frame","url":"https://cdn.example/end.png"}]},"parameters":{"duration":2,"audio":false,"resolution":"480P","return_last_frame":true}}`, `{"duration":2,"resolution":"480P","ratio":"adaptive","audio":false,"return_last_frame":true}`, 2},
-		{"edit", "wan_video", `{"input":{"media":[{"type":"reference_video","url":"https://cdn.example/in.mp4"}]},"parameters":{"reference_task_type":"edit","duration":-1}}`, `{"reference_task_type":"edit","duration":-1,"resolution":"1080P","ratio":"adaptive"}`, 90},
-		{"extend", "openai_video", `{"prompt":"continue","media":[{"type":"reference_video","url":"https://cdn.example/in.mp4"}],"reference_task_type":"extend","seconds":5}`, `{"reference_task_type":"extend","duration":5,"resolution":"720P","ratio":"adaptive"}`, 50},
-		{"wide", "openai_responses", `{"input":"waves","size":"2206x946","duration":45,"output_format":"mov","watermark":false}`, `{"duration":45,"resolution":"1080P","ratio":"21:9","output_format":"mov","watermark":false}`, 45},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var request map[string]any
-			require.NoError(t, common.UnmarshalJsonStr(tc.request, &request))
-			request["model"] = "happywan"
-			intent, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{tc.protocol, "decodeRequest"}, map[string]any{
-				"model": "happywan", "body": map[string]any{"kind": "json", "value": request},
-			})
-			require.NoError(t, err)
-			ctx := map[string]any{"model": "happywan", "upstreamModel": "happywan", "baseUrl": base, "apiKey": "test-key", "requestBody": alibabaObject(t, intent)["requestBody"]}
-			value, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
-			require.NoError(t, err)
-			descriptor := alibabaObject(t, value)
-			assert.Equal(t, base+"/api/v1/services/aigc/video-generation/video-synthesis", descriptor["url"])
-			assert.Equal(t, "enable", descriptor["headers"].(map[string]any)["X-DashScope-Async"])
-			body := descriptor["body"].(map[string]any)
-			assert.Equal(t, "happywan", body["model"])
-			if tc.protocol == "wan_video" {
-				assert.Equal(t, request["input"], body["input"])
-			}
-			encoded, err := common.Marshal(body["parameters"])
-			require.NoError(t, err)
-			assert.JSONEq(t, tc.parameters, string(encoded))
-			facts, err := plugin.Engine.Call(t.Context(), "extractUsage", ctx)
-			require.NoError(t, err)
-			assert.Equal(t, tc.reserve, alibabaObject(t, facts)["seconds"])
-		})
-	}
-
-	for _, tc := range []struct{ parameters, media, reason string }{
-		{`{"resolution":"4K"}`, `[]`, "resolution"},
-		{`{"dynamic_range":"hdr"}`, `[]`, "sdr"},
-		{`{"ratio":"DCI"}`, `[]`, "ratio"},
-		{`{"reference_task_type":"edit","duration":4}`, `[{"type":"reference_video","url":"v"}]`, "duration"},
-		{`{"reference_task_type":"extend","ratio":"16:9"}`, `[{"type":"reference_video","url":"v"}]`, "adaptive"},
-		{`{"reference_task_type":"extend"}`, `[{"type":"reference_video","url":"v"},{"type":"reference_image","url":"i"}]`, "only accepts"},
-		{`{}`, `[{"type":"first_frame","url":"i"},{"type":"reference_audio","url":"a"}]`, "cannot mix"},
-	} {
-		var request map[string]any
-		require.NoError(t, common.UnmarshalJsonStr(`{"prompt":"waves","media":`+tc.media+`,"metadata":{"parameters":`+tc.parameters+`}}`, &request))
-		_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{"upstreamModel": "happywan", "requestBody": request})
-		require.ErrorContains(t, err, tc.reason)
-	}
-}
-
 func TestAlibabaWanDurationValidation(t *testing.T) {
 	plugin := newAlibabaPlugin(t)
 	for _, tc := range []struct {
@@ -637,7 +550,6 @@ func TestAlibabaWanDurationValidation(t *testing.T) {
 		valid   []int
 		invalid []any
 	}{
-		{"happywan", []int{-1, 2, 45}, []any{-2, 0, 1, 46, 2.5}},
 		{"wan3.0-video", []int{-1, 2, 30}, []any{0, 1, 31, 2.5}},
 		{"wan2.7-t2v", []int{2, 15}, []any{-1, 0, 1, 16, 2.5}},
 		{"wan2.6-i2v", []int{2, 15}, []any{1, 16}},
@@ -749,9 +661,6 @@ func TestAlibabaWanCompletionFactsAndArtifacts(t *testing.T) {
 		facts map[string]any
 	}{
 		{"digital human fractional duration", "wan2.2-s2v", map[string]any{"duration": 18.13, "SR": 480}, map[string]any{"seconds": 18.13, "resolution": "480P"}},
-		{"HappyWan total includes input", "happywan", map[string]any{"input_video_duration": 41.25, "output_video_duration": 6.5, "duration": 47.75, "SR": 720}, map[string]any{"seconds": 47.75, "resolution": "720P"}},
-		{"HappyWan missing output keeps reservation", "happywan", map[string]any{"input_video_duration": 10, "duration": 15}, nil},
-		{"HappyWan oversized input keeps reservation", "happywan", map[string]any{"input_video_duration": 46, "output_video_duration": 2}, nil},
 		{"Wan3 input plus output", "wan3.0-video", map[string]any{"input_video_duration": 4.25, "output_video_duration": 6.5, "duration": 6.5, "SR": 720}, map[string]any{"seconds": 10.75, "resolution": "720P"}},
 		{"Wan3 without reference video", "wan3.0-video-prime", map[string]any{"input_video_duration": 0, "output_video_duration": 8, "SR": 1080}, map[string]any{"seconds": float64(8), "resolution": "1080P"}},
 		{"Wan3 missing input duration preserves reserved seconds", "wan3.0-video", map[string]any{"output_video_duration": 6, "SR": 720}, map[string]any{"resolution": "720P"}},

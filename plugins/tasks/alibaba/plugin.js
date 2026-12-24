@@ -4,7 +4,9 @@ const WAN_MODELS = {
   happywan: {
     kind: "all",
     resolutions: ["480P", "720P", "1080P"],
-    defaultResolution: "1080P",
+    // The shared happywan route reserves 720P when omitted. Send it explicitly
+    // so the provider's own 1080P default cannot change the selected tier.
+    defaultResolution: "720P",
     ratios: ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
     defaultDuration: -1,
     maxDuration: 45,
@@ -408,12 +410,6 @@ const MODERN_SIZES = {
   "1080P": { "16:9": "1920*1080", "9:16": "1080*1920", "1:1": "1440*1440", "4:3": "1648*1248", "3:4": "1248*1648" },
 };
 
-const HAPPYWAN_SIZES = {
-  "480P": { "16:9": "854*480", "9:16": "480*854", "1:1": "640*640", "4:3": "752*560", "3:4": "560*752", "21:9": "992*432" },
-  "720P": { "16:9": "1280*720", "9:16": "720*1280", "1:1": "960*960", "4:3": "1112*834", "3:4": "834*1112", "21:9": "1470*630" },
-  "1080P": { "16:9": "1920*1080", "9:16": "1080*1920", "1:1": "1440*1440", "4:3": "1664*1248", "3:4": "1248*1664", "21:9": "2206*946" },
-};
-
 function modelKey(model) {
   return String(model || "")
     .replace(/-\d{4}-\d{2}-\d{2}$/, "")
@@ -776,7 +772,16 @@ function isWan3(model) {
 function videoSize(value, happywan = false) {
   const size = trimmed(value).replace(/[x×]/i, "*");
   if (!size.includes("*")) return { resolution: normalizeResolution(size) };
-  for (const sizes of happywan ? [HAPPYWAN_SIZES] : [LEGACY_SIZES, MODERN_SIZES]) {
+  if (happywan) {
+    // The host selects a tier before decoding. Square and ultrawide pixel
+    // dimensions are ambiguous across providers, so use resolution + ratio.
+    const [width, height] = size.split("*").map(Number);
+    const short = Math.min(width, height);
+    if (!/^\d+\*\d+$/.test(size) || ![480, 720, 1080].includes(short) || Math.max(width, height) !== Math.ceil(short * 16 / 9))
+      throw new Error("use resolution and ratio for this happywan size");
+    return { resolution: short + "P", ratio: width > height ? "16:9" : "9:16" };
+  }
+  for (const sizes of [LEGACY_SIZES, MODERN_SIZES]) {
     for (const resolution of Object.keys(sizes)) {
       for (const ratio of Object.keys(sizes[resolution])) {
         if (sizes[resolution][ratio] === size) return { resolution: resolution, ratio: ratio };
@@ -1636,10 +1641,6 @@ export const protocols = {
       if (!req || typeof req !== "object" || Array.isArray(req)) throw new Error("request body must be an object");
       if (req.images !== undefined && !Array.isArray(req.images)) throw new Error("images must be an array");
       const requestBody = normalizeRequest(Object.assign({}, req, { model: ctx.model }));
-      // Keep the shared /v1/videos default in sync with resolution routing.
-      const parameters = (requestBody.metadata || {}).parameters || {};
-      if (ctx.model === "happywan" && !requestBody.size && !parameters.size && !parameters.resolution && requestBody.resolution == null)
-        requestBody.resolution = "720P";
       return {
         kind: "submit",
         model: ctx.model,

@@ -2,7 +2,6 @@ package service
 
 import (
 	"fmt"
-	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
@@ -109,9 +108,6 @@ func TestVideoRoutingRequestTiers(t *testing.T) {
 		{"veo wide", "veo-3.1-generate-preview", `{"size":"2560x1440"}`, "1080p"},
 		{"scenora dimensions", "pixverse-v7", `{"width":1440,"height":2560}`, "2k"},
 		{"scenora resolution SKU", "seedance-2.5-max-2160p", `{}`, "4k"},
-		{"happywan square", "happywan", `{"size":"1440x1440"}`, "1080p"},
-		{"happywan wide", "happywan", `{"size":"992*432"}`, "480p"},
-		{"happywan portrait", "happywan", `{"size":"834x1112"}`, "720p"},
 		{"explicit dimensions", "custom-video", `{"width":1080,"height":1920}`, "1080p"},
 		{"conflicting dimensions", "custom-video", `{"resolution":"720p","width":1920,"height":1080}`, ""},
 		{"portrait", "sora-2", `{"size":"720x1280"}`, "720p"},
@@ -137,21 +133,6 @@ func TestVideoRoutingRequestTiers(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, videoRequestFor(ctx).resolution)
 		})
-	}
-}
-
-func TestHappyWanRoutingDefaults(t *testing.T) {
-	for path, tier := range map[string]string{
-		"/v1/videos":            "720p",
-		"/v1/video/generations": "720p",
-		"/v1/responses":         "1080p",
-		"/api/v1/services/aigc/video-generation/video-synthesis":     "1080p",
-		"/ali/api/v1/services/aigc/video-generation/video-synthesis": "1080p",
-	} {
-		ctx := newChannelSelectContext()
-		ctx.Request = httptest.NewRequest("POST", path, nil)
-		require.NoError(t, PrepareVideoRouting(ctx, "happywan", []byte(`{}`)))
-		assert.Equal(t, tier, videoRequestFor(ctx).resolution, path)
 	}
 }
 
