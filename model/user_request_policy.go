@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	hostreasoning "github.com/QuantumNous/new-api/setting/reasoning"
 	"gorm.io/gorm"
@@ -37,14 +38,37 @@ var userRequestPolicyCache sync.Map
 var ErrUserRequestPolicyConflict = errors.New("User overrides changed. Reload and try again.")
 
 func (p *UserRequestPolicy) Validate() error {
-	if p.RoutingGroup == "" || p.RoutingGroup == "auto" || len(p.RoutingGroup) > 64 || strings.TrimSpace(p.RoutingGroup) != p.RoutingGroup || strings.ContainsAny(p.RoutingGroup, ",\x00\r\n") || p.ParameterCapabilities != nil {
+	if p.RoutingGroup == "" || p.RoutingGroup == "auto" || len(p.RoutingGroup) > 64 || strings.TrimSpace(p.RoutingGroup) != p.RoutingGroup || strings.ContainsAny(p.RoutingGroup, ",\x00\r\n") {
 		return errors.New("Invalid parameters")
 	}
-	return p.ModelRequestPolicy.Validate()
+	if err := p.ModelRequestPolicy.Validate(); err != nil {
+		return err
+	}
+	if p.ParameterCapabilities == nil {
+		return nil
+	}
+	if err := validateUserCapabilityRestrictions(p.ParameterCapabilities.Defaults); err != nil {
+		return err
+	}
+	if len(p.ParameterCapabilities.Rules) == 0 {
+		return nil
+	}
+	for _, rule := range p.ParameterCapabilities.Rules {
+		if err := validateUserCapabilityRestrictions(rule.Parameters); err != nil {
+			return err
+		}
+	}
+	// Rules and defaults can be valid separately but contradict one another.
+	resolved := p.ResolvedCapabilities()
+	if err := validateUserCapabilityRestrictions(resolved); err != nil {
+		return err
+	}
+	return (&dto.ParameterCapabilityConfig{Defaults: resolved}).Validate()
 }
 
 func (p *UserRequestPolicy) Empty() bool {
-	return len(p.ParamOverride) == 0 && len(p.HeaderOverride) == 0 && len(p.ResponseHeaderOverride) == 0 && len(p.ResponseBodyOverride) == 0
+	return (p.ParameterCapabilities == nil || len(p.ParameterCapabilities.Defaults)+len(p.ParameterCapabilities.Rules) == 0) &&
+		len(p.ParamOverride) == 0 && len(p.HeaderOverride) == 0 && len(p.ResponseHeaderOverride) == 0 && len(p.ResponseBodyOverride) == 0
 }
 
 // Lookup uses the authorized API group for this attempt, never the account

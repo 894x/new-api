@@ -203,6 +203,7 @@ func SetApiRouter(router *gin.Engine) {
 				groupConfigRoute.GET("/rate-limit-usage", middleware.DisableCache(), controller.GetUserRateLimitUsage)
 				groupConfigRoute.GET("/group-config", middleware.DisableCache(), controller.GetUserGroupConfig)
 				groupConfigRoute.GET("/request-policy", middleware.DisableCache(), controller.GetUserRequestPolicies)
+				groupConfigRoute.POST("/request-policy/preview", middleware.DisableCache(), controller.PreviewUserParameterCapabilities)
 				groupConfigRoute.PUT("/request-policy", middleware.RequirePermission(authz.UserGroupConfigWrite), middleware.DisableCache(), controller.SaveUserRequestPolicy)
 				groupConfigRoute.GET("/group-config/price-schema", middleware.DisableCache(), controller.GetCustomerPriceSchema)
 				groupConfigRoute.GET("/channel-routing-overrides", middleware.DisableCache(), controller.GetUserChannelRouting)

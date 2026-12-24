@@ -26,6 +26,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/relayparam"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 
@@ -579,14 +580,6 @@ func (s *responsesWSSession) restoreConnectionContext(c *gin.Context, model stri
 	if err != nil || channel == nil || channel.Status != common.ChannelStatusEnabled || !channel.GetSetting().ResponsesWebSocketEnabled {
 		return types.NewErrorWithStatusCode(errors.New("Responses WebSocket is disabled for this channel"), types.ErrorCode(appdto.FilterResponsesWebSocket), http.StatusForbidden, types.ErrOptionWithSkipRetry())
 	}
-	requestBody, _ := common.GetContextKeyType[[]byte](c, appconstant.ContextKeySelectionRequestBody)
-	requestSize := int64(len(requestBody))
-	if supported, err := channel.SupportsSelectionRequest(model, requestBody, &requestSize); err != nil || !supported {
-		if err == nil {
-			err = appmodel.ErrParameterCapabilityUnsupported
-		}
-		return newResponsesWSInvalidRequestError(err)
-	}
 	keyEnabled := channel.Key == s.lockedKey
 	if channel.ChannelInfo.IsMultiKey {
 		keys := channel.GetKeys()
@@ -636,6 +629,22 @@ func (s *responsesWSSession) restoreConnectionContext(c *gin.Context, model stri
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 	}
 	userPolicy := appmodel.GetUserRequestPolicy(common.GetContextKeyInt(c, appconstant.ContextKeyUserId), group, model)
+	userCapabilities := userPolicy.ResolvedCapabilities()
+	requestBody, _ := common.GetContextKeyType[[]byte](c, appconstant.ContextKeySelectionRequestBody)
+	requestSize := int64(len(requestBody))
+	checker := relayparam.NewSelectionCapabilityChecker(requestBody, &requestSize)
+	if supported, err := channel.SupportsSelectionRequestWithChecker(model, checker, userCapabilities); err != nil || !supported {
+		if err == nil {
+			err = appmodel.ErrParameterCapabilityUnsupported
+		}
+		return newResponsesWSInvalidRequestError(err)
+	}
+	upstream, _, err := channel.ResolveUpstreamModelName(model)
+	if err != nil {
+		return newResponsesWSInvalidRequestError(err)
+	}
+	otherSettings := channel.GetOtherSettings()
+	otherSettings.ParameterCapabilities = appmodel.EffectiveParameterCapabilities(model, upstream, otherSettings.ParameterCapabilities, userCapabilities)
 	params, headers := channel.EffectiveRequestOverrides(appmodel.GetModelRequestPolicy(model), userPolicy)
 	if !reflect.DeepEqual(headers, s.lockedContext[appconstant.ContextKeyChannelHeaderOverride]) {
 		return types.NewErrorWithStatusCode(errors.New("upstream connection settings changed; reconnect required"), types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
@@ -644,7 +653,8 @@ func (s *responsesWSSession) restoreConnectionContext(c *gin.Context, model stri
 		c.Set(string(key), value)
 	}
 	common.SetContextKey(c, appconstant.ContextKeyChannelSetting, channel.GetSetting())
-	common.SetContextKey(c, appconstant.ContextKeyChannelOtherSetting, channel.GetOtherSettings())
+	common.SetContextKey(c, appconstant.ContextKeyChannelOtherSetting, otherSettings)
+	common.SetContextKey(c, appconstant.ContextKeyUserParameterCapabilities, len(userCapabilities) != 0)
 	common.SetContextKey(c, appconstant.ContextKeyChannelParamOverride, params)
 	common.SetContextKey(c, appconstant.ContextKeyChannelModelMapping, channel.GetModelMapping())
 	common.SetContextKey(c, appconstant.ContextKeyChannelStatusCodeMapping, channel.GetStatusCodeMapping())

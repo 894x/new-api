@@ -17,7 +17,7 @@ import (
 
 func TestCustomerGroupConfigurationAuthorization(t *testing.T) {
 	f := setupManagedUserE2E(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.RoutingServiceType{}, &model.RoutingServiceTypePool{}, &model.UserRoutingServiceType{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.ModelRoutingPool{}, &model.RoutingServiceType{}, &model.RoutingServiceTypePool{}, &model.UserRoutingServiceType{}))
 	require.NoError(t, model.DB.AutoMigrate(&model.Option{}, &model.Channel{}, &model.Ability{}, &model.ChannelModelOverride{}, &model.UserChannelRoutingOverride{}, &model.UserGroupChannelRoutingOverride{}, &model.UserRoutingStrategy{}, &model.AuditLog{}))
 	versionQuery := "SELECT VERSION()"
 	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
@@ -64,6 +64,7 @@ func TestCustomerGroupConfigurationAuthorization(t *testing.T) {
 	endpoints := []struct{ method, path string }{
 		{http.MethodGet, "/group-config"},
 		{http.MethodGet, "/request-policy"},
+		{http.MethodPost, "/request-policy/preview"},
 		{http.MethodPut, "/request-policy"},
 		{http.MethodGet, "/group-config/price-schema?model=gpt-image-1"},
 		{http.MethodGet, "/rate-limit-usage?model=gpt-5"},
@@ -127,10 +128,18 @@ func TestCustomerGroupConfigurationAuthorization(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, "%v", response)
 	require.True(t, response["success"].(bool), "%v", response)
 	assert.Empty(t, response["data"].(map[string]any)["policies"])
+	status, response = f.request(t, http.MethodPost, base+"/request-policy/preview", f.managerA.Id, map[string]any{
+		"model": "gpt-5", "routing_group": "default",
+		"parameter_capabilities": map[string]any{"defaults": map[string]any{"temperature": map[string]any{"max": 0.5}}},
+	})
+	require.Equal(t, http.StatusOK, status, "%v", response)
+	require.Equal(t, true, response["success"], "%v", response)
+	assert.Len(t, response["data"].(map[string]any)["channels"], 1)
+	assert.Nil(t, model.GetUserRequestPolicy(f.unprivileged.Id, "default", "gpt-5"))
 	status, response = f.request(t, http.MethodGet, base+"/routing-service-types", f.managerA.Id, nil)
 	require.Equal(t, http.StatusOK, status, "%v", response)
 	for _, endpoint := range endpoints {
-		if endpoint.method == http.MethodGet {
+		if endpoint.method == http.MethodGet || endpoint.path == "/request-policy/preview" {
 			continue
 		}
 		status, _ := f.request(t, endpoint.method, base+endpoint.path, f.managerA.Id, nil)

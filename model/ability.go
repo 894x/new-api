@@ -299,7 +299,7 @@ func filterAbilitiesBySelectionFilters(abilities []Ability, filters ChannelSelec
 			filtered = append(filtered, ability)
 			continue
 		}
-		supported, checkErr := supportsSelectionParameters(channel, parameterConfigs[ability.ChannelId], model, filters.ParameterChecker)
+		supported, checkErr := supportsSelectionParameters(channel, parameterConfigs[ability.ChannelId], model, filters.ParameterChecker, filters.UserCapabilities)
 		if checkErr != nil {
 			var violation *relayparam.CapabilityViolationError
 			if !errors.As(checkErr, &violation) {

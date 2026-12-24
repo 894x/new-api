@@ -3,6 +3,8 @@ package middleware
 import (
 	"bytes"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -438,6 +440,48 @@ func TestTokenModelLimitAllowsLegacyAliasAndModifierVariant(t *testing.T) {
 // /v1/tools/search and /v1/tools/fetch always route and bill by the DeepSeek
 // routing names. A model named in the body is ignored: a chat model there
 // would price the call at zero tokens.
+func TestGetModelRequestPreservesMultipartWireSizeForUserCapabilities(t *testing.T) {
+	old := common.OptionMap
+	common.OptionMap = map[string]string{
+		model.UserRequestPolicyOptionPrefix + "1201": `[{"routing_group":"default","model":"edit","parameter_capabilities":{"defaults":{"n":{"max":2,"participate_in_selection":true}}}}]`,
+	}
+	t.Cleanup(func() { common.OptionMap = old })
+	var form bytes.Buffer
+	writer := multipart.NewWriter(&form)
+	require.NoError(t, writer.WriteField("model", "edit"))
+	require.NoError(t, writer.WriteField("n", "3"))
+	file, err := writer.CreateFormFile("image", "test.png")
+	require.NoError(t, err)
+	_, err = file.Write([]byte("image-content"))
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	for _, uid := range []int{1201, 1202} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", bytes.NewReader(form.Bytes()))
+		c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+		common.SetContextKey(c, constant.ContextKeyUserId, uid)
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+		t.Cleanup(func() { common.CleanupBodyStorage(c) })
+		request, shouldSelect, err := getModelRequest(c)
+		require.NoError(t, err)
+		require.True(t, shouldSelect)
+		require.Equal(t, "edit", request.Model)
+		require.NotNil(t, request.RequestBodySize)
+		assert.EqualValues(t, form.Len(), *request.RequestBodySize)
+		if uid == 1201 {
+			var observations map[string]any
+			require.NoError(t, common.Unmarshal(request.RequestBody, &observations))
+			assert.Equal(t, 3.0, observations["n"])
+			assert.NotContains(t, string(request.RequestBody), "image-content")
+		} else {
+			assert.Empty(t, request.RequestBody)
+		}
+		replayed, err := io.ReadAll(c.Request.Body)
+		require.NoError(t, err)
+		assert.Equal(t, form.Bytes(), replayed)
+	}
+}
+
 func TestGetModelRequestAssignsDeepSeekToolRoutingNames(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, tc := range []struct{ path, body, want string }{

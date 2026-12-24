@@ -9,11 +9,13 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	hostdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -94,21 +96,22 @@ func TestModelRequestPolicyDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 			var body map[string]any
 			require.NoError(t, common.Unmarshal(out, &body))
-			assert.Equal(t, 0.2, body["temperature"], "channel legacy must run after model operations, then channel operations")
+			assert.Equal(t, 0.2, body["temperature"], "only the channel's literal and subsequent operation apply to this path")
 			assert.Equal(t, false, body["literal.key"], "legacy keys remain literal and explicit false survives")
 			assert.NotContains(t, body, "literal")
 			// Re-selecting a channel starts from its own config, not a merged
 			// previous attempt; cached channel settings remain sparse.
 			require.Nil(t, middleware.SetupContextForChannelProbe(context, channel, policy.Model))
 			info.InitChannelMeta(context)
-			assert.Len(t, info.ParamOverride["operations"], 5)
+			assert.Len(t, info.ParamOverride["operations"], 3)
 			assert.Nil(t, channel.GetOtherSettings().ParameterCapabilities.Defaults)
 
 			capabilities, err := model.ListModelChannelCapabilities(policy.Model)
 			require.NoError(t, err)
 			require.Len(t, capabilities.Channels, 1)
 			assert.Equal(t, 1.0, *capabilities.Channels[0].ParameterCapabilities["temperature"].Max)
-			assert.Len(t, capabilities.Channels[0].ParameterOverrideOperations, 5)
+			assert.Nil(t, capabilities.Channels[0].ParameterCapabilities["top_p"].ParticipateInSelection, "a channel rule replaces the full model rule")
+			assert.Len(t, capabilities.Channels[0].ParameterOverrideOperations, 3)
 			// Updated defaults reach a newly selected attempt immediately, and
 			// capability validation sees the final body after both override layers.
 			policy.ParameterCapabilities.Defaults["temperature"] = dto.ParameterCapability{Max: common.GetPointer(0.1), OnViolation: "clamp"}
@@ -146,16 +149,16 @@ func TestModelRequestPolicyDatabaseMatrix(t *testing.T) {
 					input:           `{"tags":[]}`, want: `{"tags":["x"]}`, operationCount: 1,
 				},
 				{
-					name:            "different append values remain ordered",
+					name:            "channel append replaces model append on the same path",
 					modelOverride:   `{"operations":[{"mode":"append","path":"tags","value":"x"}]}`,
 					channelOverride: `{"operations":[{"mode":"append","path":"tags","value":"y"}]}`,
-					input:           `{"tags":[]}`, want: `{"tags":["x","y"]}`, operationCount: 2,
+					input:           `{"tags":["original"]}`, want: `{"tags":["original","y"]}`, operationCount: 1,
 				},
 				{
-					name:            "different conditions do not discard the matching model rule",
+					name:            "an unmatched channel condition does not fall back to the model rule",
 					modelOverride:   `{"operations":[{"mode":"append","path":"tags","value":"x","conditions":[{"path":"kind","mode":"full","value":"alpha"}]}]}`,
 					channelOverride: `{"operations":[{"mode":"append","path":"tags","value":"x","conditions":[{"path":"kind","mode":"full","value":"beta"}]}]}`,
-					input:           `{"tags":[],"kind":"alpha"}`, want: `{"tags":["x"],"kind":"alpha"}`, operationCount: 2,
+					input:           `{"tags":[],"kind":"alpha"}`, want: `{"tags":[],"kind":"alpha"}`, operationCount: 1,
 				},
 				{
 					name:            "legacy and operation objects merge regardless of object key order",
@@ -167,13 +170,13 @@ func TestModelRequestPolicyDatabaseMatrix(t *testing.T) {
 					name:            "channel duplicate retains its final precedence",
 					modelOverride:   `{"operations":[{"mode":"set","path":"temperature","value":0.7},{"mode":"set","path":"temperature","value":0.6}]}`,
 					channelOverride: `{"temperature":0.7}`,
-					input:           `{}`, want: `{"temperature":0.7}`, operationCount: 2,
+					input:           `{}`, want: `{"temperature":0.7}`, operationCount: 1,
 				},
 				{
-					name:            "intentional repeats within one layer are preserved",
+					name:            "intentional repeats within the winning layer are preserved",
 					modelOverride:   `{"operations":[{"mode":"append","path":"tags","value":"x"},{"mode":"append","path":"tags","value":"x"}]}`,
-					channelOverride: `{"operations":[{"mode":"append","path":"tags","value":"x"}]}`,
-					input:           `{"tags":[]}`, want: `{"tags":["x","x"]}`, operationCount: 2,
+					channelOverride: `{"operations":[{"mode":"append","path":"tags","value":"y"},{"mode":"append","path":"tags","value":"y"}]}`,
+					input:           `{"tags":[]}`, want: `{"tags":["y","y"]}`, operationCount: 2,
 				},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
@@ -211,7 +214,7 @@ func TestUserRequestPolicyDatabaseMatrix(t *testing.T) {
 				t.Skip("set " + dialect.env + " to run this database")
 			}
 			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
-			require.NoError(t, db.AutoMigrate(&model.UserGroupChannelRoutingOverride{}, &model.UserRoutingServiceType{}))
+			require.NoError(t, db.AutoMigrate(&model.UserGroupChannelRoutingOverride{}, &model.UserRoutingServiceType{}, &model.UserRoutingStrategy{}))
 			groups, ratios := setting.UserUsableGroups2JSONString(), ratio_setting.GroupRatio2JSONString()
 			t.Cleanup(func() {
 				require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(groups))
@@ -256,10 +259,15 @@ func TestUserRequestPolicyDatabaseMatrix(t *testing.T) {
 			api.Use(func(c *gin.Context) { c.Set("role", common.RoleRootUser); c.Set("id", 1) }, AuthorizeUserGroupConfigTarget)
 			api.GET("/api/user/:id/request-policy", GetUserRequestPolicies)
 			api.PUT("/api/user/:id/request-policy", SaveUserRequestPolicy)
+			api.POST("/api/user/:id/request-policy/preview", PreviewUserParameterCapabilities)
 			request := func(method, body string, status int) []byte {
 				t.Helper()
 				w := httptest.NewRecorder()
-				api.ServeHTTP(w, httptest.NewRequest(method, "/api/user/42/request-policy", strings.NewReader(body)))
+				path := "/api/user/42/request-policy"
+				if method == http.MethodPost {
+					path += "/preview"
+				}
+				api.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
 				require.Equal(t, status, w.Code, w.Body.String())
 				if status == http.StatusOK {
 					require.Contains(t, w.Body.String(), `"success":true`)
@@ -316,7 +324,7 @@ func TestUserRequestPolicyDatabaseMatrix(t *testing.T) {
 				retry                            bool
 				wantRequest, wantResponse, layer string
 			}{
-				{"auto resolves the user rule", 42, false, `{"tags":["channel","shared"],"temperature":0,"channel":true,"model_only":true}`, `{"winner":"user","tags":["shared"],"model_only":true,"channel":true,"literal.key":false,"original":"upstream"}`, "user"},
+				{"auto resolves the user rule", 42, false, `{"tags":["shared"],"temperature":0,"channel":true,"model_only":true}`, `{"winner":"user","tags":["shared"],"model_only":true,"channel":true,"literal.key":false,"original":"upstream"}`, "user"},
 				{"shared account does not inherit", 43, false, `{"tags":["shared","channel"],"temperature":0.5,"channel":true,"model_only":true}`, `{"winner":"channel","tags":["shared"],"model_only":true,"channel":true}`, "channel"},
 				{"retry changes API group", 42, true, `{"tags":["shared","channel"],"temperature":0.5,"channel":true,"model_only":true}`, `{"winner":"channel","tags":["shared"],"model_only":true,"channel":true}`, "channel"},
 			} {
@@ -409,6 +417,199 @@ func TestUserRequestPolicyDatabaseMatrix(t *testing.T) {
 			other := model.GetUserRequestPolicy(42, "beta", "other")
 			require.NotNil(t, other)
 			assert.Equal(t, "only", other.HeaderOverride["X-Other"])
+			testUserCapabilitySelection(t, request)
 		})
 	}
+}
+
+func testUserCapabilitySelection(t *testing.T, request func(string, string, int) []byte) {
+	t.Helper()
+	const name = "capability-public"
+	require.NoError(t, model.SaveModelRequestPolicy(model.ModelRequestPolicy{
+		Model: name, ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+			"seconds": {Max: new(30.0)}, "resolution": {AllowedValues: []string{"720p", "1080p", "4K"}},
+			"tools": {Supported: new(false)}, "prompt": {Required: new(true)},
+		}},
+	}))
+	var candidates []*model.Channel
+	for _, maxSeconds := range []float64{15, 30} {
+		codec := "h264"
+		if maxSeconds == 30 {
+			codec = "vp9"
+		}
+		ch := &model.Channel{Type: constant.ChannelTypeOpenAI, Key: "private-channel-key", Name: "candidate", Models: name, Group: "alpha,beta", Status: common.ChannelStatusEnabled, ModelMapping: common.GetPointer(`{"capability-public":"vendor"}`)}
+		if maxSeconds == 30 {
+			ch.SetSetting(dto.ChannelSettings{PassThroughBodyEnabled: true, ResponseHeaderOverride: map[string]any{"X-Private": "private-header-value"}})
+		}
+		ch.SetOtherSettings(dto.ChannelOtherSettings{ParameterCapabilities: &dto.ParameterCapabilityConfig{Rules: []dto.ModelParameterCapabilityRule{{
+			Selector: dto.ParameterCapabilitySelector{Type: "exact", Value: "vendor"},
+			Parameters: map[string]dto.ParameterCapability{
+				"seconds": {Max: &maxSeconds}, "resolution": {AllowedValues: []string{"720p", "1080p"}},
+				"stream": {Supported: new(false), ParticipateInSelection: new(true)},
+				"codec":  {AllowedValues: []string{codec}, ParticipateInSelection: new(true)},
+			},
+		}}}})
+		require.NoError(t, model.DB.Create(ch).Error)
+		require.NoError(t, ch.AddAbilities(nil))
+		candidates = append(candidates, ch)
+	}
+	const draft = `{"routing_group":"alpha","model":"capability-public","parameter_capabilities":{"defaults":{
+		"seconds":{"max":20,"participate_in_selection":true},
+		"resolution":{"allowed_values":["1080p","4K"]},
+		"tools":{"supported":true},"prompt":{"required":false},
+		"stream":{"participate_in_selection":false},
+		"temperature":{"max":0.4,"on_violation":"clamp"},
+		"debug":{"supported":false,"on_violation":"drop"}
+	}}}`
+	for _, body := range []string{
+		`{"model":"capability-public","routing_group":"alpha","parameter_capabilities":{"defaults":{"seconds":{"max":1,"on_violation":"clamp"}}}}`,
+		`{"model":"capability-public","routing_group":"alpha","parameter_capabilities":{"defaults":{"parameters.resolution":{"on_violation":"drop"}}}}`,
+		`{"model":"capability-public","routing_group":"alpha","parameter_capabilities":{"defaults":{"temperature":{"min":1,"max":0}}}}`,
+	} {
+		request(http.MethodPut, body, http.StatusBadRequest)
+	}
+	request(http.MethodPost, `{"model":"capability-public","routing_group":"account"}`, http.StatusBadRequest)
+	request(http.MethodPost, `{"model":"not-in-group","routing_group":"alpha"}`, http.StatusBadRequest)
+	preview := request(http.MethodPost, draft, http.StatusOK)
+	assert.NotContains(t, string(preview), "private-channel-key")
+	assert.NotContains(t, string(preview), "private-header-value")
+	assert.Nil(t, model.GetUserRequestPolicy(42, "alpha", name))
+	var result struct {
+		Data struct {
+			Model    map[string]dto.ParameterCapability `json:"model"`
+			User     map[string]dto.ParameterCapability `json:"user"`
+			Channels []struct {
+				PassThrough bool                               `json:"pass_through"`
+				Channel     map[string]dto.ParameterCapability `json:"channel"`
+				Effective   map[string]dto.ParameterCapability `json:"effective"`
+			} `json:"channels"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(preview, &result))
+	require.Len(t, result.Data.Channels, 2)
+	assert.True(t, result.Data.Channels[1].PassThrough)
+	assert.Equal(t, new(30.0), result.Data.Model["seconds"].Max)
+	assert.Equal(t, new(20.0), result.Data.User["seconds"].Max)
+	assert.Equal(t, new(15.0), result.Data.Channels[0].Channel["seconds"].Max)
+	first := result.Data.Channels[0].Effective
+	assert.Equal(t, new(20.0), first["seconds"].Max)
+	assert.Equal(t, new(20.0), result.Data.Channels[1].Effective["seconds"].Max)
+	assert.Equal(t, []string{"1080p", "4K"}, first["resolution"].AllowedValues)
+	assert.Equal(t, new(true), first["tools"].Supported)
+	assert.Equal(t, new(false), first["prompt"].Required)
+	assert.Equal(t, new(false), first["stream"].ParticipateInSelection)
+	assert.Nil(t, first["stream"].Supported)
+	assert.Equal(t, []string{"h264"}, first["codec"].AllowedValues)
+	request(http.MethodPut, draft, http.StatusOK)
+	require.NotNil(t, model.GetUserRequestPolicy(42, "alpha", name))
+	previousCache := common.MemoryCacheEnabled
+	t.Cleanup(func() {
+		require.NoError(t, model.DB.Where("channel_id IN ?", []int{candidates[0].Id, candidates[1].Id}).Delete(&model.Ability{}).Error)
+		require.NoError(t, model.DB.Where("id IN ?", []int{candidates[0].Id, candidates[1].Id}).Delete(&model.Channel{}).Error)
+		model.InitChannelCache()
+		common.MemoryCacheEnabled = previousCache
+	})
+	for _, cached := range []bool{false, true} {
+		common.MemoryCacheEnabled = cached
+		if cached {
+			model.InitChannelCache()
+		}
+		for _, tc := range []struct {
+			uid         int
+			group, body string
+			want        int
+		}{
+			{42, "alpha", `{"seconds":18}`, 2}, {42, "alpha", `{"seconds":21}`, 0},
+			{42, "alpha", `{"seconds":10,"stream":true}`, 2},
+			{42, "alpha", `{"seconds":18,"codec":"vp9"}`, 1},
+			{43, "alpha", `{"seconds":21}`, 2}, {42, "beta", `{"seconds":21}`, 2},
+		} {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			c.Set("id", tc.uid)
+			p := service.RetryParam{Ctx: c, TokenGroup: tc.group, ModelName: name, RequestBody: []byte(tc.body)}
+			filters, err := p.SelectionFilters(tc.group)
+			require.NoError(t, err)
+			rows, err := model.ListChannelSelectionCandidates(tc.group, name, filters)
+			if tc.want == 0 {
+				require.ErrorIs(t, err, model.ErrParameterCapabilityUnsupported)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Len(t, rows, tc.want)
+			if tc.want == 1 {
+				assert.Equal(t, candidates[1].Id, rows[0].ChannelId)
+			}
+		}
+		// The same channel belongs to both API groups. A pin must respect
+		// the selected group, while ordinary routing can try the next group.
+		for _, pinned := range []bool{false, true} {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			common.SetContextKey(c, constant.ContextKeyUserId, 42)
+			common.SetContextKey(c, constant.ContextKeyUserGroup, "account")
+			common.SetContextKey(c, constant.ContextKeyUsingGroup, "auto")
+			common.SetContextKey(c, constant.ContextKeyTokenAutoGroups, []string{"alpha", "beta"})
+			if pinned {
+				service.GetChannelConstraints(c).AddPin(hostdto.ChannelPin{ChannelId: candidates[1].Id, Source: hostdto.PinSourceOriginTask})
+			}
+			p := service.RetryParam{Ctx: c, TokenGroup: "auto", ModelName: name, RequestBody: []byte(`{"seconds":21}`), Retry: new(int)}
+			selected, group, selectionErr := service.SelectChannelForRequest(c, name, &p)
+			if pinned {
+				require.NotNil(t, selectionErr)
+				assert.Equal(t, http.StatusBadRequest, selectionErr.StatusCode)
+				assert.Nil(t, selected)
+				continue
+			}
+			require.Nil(t, selectionErr)
+			require.NotNil(t, selected)
+			assert.Equal(t, "beta", group)
+			require.Nil(t, middleware.SetupContextForSelectedChannel(c, selected, name))
+			assert.False(t, common.GetContextKeyBool(c, constant.ContextKeyUserParameterCapabilities))
+		}
+	}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	c.Set("id", 42)
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, "alpha")
+	candidates[0].ParamOverride = common.GetPointer(`{"temperature":0.9}`)
+	require.Nil(t, middleware.SetupContextForSelectedChannel(c, candidates[0], name))
+	info := &relaycommon.RelayInfo{OriginModelName: name}
+	info.InitChannelMeta(c)
+	info.UpstreamModelName = "vendor"
+	assert.Equal(t, first, info.ChannelOtherSettings.ParameterCapabilities.Resolve("vendor"))
+	out, err := relaycommon.ApplyRequestPoliciesWithRelayInfo([]byte(`{"prompt":"ok","debug":true,"temperature":0.1,"seconds":10}`), info)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"prompt":"ok","temperature":0.4,"seconds":10}`, string(out))
+	out, err = relaycommon.ApplyRequestPoliciesWithRelayInfo([]byte(`{"seconds":18,"resolution":"4K","tools":[]}`), info)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"seconds":18,"resolution":"4K","tools":[],"temperature":0.4}`, string(out))
+	for _, body := range []string{`{"seconds":21}`, `{"resolution":"720p"}`, `{"codec":"vp9"}`} {
+		_, err = relaycommon.ApplyRequestPoliciesWithRelayInfo([]byte(body), info)
+		require.Error(t, err, body)
+	}
+	common.SetContextKey(c, constant.ContextKeySelectionRequestBody, []byte(`{"prompt":"ok","temperature":0.8}`))
+	candidates[0].SetSetting(dto.ChannelSettings{PassThroughBodyEnabled: true})
+	require.Nil(t, middleware.SetupContextForSelectedChannel(c, candidates[0], name))
+	info.InitChannelMeta(c)
+	require.Error(t, relaycommon.CheckMediaTransformPassThrough(info))
+
+	// Removing only this policy restores the channel's limit immediately,
+	// including on a context reused for another attempt.
+	policies, err := model.ListUserRequestPolicies(42)
+	require.NoError(t, err)
+	var revision string
+	for _, policy := range policies {
+		if policy.Model == name && policy.RoutingGroup == "alpha" {
+			revision = policy.Revision
+		}
+	}
+	require.NotEmpty(t, revision)
+	request(http.MethodPut, `{"routing_group":"alpha","model":"capability-public","parameter_capabilities":{},"revision":"`+revision+`"}`, http.StatusOK)
+	assert.Nil(t, model.GetUserRequestPolicy(42, "alpha", name))
+	require.Nil(t, middleware.SetupContextForSelectedChannel(c, candidates[0], name))
+	info.InitChannelMeta(c)
+	assert.False(t, info.HasUserParameterCapabilities)
+	assert.Equal(t, new(15.0), info.ChannelOtherSettings.ParameterCapabilities.Resolve("vendor")["seconds"].Max)
+	assert.NoError(t, relaycommon.CheckMediaTransformPassThrough(info))
 }

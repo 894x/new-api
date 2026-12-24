@@ -19,6 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import type { AxiosRequestConfig } from 'axios'
 
 import type { RateLimitSnapshot } from '@/components/rate-limit-usage'
+import type {
+  ParameterCapability,
+  ParameterCapabilityConfig,
+} from '@/features/channels/types'
 import type { ModelRequestPolicy } from '@/features/models/api'
 import type { BillingUsageSchema } from '@/features/pricing/types'
 import type { PermissionCatalog } from '@/lib/admin-permissions'
@@ -41,12 +45,37 @@ import type {
   UserChannelRoutingPatch,
 } from './types'
 
-export type UserRequestPolicy = Omit<
-  ModelRequestPolicy,
-  'parameter_capabilities'
-> & {
+export type UserRequestPolicy = ModelRequestPolicy & {
   routing_group: string
   revision: string
+}
+
+type CapabilityMap = Record<string, ParameterCapability>
+
+export type UserCapabilityPreview = {
+  model: CapabilityMap | null
+  user: CapabilityMap | null
+  channels: Array<{
+    channel_id: number
+    channel_name: string
+    invalid?: boolean
+    pass_through?: boolean
+    channel: CapabilityMap | null
+    effective: CapabilityMap | null
+  }>
+}
+
+export async function previewUserCapabilities(
+  userId: number,
+  group: string,
+  model: string,
+  capabilities: ParameterCapabilityConfig
+) {
+  const response = await api.post<ApiResponse<UserCapabilityPreview>>(
+    `/api/user/${userId}/request-policy/preview`,
+    { model, routing_group: group, parameter_capabilities: capabilities }
+  )
+  return requireServerSuccess(response.data).data ?? null
 }
 
 export async function getUserRequestPolicies(id: number) {

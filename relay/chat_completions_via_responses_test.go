@@ -140,6 +140,50 @@ func TestRecalcQuotaFromRatiosRejectsAllInvalidAdjustedRatios(t *testing.T) {
 	assert.True(t, info.PriceData.HasOtherRatio("duration"))
 }
 
+func TestTextRequestViaResponsesChecksUserCapabilitiesAfterConversion(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("a rejected request must not reach the upstream")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+	for _, tc := range []struct {
+		name, effort, path string
+		capability         dto.ParameterCapability
+		reason             string
+	}{
+		{"converted input", "", "input", dto.ParameterCapability{Supported: new(false)}, "parameter input"},
+		{"invalid chat effort", "med", "reasoning.effort", dto.ParameterCapability{AllowedValues: []string{"low", "high"}}, "unsupported reasoning effort"},
+		{"converted effort outside enum", "medium", "reasoning.effort", dto.ParameterCapability{AllowedValues: []string{"low", "high"}}, "parameter reasoning.effort"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			c.Request.Header.Set("Content-Type", "application/json")
+			info := &relaycommon.RelayInfo{
+				RelayMode:              relayconstant.RelayModeChatCompletions,
+				RelayFormat:            relaytypes.RelayFormatOpenAI,
+				OriginModelName:        "gpt-4o",
+				RequestConversionChain: []relaytypes.RelayFormat{relaytypes.RelayFormatOpenAI},
+				ChannelMeta: &relaycommon.ChannelMeta{
+					ChannelType: constant.ChannelTypeOpenAI, ChannelBaseUrl: server.URL, UpstreamModelName: "gpt-4o",
+					HasUserParameterCapabilities: true,
+					ChannelOtherSettings:         dto.ChannelOtherSettings{ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{tc.path: tc.capability}}},
+				},
+			}
+			if tc.effort != "" {
+				info.ParamOverride = map[string]any{"reasoning_effort": tc.effort}
+			}
+			adaptor := &openaichannel.Adaptor{}
+			adaptor.Init(info)
+			request := &dto.GeneralOpenAIRequest{Model: "gpt-4o", Messages: []dto.Message{{Role: "user", Content: "hello"}}}
+			_, apiErr := textRequestViaResponses(c, info, adaptor, request)
+			require.NotNil(t, apiErr)
+			assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+			assert.ErrorContains(t, apiErr, tc.reason)
+		})
+	}
+}
+
 func TestTextRequestViaResponsesConvertsClaudeDirectly(t *testing.T) {
 	type capturedRequest struct {
 		path string

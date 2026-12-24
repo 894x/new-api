@@ -8,6 +8,9 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/relayparam"
+	"github.com/QuantumNous/new-api/relaykit/types"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -39,6 +42,41 @@ func TestAppendUpstreamResponseAdminInfoCopiesCapturedIdentifiers(t *testing.T) 
 	original, ok := common.GetContextKeyType[map[string]string](c, common.UpstreamResponseHeadersKey)
 	require.True(t, ok)
 	assert.Equal(t, "trace-secret", original["X-Trace-Id"])
+}
+
+func TestGenerateTextOtherInfoUsesGenericParameterAudits(t *testing.T) {
+	previousDebug := common.DebugEnabled
+	common.DebugEnabled = false
+	t.Cleanup(func() { common.DebugEnabled = previousDebug })
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
+	info := &relaycommon.RelayInfo{
+		RelayFormat: types.RelayFormatOpenAI, ReasoningEffort: "high",
+		ChannelMeta: &relaycommon.ChannelMeta{
+			HasUserParameterCapabilities: true,
+			ParamOverride:                map[string]any{"service_tier": "flex", "reasoning_effort": "med", "custom_field": "other"},
+			ChannelOtherSettings: dto.ChannelOtherSettings{ParameterCapabilities: &dto.ParameterCapabilityConfig{
+				Defaults: map[string]dto.ParameterCapability{
+					"reasoning_effort": {AllowedValues: []string{"low", "high"}, OnViolation: "drop"},
+					"custom_field":     {Supported: new(false), OnViolation: "drop"},
+				},
+			}},
+		},
+	}
+	body, err := relaycommon.ApplyRequestPoliciesWithRelayInfo([]byte(`{"reasoning_effort":"high"}`), info)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"service_tier":"flex"}`, string(body))
+	other := GenerateTextOtherInfo(c, info, 1, 1, 1, 0, 1, 0, 1).Snapshot()
+	assert.NotContains(t, other, "reasoning_effort")
+	assert.NotContains(t, other, "parameter_capability")
+	assert.Equal(t, []string{"set service_tier = flex"}, other["po"])
+	admin, ok := other["admin_info"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, []relayparam.CapabilityChange{
+		{Parameter: "custom_field", Action: "drop"},
+		{Parameter: "reasoning_effort", Action: "drop"},
+	}, admin["parameter_capability"])
+	assert.NotContains(t, info.ToString(), "ReasoningEffort")
 }
 
 func TestGenerateTextOtherInfoAddsAdminOnlyRequestTiming(t *testing.T) {

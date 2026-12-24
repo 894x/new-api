@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -47,10 +48,16 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	}
 
 	if info.RelayMode == relayconstant.RelayModeAudioSpeech && ioReader != nil {
-		if _, replayable := ioReader.(common.ReplayableBody); !replayable {
+		if _, replayable := ioReader.(common.ReplayableBody); !replayable || info.HasUserParameterCapabilities {
 			data, bodyErr := io.ReadAll(ioReader)
 			if bodyErr != nil {
 				return types.NewError(bodyErr, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+			}
+			if info.HasUserParameterCapabilities {
+				data, bodyErr = relaycommon.ApplyRequestPoliciesWithRelayInfo(data, info, service.NewParameterMediaTransformer(c, info))
+				if bodyErr != nil {
+					return newAPIErrorFromRequestPolicy(bodyErr)
+				}
 			}
 			body, closer, bodyErr := relaycommon.NewOutboundJSONBody(data)
 			if bodyErr != nil {
@@ -59,6 +66,15 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 			defer closer.Close()
 			ioReader = body
 		}
+	} else if info.HasUserParameterCapabilities && ioReader != nil {
+		data, err := io.ReadAll(ioReader)
+		if err != nil {
+			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+		}
+		if err := info.CheckFixedRequestBody(data, c.GetHeader("Content-Type")); err != nil {
+			return newAPIErrorFromRequestPolicy(err)
+		}
+		ioReader = bytes.NewReader(data)
 	}
 	if capacityErr := admitFinalChannelModelCapacity(c, info, ioReader); capacityErr != nil {
 		return capacityErr

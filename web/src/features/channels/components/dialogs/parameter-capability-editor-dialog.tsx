@@ -97,6 +97,7 @@ export interface ParameterCapabilityEditorDialogProps extends TemplateContext {
   value: string
   paramOverrideConfigured: boolean
   modelScope?: boolean
+  userScope?: boolean
   onOpenChange: (open: boolean) => void
   onSave: (value: string) => void
 }
@@ -159,6 +160,7 @@ export function ParameterCapabilityEditorDialog(
       pluginKeys={props.pluginKeys}
       paramOverrideConfigured={props.paramOverrideConfigured}
       modelScope={props.modelScope}
+      userScope={props.userScope}
       onOpenChange={props.onOpenChange}
       onSave={props.onSave}
     />
@@ -182,10 +184,10 @@ function ParameterCapabilityEditorSession(
   const [parameterSearch, setParameterSearch] = useState('')
   const [customParameter, setCustomParameter] = useState('')
 
-  const errors = validateParameterCapabilityConfig(config)
+  const errors = validateParameterCapabilityConfig(config, props.userScope)
   const jsonParseResult = parseParameterCapabilityConfigStrict(jsonDraft)
   const jsonConfigErrors = jsonParseResult.success
-    ? validateParameterCapabilityConfig(jsonParseResult.config)
+    ? validateParameterCapabilityConfig(jsonParseResult.config, props.userScope)
     : []
   let jsonErrorMessage = ''
   if (!jsonParseResult.success) {
@@ -304,7 +306,9 @@ function ParameterCapabilityEditorSession(
       nextConfig = jsonParseResult.config
     }
 
-    if (validateParameterCapabilityConfig(nextConfig).length > 0) {
+    if (
+      validateParameterCapabilityConfig(nextConfig, props.userScope).length > 0
+    ) {
       toast.error(t('Fix parameter capability errors before saving.'))
       return
     }
@@ -344,20 +348,31 @@ function ParameterCapabilityEditorSession(
     setCustomParameter('')
   }
 
+  const showScopes = !props.userScope || rules.length > 0
+  let defaultLabel = props.modelScope
+    ? t('Model default')
+    : t('Channel default')
+  let description = props.modelScope
+    ? t('Configure defaults inherited by all channels for this public model.')
+    : t(
+        'Configure channel defaults, model family rules, and exact model overrides.'
+      )
+  if (props.userScope) {
+    defaultLabel = t('User override')
+    description = t(
+      'A user rule replaces the entire rule for that parameter. Other parameters keep their model and channel settings.'
+    )
+  }
   return (
     <Dialog
       open
       onOpenChange={props.onOpenChange}
-      title={t('Model Parameter Capabilities')}
-      description={
-        props.modelScope
-          ? t(
-              'Configure defaults inherited by all channels for this public model.'
-            )
-          : t(
-              'Configure channel defaults, model family rules, and exact model overrides.'
-            )
+      title={
+        props.userScope
+          ? t('User parameter capabilities')
+          : t('Model Parameter Capabilities')
       }
+      description={description}
       contentClassName='flex max-h-[94vh] flex-col gap-0 p-0 sm:max-w-7xl'
       headerClassName='border-b px-6 py-4'
       footerClassName='border-t px-6 py-4'
@@ -404,16 +419,22 @@ function ParameterCapabilityEditorSession(
               <Braces data-icon='inline-start' />
               {t('JSON Editor')}
             </TabsTrigger>
-            <TabsTrigger value='validation'>
-              <FlaskConical data-icon='inline-start' />
-              {t('Request validation')}
-            </TabsTrigger>
-            <TabsTrigger value='templates'>
-              {t('Built-in templates')}
-            </TabsTrigger>
+            {!props.userScope && (
+              <TabsTrigger value='validation'>
+                <FlaskConical data-icon='inline-start' />
+                {t('Request validation')}
+              </TabsTrigger>
+            )}
+            {!props.userScope && (
+              <TabsTrigger value='templates'>
+                {t('Built-in templates')}
+              </TabsTrigger>
+            )}
           </TabsList>
           <span className='text-muted-foreground text-xs'>
-            {t('Exact model overrides take precedence over pattern rules.')}
+            {props.userScope
+              ? props.models[0]
+              : t('Exact model overrides take precedence over pattern rules.')}
           </span>
         </div>
 
@@ -443,31 +464,36 @@ function ParameterCapabilityEditorSession(
           />
         </TabsContent>
         <TabsContent value='capabilities' className='min-h-0 overflow-hidden'>
-          <div className='grid h-full min-h-0 grid-cols-[260px_minmax(0,1fr)]'>
-            <ScopeSidebar
-              modelScope={props.modelScope}
-              rules={rules}
-              selection={selection}
-              onSelect={setSelection}
-              onAddRule={addRule}
-            />
+          <div
+            className={cn(
+              'grid h-full min-h-0',
+              showScopes && 'grid-cols-[260px_minmax(0,1fr)]'
+            )}
+          >
+            {showScopes && (
+              <ScopeSidebar
+                defaultLabel={defaultLabel}
+                rules={rules}
+                selection={selection}
+                onSelect={setSelection}
+                onAddRule={addRule}
+              />
+            )}
 
             <div className='flex min-h-0 min-w-0 flex-col'>
               <div className='flex flex-col gap-3 border-b px-5 py-4'>
                 {selection.type === 'default' ? (
                   <div>
-                    <h3 className='font-medium'>
-                      {props.modelScope
-                        ? t('Model default')
-                        : t('Channel default')}
-                    </h3>
-                    <p className='text-muted-foreground text-sm'>
-                      {t(
-                        props.modelScope
-                          ? 'Configure defaults inherited by all channels for this public model.'
-                          : 'These constraints apply to every model unless a matching rule overrides them.'
-                      )}
-                    </p>
+                    <h3 className='font-medium'>{defaultLabel}</h3>
+                    {!props.userScope && (
+                      <p className='text-muted-foreground text-sm'>
+                        {props.modelScope
+                          ? description
+                          : t(
+                              'These constraints apply to every model unless a matching rule overrides them.'
+                            )}
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <RuleEditorHeader
@@ -553,7 +579,8 @@ function ParameterCapabilityEditorSession(
                 <div className='flex flex-col gap-3'>
                   {visibleParameters.map((path) => (
                     <ParameterCapabilityRow
-                      modelScope={props.modelScope}
+                      defaultSource={defaultLabel}
+                      userScope={props.userScope}
                       key={path}
                       path={path}
                       configured={selectedParameters[path]}
@@ -582,7 +609,11 @@ function ParameterCapabilityEditorSession(
             aria-invalid={
               Boolean(jsonErrorMessage) || jsonConfigErrors.length > 0
             }
-            ariaLabel={t('Model Parameter Capabilities JSON')}
+            ariaLabel={
+              props.userScope
+                ? t('User parameter capabilities')
+                : t('Model Parameter Capabilities JSON')
+            }
           />
           <p className='text-muted-foreground mt-2 text-xs'>
             {t('Edit JSON text directly. Format will be validated on save.')}
@@ -626,7 +657,7 @@ function ParameterCapabilityEditorSession(
 }
 
 function ScopeSidebar(props: {
-  modelScope?: boolean
+  defaultLabel: string
   rules: ModelParameterCapabilityRule[]
   selection: ScopeSelection
   onSelect: (selection: ScopeSelection) => void
@@ -644,7 +675,7 @@ function ScopeSidebar(props: {
           onClick={() => props.onSelect({ type: 'default' })}
         >
           <Settings2 data-icon='inline-start' />
-          {props.modelScope ? t('Model default') : t('Channel default')}
+          {props.defaultLabel}
         </Button>
       </div>
       <ScrollArea className='min-h-0 flex-1 p-3'>
@@ -831,7 +862,8 @@ function RuleEditorHeader(props: {
 }
 
 function ParameterCapabilityRow(props: {
-  modelScope?: boolean
+  defaultSource: string
+  userScope?: boolean
   path: string
   configured?: ParameterCapability
   effective?: { capability: ParameterCapability; source: string }
@@ -839,9 +871,7 @@ function ParameterCapabilityRow(props: {
 }) {
   const { t } = useTranslation()
   const capability = props.configured
-  const defaultSource = props.modelScope
-    ? t('Model default')
-    : t('Channel default')
+  const defaultSource = props.defaultSource
   const isRequestBodySize = props.path === REQUEST_BODY_SIZE_CAPABILITY
   if (!capability) {
     return (
@@ -884,25 +914,26 @@ function ParameterCapabilityRow(props: {
   if (capability.supported !== undefined) {
     supportValue = capability.supported ? 'supported' : 'unsupported'
   }
+  const unset = props.userScope ? t('Not set') : t('Inherit')
   const supportItems = SUPPORT_OPTIONS.map((option) => ({
     value: option.value,
-    label: t(option.label),
+    label: option.value === 'inherit' ? unset : t(option.label),
   }))
   const actionItems = ACTION_OPTIONS.map((option) => ({
     value: option.value,
     label: t(option.label),
   }))
   const presenceItems = [
-    { value: 'inherit', label: t('Inherit') },
+    { value: 'inherit', label: unset },
     { value: 'enabled', label: t('Enabled') },
     { value: 'disabled', label: t('Disabled') },
   ]
   const selectionItems = SELECTION_OPTIONS.map((option) => ({
     value: option.value,
-    label: t(option.label),
+    label: option.value === 'inherit' ? unset : t(option.label),
   }))
   const transformItems = [
-    { value: 'inherit', label: t('Inherit') },
+    { value: 'inherit', label: unset },
     { value: 'none', label: t('No conversion') },
     { value: 'image_url_to_base64', label: t('Image URL to Base64') },
     ...Object.entries(IMAGE_TRANSFORMS).map(([value, format]) => ({
@@ -999,7 +1030,10 @@ function ParameterCapabilityRow(props: {
                             capability.media ??
                             props.effective?.capability.media
                           )) ||
-                        (isBillingSensitiveParameter(props.path) &&
+                        (isBillingSensitiveParameter(
+                          props.path,
+                          props.userScope
+                        ) &&
                           item.value !== 'inherit' &&
                           item.value !== 'none')
                       }
@@ -1205,7 +1239,11 @@ function ParameterCapabilityRow(props: {
                     key={item.value}
                     value={item.value}
                     disabled={
-                      (isBillingSensitiveParameter(props.path) ||
+                      (isBillingSensitiveParameter(
+                        props.path,
+                        props.userScope
+                      ) ||
+                        !!capability.media ||
                         isRequestBodySize ||
                         capability.required === true ||
                         capability.non_empty === true) &&
@@ -1247,12 +1285,20 @@ function ParameterCapabilityRow(props: {
               </SelectGroup>
             </SelectContent>
           </Select>
+          {isRequestBodySize && props.userScope && (
+            <FieldDescription>
+              {t(
+                'Request body size limits apply only when channel selection is enabled.'
+              )}
+            </FieldDescription>
+          )}
         </Field>
       </FieldGroup>
       {isVideoMediaParameterPath(props.path) &&
         (capability.media || !imageConversion) && (
           <VideoMediaCapabilityFields
             path={props.path}
+            userScope={props.userScope}
             value={capability.media}
             effective={props.effective?.capability.media}
             onChange={(media) =>
@@ -1317,12 +1363,18 @@ function CapabilitySummary(props: { capability: ParameterCapability }) {
   return <Badge variant='outline'>{t('Configured')}</Badge>
 }
 
-function CapabilityValidationPanel(props: {
+export function CapabilityValidationPanel(props: {
+  preview?: { passThrough: boolean }
   config: ParameterCapabilityConfig
   models: string[]
 }) {
   const { t } = useTranslation()
   const [model, setModel] = useState(props.models[0] || '')
+  const [selection, setSelection] = useState(false)
+  const stages = [
+    { value: 'selection', label: t('Channel selection') },
+    { value: 'final', label: t('Final validation') },
+  ]
   const [requestText, setRequestText] = useState(
     '{\n  "temperature": 1.5,\n  "max_tokens": 4096\n}'
   )
@@ -1335,11 +1387,17 @@ function CapabilityValidationPanel(props: {
     new TextEncoder().encode(requestText).byteLength
   )
 
+  let stage: 'selection' | 'final' | 'passthrough' | undefined
+  if (props.preview) {
+    stage = props.preview.passThrough ? 'passthrough' : 'final'
+    if (selection) stage = 'selection'
+  }
   const evaluation = evaluateParameterCapabilities(
     props.config,
     model,
     request,
-    requestBodySize
+    requestBodySize,
+    stage
   )
   let evaluationLabel = t('Compatible')
   if (!evaluation.compatible) evaluationLabel = t('Rejected')
@@ -1374,44 +1432,79 @@ function CapabilityValidationPanel(props: {
 
   return (
     <div className='grid h-full min-h-0 grid-cols-2'>
-      <div className='flex min-h-0 flex-col gap-4 border-r p-5'>
+      <div className='flex min-h-0 flex-col gap-4 overflow-auto border-r p-5'>
         <div>
           <h3 className='font-medium'>{t('Test a request')}</h3>
           <p className='text-muted-foreground text-sm'>
-            {t(
-              'Preview whether a request is accepted and how drop or clamp policies transform it.'
-            )}
+            {props.preview
+              ? t(
+                  'Use the original request for selection and the rewritten request for final validation. This preview checks the JSON you enter.'
+                )
+              : t(
+                  'Preview whether a request is accepted and how drop or clamp policies transform it.'
+                )}
           </p>
         </div>
         <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor='capability-test-model'>
-              {t('Upstream model')}
-            </FieldLabel>
-            {props.models.length > 0 ? (
-              <Combobox
-                id='capability-test-model'
-                options={props.models.map((item) => ({
-                  value: item,
-                  label: item,
-                }))}
-                value={model}
-                onValueChange={(value) => setModel(value || '')}
-                allowCustomValue
-                openOnFocus
-                showAllOptionsOnFocus
-                placeholder={t('Model name')}
-                className='w-full'
-              />
-            ) : (
-              <Input
-                id='capability-test-model'
-                value={model}
-                onChange={(event) => setModel(event.target.value)}
-                placeholder={t('Model name')}
-              />
-            )}
-          </Field>
+          {props.preview ? (
+            <Field>
+              <FieldLabel htmlFor='capability-test-stage'>
+                {t('Validation stage')}
+              </FieldLabel>
+              <Select
+                items={stages}
+                value={selection ? 'selection' : 'final'}
+                onValueChange={(value) => setSelection(value === 'selection')}
+              >
+                <SelectTrigger id='capability-test-stage' className='w-full'>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                  {stages.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {stage === 'passthrough' && (
+                <FieldDescription>
+                  {t(
+                    'Pass-through requests cannot be modified. Invalid values are rejected.'
+                  )}
+                </FieldDescription>
+              )}
+            </Field>
+          ) : (
+            <Field>
+              <FieldLabel htmlFor='capability-test-model'>
+                {t('Upstream model')}
+              </FieldLabel>
+              {props.models.length > 0 ? (
+                <Combobox
+                  id='capability-test-model'
+                  options={props.models.map((item) => ({
+                    value: item,
+                    label: item,
+                  }))}
+                  value={model}
+                  onValueChange={(value) => setModel(value || '')}
+                  allowCustomValue
+                  openOnFocus
+                  showAllOptionsOnFocus
+                  placeholder={t('Model name')}
+                  className='w-full'
+                />
+              ) : (
+                <Input
+                  id='capability-test-model'
+                  value={model}
+                  onChange={(event) => setModel(event.target.value)}
+                  placeholder={t('Model name')}
+                />
+              )}
+            </Field>
+          )}
           <Field data-invalid={Boolean(parseError)}>
             <FieldLabel htmlFor='capability-test-request'>
               {t('Request parameters')}
@@ -1608,6 +1701,8 @@ function CapabilityConfigErrorMessage(props: {
         '{{scope}}: request body size only supports non-negative integer byte bounds, rejection, and channel selection',
         { scope: props.error.scope }
       )
+    case 'unsupported_required':
+      return t('A required parameter cannot be unsupported.')
     case 'unsafe_billing_action':
       return t(
         '{{scope}}: {{path}} affects billing and must reject incompatible values',

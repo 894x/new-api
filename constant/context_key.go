@@ -8,11 +8,12 @@ const (
 	ContextKeyEstimatedTokens            ContextKey = "estimated_tokens"
 	ContextKeyModelRequestTPMReservation ContextKey = "model_request_tpm_reservation"
 
-	ContextKeyOriginalModel        ContextKey = "original_model"
-	ContextKeyRequestStartTime     ContextKey = "request_start_time"
-	ContextKeySelectionRequestBody ContextKey = "selection_request_body"
-	ContextKeySelectionBodySize    ContextKey = "selection_request_body_size"
-	ContextKeyResponseId           ContextKey = "response_id"
+	ContextKeyOriginalModel             ContextKey = "original_model"
+	ContextKeyRequestStartTime          ContextKey = "request_start_time"
+	ContextKeySelectionRequestBody      ContextKey = "selection_request_body"
+	ContextKeySelectionBodySize         ContextKey = "selection_request_body_size"
+	ContextKeyUserParameterCapabilities ContextKey = "user_parameter_capabilities"
+	ContextKeyResponseId                ContextKey = "response_id"
 
 	/* token related keys */
 	ContextKeyTokenUnlimited         ContextKey = "token_unlimited_quota"

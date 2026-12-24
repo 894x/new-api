@@ -164,7 +164,7 @@ export function UserRequestPolicyDialog(props: {
                   selectedModel,
                   current?.revision,
                 ])}
-                userScope
+                userScope={{ userId: props.userId, group: selectedGroup }}
                 policy={current ?? { model: selectedModel }}
                 modelName={selectedModel}
                 readOnly={!canWrite}

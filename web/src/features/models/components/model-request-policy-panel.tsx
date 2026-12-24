@@ -35,6 +35,7 @@ import { ParameterCapabilityEditorDialog } from '@/features/channels/components/
 import { RequestHeaderOverrideSettings } from '@/features/channels/components/request-header-override-settings'
 import { ResponseOverrideSettings } from '@/features/channels/components/response-override-settings'
 import { channelFormSchema } from '@/features/channels/lib/channel-form'
+import { UserCapabilityPreviewDialog } from '@/features/users/components/user-capability-preview'
 import {
   createServerError,
   getServerErrorMessage,
@@ -102,7 +103,7 @@ type PolicyValues = z.infer<typeof policySchema>
 export function RequestPolicyEditor(props: {
   policy: ModelRequestPolicy
   modelName: string
-  userScope?: boolean
+  userScope?: { userId: number; group: string }
   readOnly?: boolean
   onDirtyChange: (dirty: boolean) => void
   onSavingChange?: (saving: boolean) => void
@@ -132,9 +133,9 @@ export function RequestPolicyEditor(props: {
   })
   const capabilities = form.watch('parameter_capabilities') || '{}'
   const overrides = form.watch('param_override') || '{}'
-  const [editor, setEditor] = useState<'capabilities' | 'overrides' | null>(
-    null
-  )
+  const [editor, setEditor] = useState<
+    'capabilities' | 'overrides' | 'preview' | null
+  >(null)
   const dirty = form.formState.isDirty
   const onDirtyChange = props.onDirtyChange
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
@@ -147,11 +148,9 @@ export function RequestPolicyEditor(props: {
       }
       await props.onSave({
         model: props.modelName,
-        ...(!props.userScope && {
-          parameter_capabilities: JSON.parse(
-            values.parameter_capabilities || '{}'
-          ),
-        }),
+        parameter_capabilities: JSON.parse(
+          values.parameter_capabilities || '{}'
+        ),
         param_override: JSON.parse(values.param_override || '{}'),
         header_override: JSON.parse(values.header_override?.trim() || '{}'),
         response_header_override: JSON.parse(
@@ -191,27 +190,46 @@ export function RequestPolicyEditor(props: {
                 'Rules match the public model name. Channel capabilities take precedence over model defaults.'
               )}{' '}
             {t(
-              'Overrides run in order from model to channel to user. If the same rule appears at multiple levels, the highest priority wins.'
+              'For each parameter path or header name, user rules replace channel rules, and channel rules replace model defaults. Operations in the selected layer keep their order.'
             )}
           </AlertDescription>
         </Alert>
         <FieldGroup>
-          {!props.userScope && (
-            <Field>
-              <FieldTitle>{t('Parameter capabilities')}</FieldTitle>
+          <Field>
+            <FieldTitle>{t('Parameter capabilities')}</FieldTitle>
+            {props.userScope && (
+              <p className='text-muted-foreground text-sm'>
+                {t(
+                  'A user rule replaces the entire rule for that parameter. Other parameters keep their model and channel settings.'
+                )}
+              </p>
+            )}
+            <div className='flex flex-wrap gap-2'>
               <Button
                 type='button'
                 variant='outline'
+                className='flex-1'
                 onClick={() => setEditor('capabilities')}
                 disabled={disabled}
               >
                 {t('Configure capabilities')}
               </Button>
-              <pre className='max-h-48 overflow-auto rounded-md border p-3 text-xs break-all whitespace-pre-wrap'>
-                {capabilities}
-              </pre>
-            </Field>
-          )}
+              {props.userScope && (
+                <Button
+                  type='button'
+                  variant='outline'
+                  className='flex-1'
+                  disabled={save.isPending}
+                  onClick={() => setEditor('preview')}
+                >
+                  {t('Preview effective capabilities')}
+                </Button>
+              )}
+            </div>
+            <pre className='max-h-48 overflow-auto rounded-md border p-3 text-xs break-all whitespace-pre-wrap'>
+              {capabilities}
+            </pre>
+          </Field>
           <Field>
             <FieldTitle>{t('Parameter Override')}</FieldTitle>
             <Button
@@ -266,9 +284,19 @@ export function RequestPolicyEditor(props: {
             {save.isPending ? t('Saving...') : t('Save')}
           </Button>
         </div>
-        {!props.userScope && editor === 'capabilities' && (
+        {props.userScope && editor === 'preview' && (
+          <UserCapabilityPreviewDialog
+            userId={props.userScope.userId}
+            group={props.userScope.group}
+            model={props.modelName}
+            capabilities={JSON.parse(capabilities)}
+            onClose={() => setEditor(null)}
+          />
+        )}
+        {editor === 'capabilities' && (
           <ParameterCapabilityEditorDialog
             modelScope
+            userScope={!!props.userScope}
             open
             value={capabilities}
             models={[props.modelName]}

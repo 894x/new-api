@@ -11,6 +11,64 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUserParameterCapabilitiesReplaceWholePathsWithoutChangingChannel(t *testing.T) {
+	const name = "scoped-limits"
+	const video = "messages.*.content.*.video_url"
+	channel := &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+		"speed":   {Min: new(1.0), Max: new(3.0)},
+		"style":   {AllowedValues: []string{"plain", "detailed"}},
+		"enabled": {NonEmpty: new(true), Required: new(true)},
+		"seed":    {Supported: new(false)},
+		dto.ParameterCapabilityRequestBodySizeBytes: {Min: new(100.0), ParticipateInSelection: new(true)},
+		video: {Media: &dto.MediaCapability{
+			Formats: map[string]dto.MediaFormatCapability{
+				"url":    {Supported: new(false)},
+				"base64": {Supported: new(true), MaxMediaBytes: new(int64(1024))},
+			},
+			Conversions: dto.MediaConversions{URLToBase64: new(true)},
+		}},
+	}}
+	user := map[string]dto.ParameterCapability{
+		"speed":       {Max: new(0.0)},
+		"style":       {AllowedValues: []string{"other"}},
+		"enabled":     {NonEmpty: new(false)},
+		"temperature": {Max: new(0.0)},
+		dto.ParameterCapabilityRequestBodySizeBytes: {Max: new(99.0), ParticipateInSelection: new(true)},
+		video: {Media: &dto.MediaCapability{
+			Formats: map[string]dto.MediaFormatCapability{
+				"url":    {Supported: new(true)},
+				"base64": {MaxMediaBytes: new(int64(512))},
+			},
+			Conversions: dto.MediaConversions{URLToBase64: new(false)},
+		}},
+	}
+	effective := EffectiveParameterCapabilities(name, name, channel, user)
+	for _, body := range []string{`{"speed":1}`, `{"style":"plain"}`, `{"seed":0}`, `{"temperature":0.001}`} {
+		_, _, err := relayparam.ApplyCapabilities([]byte(body), effective, name)
+		require.Error(t, err, body)
+	}
+	input := `{"speed":0,"style":"other","enabled":null,"temperature":0}`
+	result, _, err := relayparam.ApplyCapabilities([]byte(input), effective, name)
+	require.NoError(t, err)
+	assert.JSONEq(t, input, string(result))
+	assert.NoError(t, relayparam.CheckSelectionCapabilitiesWithBodySize(nil, new(int64(99)), effective, name))
+	assert.Error(t, relayparam.CheckSelectionCapabilitiesWithBodySize(nil, new(int64(100)), effective, name))
+	user[dto.ParameterCapabilityRequestBodySizeBytes] = dto.ParameterCapability{Max: new(99.0)}
+	withoutSelection := EffectiveParameterCapabilities(name, name, channel, user)
+	assert.NoError(t, relayparam.CheckSelectionCapabilitiesWithBodySize(nil, new(int64(100)), withoutSelection, name))
+	assert.Nil(t, withoutSelection.Defaults[dto.ParameterCapabilityRequestBodySizeBytes].ParticipateInSelection)
+	assert.Nil(t, effective.Defaults["enabled"].Required)
+	media := effective.Defaults[video].Media
+	require.NotNil(t, media)
+	assert.Equal(t, new(true), media.Formats["url"].Supported)
+	assert.Nil(t, media.Formats["base64"].Supported)
+	assert.Equal(t, new(int64(512)), media.Formats["base64"].MaxMediaBytes)
+	assert.Equal(t, new(false), media.Conversions.URLToBase64)
+	assert.Equal(t, []string{"plain", "detailed"}, channel.Defaults["style"].AllowedValues)
+	assert.Equal(t, new(int64(1024)), channel.Defaults[video].Media.Formats["base64"].MaxMediaBytes)
+	assert.Equal(t, new(true), channel.Defaults[video].Media.Conversions.URLToBase64)
+}
+
 func TestGetRandomSatisfiedChannelFiltersParameterCapabilitiesBeforePriority(t *testing.T) {
 	originalMemoryCacheEnabled := common.MemoryCacheEnabled
 	common.MemoryCacheEnabled = true
@@ -234,7 +292,7 @@ func TestCachedParameterFilteringKeepsValidCandidatesWhenAnotherChannelIsMisconf
 		map[int]*dto.ParameterCapabilityConfig{761: config},
 		map[int]*Channel{761: misconfigured, 762: valid},
 		"model-a",
-		relayparam.NewSelectionCapabilityChecker([]byte(`{"tools":[]}`), nil),
+		ChannelSelectionFilters{ParameterChecker: relayparam.NewSelectionCapabilityChecker([]byte(`{"tools":[]}`), nil)},
 	)
 
 	require.Len(t, filtered, 1)

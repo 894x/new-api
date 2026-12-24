@@ -425,7 +425,12 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 				FilterKind: kind, Channel: channel,
 			}
 		}
-		parametersSupported, capabilityErr := channel.SupportsSelectionRequestWithChecker(modelName, retry.parameterCapabilityChecker())
+		selectedGroup, err := ResolveSelectedChannelGroup(c, channel.Id, modelName)
+		if err != nil {
+			return nil, "", &ChannelSelectError{StatusCode: http.StatusForbidden, Message: "channel_excluded_by_routing_policy"}
+		}
+		user := model.GetUserRequestPolicy(common.GetContextKeyInt(c, constant.ContextKeyUserId), selectedGroup, modelName)
+		parametersSupported, capabilityErr := channel.SupportsSelectionRequestWithChecker(modelName, retry.parameterCapabilityChecker(), user.ResolvedCapabilities())
 		if capabilityErr != nil || !parametersSupported {
 			if capabilityErr == nil {
 				capabilityErr = model.ErrParameterCapabilityUnsupported
@@ -436,10 +441,6 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 			if _, allowed := retry.AllowedChannelIds[channel.Id]; !allowed {
 				return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "The specified channel has no replica for every referenced asset"}
 			}
-		}
-		selectedGroup, err := ResolveSelectedChannelGroup(c, channel.Id, modelName)
-		if err != nil {
-			return nil, "", &ChannelSelectError{StatusCode: http.StatusForbidden, Message: "channel_excluded_by_routing_policy"}
 		}
 		if boundID > 0 {
 			return channel, selectedGroup, nil
@@ -508,10 +509,14 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 				affinitySatisfied, _ = model.ChannelSatisfiesFilters(preferred, modelName, constraints.Filters)
 			}
 			if affinitySatisfied {
-				parametersSupported, capabilityErr := preferred.SupportsSelectionRequestWithChecker(modelName, retry.parameterCapabilityChecker())
-				affinitySatisfied = capabilityErr == nil && parametersSupported && ValidateSelectedChannelGroupPolicy(c, preferred.Id, modelName) == nil
-				recovering, recoveryErr := retry.channelRecovering(usingGroup, preferred.Id)
-				affinitySatisfied = affinitySatisfied && recoveryErr == nil && !recovering
+				selectGroup, err = ResolveSelectedChannelGroup(c, preferred.Id, modelName)
+				affinitySatisfied = err == nil
+			}
+			if affinitySatisfied {
+				user := model.GetUserRequestPolicy(common.GetContextKeyInt(c, constant.ContextKeyUserId), selectGroup, modelName)
+				parametersSupported, capabilityErr := preferred.SupportsSelectionRequestWithChecker(modelName, retry.parameterCapabilityChecker(), user.ResolvedCapabilities())
+				recovering, recoveryErr := retry.channelRecovering(selectGroup, preferred.Id)
+				affinitySatisfied = capabilityErr == nil && parametersSupported && recoveryErr == nil && !recovering
 				if retry.AllowedChannelIds != nil {
 					_, allowed := retry.AllowedChannelIds[preferred.Id]
 					affinitySatisfied = affinitySatisfied && allowed
@@ -519,23 +524,11 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 			}
 			if affinitySatisfied {
 				if usingGroup == "auto" {
-					userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-					for _, g := range GetRequestAutoGroups(c, userGroup) {
-						if model.IsChannelEnabledForGroupModel(g, modelName, preferred.Id) {
-							selectGroup = g
-							common.SetContextKey(c, constant.ContextKeyAutoGroup, g)
-							channel = preferred
-							affinityUsable = true
-							MarkChannelAffinityUsed(c, g, preferred.Id)
-							break
-						}
-					}
-				} else if model.IsChannelEnabledForGroupModel(usingGroup, modelName, preferred.Id) {
-					channel = preferred
-					selectGroup = usingGroup
-					affinityUsable = true
-					MarkChannelAffinityUsed(c, usingGroup, preferred.Id)
+					common.SetContextKey(c, constant.ContextKeyAutoGroup, selectGroup)
 				}
+				channel = preferred
+				affinityUsable = true
+				MarkChannelAffinityUsed(c, selectGroup, preferred.Id)
 			}
 			if !affinityUsable && !ShouldKeepChannelAffinityOnChannelDisabled() {
 				ClearCurrentChannelAffinityCache(c)

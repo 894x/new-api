@@ -1,12 +1,84 @@
 package common
 
 import (
+	"bytes"
+	"mime/multipart"
 	"testing"
 
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestMultipartCapabilitiesObserveFieldsWithoutChangingUpload(t *testing.T) {
+	info := &RelayInfo{ChannelMeta: &ChannelMeta{
+		HasUserParameterCapabilities: true, UpstreamModelName: "images",
+		ChannelOtherSettings: dto.ChannelOtherSettings{ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+			"n":       {Max: new(2.0), Required: new(true)},
+			"image":   {Required: new(true)},
+			"quality": {AllowedValues: []string{"high"}},
+		}}},
+	}}
+	for _, n := range []string{"2", "3", "invalid"} {
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		require.NoError(t, writer.WriteField("n", n))
+		require.NoError(t, writer.WriteField("quality", "high"))
+		file, err := writer.CreateFormFile("image", "test.png")
+		require.NoError(t, err)
+		_, err = file.Write([]byte("opaque-content"))
+		require.NoError(t, err)
+		require.NoError(t, writer.Close())
+		raw := bytes.Clone(body.Bytes())
+		observations, err := MultipartCapabilityParameters(bytes.NewReader(raw), writer.FormDataContentType())
+		require.NoError(t, err)
+		assert.NotContains(t, string(observations), "opaque-content")
+		err = info.CheckFixedRequestBody(body.Bytes(), writer.FormDataContentType())
+		if n == "2" {
+			require.NoError(t, err)
+		} else {
+			require.ErrorContains(t, err, "parameter n")
+		}
+		assert.Equal(t, raw, body.Bytes())
+	}
+}
+
+func TestUserParameterCapabilitiesCheckOverriddenChatEffort(t *testing.T) {
+	rule := dto.ParameterCapability{AllowedValues: []string{"low", "medium", "high"}}
+	info := &RelayInfo{RelayFormat: types.RelayFormatOpenAI, ChannelMeta: &ChannelMeta{
+		HasUserParameterCapabilities: true, UpstreamModelName: "chat",
+		ParamOverride: map[string]any{"reasoning_effort": "med"},
+		ChannelOtherSettings: dto.ChannelOtherSettings{ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+			"reasoning_effort": rule,
+		}}},
+	}}
+	body := []byte(`{"reasoning_effort":"low","other":false}`)
+	_, err := ApplyRequestPoliciesWithRelayInfo(body, info)
+	require.ErrorContains(t, err, "parameter reasoning_effort")
+	violation, ok := AsParameterCapabilityViolation(err)
+	require.True(t, ok)
+	assert.Equal(t, 400, NewAPIErrorFromParameterCapability(violation).StatusCode)
+	rule.OnViolation = dto.ParameterCapabilityActionDrop
+	info.ChannelOtherSettings.ParameterCapabilities.Defaults["reasoning_effort"] = rule
+	out, err := ApplyRequestPoliciesWithRelayInfo(body, info)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"other":false}`, string(out))
+	require.Len(t, info.ParameterCapabilityAudit, 1)
+	assert.Equal(t, "reasoning_effort", info.ParameterCapabilityAudit[0].Parameter)
+	assert.Equal(t, dto.ParameterCapabilityActionDrop, info.ParameterCapabilityAudit[0].Action)
+}
+
+func TestUserParameterCapabilitiesValidateTheClampedResult(t *testing.T) {
+	info := &RelayInfo{ChannelMeta: &ChannelMeta{
+		HasUserParameterCapabilities: true, UpstreamModelName: "chat",
+		ChannelOtherSettings: dto.ChannelOtherSettings{ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+			"temperature": {Max: new(0.7), AllowedValues: []string{"0.2", "0.5"}, OnViolation: "clamp"},
+		}}},
+	}}
+	_, err := ApplyRequestPoliciesWithRelayInfo([]byte(`{"temperature":1}`), info)
+	require.ErrorContains(t, err, "value must be one of")
+}
 
 func TestApplyRequestPoliciesValidatesFinalOverriddenBody(t *testing.T) {
 	max := 1.0

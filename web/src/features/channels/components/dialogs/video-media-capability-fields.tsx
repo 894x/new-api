@@ -14,6 +14,7 @@ import {
 import type { VideoMediaCapability } from '../../types'
 
 function MediaBooleanField(props: {
+  userScope?: boolean
   id: string
   label: string
   value?: boolean
@@ -23,7 +24,7 @@ function MediaBooleanField(props: {
   let value = 'inherit'
   if (props.value !== undefined) value = props.value ? 'enabled' : 'disabled'
   const items = [
-    { value: 'inherit', label: t('Inherit') },
+    { value: 'inherit', label: props.userScope ? t('Not set') : t('Inherit') },
     { value: 'enabled', label: t('Enabled') },
     { value: 'disabled', label: t('Disabled') },
   ]
@@ -53,6 +54,7 @@ function MediaBooleanField(props: {
 }
 
 export function VideoMediaCapabilityFields(props: {
+  userScope?: boolean
   path: string
   value?: VideoMediaCapability
   effective?: VideoMediaCapability
@@ -84,6 +86,7 @@ export function VideoMediaCapabilityFields(props: {
       {(['url', 'base64'] as const).map((format) => (
         <div key={format} className='grid gap-3'>
           <MediaBooleanField
+            userScope={props.userScope}
             id={`${props.path}-${format}-enabled`}
             label={
               format === 'url'
@@ -138,6 +141,7 @@ export function VideoMediaCapabilityFields(props: {
       ))}
       <MediaBooleanField
         id={`${props.path}-url-to-base64`}
+        userScope={props.userScope}
         label={t('Video URL to Base64')}
         value={media.conversions?.url_to_base64}
         onChange={(enabled) =>
@@ -149,6 +153,7 @@ export function VideoMediaCapabilityFields(props: {
       />
       <MediaBooleanField
         id={`${props.path}-base64-to-url`}
+        userScope={props.userScope}
         label={t('Video Base64 to URL')}
         value={media.conversions?.base64_to_url}
         onChange={(enabled) =>

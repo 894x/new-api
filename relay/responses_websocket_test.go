@@ -237,7 +237,7 @@ func TestRestoreConnectionContextRejectsChangedAdvancedCustomRoute(t *testing.T)
 
 func TestRestoreConnectionContextRechecksGroupPolicy(t *testing.T) {
 	database := setupRelayChannelDB(t)
-	require.NoError(t, database.AutoMigrate(&model.Option{}))
+	require.NoError(t, database.AutoMigrate(&model.Option{}, &model.UserGroupChannelRoutingOverride{}, &model.UserRoutingServiceType{}))
 	oldOptions := common.OptionMap
 	common.OptionMap = make(map[string]string)
 	t.Cleanup(func() { common.OptionMap = oldOptions })
@@ -257,6 +257,18 @@ func TestRestoreConnectionContextRechecksGroupPolicy(t *testing.T) {
 	session := &responsesWSSession{lockedChannelID: channel.Id, lockedModel: "ws-model", lockedKey: channel.Key,
 		lockedContext: map[constant.ContextKey]any{constant.ContextKeyChannelBaseUrl: channel.GetBaseURL(), constant.ContextKeyChannelHeaderOverride: lockedHeaders}}
 	require.Nil(t, session.restoreConnectionContext(c, "ws-model"))
+	common.SetContextKey(c, constant.ContextKeyUserId, 42)
+	body := []byte(`{"temperature":0.5}`)
+	common.SetContextKey(c, constant.ContextKeySelectionRequestBody, body)
+	common.OptionMap[model.UserRequestPolicyOptionPrefix+"42"] = `[{"model":"ws-model","routing_group":"default","parameter_capabilities":{"defaults":{"temperature":{"max":0.3,"participate_in_selection":true}}}}]`
+	require.ErrorContains(t, session.restoreConnectionContext(c, "ws-model"), "temperature")
+	common.OptionMap[model.UserRequestPolicyOptionPrefix+"42"] = `[{"model":"ws-model","routing_group":"default","parameter_capabilities":{"defaults":{"temperature":{"max":0.2,"on_violation":"clamp"}}}}]`
+	require.Nil(t, session.restoreConnectionContext(c, "ws-model"))
+	info := &relaycommon.RelayInfo{OriginModelName: "ws-model"}
+	info.InitChannelMeta(c)
+	updated, err := relaycommon.ApplyRequestPoliciesWithRelayInfo(body, info)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"temperature":0.2}`, string(updated))
 	defaults.HeaderOverride["X-Test"] = "two"
 	require.NoError(t, model.SaveModelRequestPolicy(defaults))
 	require.ErrorContains(t, session.restoreConnectionContext(c, "ws-model"), "reconnect required")

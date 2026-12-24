@@ -38,7 +38,14 @@ func (p *RetryParam) SelectionFilters(group string) (model.ChannelSelectionFilte
 			poolChannels[entry.ChannelID] = entry
 		}
 	}
-	return model.ChannelSelectionFilters{UserRoutingOverrides: userRouting, RoutingPoolChannels: poolChannels, Constraints: GetChannelConstraints(p.Ctx).Filters, RequestPath: p.RequestPath, RequestBody: p.RequestBody, RequestBodySize: p.RequestBodySize, ParameterChecker: p.parameterCapabilityChecker(), AllowedChannelIds: allowed}, nil
+	user := model.GetUserRequestPolicy(common.GetContextKeyInt(p.Ctx, constant.ContextKeyUserId), group, p.ModelName)
+	return model.ChannelSelectionFilters{
+		UserRoutingOverrides: userRouting, RoutingPoolChannels: poolChannels,
+		Constraints: GetChannelConstraints(p.Ctx).Filters, RequestPath: p.RequestPath,
+		RequestBody: p.RequestBody, RequestBodySize: p.RequestBodySize,
+		ParameterChecker: p.parameterCapabilityChecker(), UserCapabilities: user.ResolvedCapabilities(),
+		AllowedChannelIds: allowed,
+	}, nil
 }
 
 // Each middleware/controller RetryParam for this request shares the original

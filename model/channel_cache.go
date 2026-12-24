@@ -301,11 +301,11 @@ func filterCachedChannelSelectionCandidates(routings []cachedChannelRouting, fil
 		routings = eligible
 	}
 	parameterCandidateCount := len(routings)
-	filtered, firstViolation, err := filterChannelRoutingsBySelectionParameters(routings, channel2parameterCapabilityConfig, channelsIDM, requestModel, filters.ParameterChecker)
+	filtered, firstViolation, err := filterChannelRoutingsBySelectionParameters(routings, channel2parameterCapabilityConfig, channelsIDM, requestModel, filters)
 	return filtered, parameterCandidateCount, firstViolation, err
 }
 
-func filterChannelRoutingsBySelectionParameters(routings []cachedChannelRouting, configs map[int]*dto.ParameterCapabilityConfig, channels map[int]*Channel, requestModel string, checker *relayparam.SelectionCapabilityChecker) ([]cachedChannelRouting, error, error) {
+func filterChannelRoutingsBySelectionParameters(routings []cachedChannelRouting, configs map[int]*dto.ParameterCapabilityConfig, channels map[int]*Channel, requestModel string, filters ChannelSelectionFilters) ([]cachedChannelRouting, error, error) {
 	if len(routings) == 0 {
 		return routings, nil, nil
 	}
@@ -318,7 +318,7 @@ func filterChannelRoutingsBySelectionParameters(routings []cachedChannelRouting,
 			filtered = append(filtered, routing)
 			continue
 		}
-		supported, err := supportsSelectionParameters(channel, configs[routing.ChannelId], requestModel, checker)
+		supported, err := supportsSelectionParameters(channel, configs[routing.ChannelId], requestModel, filters.ParameterChecker, filters.UserCapabilities)
 		if err != nil {
 			var violation *relayparam.CapabilityViolationError
 			if !errors.As(err, &violation) {

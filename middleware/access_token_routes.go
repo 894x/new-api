@@ -84,6 +84,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"PATCH /api/user/:id/channel-routing-overrides":         accessTokenScopeRule(service.AccessTokenScopeOf(authz.UserGroupConfigWrite)),
 	"GET /api/user/:id/group-config":                        accessTokenScopeRule(service.AccessTokenScopeOf(authz.UserGroupConfigRead)),
 	"GET /api/user/:id/request-policy":                      accessTokenScopeRule(service.AccessTokenScopeOf(authz.UserGroupConfigRead)),
+	"POST /api/user/:id/request-policy/preview":             accessTokenScopeRule(service.AccessTokenScopeOf(authz.UserGroupConfigRead)),
 	"PUT /api/user/:id/request-policy":                      accessTokenScopeRule(service.AccessTokenScopeOf(authz.UserGroupConfigWrite)),
 	"GET /api/user/:id/group-config/price-schema":           accessTokenScopeRule(service.AccessTokenScopeOf(authz.UserGroupConfigRead)),
 	"PUT /api/user/:id/group-config":                        accessTokenScopeRule(service.AccessTokenScopeOf(authz.UserGroupConfigWrite)),

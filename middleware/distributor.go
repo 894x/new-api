@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -671,12 +673,50 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 				return nil, false, bodyErr
 			}
 		}
+		if shouldSelectChannel && len(modelRequest.RequestBody) == 0 && (c.ContentType() == gin.MIMEMultipartPOSTForm || c.ContentType() == gin.MIMEPOSTForm) {
+			modelRequest.RequestBody, bodyErr = selectionFormParameters(c, modelRequest.Model, storage)
+			if bodyErr != nil {
+				return nil, false, bodyErr
+			}
+		}
 		if _, bodyErr = storage.Seek(0, io.SeekStart); bodyErr != nil {
 			return nil, false, bodyErr
 		}
 		c.Request.Body = io.NopCloser(storage)
 	}
 	return &modelRequest, shouldSelectChannel, nil
+}
+
+// Only decode form fields when a user policy needs them. The original body
+// and its measured size (including file parts) stay available for retries.
+func selectionFormParameters(c *gin.Context, modelName string, storage common.BodyStorage) ([]byte, error) {
+	groups := []string{common.GetContextKeyString(c, constant.ContextKeyUsingGroup)}
+	if groups[0] == "auto" {
+		groups = service.GetRequestAutoGroups(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
+	}
+	userID := common.GetContextKeyInt(c, constant.ContextKeyUserId)
+	if !slices.ContainsFunc(groups, func(group string) bool {
+		return len(model.GetUserRequestPolicy(userID, group, modelName).ResolvedCapabilities()) > 0
+	}) {
+		return nil, nil
+	}
+	if c.ContentType() == gin.MIMEMultipartPOSTForm {
+		reader, err := storage.NewReader()
+		if err != nil {
+			return nil, err
+		}
+		defer reader.Close()
+		return relaycommon.MultipartCapabilityParameters(reader, c.GetHeader("Content-Type"))
+	}
+	raw, err := storage.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	fields, err := url.ParseQuery(string(raw))
+	if err != nil {
+		return nil, err
+	}
+	return relaycommon.FormCapabilityParameters(fields)
 }
 
 // TokenModelLimitAllows reports whether a token model-limit map authorizes
@@ -797,8 +837,12 @@ func setupSelectedChannelContext(c *gin.Context, channel *model.Channel, modelNa
 	setting := channel.GetSetting()
 	common.SetContextKey(c, constant.ContextKeyChannelSetting, setting)
 	otherSettings := channel.GetOtherSettings()
+	userCapabilities := userPolicy.ResolvedCapabilities()
+	common.SetContextKey(c, constant.ContextKeyUserParameterCapabilities, len(userCapabilities) != 0)
 	if upstreamModel, _, err := channel.ResolveUpstreamModelName(modelName); err == nil {
-		otherSettings.ParameterCapabilities = model.EffectiveModelParameterCapabilities(modelName, upstreamModel, otherSettings.ParameterCapabilities)
+		otherSettings.ParameterCapabilities = model.EffectiveParameterCapabilities(publicModel, upstreamModel, otherSettings.ParameterCapabilities, userCapabilities)
+	} else if len(userCapabilities) > 0 {
+		return types.NewError(err, types.ErrorCodeChannelModelMappedError, types.ErrOptionWithSkipRetry())
 	}
 	common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, otherSettings)
 	switch channel.Type {

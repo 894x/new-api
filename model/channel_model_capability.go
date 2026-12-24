@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	hostreasoning "github.com/QuantumNous/new-api/setting/reasoning"
 )
@@ -268,7 +269,12 @@ func ListModelChannelCapabilities(modelName string) (ModelChannelCapabilities, e
 		if overrideErr != nil {
 			configurationErrors = append(configurationErrors, fmt.Sprintf("invalid parameter override: %v", overrideErr))
 		} else {
-			paramOverride = EffectiveModelParamOverride(modelName, paramOverride)
+			if defaults := GetModelRequestPolicy(modelName); defaults != nil {
+				paramOverride, _ = relaycommon.MergeOverrideLayers(
+					defaults.requestOverrideLayer(),
+					relaycommon.OverrideLayer{Body: paramOverride, Headers: channel.GetHeaderOverride()},
+				)
+			}
 			if len(paramOverride) > 0 {
 				capability.ParameterOverrideConfigured = true
 				operationsValue, hasOperationsKey := paramOverride["operations"]

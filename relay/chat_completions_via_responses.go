@@ -85,7 +85,13 @@ func textRequestViaResponses(c *gin.Context, info *relaycommon.RelayInfo, adapto
 			return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 		}
 
-		chatJSON, err = relaycommon.ApplyRequestPoliciesWithRelayInfo(chatJSON, info, service.NewParameterMediaTransformer(c, info))
+		if info.HasUserParameterCapabilities {
+			// Apply overrides in the chat namespace once. A user rule may
+			// require fields introduced by the subsequent Responses conversion.
+			chatJSON, err = relaycommon.ApplyParamOverrideWithRelayInfo(chatJSON, info)
+		} else {
+			chatJSON, err = relaycommon.ApplyRequestPoliciesWithRelayInfo(chatJSON, info, service.NewParameterMediaTransformer(c, info))
+		}
 		if err != nil {
 			return nil, newAPIErrorFromRequestPolicy(err)
 		}
@@ -137,9 +143,11 @@ func relayResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo, adaptor 
 	}
 	if !paramOverrideApplied {
 		jsonData, err = relaycommon.ApplyRequestPoliciesWithRelayInfo(jsonData, info, service.NewParameterMediaTransformer(c, info))
-		if err != nil {
-			return nil, newAPIErrorFromRequestPolicy(err)
-		}
+	} else if info.HasUserParameterCapabilities {
+		jsonData, err = relaycommon.ApplyFinalRequestCapabilities(jsonData, info, service.NewParameterMediaTransformer(c, info))
+	}
+	if err != nil {
+		return nil, newAPIErrorFromRequestPolicy(err)
 	}
 
 	body, closer, err := relaycommon.NewOutboundJSONBody(jsonData)

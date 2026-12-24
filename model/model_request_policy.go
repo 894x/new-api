@@ -119,22 +119,9 @@ func SaveModelRequestPolicy(policy ModelRequestPolicy) error {
 	return UpdateOption(modelRequestPolicyKey(policy.Model), string(value))
 }
 
-// EffectiveModelParameterCapabilities resolves each scope against its own model
-// namespace, then applies channel fields over model defaults without mutation.
+// EffectiveModelParameterCapabilities is the model/channel view used by the catalog.
 func EffectiveModelParameterCapabilities(requestModel, upstreamModel string, channel *dto.ParameterCapabilityConfig) *dto.ParameterCapabilityConfig {
-	policy := GetModelRequestPolicy(requestModel)
-	if policy == nil || policy.ParameterCapabilities == nil {
-		return channel
-	}
-	upstreamModel = hostreasoning.BaseModelName(upstreamModel)
-	merged := &dto.ParameterCapabilityConfig{
-		Defaults: policy.ParameterCapabilities.Resolve(policy.Model),
-		Rules: []dto.ModelParameterCapabilityRule{{
-			Selector:   dto.ParameterCapabilitySelector{Type: dto.ParameterCapabilitySelectorExact, Value: upstreamModel},
-			Parameters: channel.Resolve(upstreamModel),
-		}},
-	}
-	return &dto.ParameterCapabilityConfig{Defaults: merged.Resolve(upstreamModel)}
+	return EffectiveParameterCapabilities(requestModel, upstreamModel, channel, nil)
 }
 
 // EffectiveModelParamOverride is the model/channel view used by the catalog.
@@ -189,161 +176,30 @@ func (p RequestHeaderPolicies) Merge(channel map[string]any) map[string]any {
 	return headers
 }
 
-// EffectiveRequestOverrides builds both maps for an upstream attempt. Static
-// headers also apply on routes that send the request body through unchanged.
+// EffectiveRequestOverrides resolves static headers and body/header operations
+// together. Static headers also apply on routes that replay the original body.
 func (channel *Channel) EffectiveRequestOverrides(defaults, user *ModelRequestPolicy) (map[string]any, map[string]any) {
-	channelPolicy := ModelRequestPolicy{ParamOverride: channel.GetParamOverride(), HeaderOverride: channel.GetHeaderOverride()}
-	if defaults == nil && user == nil {
-		return channelPolicy.ParamOverride, channelPolicy.HeaderOverride
-	}
-	headers := RequestHeaderPolicies{defaults, user}.Merge(channelPolicy.HeaderOverride)
-	layers := make([]map[string]any, 0, 5)
-	headerOperations := false
-	for _, policy := range []*ModelRequestPolicy{defaults, &channelPolicy, user} {
-		if policy == nil {
-			continue
-		}
-		// An earlier set_header/delete_header must not win over this layer's
-		// explicit headers. Reapply them before this layer's own operations.
-		if headerOperations && len(policy.HeaderOverride) != 0 {
-			var restore []any
-			for _, name := range slices.Sorted(maps.Keys(policy.HeaderOverride)) {
-				key := relaycommon.HeaderOverrideKey(name)
-				if key != "*" && !strings.HasPrefix(key, "re:") {
-					restore = append(restore, map[string]any{"mode": "set_header", "path": key, "value": policy.HeaderOverride[name]})
-				}
-			}
-			if len(restore) > 0 {
-				layers = append(layers, map[string]any{"operations": restore})
-			}
-		}
-		layers = append(layers, policy.ParamOverride)
-		ops, _ := policy.ParamOverride["operations"].([]any)
-		for _, op := range ops {
-			entry, _ := op.(map[string]any)
-			switch entry["mode"] {
-			case "set_header", "delete_header", "copy_header", "move_header", "pass_headers", "sync_fields":
-				headerOperations = true
-			}
-		}
-	}
-	return MergeOverrideLayers(layers...), headers
+	return relaycommon.MergeOverrideLayers(
+		defaults.requestOverrideLayer(),
+		relaycommon.OverrideLayer{Body: channel.GetParamOverride(), Headers: channel.GetHeaderOverride()},
+		user.requestOverrideLayer(),
+	)
 }
 
-// MergeOverrideLayers combines literal fields and operations in ascending
-// priority. Identical operations in different layers run at the higher priority
-// position. Intentional repeats within a layer are matched one-for-one.
+func (policy *ModelRequestPolicy) requestOverrideLayer() relaycommon.OverrideLayer {
+	if policy == nil {
+		return relaycommon.OverrideLayer{}
+	}
+	return relaycommon.OverrideLayer{Body: policy.ParamOverride, Headers: policy.HeaderOverride}
+}
+
+// MergeOverrideLayers applies the same destination precedence to body-only
+// policies, including response operations that copy from an original header.
 func MergeOverrideLayers(layers ...map[string]any) map[string]any {
-	var single map[string]any
-	count := 0
-	for _, layer := range layers {
-		if len(layer) > 0 {
-			single = layer
-			count++
-		}
+	scopes := make([]relaycommon.OverrideLayer, len(layers))
+	for i, body := range layers {
+		scopes[i].Body = body
 	}
-	if count <= 1 {
-		return single
-	}
-
-	// Walk backwards to keep the highest-priority occurrence of each rule.
-	var operations []any
-	higher := make(map[string]int)
-	escape := strings.NewReplacer("\\", "\\\\", ".", "\\.", "*", "\\*", "?", "\\?")
-	for i := len(layers) - 1; i >= 0; i-- {
-		layer := layers[i]
-		if len(layer) == 0 {
-			continue
-		}
-		value, hasOperations := layer["operations"]
-		var ordered []any
-		for _, key := range slices.Sorted(maps.Keys(layer)) {
-			if hasOperations && strings.EqualFold(strings.TrimSpace(key), "operations") {
-				continue
-			}
-			path := escape.Replace(key)
-			ordered = append(ordered, map[string]any{"mode": "set", "path": path, "value": layer[key]})
-		}
-		if hasOperations {
-			ops, ok := value.([]any)
-			if !ok {
-				// Preserve the existing runtime error for malformed channel configs.
-				return map[string]any{"operations": value}
-			}
-			ordered = append(ordered, ops...)
-		}
-		copies := make(map[string]int)
-		for j := len(ordered) - 1; j >= 0; j-- {
-			op := ordered[j]
-			if key, ok := parameterOverrideOperationKey(op); ok {
-				copies[key]++
-				if copies[key] <= higher[key] {
-					continue
-				}
-			}
-			operations = append(operations, op)
-		}
-		for key, n := range copies {
-			higher[key] = max(higher[key], n)
-		}
-	}
-	slices.Reverse(operations)
-	return map[string]any{"operations": operations}
-}
-
-// parameterOverrideOperationKey ignores display descriptions and equivalent
-// optional defaults. Values and condition order remain significant. Cloning
-// avoids changing persisted configuration or snapshots shared by requests.
-func parameterOverrideOperationKey(value any) (string, bool) {
-	operation, ok := value.(map[string]any)
-	if !ok {
-		return "", false
-	}
-	if _, ok := operation["mode"].(string); !ok {
-		return "", false
-	}
-	identity := maps.Clone(operation)
-	delete(identity, "description")
-	for _, key := range []string{"path", "from", "to", "logic"} {
-		if value, ok := identity[key].(string); ok && value == "" {
-			delete(identity, key)
-		}
-	}
-	if value, ok := identity["keep_origin"].(bool); ok && !value {
-		delete(identity, "keep_origin")
-	}
-	if identity["value"] == nil {
-		delete(identity, "value")
-	}
-	if logic, ok := identity["logic"].(string); ok {
-		switch strings.ToUpper(logic) {
-		case "OR":
-			delete(identity, "logic")
-		case "AND":
-			identity["logic"] = "AND"
-		}
-	}
-	if conditions, ok := identity["conditions"].([]any); ok {
-		if len(conditions) == 0 {
-			delete(identity, "conditions")
-		} else {
-			normalized := make([]any, 0, len(conditions))
-			for _, value := range conditions {
-				condition, ok := value.(map[string]any)
-				if !ok {
-					return "", false
-				}
-				condition = maps.Clone(condition)
-				for _, key := range []string{"invert", "pass_missing_key"} {
-					if value, ok := condition[key].(bool); ok && !value {
-						delete(condition, key)
-					}
-				}
-				normalized = append(normalized, condition)
-			}
-			identity["conditions"] = normalized
-		}
-	}
-	encoded, err := common.Marshal(identity)
-	return string(encoded), err == nil
+	body, _ := relaycommon.MergeOverrideLayers(scopes...)
+	return body
 }

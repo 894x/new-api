@@ -173,6 +173,7 @@ export interface ParameterCapabilityConfigError {
     | 'inverted_range'
     | 'clamp_without_boundary'
     | 'unsafe_billing_action'
+    | 'unsupported_required'
     | 'invalid_media_constraints'
     | 'invalid_accepted_formats'
     | 'invalid_request_body_size'
@@ -200,8 +201,36 @@ const BILLING_SENSITIVE_PARAMETER_PATHS = new Set([
   'duration',
 ])
 
-export function isBillingSensitiveParameter(path: string): boolean {
-  return BILLING_SENSITIVE_PARAMETER_PATHS.has(path)
+const userBillingFields = new Set([
+  'n',
+  'maxtokens',
+  'maxcompletiontokens',
+  'maxoutputtokens',
+  'maxtokenstosample',
+  'seconds',
+  'duration',
+  'durationseconds',
+  'resolution',
+  'quality',
+  'size',
+  'batchsize',
+  'batchcount',
+  'imagecount',
+  'numimages',
+  'samplecount',
+])
+
+export function isBillingSensitiveParameter(
+  path: string,
+  userScope = false
+): boolean {
+  if (BILLING_SENSITIVE_PARAMETER_PATHS.has(path)) return true
+  if (!userScope) return false
+  const leaf = path
+    .slice(path.lastIndexOf('.') + 1)
+    .toLowerCase()
+    .replaceAll(/[_-]/g, '')
+  return userBillingFields.has(leaf)
 }
 
 export function isVideoMediaParameterPath(path: string): boolean {
@@ -533,17 +562,23 @@ export function resolveParameterCapabilities(
 }
 
 export function validateParameterCapabilityConfig(
-  config: ParameterCapabilityConfig
+  config: ParameterCapabilityConfig,
+  userScope = false
 ): ParameterCapabilityConfigError[] {
   const errors: ParameterCapabilityConfigError[] = []
-  validateCapabilityMap(config.defaults || {}, 'Channel default', errors)
+  validateCapabilityMap(
+    config.defaults || {},
+    userScope ? 'User override' : 'Channel default',
+    errors,
+    userScope
+  )
   for (const [index, rule] of (config.rules || []).entries()) {
     const label =
       rule.name?.trim() || rule.selector.value.trim() || `#${index + 1}`
     if (!rule.selector.value.trim()) {
       errors.push({ code: 'selector_required', scope: label })
     }
-    validateCapabilityMap(rule.parameters || {}, label, errors)
+    validateCapabilityMap(rule.parameters || {}, label, errors, userScope)
   }
   return errors
 }
@@ -552,7 +587,8 @@ export function evaluateParameterCapabilities(
   config: ParameterCapabilityConfig,
   model: string,
   input: Record<string, unknown>,
-  requestBodySize = new TextEncoder().encode(JSON.stringify(input)).byteLength
+  requestBodySize = new TextEncoder().encode(JSON.stringify(input)).byteLength,
+  stage?: 'selection' | 'final' | 'passthrough'
 ): CapabilityEvaluationResult {
   const request = structuredClone(input)
   const evaluations: CapabilityEvaluation[] = []
@@ -560,13 +596,19 @@ export function evaluateParameterCapabilities(
 
   for (const parameter of Object.keys(resolved).sort()) {
     const capability = resolved[parameter].capability
+    if (stage === 'selection' && !capability.participate_in_selection) continue
     if (
       parameter === REQUEST_BODY_SIZE_CAPABILITY &&
-      capability.participate_in_selection !== true
+      (!capability.participate_in_selection ||
+        stage === 'final' ||
+        stage === 'passthrough')
     ) {
       continue
     }
-    const action = capability.on_violation || 'reject'
+    const action =
+      stage === 'selection' || stage === 'passthrough'
+        ? 'reject'
+        : capability.on_violation || 'reject'
     const currentValues =
       parameter === REQUEST_BODY_SIZE_CAPABILITY
         ? [{ path: parameter, value: requestBodySize }]
@@ -720,6 +762,20 @@ export function evaluateParameterCapabilities(
         continue
       }
       if (action === 'clamp' && clampValue !== undefined) {
+        if (
+          stage === 'final' &&
+          capability.allowed_values?.length &&
+          !capability.allowed_values.includes(String(clampValue))
+        ) {
+          evaluations.push({
+            parameter: current.path,
+            status: 'rejected',
+            reason: 'allowed_values',
+            constraint: capability.allowed_values.join(', '),
+            from: current.value,
+          })
+          continue
+        }
         setPathValue(request, current.path, clampValue)
         evaluations.push({
           parameter: current.path,
@@ -792,9 +848,13 @@ function modelMatchesPattern(model: string, pattern: string): boolean {
 function validateCapabilityMap(
   parameters: Record<string, ParameterCapability>,
   scope: string,
-  errors: ParameterCapabilityConfigError[]
+  errors: ParameterCapabilityConfigError[],
+  userScope: boolean
 ): void {
   for (const [path, capability] of Object.entries(parameters)) {
+    if (userScope && capability.required && capability.supported === false) {
+      errors.push({ code: 'unsupported_required', scope, path })
+    }
     if (
       !validAcceptedFormats(capability.accepted_formats, capability.transform)
     ) {
@@ -846,7 +906,7 @@ function validateCapabilityMap(
     if (
       (capability.media ||
         (capability.transform && capability.transform !== 'none')) &&
-      (isBillingSensitiveParameter(path) ||
+      (isBillingSensitiveParameter(path, userScope) ||
         capability.min !== undefined ||
         capability.max !== undefined ||
         capability.allowed_values?.length)
@@ -871,7 +931,7 @@ function validateCapabilityMap(
       errors.push({ code: 'clamp_without_boundary', scope, path })
     }
     if (
-      isBillingSensitiveParameter(path) &&
+      isBillingSensitiveParameter(path, userScope) &&
       capability.on_violation !== undefined &&
       capability.on_violation !== 'reject'
     ) {

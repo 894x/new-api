@@ -350,6 +350,41 @@ func (a *TaskAdaptor) ValidateMappedRequest(c *gin.Context, info *relaycommon.Re
 		// the mapped payload and every billing multiplier before reservation.
 		descriptor.Body = prepared
 		descriptor.BodyText = nil
+	} else if info.HasChannelMeta() && info.HasUserParameterCapabilities {
+		// A plugin can sign its own descriptor or use its fields for a quote.
+		// Reject incompatible values before reservation without rewriting it.
+		var data []byte
+		switch {
+		case descriptor.BodyType == "multipart":
+			fields := make(map[string][]string)
+			for _, part := range descriptor.Parts {
+				value := fmt.Sprint(part.Value)
+				if part.FileRef != "" {
+					value = "[file]"
+				}
+				fields[part.Name] = append(fields[part.Name], value)
+			}
+			data, err = relaycommon.FormCapabilityParameters(fields)
+		case descriptor.Body == nil:
+			data = []byte("{}")
+		default:
+			if text, ok := descriptor.Body.(string); ok {
+				data = []byte(text)
+			} else if descriptor.BodyText != nil {
+				data = descriptor.BodyText
+			} else {
+				data, err = common.Marshal(descriptor.Body)
+			}
+		}
+		if err != nil {
+			return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+		}
+		if info.HasMediaTransforms() {
+			service.NewParameterMediaTransformer(c, info)
+		}
+		if err = info.CheckFixedRequestBody(data, "application/json"); err != nil {
+			return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+		}
 	}
 	if err := service.CheckPreparedVideoResolution(c, info.OriginModelName, descriptor.Body); err != nil {
 		if errors.Is(err, service.ErrConflictingVideoResolution) {

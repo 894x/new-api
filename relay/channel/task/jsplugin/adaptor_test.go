@@ -1935,6 +1935,36 @@ func mappingOrderSubmitBody(t *testing.T, origin, mapping string) []byte {
 	return raw
 }
 
+func TestTaskAdaptorValidatesMappedDescriptorBeforeSubmission(t *testing.T) {
+	for _, descriptor := range []string{
+		`body:{seconds:12}`,
+		`bodyType:"multipart",parts:[{name:"seconds",value:"12"}]`,
+	} {
+		source := strings.Replace(mappingOrderAdaptorPlugin, `body:{upstreamModel: ctx.upstreamModel, model: ctx.model}`, descriptor, 1)
+		plugin, err := pluginruntime.NewRegistry().Register(source, pluginruntime.Options{})
+		require.NoError(t, err)
+		adaptor := New(plugin)
+		info := &relaycommon.RelayInfo{
+			OriginModelName: "declared-model", TaskRelayInfo: &relaycommon.TaskRelayInfo{},
+			ChannelMeta: &relaycommon.ChannelMeta{
+				ChannelBaseUrl: "https://provider.example", UpstreamModelName: "declared-model", HasUserParameterCapabilities: true,
+				ChannelOtherSettings: dto.ChannelOtherSettings{ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+					"seconds": {Max: new(10.0)},
+				}}},
+			},
+		}
+		adaptor.Init(info)
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+		c.Set("task_request", map[string]any{"seconds": 5})
+		taskErr := adaptor.ValidateMappedRequest(c, info)
+		require.NotNil(t, taskErr)
+		require.ErrorContains(t, taskErr.Error, "seconds")
+		info.ChannelOtherSettings.ParameterCapabilities.Defaults["seconds"] = dto.ParameterCapability{Max: new(12.0)}
+		require.Nil(t, adaptor.ValidateMappedRequest(c, info))
+	}
+}
+
 func TestTaskAdaptorBuildSubmitReceivesMappedUpstreamModel(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	mapped := mappingOrderSubmitBody(t, "alias-model", `{"alias-model":"mid-model","mid-model":"declared-model"}`)

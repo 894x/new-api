@@ -20,6 +20,7 @@ type ChannelSelectionFilters struct {
 	RequestBody          []byte
 	RequestBodySize      *int64
 	ParameterChecker     *relayparam.SelectionCapabilityChecker
+	UserCapabilities     map[string]dto.ParameterCapability
 	AllowedChannelIds    map[int]struct{}
 }
 
@@ -53,16 +54,16 @@ func (channel *Channel) SupportsSelectionParameters(requestModel string, request
 func (channel *Channel) SupportsSelectionRequest(requestModel string, requestBody []byte, requestBodySize *int64) (bool, error) {
 	filters := ChannelSelectionFilters{RequestBody: requestBody, RequestBodySize: requestBodySize}
 	filters.prepareParameterChecker()
-	return channel.SupportsSelectionRequestWithChecker(requestModel, filters.ParameterChecker)
+	return channel.SupportsSelectionRequestWithChecker(requestModel, filters.ParameterChecker, nil)
 }
 
 // SupportsSelectionRequestWithChecker shares immutable request observations with
 // ordinary candidate filtering, including pinned and affinity-selected channels.
-func (channel *Channel) SupportsSelectionRequestWithChecker(requestModel string, checker *relayparam.SelectionCapabilityChecker) (bool, error) {
+func (channel *Channel) SupportsSelectionRequestWithChecker(requestModel string, checker *relayparam.SelectionCapabilityChecker, user map[string]dto.ParameterCapability) (bool, error) {
 	if channel == nil {
 		return true, nil
 	}
-	return supportsSelectionParameters(channel, channel.GetOtherSettings().ParameterCapabilities, requestModel, checker)
+	return supportsSelectionParameters(channel, channel.GetOtherSettings().ParameterCapabilities, requestModel, checker, user)
 }
 
 func (filters *ChannelSelectionFilters) prepareParameterChecker() {
@@ -77,19 +78,19 @@ func (filters *ChannelSelectionFilters) prepareParameterChecker() {
 	filters.ParameterChecker = relayparam.NewSelectionCapabilityChecker(filters.RequestBody, size)
 }
 
-func supportsSelectionParameters(channel *Channel, config *dto.ParameterCapabilityConfig, requestModel string, checker *relayparam.SelectionCapabilityChecker) (bool, error) {
+func supportsSelectionParameters(channel *Channel, config *dto.ParameterCapabilityConfig, requestModel string, checker *relayparam.SelectionCapabilityChecker, user map[string]dto.ParameterCapability) (bool, error) {
 	if channel == nil {
 		return true, nil
 	}
 	policy := GetModelRequestPolicy(requestModel)
-	if !config.HasSelectionConstraints() && (policy == nil || !policy.ParameterCapabilities.HasSelectionConstraints()) {
+	if len(user) == 0 && !config.HasSelectionConstraints() && (policy == nil || !policy.ParameterCapabilities.HasSelectionConstraints()) {
 		return true, nil
 	}
 	upstreamModel, _, err := channel.ResolveUpstreamModelName(requestModel)
 	if err != nil {
 		return false, err
 	}
-	config = EffectiveModelParameterCapabilities(requestModel, hostreasoning.BaseModelName(upstreamModel), config)
+	config = EffectiveParameterCapabilities(requestModel, upstreamModel, config, user)
 	if !config.HasSelectionConstraints() {
 		return true, nil
 	}

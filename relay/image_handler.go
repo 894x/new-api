@@ -86,9 +86,12 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		}
 		relaycommon.AppendRequestConversionFromRequest(info, convertedRequest)
 
-		switch convertedRequest.(type) {
+		switch converted := convertedRequest.(type) {
 		case *bytes.Buffer:
-			requestBody = convertedRequest.(io.Reader)
+			if err := info.CheckFixedRequestBody(converted.Bytes(), c.GetHeader("Content-Type")); err != nil {
+				return newAPIErrorFromRequestPolicy(err)
+			}
+			requestBody = converted
 		default:
 			jsonData, err = common.Marshal(convertedRequest)
 			if err != nil {

@@ -935,6 +935,9 @@ describe('User group quick configuration', () => {
                   model: 'model-x',
                   routing_group: 'vip',
                   revision: 'scope-1',
+                  parameter_capabilities: {
+                    defaults: { temperature: { max: 1 } },
+                  },
                   param_override: { temperature: 0 },
                   header_override: { 'X-User': 'selected' },
                   response_header_override: { 'X-Tier': 'vip' },
@@ -1025,6 +1028,151 @@ describe('User group quick configuration', () => {
     expect(api.put).not.toHaveBeenCalled()
   })
 
+  it('previews unsaved limits for the selected channel and saves the draft with all four overrides', async ({
+    onTestFinished,
+  }) => {
+    if (!HTMLElement.prototype.getAnimations) {
+      Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+        configurable: true,
+        value: () => [],
+      })
+      onTestFinished(() => {
+        Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations')
+      })
+    }
+    const operator = userEvent.setup()
+    const capabilities = {
+      defaults: { temperature: { max: 0.75, participate_in_selection: true } },
+      rules: [],
+    }
+    vi.mocked(api.post).mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          model: { temperature: { max: 2, min: 0.1 } },
+          user: capabilities.defaults,
+          channels: [
+            {
+              channel_id: 7,
+              channel_name: 'Primary',
+              channel: { temperature: { max: 0.5 }, seed: { max: 3 } },
+              effective: { ...capabilities.defaults, seed: { max: 3 } },
+            },
+            {
+              channel_id: 8,
+              channel_name: 'Backup',
+              channel: { temperature: { max: 1 }, seed: { max: 7 } },
+              effective: { ...capabilities.defaults, seed: { max: 7 } },
+            },
+          ],
+        },
+      },
+    })
+    vi.mocked(api.put).mockResolvedValue({ data: { success: true } })
+    renderGroupConfig()
+    await operator.click(await screen.findByRole('tab', { name: 'Channels' }))
+    await operator.click(
+      screen.getByRole('button', { name: 'Manage overrides' })
+    )
+    const policy = within(
+      await screen.findByRole('dialog', {
+        name: 'Request and response overrides',
+      })
+    )
+    await operator.click(
+      await policy.findByRole('button', { name: 'Configure capabilities' })
+    )
+    const editor = within(
+      await screen.findByRole('dialog', { name: 'User parameter capabilities' })
+    )
+    await operator.click(editor.getByRole('tab', { name: 'JSON Editor' }))
+    const json = editor.getByRole('textbox', {
+      name: 'User parameter capabilities',
+    })
+    expect(JSON.parse((json as HTMLTextAreaElement).value)).toMatchObject({
+      defaults: { temperature: { max: 1 } },
+    })
+    fireEvent.input(json, { target: { value: JSON.stringify(capabilities) } })
+    await operator.click(editor.getByRole('button', { name: 'Save' }))
+    await operator.click(
+      await policy.findByRole('button', {
+        name: 'Preview effective capabilities',
+      })
+    )
+    const preview = within(
+      await screen.findByRole('dialog', {
+        name: 'Preview effective capabilities',
+      })
+    )
+    const table = await preview.findByRole('table')
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/user/42/request-policy/preview',
+      {
+        model: 'model-x',
+        routing_group: 'vip',
+        parameter_capabilities: capabilities,
+      }
+    )
+    expect(api.put).not.toHaveBeenCalled()
+    expect(
+      within(table).getByRole('row', {
+        name: /temperature Maximum 2 0\.5 0\.75 0\.75 User/,
+      })
+    ).toBeVisible()
+    expect(
+      within(table).getByRole('row', {
+        name: /temperature Minimum 0\.1 .*Not set User/,
+      })
+    ).toBeVisible()
+    expect(
+      within(table).getByRole('row', { name: /seed Maximum .*3 .*3 Channel/ })
+    ).toBeVisible()
+    await operator.click(preview.getByRole('combobox', { name: 'Channel' }))
+    await operator.click(await screen.findByRole('option', { name: /Backup/ }))
+    expect(
+      within(table).getByRole('row', {
+        name: /temperature Maximum 2 1 0\.75 0\.75/,
+      })
+    ).toBeVisible()
+    expect(
+      within(table).getByRole('row', { name: /seed Maximum .*7 .*7 Channel/ })
+    ).toBeVisible()
+    await operator.click(
+      preview.getByRole('tab', { name: 'Request validation' })
+    )
+    expect(preview.getAllByText('Rejected')).toHaveLength(2)
+    fireEvent.change(
+      preview.getByRole('textbox', { name: 'Request parameters' }),
+      { target: { value: '{"temperature":0.75,"seed":8}' } }
+    )
+    await operator.click(
+      preview.getByRole('button', { name: 'Validate request' })
+    )
+    expect(preview.getByText('seed')).toBeVisible()
+    expect(preview.getAllByText('Rejected')).toHaveLength(2)
+    await operator.click(
+      preview.getByRole('combobox', { name: 'Validation stage' })
+    )
+    await operator.click(
+      await screen.findByRole('option', { name: 'Channel selection' })
+    )
+    expect(preview.queryByText('Rejected')).not.toBeInTheDocument()
+    await operator.keyboard('{Escape}')
+    await operator.click(await policy.findByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/api/user/42/request-policy', {
+        model: 'model-x',
+        routing_group: 'vip',
+        revision: 'scope-1',
+        parameter_capabilities: capabilities,
+        param_override: { temperature: 0 },
+        header_override: { 'X-User': 'selected' },
+        response_header_override: { 'X-Tier': 'vip' },
+        response_body_override: { label: false },
+      })
+    )
+  })
+
   it('keeps a scoped draft after a failed save and clears only the selected user, group and model', async () => {
     vi.mocked(api.put)
       .mockResolvedValueOnce({
@@ -1044,8 +1192,8 @@ describe('User group quick configuration', () => {
     })
     expect(header).toHaveValue(JSON.stringify({ 'X-Tier': 'vip' }, null, 2))
     expect(
-      dialog.queryByRole('button', { name: 'Configure capabilities' })
-    ).not.toBeInTheDocument()
+      dialog.getByRole('button', { name: 'Configure capabilities' })
+    ).toBeEnabled()
     fireEvent.click(dialog.getByRole('button', { name: 'Clear all' }))
     expect(
       dialog.getByRole('textbox', { name: 'Request Header Override' })
@@ -1059,6 +1207,7 @@ describe('User group quick configuration', () => {
       model: 'model-x',
       routing_group: 'vip',
       revision: 'scope-1',
+      parameter_capabilities: {},
       param_override: {},
       response_body_override: {},
       header_override: {},
@@ -1090,6 +1239,12 @@ describe('User group quick configuration', () => {
       name: 'Request Header Override',
     })
     expect(requestHeaders).toBeDisabled()
+    expect(
+      dialog.getByRole('button', { name: 'Configure capabilities' })
+    ).toBeDisabled()
+    expect(
+      dialog.getByRole('button', { name: 'Preview effective capabilities' })
+    ).toBeEnabled()
     expect(requestHeaders).toHaveValue(
       JSON.stringify({ 'X-User': 'selected' }, null, 2)
     )

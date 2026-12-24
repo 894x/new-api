@@ -204,6 +204,7 @@ test('the pool shortcut pins user, group and model without editing channel membe
       model: 'kimi-k3',
       routing_group: 'vip',
       revision: '',
+      parameter_capabilities: {},
       param_override: {},
       header_override: { 'X-Test': 'user' },
       response_header_override: {},

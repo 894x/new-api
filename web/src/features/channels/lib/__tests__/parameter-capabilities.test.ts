@@ -29,6 +29,53 @@ import {
 } from '../parameter-capabilities'
 
 describe('parameter capability resolution', () => {
+  it('distinguishes channel selection, final rewriting and pass-through', () => {
+    const config: ParameterCapabilityConfig = {
+      defaults: {
+        temperature: {
+          max: 0.75,
+          on_violation: 'clamp',
+          participate_in_selection: true,
+        },
+        debug: { supported: false, on_violation: 'drop' },
+        [REQUEST_BODY_SIZE_CAPABILITY]: {
+          max: 10,
+          participate_in_selection: true,
+        },
+      },
+    }
+    const input = { temperature: 1, debug: false }
+    const selection = evaluateParameterCapabilities(
+      config,
+      'm',
+      input,
+      11,
+      'selection'
+    )
+    expect(selection.compatible).toBe(false)
+    expect(selection.request).toEqual(input)
+    expect(selection.evaluations.map((item) => item.parameter)).toEqual([
+      REQUEST_BODY_SIZE_CAPABILITY,
+      'temperature',
+    ])
+    const final = evaluateParameterCapabilities(config, 'm', input, 11, 'final')
+    expect(final.compatible).toBe(true)
+    expect(final.request).toEqual({ temperature: 0.75 })
+    const passthrough = evaluateParameterCapabilities(
+      config,
+      'm',
+      input,
+      11,
+      'passthrough'
+    )
+    expect(passthrough.compatible).toBe(false)
+    expect(passthrough.request).toEqual(input)
+    expect(passthrough.evaluations.map((item) => item.parameter)).toEqual([
+      'debug',
+      'temperature',
+    ])
+  })
+
   it('round-trips required and non-empty rules and rejects nonboolean flags', () => {
     const config = {
       defaults: {
@@ -523,6 +570,25 @@ describe('parameter capability resolution', () => {
 })
 
 describe('parameter capability configuration validation', () => {
+  it('rejects unsafe user actions on nested billing fields and contradictory presence rules', () => {
+    const config: ParameterCapabilityConfig = {
+      defaults: {
+        'metadata.batch_size': { on_violation: 'drop' },
+        'options.resolution': { on_violation: 'clamp', max: 2 },
+        'config.quality': { transform: 'image_to_png' },
+        notes: { supported: false, required: true },
+      },
+    }
+    expect(
+      validateParameterCapabilityConfig(config, true).map((error) => error.code)
+    ).toEqual([
+      'unsafe_billing_action',
+      'unsafe_billing_action',
+      'invalid_media_constraints',
+      'unsupported_required',
+    ])
+  })
+
   it('keeps invalid JSON drafts distinguishable from an empty configuration', () => {
     expect(parseParameterCapabilityConfigStrict('{"defaults":')).toEqual({
       success: false,
