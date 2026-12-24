@@ -438,6 +438,10 @@ func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
 	// Per-attempt only. Do not clear StreamStatus, conversion diagnostics,
 	// LastError, or billing accumulators — those are request-scoped.
 	info.SendResponseCount = 0
+	// Parameter operations can replace the complete header map. A retry must
+	// start from the newly selected model, channel and user policies.
+	info.RuntimeHeadersOverride = nil
+	info.UseRuntimeHeadersOverride = false
 	info.ClaudeToChatStreamState = nil
 	info.ChatToGeminiStreamState = nil
 	channelType := common.GetContextKeyInt(c, constant.ContextKeyChannelType)

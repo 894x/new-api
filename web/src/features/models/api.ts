@@ -16,7 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { ParameterCapabilityConfig } from '@/features/channels/types'
+import type {
+  ChannelSettings,
+  ParameterCapabilityConfig,
+} from '@/features/channels/types'
 import { api } from '@/lib/api'
 
 import type {
@@ -42,10 +45,14 @@ import type {
   ModelChannelCapabilitiesResponse,
 } from './types'
 
-export type ModelRequestPolicy = {
+export type ModelRequestPolicy = Pick<
+  ChannelSettings,
+  'response_header_override' | 'response_body_override'
+> & {
   model: string
   parameter_capabilities?: ParameterCapabilityConfig
   param_override?: Record<string, unknown>
+  header_override?: Record<string, unknown>
 }
 
 type ModelRequestPolicyResponse = {

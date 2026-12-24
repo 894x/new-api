@@ -89,7 +89,10 @@ func GetOptions(c *gin.Context) {
 	optionValues := make(map[string]string)
 	common.OptionMapRWMutex.Lock()
 	for k, v := range common.OptionMap {
-		if model.IsRetiredPricingOption(k) || strings.HasPrefix(k, model.ModelRequestPolicyOptionPrefix) || k == "theme.frontend" || k == "billing_setting.billing_mode" || k == "billing_setting.billing_expr" || k == operation_setting.WecomBotBotsOptionKey || k == "ResendKeyConfigured" {
+		if strings.HasPrefix(k, model.UserRequestPolicyOptionPrefix) || strings.HasPrefix(k, model.ModelRequestPolicyOptionPrefix) {
+			continue
+		}
+		if model.IsRetiredPricingOption(k) || k == "theme.frontend" || k == "billing_setting.billing_mode" || k == "billing_setting.billing_expr" || k == operation_setting.WecomBotBotsOptionKey || k == "ResendKeyConfigured" {
 			continue
 		}
 		value := common.Interface2String(v)

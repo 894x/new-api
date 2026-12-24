@@ -211,7 +211,7 @@ func processHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]s
 	var passthroughRegex []*regexp.Regexp
 	if hasClientRequest {
 		for k := range headerOverrideSource {
-			key := strings.TrimSpace(strings.ToLower(k))
+			key := common.HeaderOverrideKey(k)
 			if key == "" {
 				continue
 			}

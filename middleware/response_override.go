@@ -3,13 +3,16 @@ package middleware
 import (
 	"bytes"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -25,6 +28,43 @@ type responseOverrideWriter struct {
 	overrideBody    bool
 	originalHeaders map[string]string
 	warned          bool
+}
+
+// Build a fresh response policy for each selected channel. Header references
+// and body operations still see the same original response, even across layers.
+func effectiveResponseSettings(c *gin.Context, setting dto.ChannelSettings, defaults, user *model.ModelRequestPolicy) dto.ChannelSettings {
+	if defaults == nil {
+		defaults = &model.ModelRequestPolicy{}
+	}
+	if user == nil {
+		user = &model.ModelRequestPolicy{}
+	}
+	if len(defaults.ResponseHeaderOverride)+len(user.ResponseHeaderOverride)+len(defaults.ResponseBodyOverride)+len(user.ResponseBodyOverride) == 0 {
+		return setting
+	}
+	if _, err := relaycommon.CompileResponseOverride(setting); err != nil {
+		logger.LogWarn(c, "ignoring invalid channel response override")
+		setting.ResponseHeaderOverride, setting.ResponseBodyOverride = nil, nil
+	}
+	setting.ResponseBodyOverride = model.MergeOverrideLayers(defaults.ResponseBodyOverride, setting.ResponseBodyOverride, user.ResponseBodyOverride)
+	// Reserve the bounded header budget for the most specific rules first.
+	headers := make(map[string]any)
+	for _, layer := range []map[string]any{user.ResponseHeaderOverride, setting.ResponseHeaderOverride, defaults.ResponseHeaderOverride} {
+		for _, name := range slices.Sorted(maps.Keys(layer)) {
+			key := http.CanonicalHeaderKey(name)
+			if _, exists := headers[key]; exists {
+				continue
+			}
+			if len(headers) == dto.MaxStreamResponseHeaders {
+				logger.LogWarn(c, "merged response override reached the header limit")
+				setting.ResponseHeaderOverride = headers
+				return setting
+			}
+			headers[key] = layer[name]
+		}
+	}
+	setting.ResponseHeaderOverride = headers
+	return setting
 }
 
 func bindResponseOverride(c *gin.Context, setting dto.ChannelSettings) {

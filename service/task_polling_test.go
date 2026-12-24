@@ -38,9 +38,10 @@ type taskPollingFetchAdaptor struct {
 
 type batchPollingAdaptor struct {
 	taskPollingFetchAdaptor
-	batchCalls int
-	batchIDs   []string
-	results    map[string]*BatchTaskResult
+	requestHeaders map[string]map[string]any
+	batchCalls     int
+	batchIDs       []string
+	results        map[string]*BatchTaskResult
 }
 
 type opaqueDataPollingAdaptor struct {
@@ -57,6 +58,9 @@ func (a *batchPollingAdaptor) FetchBatchTasks(_ string, _ string, tasks []*model
 	a.batchIDs = a.batchIDs[:0]
 	for _, task := range tasks {
 		a.batchIDs = append(a.batchIDs, task.GetUpstreamTaskID())
+		if a.requestHeaders != nil {
+			a.requestHeaders[task.GetUpstreamTaskID()] = a.initChannelMeta().HeadersOverride
+		}
 	}
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader([]byte(`{}`)))}, nil
 }
@@ -415,6 +419,39 @@ func TestDispatchPlatformUpdateUsesFetchMode(t *testing.T) {
 	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return nil }
 	assert.NotPanics(t, func() { DispatchPlatformUpdate(context.Background(), "missing-plugin", taskChannels, tasks) })
 	GetTaskAdaptorFunc = previousFactory
+}
+
+func TestBatchPollingSeparatesUserHeaderOverridesOnSharedChannel(t *testing.T) {
+	truncate(t)
+	const channelID = 119
+	seedTaskPollingChannel(t, channelID, true)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channelID).Update("header_override", `{"X-Channel":"shared","X-Tier":"default"}`).Error)
+	common.OptionMapRWMutex.Lock()
+	previous := common.OptionMap
+	common.OptionMap = map[string]string{model.UserRequestPolicyOptionPrefix + "1": `[{"routing_group":"vip","model":"public","header_override":{"X-Tier":"vip"}}]`}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previous
+		common.OptionMapRWMutex.Unlock()
+	})
+
+	tasks := map[string]*model.Task{}
+	for _, id := range []string{"special", "other-user", "other-group"} {
+		task := seedPollingTask(t, channelID, "task-"+id, id)
+		task.Group = "vip"
+		task.Properties.OriginModelName = "public"
+		tasks[id] = task
+	}
+	tasks["other-user"].UserId = 2
+	tasks["other-group"].Group = "default"
+	adaptor := &batchPollingAdaptor{requestHeaders: map[string]map[string]any{}}
+	require.NoError(t, updateBatchTasks(context.Background(), adaptor, channelID, []string{"special", "other-user", "other-group"}, tasks))
+	assert.Equal(t, 2, adaptor.batchCalls)
+	assert.Equal(t, map[string]any{"x-channel": "shared", "x-tier": "vip"}, adaptor.requestHeaders["special"])
+	for _, id := range []string{"other-user", "other-group"} {
+		assert.Equal(t, map[string]any{"X-Channel": "shared", "X-Tier": "default"}, adaptor.requestHeaders[id])
+	}
 }
 
 func TestUpdateBatchTasksSettlesTieredUsageForTerminalStates(t *testing.T) {

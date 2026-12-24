@@ -39,6 +39,7 @@ import { Card, CardContent, CardFooter } from '@/components/ui/card'
 import { Combobox } from '@/components/ui/combobox'
 import { Skeleton } from '@/components/ui/skeleton'
 import { patchUserChannelRouting } from '@/features/users/api'
+import { UserRequestPolicyDialog } from '@/features/users/components/user-request-policy-dialog'
 import {
   ADMIN_PERMISSION_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
@@ -218,6 +219,7 @@ function UserPoolEditor(props: {
   const actor = useAuthStore((s) => s.auth.user)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [editingStrategy, setEditingStrategy] = useState(false)
+  const [editingPolicy, setEditingPolicy] = useState(false)
   const [editingBase, setEditingBase] = useState<UserRoutingPoolConfig | null>(
     null
   )
@@ -389,9 +391,32 @@ function UserPoolEditor(props: {
             readOnly={!canWrite}
             disabled={editing || save.isPending}
           />
+          <Button
+            type='button'
+            size='sm'
+            variant='ghost'
+            disabled={editing || save.isPending}
+            onClick={() => {
+              setSettingsOpen(false)
+              setEditingPolicy(true)
+            }}
+          >
+            {t('Request and response overrides')}
+          </Button>
         </div>
         {props.children}
       </PoolCardHeader>
+      {editingPolicy && (
+        <UserRequestPolicyDialog
+          userId={config.user_id}
+          username={config.username}
+          userRole={config.user_role}
+          group={props.pool.group}
+          model={config.model}
+          readOnly={!canWrite}
+          onClose={() => setEditingPolicy(false)}
+        />
+      )}
       {editingStrategy && (
         <UserStrategyEditor
           config={config}

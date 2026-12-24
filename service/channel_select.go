@@ -437,7 +437,7 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 				return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "The specified channel has no replica for every referenced asset"}
 			}
 		}
-		selectedGroup, err := resolveSelectedChannelGroup(c, channel.Id, modelName)
+		selectedGroup, err := ResolveSelectedChannelGroup(c, channel.Id, modelName)
 		if err != nil {
 			return nil, "", &ChannelSelectError{StatusCode: http.StatusForbidden, Message: "channel_excluded_by_routing_policy"}
 		}

@@ -1,0 +1,164 @@
+package model
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	hostreasoning "github.com/QuantumNous/new-api/setting/reasoning"
+	"gorm.io/gorm"
+)
+
+// Store each customer's rules independently in the replicated options. Routing
+// and customer-group pricing changes must never change these user-specific rules.
+const UserRequestPolicyOptionPrefix = "UserRequestPolicy."
+
+type UserRequestPolicy struct {
+	ModelRequestPolicy
+	RoutingGroup string `json:"routing_group"`
+	Revision     string `json:"revision"`
+}
+
+type userPolicyScope struct {
+	group, model string
+}
+
+type userPolicySnapshot struct {
+	value   string
+	byScope map[userPolicyScope]*ModelRequestPolicy
+}
+
+var userRequestPolicyCache sync.Map
+var ErrUserRequestPolicyConflict = errors.New("User overrides changed. Reload and try again.")
+
+func (p *UserRequestPolicy) Validate() error {
+	if p.RoutingGroup == "" || p.RoutingGroup == "auto" || len(p.RoutingGroup) > 64 || strings.TrimSpace(p.RoutingGroup) != p.RoutingGroup || strings.ContainsAny(p.RoutingGroup, ",\x00\r\n") || p.ParameterCapabilities != nil {
+		return errors.New("Invalid parameters")
+	}
+	return p.ModelRequestPolicy.Validate()
+}
+
+func (p *UserRequestPolicy) Empty() bool {
+	return len(p.ParamOverride) == 0 && len(p.HeaderOverride) == 0 && len(p.ResponseHeaderOverride) == 0 && len(p.ResponseBodyOverride) == 0
+}
+
+// Lookup uses the authorized API group for this attempt, never the account
+// group or the upstream alias. No database read is needed on the relay path.
+func GetUserRequestPolicy(userID int, group, name string) *ModelRequestPolicy {
+	if userID <= 0 || group == "" || group == "auto" || name == "" {
+		return nil
+	}
+	key := UserRequestPolicyOptionPrefix + strconv.Itoa(userID)
+	common.OptionMapRWMutex.RLock()
+	value := common.OptionMap[key]
+	common.OptionMapRWMutex.RUnlock()
+	if value == "" || value == "[]" {
+		return nil
+	}
+	cached, _ := userRequestPolicyCache.Load(userID)
+	snapshot, _ := cached.(*userPolicySnapshot)
+	if snapshot == nil || snapshot.value != value {
+		var rules []UserRequestPolicy
+		if err := common.UnmarshalJsonStr(value, &rules); err != nil {
+			common.SysError(fmt.Sprintf("invalid request policies for user %d", userID))
+			return nil
+		}
+		snapshot = &userPolicySnapshot{value: value, byScope: make(map[userPolicyScope]*ModelRequestPolicy, len(rules))}
+		for i := range rules {
+			rule := &rules[i]
+			if err := rule.Validate(); err != nil {
+				common.SysError(fmt.Sprintf("invalid request policy for user %d", userID))
+				continue
+			}
+			snapshot.byScope[userPolicyScope{rule.RoutingGroup, rule.Model}] = &rule.ModelRequestPolicy
+		}
+		userRequestPolicyCache.Store(userID, snapshot)
+	}
+	if rule := snapshot.byScope[userPolicyScope{group, name}]; rule != nil {
+		return rule
+	}
+	base := hostreasoning.BaseModelName(name)
+	if rule := snapshot.byScope[userPolicyScope{group, base}]; rule != nil {
+		return rule
+	}
+	// The group/model catalog also contains canonical names for families
+	// whose public variants share one routing entry.
+	return snapshot.byScope[userPolicyScope{group, ratio_setting.FormatMatchingModelName(base)}]
+}
+
+func loadUserRequestPolicies(tx *gorm.DB, key string) ([]UserRequestPolicy, error) {
+	var option Option
+	if err := tx.Where(&Option{Key: key}).Limit(1).Find(&option).Error; err != nil {
+		return nil, err
+	}
+	rules := []UserRequestPolicy{}
+	if option.Value != "" {
+		if err := common.UnmarshalJsonStr(option.Value, &rules); err != nil {
+			return nil, err
+		}
+	}
+	return rules, nil
+}
+
+func ListUserRequestPolicies(userID int) ([]UserRequestPolicy, error) {
+	return loadUserRequestPolicies(DB, UserRequestPolicyOptionPrefix+strconv.Itoa(userID))
+}
+
+// SaveUserRequestPolicy replaces only one tuple. Check its revision against the
+// locked database value so edits to different models cannot overwrite each other.
+func SaveUserRequestPolicy(userID int, policy UserRequestPolicy) error {
+	if userID <= 0 {
+		return errors.New("invalid user id")
+	}
+	if err := policy.Validate(); err != nil {
+		return err
+	}
+	requestPolicyOptionMutex.Lock()
+	defer requestPolicyOptionMutex.Unlock()
+	option := Option{Key: UserRequestPolicyOptionPrefix + strconv.Itoa(userID)}
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var user User
+		if err := lockForUpdate(tx).Select("id").First(&user, userID).Error; err != nil {
+			return err
+		}
+		rules, err := loadUserRequestPolicies(tx, option.Key)
+		if err != nil {
+			return err
+		}
+		index := slices.IndexFunc(rules, func(rule UserRequestPolicy) bool {
+			return rule.Model == policy.Model && rule.RoutingGroup == policy.RoutingGroup
+		})
+		var currentRevision string
+		if index >= 0 {
+			currentRevision = rules[index].Revision
+		}
+		if currentRevision != policy.Revision || (index < 0 && policy.Empty()) {
+			return ErrUserRequestPolicyConflict
+		}
+		policy.Revision = common.GetUUID()
+		switch {
+		case index < 0:
+			rules = append(rules, policy)
+		case policy.Empty():
+			rules = slices.Delete(rules, index, index+1)
+		default:
+			rules[index] = policy
+		}
+		encoded, err := common.Marshal(rules)
+		if err != nil {
+			return err
+		}
+		option.Value = string(encoded)
+		return tx.Save(&option).Error
+	})
+	if err != nil {
+		return err
+	}
+	userRequestPolicyCache.Delete(userID)
+	return updateOptionMap(option.Key, option.Value)
+}

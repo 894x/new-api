@@ -451,6 +451,13 @@ func setupRelayChannelDB(t *testing.T) *gorm.DB {
 
 func TestRealtimeFetchAppliesChannelHeaderOverrides(t *testing.T) {
 	database := setupRelayChannelDB(t)
+	require.NoError(t, database.AutoMigrate(&model.Option{}))
+	oldOptions := common.OptionMap
+	common.OptionMap = make(map[string]string)
+	t.Cleanup(func() { common.OptionMap = oldOptions })
+	require.NoError(t, model.SaveModelRequestPolicy(model.ModelRequestPolicy{
+		Model: "public", HeaderOverride: map[string]any{"X-Model": "public", "X-API-Key": "model-default", "X-Client": "{client_header:X-Client}"},
+	}))
 	service.InitHttpClient()
 	requests := make(chan *http.Request, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -466,7 +473,8 @@ func TestRealtimeFetchAppliesChannelHeaderOverrides(t *testing.T) {
 	require.NoError(t, database.Create(channel).Error)
 	task := &model.Task{
 		TaskID: "public-task", ChannelId: channel.Id,
-		Status: model.TaskStatusInProgress, Progress: "50%",
+		Properties: model.Properties{OriginModelName: "public", UpstreamModelName: "upstream"},
+		Status:     model.TaskStatusInProgress, Progress: "50%",
 		PrivateData: model.TaskPrivateData{
 			Key: "saved-key", UpstreamTaskID: base64.RawURLEncoding.EncodeToString([]byte("operations/task-1")),
 		},
@@ -478,6 +486,8 @@ func TestRealtimeFetchAppliesChannelHeaderOverrides(t *testing.T) {
 	request := <-requests
 	assert.Equal(t, "/v1beta/operations/task-1", request.URL.Path)
 	assert.Equal(t, "saved-key", request.Header.Get("X-API-Key"))
+	assert.Equal(t, "public", request.Header.Get("X-Model"))
+	assert.Empty(t, request.Header.Get("X-Client"))
 	assert.Equal(t, "saved-key", request.Header.Get("X-Goog-Api-Key"))
 }
 

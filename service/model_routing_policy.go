@@ -66,13 +66,13 @@ func (p *RetryParam) parameterCapabilityChecker() *relayparam.SelectionCapabilit
 // and task retries. Token-group membership is checked independently so policy
 // never grants access outside the token's own candidate groups.
 func ValidateSelectedChannelGroupPolicy(c *gin.Context, channelID int, modelName string) error {
-	_, err := resolveSelectedChannelGroup(c, channelID, modelName)
+	_, err := ResolveSelectedChannelGroup(c, channelID, modelName)
 	return err
 }
 
-// Resolve the actual authorized group for a pin so billing and retries use
-// the origin channel's group even when no prior auto selection was committed.
-func resolveSelectedChannelGroup(c *gin.Context, channelID int, modelName string) (string, error) {
+// ResolveSelectedChannelGroup returns the authorized group for this attempt,
+// including pins where no prior auto selection has been committed.
+func ResolveSelectedChannelGroup(c *gin.Context, channelID int, modelName string) (string, error) {
 	group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 	// A persisted binding replaces pool membership, never group/model authorization.
 	if boundID := common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId); boundID != 0 {

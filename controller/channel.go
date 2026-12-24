@@ -711,6 +711,17 @@ func GetChannelKey(c *gin.Context) {
 // extended with; it comfortably covers every built-in and installed plugin.
 const maxTaskExtendPluginKeys = 32
 
+func validateChannelHeaderOverride(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var headers map[string]any
+	if err := common.UnmarshalJsonStr(raw, &headers); err != nil || headers == nil {
+		return common.NewMessage("Header override must be valid JSON format")
+	}
+	return relaycommon.ValidateRequestHeaderOverride(headers)
+}
+
 // validateChannel 通用的渠道校验函数
 func validateChannel(channel *model.Channel, isAdd bool) error {
 	if channel == nil {
@@ -726,6 +737,11 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 	// 校验 channel settings
 	if err := channel.ValidateSettings(); err != nil {
 		return common.NewMessage("Invalid channel settings format: {{error}}", map[string]any{"error": err.Error()})
+	}
+	if channel.HeaderOverride != nil {
+		if err := validateChannelHeaderOverride(*channel.HeaderOverride); err != nil {
+			return err
+		}
 	}
 	if channel.Type == constant.ChannelTypeTaskPlugin {
 		pluginKey := strings.TrimSpace(channel.GetSetting().TaskPluginKey)
@@ -1196,8 +1212,8 @@ func EditTagChannels(c *gin.Context) {
 	}
 	if channelTag.HeaderOverride != nil {
 		trimmed := strings.TrimSpace(*channelTag.HeaderOverride)
-		if trimmed != "" && !json.Valid([]byte(trimmed)) {
-			common.ApiErrorT(c, "Header override must be valid JSON format")
+		if err := validateChannelHeaderOverride(trimmed); err != nil {
+			common.ApiError(c, err)
 			return
 		}
 		channelTag.HeaderOverride = common.GetPointer[string](trimmed)
@@ -1652,12 +1668,6 @@ func buildAdvancedCustomModelPreviewChannel(req fetchModelsRequest) (*model.Chan
 
 	if req.HeaderOverride != nil {
 		rawHeaderOverride := strings.TrimSpace(*req.HeaderOverride)
-		if rawHeaderOverride != "" {
-			var headerOverride map[string]any
-			if err := common.UnmarshalJsonStr(rawHeaderOverride, &headerOverride); err != nil {
-				return nil, fmt.Errorf("header_override must be a JSON object: %w", err)
-			}
-		}
 		channel.HeaderOverride = &rawHeaderOverride
 	}
 	if req.Proxy != nil {

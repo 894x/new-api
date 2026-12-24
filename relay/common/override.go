@@ -17,6 +17,7 @@ import (
 	"github.com/samber/lo"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+	"golang.org/x/net/http/httpguts"
 )
 
 var negativeIndexRegexp = regexp.MustCompile(`\.(-\d+)`)
@@ -479,7 +480,8 @@ func buildParamOverrideAuditLine(mode, path, from, to string, value any) string 
 		if path == "" {
 			return ""
 		}
-		return fmt.Sprintf("set_header %s = %s", path, formatParamOverrideAuditValue(value))
+		// Header values can contain credentials even when debug auditing is on.
+		return "set_header " + path
 	case "delete_header":
 		if path == "" {
 			return ""
@@ -521,13 +523,60 @@ func getHeaderOverrideMap(info *RelayInfo) map[string]any {
 	return info.ChannelMeta.HeadersOverride
 }
 
+// HeaderOverrideKey folds HTTP names and the two passthrough prefixes, but
+// preserves the regex itself (e.g. \D and \d have different meanings).
+func HeaderOverrideKey(name string) string {
+	name = strings.TrimSpace(name)
+	prefix, pattern, found := strings.Cut(name, ":")
+	if found && (strings.EqualFold(prefix, "re") || strings.EqualFold(prefix, "regex")) {
+		return "re:" + strings.TrimSpace(pattern)
+	}
+	return strings.ToLower(name)
+}
+
+var errInvalidRequestHeaderOverride = errors.New("Invalid request header override")
+
+func ValidateRequestHeaderOverride(headers map[string]any) error {
+	if len(headers) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(headers))
+	for raw, value := range headers {
+		key := HeaderOverrideKey(raw)
+		if seen[key] {
+			return errInvalidRequestHeaderOverride
+		}
+		seen[key] = true
+		if key == "*" {
+			continue
+		}
+		if pattern, ok := strings.CutPrefix(key, "re:"); ok {
+			if _, err := regexp.Compile(pattern); pattern == "" || err != nil {
+				return errInvalidRequestHeaderOverride
+			}
+			continue
+		}
+		template, ok := value.(string)
+		if !httpguts.ValidHeaderFieldName(key) || !ok || !httpguts.ValidHeaderFieldValue(template) {
+			return errInvalidRequestHeaderOverride
+		}
+		if name, ok := strings.CutPrefix(strings.TrimSpace(template), "{client_header:"); ok {
+			name, closed := strings.CutSuffix(name, "}")
+			if !closed || !httpguts.ValidHeaderFieldName(strings.TrimSpace(name)) {
+				return errInvalidRequestHeaderOverride
+			}
+		}
+	}
+	return nil
+}
+
 func sanitizeHeaderOverrideMap(source map[string]any) map[string]any {
 	if len(source) == 0 {
 		return map[string]any{}
 	}
 	target := make(map[string]any, len(source))
 	for key, value := range source {
-		normalizedKey := normalizeHeaderContextKey(key)
+		normalizedKey := HeaderOverrideKey(key)
 		if normalizedKey == "" {
 			continue
 		}

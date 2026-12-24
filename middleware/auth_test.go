@@ -369,6 +369,14 @@ func TestUserAuthAppliesAccessTokenRouteRules(t *testing.T) {
 	router.GET("/api/undeclared", UserAuth(), ok)
 	router.GET("/api/channel/", AdminAuth(), RequirePermission(authz.ChannelRead), ok)
 	router.GET("/api/user/:id/group-config/price-schema", AdminAuth(), RequirePermission(authz.UserGroupConfigRead), ok)
+	router.GET("/api/user/:id/request-policy", AdminAuth(), RequirePermission(authz.UserGroupConfigRead), ok)
+	router.PUT("/api/user/:id/request-policy", AdminAuth(), RequirePermission(authz.UserGroupConfigRead), RequirePermission(authz.UserGroupConfigWrite), ok)
+	readOnlyRequest := httptest.NewRequest(http.MethodPut, "/api/user/2/request-policy", nil)
+	readOnlyRequest.Header.Set("Authorization", "Bearer "+monitor)
+	denied := httptest.NewRecorder()
+	router.ServeHTTP(denied, readOnlyRequest)
+	assert.Equal(t, http.StatusForbidden, denied.Code)
+	assert.Contains(t, denied.Body.String(), "ACCESS_TOKEN_SCOPE_DENIED")
 	router.GET("/api/user/:id/routing-monitor", AdminAuth(), RequirePermission(authz.UserGroupConfigRead), RequirePermission(authz.ChannelRead), ok)
 	router.GET("/api/user/:id/video-routing-pools", AdminAuth(), RequirePermission(authz.UserGroupConfigRead), RequirePermission(authz.ChannelRead), ok)
 	for _, method := range []string{http.MethodPut, http.MethodDelete} {
@@ -387,6 +395,8 @@ func TestUserAuthAppliesAccessTokenRouteRules(t *testing.T) {
 		status                          int
 	}{
 		{name: "granted scope on a never expiring token", path: "/api/user/self", token: profile, status: http.StatusOK},
+		{name: "user overrides read scope", path: "/api/user/2/request-policy", token: monitor, status: http.StatusOK},
+		{name: "channel scope cannot read user overrides", path: "/api/user/2/request-policy", token: channel, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},
 		{name: "missing scope", path: "/api/user/self", token: channel, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},
 		{name: "undeclared route", path: "/api/undeclared", token: profile, status: http.StatusForbidden, code: "ACCESS_TOKEN_ROUTE_UNDECLARED", reason: "route_undeclared"},
 		{name: "session route", path: "/api/user/access_tokens", token: profile, status: http.StatusForbidden, code: "AUTH_SESSION_REQUIRED", reason: "session_required"},

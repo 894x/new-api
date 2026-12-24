@@ -312,7 +312,7 @@ export function ModelMutateDrawer(props: {
                 disabled={!hasModelName || savedModel?.name_rule !== 0}
                 className='h-auto min-w-0 whitespace-normal'
               >
-                {t('Request parameters')}
+                {t('Request and response')}
               </TabsTrigger>
               <TabsTrigger
                 value='connections'

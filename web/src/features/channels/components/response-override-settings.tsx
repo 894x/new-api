@@ -37,7 +37,13 @@ import { ParamOverrideEditorDialog } from './dialogs/param-override-editor-dialo
 
 export function ResponseOverrideSettings(props: { disabled?: boolean }) {
   const { t } = useTranslation()
-  const form = useFormContext<ChannelFormValues>()
+  const form =
+    useFormContext<
+      Pick<
+        ChannelFormValues,
+        'response_header_override' | 'response_body_override'
+      >
+    >()
   const [editing, setEditing] = useState(false)
   const fields = [
     {

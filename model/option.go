@@ -335,6 +335,9 @@ func validateOptionValue(key string, value string) error {
 	if key == legacyAccessTokenRetireAtKey {
 		return errLegacyRetireAtReadOnly
 	}
+	if strings.HasPrefix(key, UserRequestPolicyOptionPrefix) {
+		return errors.New("Invalid parameters")
+	}
 	if strings.HasPrefix(key, ModelRequestPolicyOptionPrefix) {
 		policy, err := ParseModelRequestPolicy(value)
 		if err != nil {

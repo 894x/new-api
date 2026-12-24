@@ -237,6 +237,7 @@ import {
 } from '../model-mapping-editor'
 import { ModelRedirectPanel } from '../model-redirect-panel'
 import { ModelRoutingOverridesEditor } from '../model-routing-overrides-editor'
+import { RequestHeaderOverrideSettings } from '../request-header-override-settings'
 import { ResponseOverrideSettings } from '../response-override-settings'
 import { ResponsesWebSocketSetting } from '../responses-websocket-setting'
 import { StreamResponseHeaderSetting } from '../stream-response-header-setting'
@@ -2963,91 +2964,8 @@ export function ChannelMutateDrawer({
           )}
         />
 
-        <FormField
-          control={form.control}
-          name='header_override'
-          render={({ field }) => (
-            <FormItem className='space-y-3 border-t pt-4'>
-              <div className='flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between'>
-                <div className='space-y-1'>
-                  <FormLabel>{t('Request Header Override')}</FormLabel>
-                  <FormDescription>
-                    {t('Override request headers')}
-                  </FormDescription>
-                </div>
-                <div className='flex flex-wrap gap-2'>
-                  <Button
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    onClick={() =>
-                      field.onChange(
-                        JSON.stringify(
-                          {
-                            '*': true,
-                            're:^X-Trace-.*$': true,
-                            'X-Foo': '{client_header:X-Foo}',
-                            Authorization: 'Bearer {api_key}',
-                          },
-                          null,
-                          2
-                        )
-                      )
-                    }
-                  >
-                    {t('Fill Template')}
-                  </Button>
-                  <Button
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    onClick={() => {
-                      void confirmEnablePassthrough('headers').then(
-                        (confirmed) => {
-                          if (!confirmed) return
-                          field.onChange(JSON.stringify({ '*': true }, null, 2))
-                        }
-                      )
-                    }}
-                  >
-                    {t('Passthrough Template')}
-                  </Button>
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    size='sm'
-                    onClick={() => field.onChange('')}
-                  >
-                    {t('Clear')}
-                  </Button>
-                </div>
-              </div>
-              <FormControl>
-                <JsonCodeEditor
-                  value={field.value || ''}
-                  onChange={field.onChange}
-                  name={field.name}
-                  onBlur={field.onBlur}
-                  textareaRef={field.ref}
-                  disabled={sensitiveLocked || isSubmitting}
-                  placeholder={t('Enter JSON to override request headers')}
-                  heightClassName='h-40 min-h-40 max-h-40'
-                />
-              </FormControl>
-              <FormDescription className='text-xs'>
-                {t('Supported variables')}:{' '}
-                <code className='bg-muted rounded px-1 py-0.5'>
-                  {'{api_key}'}
-                </code>{' '}
-                — {t('Channel key')},{' '}
-                <code className='bg-muted rounded px-1 py-0.5'>
-                  {'{client_header:NAME}'}
-                </code>{' '}
-                — {t('Client header value')}
-              </FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
+        <RequestHeaderOverrideSettings
+          disabled={sensitiveLocked || isSubmitting}
         />
         <StreamResponseHeaderSetting
           disabled={sensitiveLocked || isSubmitting}

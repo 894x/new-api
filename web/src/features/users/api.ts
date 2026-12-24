@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import type { AxiosRequestConfig } from 'axios'
 
 import type { RateLimitSnapshot } from '@/components/rate-limit-usage'
+import type { ModelRequestPolicy } from '@/features/models/api'
 import type { BillingUsageSchema } from '@/features/pricing/types'
 import type { PermissionCatalog } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
@@ -39,6 +40,35 @@ import type {
   UserChannelRoutingConfig,
   UserChannelRoutingPatch,
 } from './types'
+
+export type UserRequestPolicy = Omit<
+  ModelRequestPolicy,
+  'parameter_capabilities'
+> & {
+  routing_group: string
+  revision: string
+}
+
+export async function getUserRequestPolicies(id: number) {
+  const response = await api.get<
+    ApiResponse<{
+      groups: Record<string, string[]>
+      policies: UserRequestPolicy[]
+    }>
+  >(`/api/user/${id}/request-policy`)
+  return requireServerSuccess(response.data).data
+}
+
+export async function saveUserRequestPolicy(
+  id: number,
+  policy: UserRequestPolicy
+) {
+  const response = await api.put<ApiResponse<null>>(
+    `/api/user/${id}/request-policy`,
+    policy
+  )
+  return requireServerSuccess(response.data)
+}
 
 export async function getUserRateLimitUsage(id: number, model: string) {
   const response = await api.get<

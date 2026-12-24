@@ -104,6 +104,17 @@ function fixture(): UserRoutingPoolConfig {
 function mockPool(config = fixture()) {
   const state = { config }
   vi.spyOn(api, 'get').mockImplementation(async (url, options) => {
+    if (url === '/api/user/42/request-policy') {
+      return {
+        data: {
+          success: true,
+          data: {
+            groups: { default: ['other'], vip: ['kimi-k3'] },
+            policies: [],
+          },
+        },
+      }
+    }
     if (url === '/api/user/42/routing-service-types') {
       return {
         data: { success: true, data: { bindings: [], service_types: [] } },
@@ -166,6 +177,40 @@ function mockPool(config = fixture()) {
   })
   return state
 }
+
+test('the pool shortcut pins user, group and model without editing channel membership', async () => {
+  mockPool()
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const { card } = await mountWorkspace()
+  await userEvent.click(
+    getSettingsField('button', { name: 'Request and response overrides' }, card)
+  )
+  const dialog = within(
+    await screen.findByRole('dialog', {
+      name: 'Request and response overrides',
+    })
+  )
+  const header = await dialog.findByRole('textbox', {
+    name: 'Request Header Override',
+  })
+  expect(dialog.getByRole('combobox', { name: 'API group' })).toBeDisabled()
+  expect(dialog.getByRole('combobox', { name: 'Model' })).toBeDisabled()
+  fireEvent.input(header, { target: { value: '{"X-Test":"user"}' } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith('/api/user/42/request-policy', {
+      model: 'kimi-k3',
+      routing_group: 'vip',
+      revision: '',
+      param_override: {},
+      header_override: { 'X-Test': 'user' },
+      response_header_override: {},
+      response_body_override: {},
+    })
+  )
+})
 
 test('user channels with inherited priorities group together and header weights preserve priority inheritance', async () => {
   const config = fixture()

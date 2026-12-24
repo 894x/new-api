@@ -320,6 +320,89 @@ describe('model pricing entry', () => {
 })
 
 describe('metadata editing', () => {
+  it('validates and saves all four overrides alongside model capabilities', async () => {
+    const policy = {
+      model: model.model_name,
+      parameter_capabilities: { defaults: { temperature: { max: 1 } } },
+      param_override: { temperature: 0 },
+      header_override: { 'X-Model': 'old' },
+      response_header_override: { 'X-Old': null },
+      response_body_override: { public: false },
+    }
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/models/7') {
+        return { data: { success: true, data: model } }
+      }
+      if (url === '/api/models/request-policy') {
+        return { data: { success: true, data: policy } }
+      }
+      return { data: { success: true, data: { items: [] } } }
+    })
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <ModelMutateDrawer open onOpenChange={vi.fn()} currentRow={model} />
+      </QueryClientProvider>
+    )
+    await screen.findByLabelText('Description')
+    fireEvent.click(screen.getByRole('tab', { name: 'Request and response' }))
+    const header = await screen.findByRole('textbox', {
+      name: 'Response Header Override',
+    })
+    expect(header).toHaveValue(
+      JSON.stringify(policy.response_header_override, null, 2)
+    )
+    const requestHeader = screen.getByRole('textbox', {
+      name: 'Request Header Override',
+    })
+    expect(requestHeader).toHaveValue(
+      JSON.stringify(policy.header_override, null, 2)
+    )
+    fireEvent.input(requestHeader, {
+      target: { value: '{"X-A":"one","x-a":"two"}' },
+    })
+    const body = screen.getByRole('textbox', { name: 'Response Body Override' })
+    expect(body).toHaveValue(
+      JSON.stringify(policy.response_body_override, null, 2)
+    )
+    fireEvent.input(header, { target: { value: '{"Set-Cookie":"invalid"}' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText(/Use up to 64 unique/)
+    expect(screen.getByText('Invalid request header override')).toBeVisible()
+    expect(put).not.toHaveBeenCalled()
+    const requestHeaders = {
+      'X-Trace': '{client_header:X-Trace}',
+      Authorization: 'Bearer {api_key}',
+    }
+    fireEvent.input(requestHeader, {
+      target: { value: JSON.stringify(requestHeaders) },
+    })
+    const responseHeaders = { 'X-Id': { from_body: 'id' } }
+    const responseBody = { operations: [{ mode: 'delete', path: 'internal' }] }
+    fireEvent.input(header, {
+      target: { value: JSON.stringify(responseHeaders) },
+    })
+    fireEvent.input(body, { target: { value: JSON.stringify(responseBody) } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith('/api/models/request-policy', {
+        ...policy,
+        header_override: requestHeaders,
+        response_header_override: responseHeaders,
+        response_body_override: responseBody,
+      })
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    )
+    client.clear()
+  })
+
   it('retains unsaved model parameter defaults across tabs and confirms before closing', async () => {
     const user = userEvent.setup()
     vi.spyOn(api, 'get').mockImplementation(async (url) => {
@@ -357,13 +440,13 @@ describe('metadata editing', () => {
       'grid-cols-2',
       'sm:grid-cols-4'
     )
-    await user.click(screen.getByRole('tab', { name: 'Request parameters' }))
+    await user.click(screen.getByRole('tab', { name: 'Request and response' }))
     expect(
-      screen.getByRole('tab', { name: 'Request parameters' })
+      screen.getByRole('tab', { name: 'Request and response' })
     ).toHaveAttribute('aria-selected', 'true')
-    await user.click(await screen.findByRole('button', { name: 'Clear' }))
+    await user.click(await screen.findByRole('button', { name: 'Clear all' }))
     await user.click(screen.getByRole('tab', { name: 'Model metadata' }))
-    await user.click(screen.getByRole('tab', { name: 'Request parameters' }))
+    await user.click(screen.getByRole('tab', { name: 'Request and response' }))
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
     await user.click(screen.getByRole('tab', { name: 'Model metadata' }))
     await user.keyboard('{Escape}')

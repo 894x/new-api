@@ -104,6 +104,7 @@ import {
 } from '../api'
 import { USER_ROLE } from '../constants'
 import type { User, UserGroupConfig } from '../types'
+import { UserRequestPolicyDialog } from './user-request-policy-dialog'
 import { useUsers } from './users-provider'
 
 const createSchema = (t: (key: string) => string) =>
@@ -475,6 +476,7 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
     )
   const [confirmDedicatedOpen, setConfirmDedicatedOpen] = useState(false)
   const [channelsVisited, setChannelsVisited] = useState(false)
+  const [policyOpen, setPolicyOpen] = useState(false)
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null)
   const form = useForm<FormValues>({
     resolver: zodResolver(createSchema(t)),
@@ -507,6 +509,7 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
     }
     if (!open) {
       setChannelsVisited(false)
+      setPolicyOpen(false)
       form.reset(emptyValues)
     }
   }, [config, form, open])
@@ -670,7 +673,7 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
                   <Alert>
                     <AlertDescription>
                       {t(
-                        'Group {{group}} is used by {{count}} user(s). Policy changes affect every user in this group.',
+                        'Group {{group}} is used by {{count}} user(s). Discounts, prices and rate limits apply to everyone in this group.',
                         { group: config.group, count: config.group_user_count }
                       )}
                     </AlertDescription>
@@ -896,6 +899,25 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
                     keepMounted
                     className='space-y-5 pt-5'
                   >
+                    {user && config && (
+                      <SideDrawerSection>
+                        <SideDrawerSectionHeader
+                          title={t('Request and response overrides')}
+                          description={t(
+                            'These rules apply only to {{username}} in the selected API group and model.',
+                            { username: user.username }
+                          )}
+                        />
+                        <Button
+                          type='button'
+                          variant='outline'
+                          disabled={save.isPending || form.formState.isDirty}
+                          onClick={() => setPolicyOpen(true)}
+                        >
+                          {t('Manage overrides')}
+                        </Button>
+                      </SideDrawerSection>
+                    )}
                     <SideDrawerSection>
                       <SideDrawerSectionHeader
                         title={t('Routing pools')}
@@ -931,6 +953,15 @@ export function UserGroupConfigDrawer({ open, onOpenChange, user }: Props) {
           </SheetFooter>
         </SheetContent>
       </Sheet>
+      {open && policyOpen && user && (
+        <UserRequestPolicyDialog
+          key={user.id}
+          userId={user.id}
+          username={user.username}
+          userRole={user.role}
+          onClose={() => setPolicyOpen(false)}
+        />
+      )}
       <ConfirmDialog
         open={confirmDedicatedOpen}
         onOpenChange={setConfirmDedicatedOpen}

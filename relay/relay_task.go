@@ -1150,7 +1150,7 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 		ApiKey:               channelModel.Key,
 		ChannelSetting:       channelModel.GetSetting(),
 		ChannelOtherSettings: channelModel.GetOtherSettings(),
-		HeadersOverride:      channelModel.GetHeaderOverride(),
+		HeadersOverride:      task.RequestHeaderPolicies().Merge(channelModel.GetHeaderOverride()),
 	}})
 
 	resp, err := adaptor.FetchTask(baseURL, channelModel.Key, task, proxy)

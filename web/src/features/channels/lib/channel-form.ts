@@ -163,6 +163,44 @@ function isOptionalJsonObject(value: string | undefined): boolean {
   }
 }
 
+function isValidHeaderValue(value: string): boolean {
+  for (const char of value) {
+    const code = char.charCodeAt(0)
+    if ((code < 32 && code !== 9) || code === 127) return false
+  }
+  return true
+}
+
+function isOptionalRequestHeaderOverride(value: string | undefined): boolean {
+  if (!isOptionalJsonObject(value)) return false
+  const names = new Set<string>()
+  const validName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
+  for (const [raw, header] of Object.entries(parseOptionalJson(value) ?? {})) {
+    const key = raw.trim()
+    const regex = /^(?:re|regex):(.*)$/i.exec(key)
+    const name = regex ? `re:${regex[1].trim()}` : key.toLowerCase()
+    if (names.has(name) || name === 're:') return false
+    names.add(name)
+    if (name === '*' || regex) continue
+    if (
+      !validName.test(name) ||
+      typeof header !== 'string' ||
+      !isValidHeaderValue(header)
+    ) {
+      return false
+    }
+    const template = header.trim()
+    if (
+      template.startsWith('{client_header:') &&
+      (!template.endsWith('}') ||
+        !validName.test(template.slice('{client_header:'.length, -1).trim()))
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 function isResponseOverrideHeaderName(name: string): boolean {
   const key = name.toLowerCase()
   return (
@@ -184,14 +222,7 @@ function isOptionalResponseHeaderOverride(value: string | undefined): boolean {
     names.add(key)
     if (header === null) continue
     if (typeof header === 'string') {
-      if (
-        [...header].some((char) => {
-          const code = char.charCodeAt(0)
-          return (code < 32 && code !== 9) || code === 127
-        })
-      ) {
-        return false
-      }
+      if (!isValidHeaderValue(header)) return false
       continue
     }
     if (
@@ -396,7 +427,10 @@ export const channelFormSchema = z
     header_override: z
       .string()
       .optional()
-      .refine(isOptionalJsonObject, ERROR_MESSAGES.INVALID_JSON),
+      .refine(
+        isOptionalRequestHeaderOverride,
+        'Invalid request header override'
+      ),
     response_header_override: z
       .string()
       .optional()

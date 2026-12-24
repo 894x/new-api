@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -308,16 +309,36 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 		}
 		return err
 	}
+	batches := make(map[model.RequestHeaderPolicies][]*model.Task)
+	for _, upstreamID := range taskIds {
+		if task := taskM[upstreamID]; task != nil {
+			policies := task.RequestHeaderPolicies()
+			batches[policies] = append(batches[policies], task)
+		}
+	}
+	headers := ch.GetHeaderOverride()
+	var failures []error
+	for policies, tasks := range batches {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := pollTaskBatch(ctx, adaptor, ch, tasks, policies.Merge(headers)); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func pollTaskBatch(ctx context.Context, adaptor BatchTaskPollingAdaptor, ch *model.Channel, tasks []*model.Task, headers map[string]any) error {
 	proxy := ch.GetSetting().Proxy
 	baseURL := ch.GetBaseURL()
 	if baseURL == "" {
 		baseURL = constant.GetChannelBaseURL(ch.Type)
 	}
-	tasks := make([]*model.Task, 0, len(taskIds))
-	for _, upstreamID := range taskIds {
-		if task := taskM[upstreamID]; task != nil {
-			tasks = append(tasks, task)
-		}
+	// Ignore IDs from any other batch, including other users on this channel.
+	taskM := make(map[string]*model.Task, len(tasks))
+	for _, task := range tasks {
+		taskM[task.GetUpstreamTaskID()] = task
 	}
 	// The channel type tells plugin adaptors whether the upstream is another
 	// New API gateway, the same signal submission derives from the request.
@@ -328,7 +349,7 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 		ChannelBaseUrl:       baseURL,
 		ChannelSetting:       ch.GetSetting(),
 		ChannelOtherSettings: ch.GetOtherSettings(),
-		HeadersOverride:      ch.GetHeaderOverride(),
+		HeadersOverride:      headers,
 	}
 	info.ApiKey = ch.Key
 	adaptor.Init(info)
@@ -352,7 +373,7 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 		}
 		return failTasksFromPoll(ctx, adaptor, tasks, "Upstream task not found")
 	case pollClassAuth:
-		logger.LogWarn(ctx, common.LogText("task poll auth failure channel_id=%d http=%d", channelId, resp.StatusCode))
+		logger.LogWarn(ctx, common.LogText("task poll auth failure channel_id=%d http=%d", ch.Id, resp.StatusCode))
 		return recordPollFailureForTasks(ctx, adaptor, tasks, pollClassAuth, resp.StatusCode, "")
 	case pollClassTransient:
 		return recordPollFailureForTasks(ctx, adaptor, tasks, pollClassTransient, resp.StatusCode, "")
@@ -530,22 +551,23 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 		return fmt.Errorf("video adaptor not found")
 	}
 	channelOtherSettings := cacheGetChannel.GetOtherSettings()
-	info := &relaycommon.RelayInfo{}
-	info.ChannelMeta = &relaycommon.ChannelMeta{
+	channelHeaders := cacheGetChannel.GetHeaderOverride()
+	meta := relaycommon.ChannelMeta{
 		ChannelType:          cacheGetChannel.Type,
 		ChannelId:            cacheGetChannel.Id,
 		ChannelBaseUrl:       cacheGetChannel.GetBaseURL(),
 		ChannelSetting:       cacheGetChannel.GetSetting(),
 		ChannelOtherSettings: channelOtherSettings,
-		HeadersOverride:      cacheGetChannel.GetHeaderOverride(),
+		ApiKey:               cacheGetChannel.Key,
 	}
-	info.ApiKey = cacheGetChannel.Key
-	adaptor.Init(info)
 	disablePollingSleep := channelOtherSettings.DisableTaskPollingSleep
 	for i, taskId := range taskIds {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		attempt := meta
+		attempt.HeadersOverride = taskM[taskId].RequestHeaderPolicies().Merge(channelHeaders)
+		adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &attempt})
 		if err := updateVideoSingleTask(ctx, adaptor, cacheGetChannel, taskId, taskM); err != nil {
 			logger.LogError(ctx, common.LogText("Failed to update video task %s: %s", taskId, err.Error()))
 		}

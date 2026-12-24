@@ -924,6 +924,27 @@ describe('User group quick configuration', () => {
     vi.clearAllMocks()
     useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
     vi.mocked(api.get).mockImplementation(async (url, options) => {
+      if (url === '/api/user/42/request-policy') {
+        return {
+          data: {
+            success: true,
+            data: {
+              groups: { vip: ['model-x', 'model-y'], standard: ['model-x'] },
+              policies: [
+                {
+                  model: 'model-x',
+                  routing_group: 'vip',
+                  revision: 'scope-1',
+                  param_override: { temperature: 0 },
+                  header_override: { 'X-User': 'selected' },
+                  response_header_override: { 'X-Tier': 'vip' },
+                  response_body_override: { label: false },
+                },
+              ],
+            },
+          },
+        }
+      }
       if (url === '/api/user/42/rate-limit-usage') {
         return {
           data: {
@@ -961,6 +982,126 @@ describe('User group quick configuration', () => {
       }
       return { data: { success: true, data: sharedConfig } }
     })
+  })
+
+  it('changes API group without copying another group’s rules and confirms before discarding a draft', async () => {
+    const operator = userEvent.setup()
+    renderGroupConfig()
+    await operator.click(await screen.findByRole('tab', { name: 'Channels' }))
+    await operator.click(
+      screen.getByRole('button', { name: 'Manage overrides' })
+    )
+    const dialog = within(
+      await screen.findByRole('dialog', {
+        name: 'Request and response overrides',
+      })
+    )
+    await dialog.findByRole('textbox', { name: 'Response Header Override' })
+    await operator.click(dialog.getByRole('combobox', { name: 'API group' }))
+    await operator.click(
+      await screen.findByRole('option', { name: 'standard' })
+    )
+    const header = dialog.getByRole('textbox', {
+      name: 'Response Header Override',
+    })
+    expect(header).toHaveValue('')
+    expect(
+      dialog.getByRole('textbox', { name: 'Request Header Override' })
+    ).toHaveValue('')
+    expect(
+      dialog.getByRole('textbox', { name: 'Response Body Override' })
+    ).toHaveValue('')
+    expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
+    fireEvent.input(header, { target: { value: '{"X-Tier":"standard"}' } })
+    await operator.keyboard('{Escape}')
+    expect(
+      await screen.findByRole('alertdialog', {
+        name: 'Discard unsaved changes?',
+      })
+    ).toBeVisible()
+    await operator.click(
+      screen.getByRole('button', { name: 'Discard changes' })
+    )
+    expect(api.put).not.toHaveBeenCalled()
+  })
+
+  it('keeps a scoped draft after a failed save and clears only the selected user, group and model', async () => {
+    vi.mocked(api.put)
+      .mockResolvedValueOnce({
+        data: { success: false, message: 'Save rejected' },
+      })
+      .mockResolvedValueOnce({ data: { success: true } })
+    renderGroupConfig()
+    fireEvent.click(await screen.findByRole('tab', { name: 'Channels' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Manage overrides' }))
+    const dialog = within(
+      await screen.findByRole('dialog', {
+        name: 'Request and response overrides',
+      })
+    )
+    const header = await dialog.findByRole('textbox', {
+      name: 'Response Header Override',
+    })
+    expect(header).toHaveValue(JSON.stringify({ 'X-Tier': 'vip' }, null, 2))
+    expect(
+      dialog.queryByRole('button', { name: 'Configure capabilities' })
+    ).not.toBeInTheDocument()
+    fireEvent.click(dialog.getByRole('button', { name: 'Clear all' }))
+    expect(
+      dialog.getByRole('textbox', { name: 'Request Header Override' })
+    ).toHaveValue('')
+    expect(dialog.getByRole('combobox', { name: 'API group' })).toBeDisabled()
+    expect(dialog.getByRole('combobox', { name: 'Model' })).toBeDisabled()
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    expect(await dialog.findByText('Save rejected')).toBeVisible()
+    expect(header).toHaveValue('')
+    expect(api.put).toHaveBeenCalledWith('/api/user/42/request-policy', {
+      model: 'model-x',
+      routing_group: 'vip',
+      revision: 'scope-1',
+      param_override: {},
+      response_body_override: {},
+      header_override: {},
+      response_header_override: {},
+    })
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Request and response overrides' })
+      ).not.toBeInTheDocument()
+    )
+    expect(api.patch).not.toHaveBeenCalled()
+  })
+
+  it('opens the saved overrides read-only when the operator cannot change user policies', async () => {
+    setGroupPermissions(true, false)
+    renderGroupConfig()
+    fireEvent.click(await screen.findByRole('tab', { name: 'Channels' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Manage overrides' }))
+    const dialog = within(
+      await screen.findByRole('dialog', {
+        name: 'Request and response overrides',
+      })
+    )
+    expect(
+      await dialog.findByRole('textbox', { name: 'Response Body Override' })
+    ).toBeDisabled()
+    const requestHeaders = dialog.getByRole('textbox', {
+      name: 'Request Header Override',
+    })
+    expect(requestHeaders).toBeDisabled()
+    expect(requestHeaders).toHaveValue(
+      JSON.stringify({ 'X-User': 'selected' }, null, 2)
+    )
+    expect(
+      dialog.getByRole('button', { name: 'Passthrough Template' })
+    ).toBeDisabled()
+    expect(
+      dialog.getByRole('button', { name: 'Configure parameter overrides' })
+    ).toBeDisabled()
+    expect(dialog.getByRole('button', { name: 'Clear all' })).toBeDisabled()
+    expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
+    expect(api.put).not.toHaveBeenCalled()
   })
 
   it('shows shared-group impact and copies policies into a named dedicated group', async () => {

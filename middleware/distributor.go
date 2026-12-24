@@ -740,11 +740,16 @@ func setupSelectedChannelContext(c *gin.Context, channel *model.Channel, modelNa
 		logTaskPluginChannelDecision(c, nil, modelName, "channel_rejected", "nil_channel")
 		return types.NewError(errors.New("channel is nil"), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}
+	publicModel := c.GetString("original_model")
+	var userPolicy *model.ModelRequestPolicy
 	if enforceRouting {
-		if err := service.ValidateSelectedChannelGroupPolicy(c, channel.Id, c.GetString("original_model")); err != nil {
+		group, err := service.ResolveSelectedChannelGroup(c, channel.Id, publicModel)
+		if err != nil {
 			return types.NewError(err, types.ErrorCodeAccessDenied, types.ErrOptionWithStatusCode(http.StatusForbidden), types.ErrOptionWithSkipRetry())
 		}
+		userPolicy = model.GetUserRequestPolicy(common.GetContextKeyInt(c, constant.ContextKeyUserId), group, publicModel)
 	}
+	modelPolicy := model.GetModelRequestPolicy(publicModel)
 	// Optional provider settings belong to this channel, including after spillover.
 	common.SetContextKey(c, constant.ContextKeyChannelOrganization, "")
 	for _, key := range []string{"api_version", "region", "plugin", "bot_id"} {
@@ -807,9 +812,7 @@ func setupSelectedChannelContext(c *gin.Context, channel *model.Channel, modelNa
 		}
 	}
 	logTaskPluginChannelDecision(c, channel, modelName, "channel_selected", "")
-	paramOverride := channel.GetParamOverride()
-	paramOverride = model.EffectiveModelParamOverride(modelName, paramOverride)
-	headerOverride := channel.GetHeaderOverride()
+	paramOverride, headerOverride := channel.EffectiveRequestOverrides(modelPolicy, userPolicy)
 	if mergedParam, applied := service.ApplyChannelAffinityOverrideTemplate(c, paramOverride); applied {
 		paramOverride = mergedParam
 	}
@@ -860,7 +863,7 @@ func setupSelectedChannelContext(c *gin.Context, channel *model.Channel, modelNa
 	}
 	service.BindChatPrefixChannel(c, channel)
 	if enforceRouting {
-		bindResponseOverride(c, setting)
+		bindResponseOverride(c, effectiveResponseSettings(c, setting, modelPolicy, userPolicy))
 	}
 	return nil
 }

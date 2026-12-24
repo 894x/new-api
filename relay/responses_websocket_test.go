@@ -237,6 +237,12 @@ func TestRestoreConnectionContextRejectsChangedAdvancedCustomRoute(t *testing.T)
 
 func TestRestoreConnectionContextRechecksGroupPolicy(t *testing.T) {
 	database := setupRelayChannelDB(t)
+	require.NoError(t, database.AutoMigrate(&model.Option{}))
+	oldOptions := common.OptionMap
+	common.OptionMap = make(map[string]string)
+	t.Cleanup(func() { common.OptionMap = oldOptions })
+	defaults := model.ModelRequestPolicy{Model: "ws-model", HeaderOverride: map[string]any{"X-Test": "one"}}
+	require.NoError(t, model.SaveModelRequestPolicy(defaults))
 	channel := &model.Channel{Name: "pinned", Key: "sk-test", Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI, Models: "ws-model", Group: "default"}
 	channel.SetSetting(dto.ChannelSettings{ResponsesWebSocketEnabled: true})
 	require.NoError(t, database.AutoMigrate(&model.Ability{}, &model.ChannelModelOverride{}, &model.ModelRoutingPool{}))
@@ -247,9 +253,13 @@ func TestRestoreConnectionContextRechecksGroupPolicy(t *testing.T) {
 	common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
 	common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 	service.GetChannelConstraints(c).AddPin(appdto.ChannelPin{ChannelId: channel.Id, Source: appdto.PinSourceToken, Rank: appdto.PinRankToken})
+	_, lockedHeaders := channel.EffectiveRequestOverrides(&defaults, nil)
 	session := &responsesWSSession{lockedChannelID: channel.Id, lockedModel: "ws-model", lockedKey: channel.Key,
-		lockedContext: map[constant.ContextKey]any{constant.ContextKeyChannelBaseUrl: channel.GetBaseURL(), constant.ContextKeyChannelHeaderOverride: channel.GetHeaderOverride()}}
+		lockedContext: map[constant.ContextKey]any{constant.ContextKeyChannelBaseUrl: channel.GetBaseURL(), constant.ContextKeyChannelHeaderOverride: lockedHeaders}}
 	require.Nil(t, session.restoreConnectionContext(c, "ws-model"))
+	defaults.HeaderOverride["X-Test"] = "two"
+	require.NoError(t, model.SaveModelRequestPolicy(defaults))
+	require.ErrorContains(t, session.restoreConnectionContext(c, "ws-model"), "reconnect required")
 	require.NoError(t, model.SaveModelRoutingPool(&model.ModelRoutingPool{RoutingGroup: "default", Model: "ws-model", Mode: model.RoutingModePriority, Channels: []model.ModelRoutingPoolChannel{}}, ""))
 	apiErr := session.restoreConnectionContext(c, "ws-model")
 	require.NotNil(t, apiErr)

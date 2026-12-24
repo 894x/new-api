@@ -68,6 +68,7 @@ func (a *TaskAdaptor) SubmitPendingTask(ctx context.Context, task *model.Task) (
 		TaskRelayInfo: &relaycommon.TaskRelayInfo{PublicTaskID: task.TaskID, Action: task.Action},
 		ChannelMeta: &relaycommon.ChannelMeta{ChannelId: task.ChannelId, ChannelType: a.info.ChannelType,
 			UpstreamModelName: task.Properties.UpstreamModelName,
+			HeadersOverride:   a.info.HeadersOverride,
 			ChannelBaseUrl:    pending.BaseURL, ApiKey: task.PrivateData.Key,
 			ChannelSetting: a.info.ChannelSetting, ChannelOtherSettings: a.info.ChannelOtherSettings}}
 	info.ChannelSetting.Proxy = pending.Proxy

@@ -63,6 +63,8 @@ func TestCustomerGroupConfigurationAuthorization(t *testing.T) {
 	base := fmt.Sprintf("/api/user/%d", f.unprivileged.Id)
 	endpoints := []struct{ method, path string }{
 		{http.MethodGet, "/group-config"},
+		{http.MethodGet, "/request-policy"},
+		{http.MethodPut, "/request-policy"},
 		{http.MethodGet, "/group-config/price-schema?model=gpt-image-1"},
 		{http.MethodGet, "/rate-limit-usage?model=gpt-5"},
 		{http.MethodGet, "/channel-routing-overrides"},
@@ -121,6 +123,10 @@ func TestCustomerGroupConfigurationAuthorization(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, "%v", response)
 	require.Equal(t, true, response["success"], "%v", response)
 	routing := response["data"].(map[string]any)
+	status, response = f.request(t, http.MethodGet, base+"/request-policy", f.managerA.Id, nil)
+	require.Equal(t, http.StatusOK, status, "%v", response)
+	require.True(t, response["success"].(bool), "%v", response)
+	assert.Empty(t, response["data"].(map[string]any)["policies"])
 	status, response = f.request(t, http.MethodGet, base+"/routing-service-types", f.managerA.Id, nil)
 	require.Equal(t, http.StatusOK, status, "%v", response)
 	for _, endpoint := range endpoints {

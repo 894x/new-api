@@ -26,7 +26,7 @@ import { CHANNEL_TYPE_ADVANCED_CUSTOM } from '../../lib/advanced-custom'
 export type PassthroughKind = 'body' | 'headers'
 
 type PassthroughWarningDialogProps = {
-  channelType: number
+  channelType?: number
   open: boolean
   /** Which passthrough option is about to be enabled. */
   kind: PassthroughKind | null
