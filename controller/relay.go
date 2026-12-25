@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +34,19 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 )
+
+// Adaptors can replace Content-Type when rebuilding multipart uploads. The
+// next channel replays the cached client body, so it needs the client boundary.
+func restoreRequestContentType(header http.Header, original []string) {
+	if slices.Equal(header.Values("Content-Type"), original) {
+		return
+	}
+	if original == nil {
+		header.Del("Content-Type")
+		return
+	}
+	header["Content-Type"] = original
+}
 
 func relayHandler(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
 	var err *types.NewAPIError
@@ -378,6 +392,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if !bound {
 			service.BeginChatEarlyChunkAttempt(retryParam, relayInfo, channel)
 		}
+		contentTypes := c.Request.Header.Values("Content-Type")
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:
 			newAPIError = relay.WssHelper(c, relayInfo)
@@ -388,6 +403,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		default:
 			newAPIError = relayHandler(c, relayInfo)
 		}
+		restoreRequestContentType(c.Request.Header, contentTypes)
 		if newAPIError == nil {
 			newAPIError = service.ChatEarlyChunkStreamError(c)
 		}
@@ -960,7 +976,9 @@ func executeTaskSubmissionWith(
 			taskErr = service.TaskErrorWrapperLocal(errors.New(i18n.T(c, i18n.MsgVideoRouteUnavailable)), "video_route_unavailable", http.StatusServiceUnavailable)
 			break
 		}
+		contentTypes := c.Request.Header.Values("Content-Type")
 		result, taskErr = submit(c, relayInfo)
+		restoreRequestContentType(c.Request.Header, contentTypes)
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
 			diagnostics.cancelled("after_submit", retryParam.AttemptIndex+1)
 			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)

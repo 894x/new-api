@@ -1,8 +1,11 @@
 package router
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -35,8 +38,15 @@ func TestSharedEndpointRetry(t *testing.T) {
 	jsplugin.DefaultRegistry = jsplugin.NewRegistry()
 	const imagePlugin = `
 export const meta={apiVersion:1,key:"mixed-image",name:"Mixed image",version:"1.0.0",author:{name:"Test"},models:["gpt-image-1"],fetchMode:"per_task",protocols:["openai_image"],capabilities:["image"],usageSchema:{image_count:{type:"number",unit:"count",description:{en:"Image generation unit price",zh:"图片生成单价"}}}};
-export const protocols={openai_image:{decodeRequest(ctx){const b=ctx.body.value;if(b.prompt==="reject")throw new Error("unsupported");return {kind:"submit",model:ctx.model,action:"image_generation",requestBody:{fromPlugin:b.prompt,n:b.n}};},render(ctx,task){return {data:task.data.data};}}};
-export function buildSubmitRequest(ctx){return {url:ctx.baseUrl+"/plugin",method:"POST",body:ctx.requestBody};}
+export const protocols={openai_image:{decodeRequest(ctx){
+  if(ctx.body.kind==="multipart")return {kind:"submit",model:ctx.model,action:"image_edit",requestBody:{fromPlugin:ctx.body.fields.prompt[0],file:ctx.body.files[0].ref,n:1}};
+  const b=ctx.body.value;if(b.prompt==="reject")throw new Error("unsupported");return {kind:"submit",model:ctx.model,action:"image_generation",requestBody:{fromPlugin:b.prompt,n:b.n}};
+},render(ctx,task){return {data:task.data.data};}}};
+export function buildSubmitRequest(ctx){
+  const url=ctx.baseUrl+"/plugin",body=ctx.requestBody;
+  if(body.file)return {url,method:"POST",bodyType:"multipart",parts:[{name:"prompt",value:body.fromPlugin},{name:"image",fileRef:body.file}]};
+  return {url,method:"POST",body};
+}
 export function extractUsage(ctx){return {image_count:ctx.requestBody.n};}
 export function parseSubmitResponse(ctx,r){
   if(r.body.failed)return {taskId:"rejected",immediate:{status:"FAILURE",reason:"generation failed"}};
@@ -63,6 +73,10 @@ export function parseTaskResult(){throw new Error("not pending");}
 		retries, firstStatus, wantCalls, wantStatus int
 	}{
 		{"ordinary to plugin", "OP", "tree", 2, 502, 2, 200},
+		{"multipart ordinary to plugin", "OP", "edit", 1, 502, 2, 200},
+		{"multipart ordinary to passthrough", "OT", "edit", 1, 502, 2, 200},
+		{"multipart plugin to passthrough", "PT", "edit", 1, 502, 2, 200},
+		{"multipart plugin to ordinary and back", "POP", "edit", 2, 502, 3, 200},
 		{"plugin to ordinary", "PO", "tree", 2, 502, 2, 200},
 		{"alternating", "OPO", "tree", 2, 502, 3, 200},
 		{"plugin to ordinary and back", "POP", "tree", 2, 502, 3, 200},
@@ -103,15 +117,34 @@ export function parseTaskResult(){throw new Error("not pending");}
 					w.WriteHeader(500)
 					return
 				}
-				var body map[string]any
-				assert.NoError(t, common.DecodeJson(r.Body, &body))
-				if tc.channels[i] == 'P' {
-					assert.Equal(t, "/plugin", r.URL.Path)
-					assert.Equal(t, tc.prompt, body["fromPlugin"])
+				if tc.prompt == "edit" {
+					path := "/v1/images/edits"
+					if tc.channels[i] == 'P' {
+						path = "/plugin"
+					}
+					assert.Equal(t, path, r.URL.Path)
+					file, header, err := r.FormFile("image")
+					if !assert.NoError(t, err) {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					defer file.Close()
+					assert.Equal(t, tc.prompt, r.PostFormValue("prompt"))
+					assert.Equal(t, "input.png", header.Filename)
+					data, err := io.ReadAll(file)
+					assert.NoError(t, err)
+					assert.Equal(t, "reference image", string(data))
 				} else {
-					assert.Equal(t, "/v1/images/generations", r.URL.Path)
-					assert.Equal(t, tc.prompt, body["prompt"])
-					assert.NotContains(t, body, "fromPlugin")
+					var body map[string]any
+					assert.NoError(t, common.DecodeJson(r.Body, &body))
+					if tc.channels[i] == 'P' {
+						assert.Equal(t, "/plugin", r.URL.Path)
+						assert.Equal(t, tc.prompt, body["fromPlugin"])
+					} else {
+						assert.Equal(t, "/v1/images/generations", r.URL.Path)
+						assert.Equal(t, tc.prompt, body["prompt"])
+						assert.NotContains(t, body, "fromPlugin")
+					}
 				}
 				var wallet model.User
 				var key model.Token
@@ -142,6 +175,8 @@ export function parseTaskResult(){throw new Error("not pending");}
 				if kind == 'P' {
 					ch.Type = constant.ChannelTypeTaskPlugin
 					ch.Setting = common.GetPointer(`{"task_plugin_key":"mixed-image"}`)
+				} else if kind == 'T' {
+					ch.Setting = common.GetPointer(`{"pass_through_body_enabled":true}`)
 				}
 				require.NoError(t, model.DB.Create(&ch).Error)
 				require.NoError(t, ch.AddAbilities(nil))
@@ -164,9 +199,24 @@ export function parseTaskResult(){throw new Error("not pending");}
 			engine.Use(func(c *gin.Context) { c.Set(common.RequestIdKey, "mixed-retry"); c.Next() })
 			SetRelayRouter(engine)
 			SetTaskPluginProtocolRouter(engine)
-			req := httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(fmt.Sprintf(`{"model":"gpt-image-1","prompt":%q,"n":%d,"size":"1024x1024"}`, tc.prompt, count)))
+			var req *http.Request
+			if tc.prompt == "edit" {
+				var body bytes.Buffer
+				writer := multipart.NewWriter(&body)
+				require.NoError(t, writer.WriteField("model", pool.Model))
+				require.NoError(t, writer.WriteField("prompt", tc.prompt))
+				part, err := writer.CreateFormFile("image", "input.png")
+				require.NoError(t, err)
+				_, err = io.WriteString(part, "reference image")
+				require.NoError(t, err)
+				require.NoError(t, writer.Close())
+				req = httptest.NewRequest(http.MethodPost, "/v1/images/edits", &body)
+				req.Header.Set("Content-Type", writer.FormDataContentType())
+			} else {
+				req = httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(fmt.Sprintf(`{"model":"gpt-image-1","prompt":%q,"n":%d,"size":"1024x1024"}`, tc.prompt, count)))
+				req.Header.Set("Content-Type", gin.MIMEJSON)
+			}
 			req.Header.Set("Authorization", "Bearer "+token.Key)
-			req.Header.Set("Content-Type", gin.MIMEJSON)
 			rec := httptest.NewRecorder()
 			engine.ServeHTTP(rec, req)
 			wait(t)
