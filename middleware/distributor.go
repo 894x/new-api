@@ -387,7 +387,7 @@ func getModelFromJSONBody(c *gin.Context) (*ModelRequest, error) {
 	if err != nil {
 		return nil, err
 	}
-	requestBody, err := storage.Bytes()
+	requestBody, err := common.ReadOnlyBodyStorageBytes(storage)
 	if err != nil {
 		return nil, err
 	}
@@ -668,7 +668,7 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 			modelRequest.RequestBodySize = &originalSize
 		}
 		if shouldSelectChannel && len(modelRequest.RequestBody) == 0 && strings.HasPrefix(c.Request.Header.Get("Content-Type"), "application/json") {
-			modelRequest.RequestBody, bodyErr = storage.Bytes()
+			modelRequest.RequestBody, bodyErr = common.ReadOnlyBodyStorageBytes(storage)
 			if bodyErr != nil {
 				return nil, false, bodyErr
 			}

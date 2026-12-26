@@ -51,20 +51,19 @@ func (p *RetryParam) SelectionFilters(group string) (model.ChannelSelectionFilte
 // Each middleware/controller RetryParam for this request shares the original
 // immutable selection body. Replacing that body or size creates a fresh checker.
 func (p *RetryParam) parameterCapabilityChecker() *relayparam.SelectionCapabilityChecker {
-	const key = "selection_parameter_checker"
 	size := p.RequestBodySize
 	if size == nil && len(p.RequestBody) > 0 {
 		inferred := int64(len(p.RequestBody))
 		size = &inferred
 	}
 	if p.Ctx != nil {
-		if checker, ok := common.GetContextKeyType[*relayparam.SelectionCapabilityChecker](p.Ctx, key); ok && checker.Matches(p.RequestBody, size) {
+		if checker, ok := common.GetContextKeyType[*relayparam.SelectionCapabilityChecker](p.Ctx, constant.ContextKeySelectionParameterChecker); ok && checker.Matches(p.RequestBody, size) {
 			return checker
 		}
 	}
 	checker := relayparam.NewSelectionCapabilityChecker(p.RequestBody, size)
 	if p.Ctx != nil {
-		p.Ctx.Set(key, checker)
+		common.SetContextKey(p.Ctx, constant.ContextKeySelectionParameterChecker, checker)
 	}
 	return checker
 }

@@ -117,11 +117,12 @@ func (m *memoryStorage) IsDisk() bool {
 
 // diskStorage 磁盘存储实现
 type diskStorage struct {
-	file     *os.File
-	filePath string
-	size     int64
-	closed   int32
-	mu       sync.Mutex
+	file          *os.File
+	filePath      string
+	size          int64
+	closed        int32
+	mu            sync.Mutex
+	readOnlyBytes []byte
 }
 
 func newDiskStorage(data []byte, cachePath string) (*diskStorage, error) {
@@ -215,6 +216,10 @@ func (d *diskStorage) Close() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if atomic.CompareAndSwapInt32(&d.closed, 0, 1) {
+		if d.readOnlyBytes != nil {
+			DecrementMemoryBuffers(d.size)
+			d.readOnlyBytes = nil
+		}
 		d.file.Close()
 		os.Remove(d.filePath)
 		DecrementDiskFiles(d.size)
@@ -223,6 +228,20 @@ func (d *diskStorage) Close() error {
 }
 
 func (d *diskStorage) Bytes() ([]byte, error) {
+	return d.bodyBytes(false)
+}
+
+// ReadOnlyBodyStorageBytes shares a request-owned buffer between readers that
+// need the full body. Callers must not modify the slice or retain it beyond the
+// request. Disk-backed bodies are materialized only when a reader asks for it.
+func ReadOnlyBodyStorageBytes(storage BodyStorage) ([]byte, error) {
+	if disk, ok := storage.(*diskStorage); ok {
+		return disk.bodyBytes(true)
+	}
+	return storage.Bytes()
+}
+
+func (d *diskStorage) bodyBytes(readOnly bool) ([]byte, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -230,27 +249,20 @@ func (d *diskStorage) Bytes() ([]byte, error) {
 		return nil, ErrStorageClosed
 	}
 
-	// 保存当前位置
-	currentPos, err := d.file.Seek(0, io.SeekCurrent)
-	if err != nil {
-		return nil, err
+	if d.readOnlyBytes != nil {
+		if readOnly {
+			return d.readOnlyBytes, nil
+		}
+		return bytes.Clone(d.readOnlyBytes), nil
 	}
 
-	// 移动到开头
-	if _, err := d.file.Seek(0, io.SeekStart); err != nil {
-		return nil, err
-	}
-
-	// 读取全部内容
 	data := make([]byte, d.size)
-	_, err = io.ReadFull(d.file, data)
-	if err != nil {
+	if _, err := d.file.ReadAt(data, 0); err != nil {
 		return nil, err
 	}
-
-	// 恢复位置
-	if _, err := d.file.Seek(currentPos, io.SeekStart); err != nil {
-		return nil, err
+	if readOnly {
+		d.readOnlyBytes = data
+		IncrementMemoryBuffers(d.size)
 	}
 
 	return data, nil

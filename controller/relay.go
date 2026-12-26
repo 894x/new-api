@@ -392,6 +392,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if !bound {
 			service.BeginChatEarlyChunkAttempt(retryParam, relayInfo, channel)
 		}
+		// Wildcard checks can retain a string copy of the entire selection
+		// body. Release it before the upstream response, which can stream
+		// for minutes. A retry can rebuild the checker from the original body.
+		common.SetContextKey(c, constant.ContextKeySelectionParameterChecker, nil)
 		contentTypes := c.Request.Header.Values("Content-Type")
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:

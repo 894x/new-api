@@ -82,7 +82,7 @@ func readIncomingBillingExprBody(c *gin.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return storage.Bytes()
+	return common.ReadOnlyBodyStorageBytes(storage)
 }
 
 func cloneRequestInput(src billingexpr.RequestInput) billingexpr.RequestInput {
