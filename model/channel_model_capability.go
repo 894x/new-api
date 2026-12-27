@@ -32,6 +32,8 @@ type ModelChannelParameterOverrideOperation struct {
 	Description     string                                   `json:"description,omitempty"`
 	Path            string                                   `json:"path,omitempty"`
 	Mode            string                                   `json:"mode"`
+	Kind            string                                   `json:"kind,omitempty"`
+	Target          string                                   `json:"target,omitempty"`
 	Value           any                                      `json:"value"`
 	ValueConfigured bool                                     `json:"value_configured"`
 	KeepOrigin      bool                                     `json:"keep_origin"`
@@ -57,8 +59,11 @@ type ModelChannelCapability struct {
 }
 
 type ModelChannelCapabilities struct {
-	Model    string                   `json:"model"`
-	Channels []ModelChannelCapability `json:"channels"`
+	PolicyVersion               int                                `json:"policy_version,omitempty"`
+	MediaMode                   string                             `json:"media_mode,omitempty"`
+	PublicParameterCapabilities map[string]dto.ParameterCapability `json:"public_parameter_capabilities,omitempty"`
+	Model                       string                             `json:"model"`
+	Channels                    []ModelChannelCapability           `json:"channels"`
 }
 
 const modelChannelCapabilityRedactedValue = "[REDACTED]"
@@ -197,6 +202,12 @@ func ListModelChannelCapabilities(modelName string) (ModelChannelCapabilities, e
 	if modelName == "" {
 		return result, errors.New("model cannot be empty")
 	}
+	release := GetParameterPolicyRelease(modelName, 0)
+	if release != nil {
+		result.PolicyVersion = 2
+		result.MediaMode = release.MediaMode
+		result.PublicParameterCapabilities = release.Model.ParameterCapabilities.Resolve(modelName)
+	}
 
 	var abilities []Ability
 	if err := DB.Where("model = ?", modelName).Find(&abilities).Error; err != nil {
@@ -263,13 +274,20 @@ func ListModelChannelCapabilities(modelName string) (ModelChannelCapabilities, e
 
 		paramOverride := make(map[string]any)
 		var overrideErr error
-		if channel.ParamOverride != nil && strings.TrimSpace(*channel.ParamOverride) != "" {
+		if release != nil {
+			policy, exists := release.Channels[channel.Id]
+			if !exists || hostreasoning.BaseModelName(policy.UpstreamModel) != hostreasoning.BaseModelName(upstreamModel) {
+				configurationErrors = append(configurationErrors, "channel is not in the active release")
+			} else {
+				paramOverride = policy.ParamOverride
+			}
+		} else if channel.ParamOverride != nil && strings.TrimSpace(*channel.ParamOverride) != "" {
 			overrideErr = common.UnmarshalJsonStr(*channel.ParamOverride, &paramOverride)
 		}
 		if overrideErr != nil {
 			configurationErrors = append(configurationErrors, fmt.Sprintf("invalid parameter override: %v", overrideErr))
 		} else {
-			if defaults := GetModelRequestPolicy(modelName); defaults != nil {
+			if defaults := GetModelRequestPolicy(modelName); release == nil && defaults != nil {
 				paramOverride, _ = relaycommon.MergeOverrideLayers(
 					defaults.requestOverrideLayer(),
 					relaycommon.OverrideLayer{Body: paramOverride, Headers: channel.GetHeaderOverride()},
@@ -300,6 +318,12 @@ func ListModelChannelCapabilities(modelName string) (ModelChannelCapabilities, e
 							Logic:      "OR",
 						}
 						operation.Description, _ = operationMap["description"].(string)
+						if release != nil && mode == "convert_media" {
+							// Published operations have validated enum values. Do
+							// not expose arbitrary legacy values or source data.
+							operation.Kind, _ = operationMap["kind"].(string)
+							operation.Target, _ = operationMap["target"].(string)
+						}
 						operation.Path, _ = operationMap["path"].(string)
 						operation.KeepOrigin, _ = operationMap["keep_origin"].(bool)
 						operation.From, _ = operationMap["from"].(string)
@@ -421,8 +445,12 @@ func ListModelChannelCapabilities(modelName string) (ModelChannelCapabilities, e
 		}
 
 		if mappingErr == nil {
-			effective := EffectiveModelParameterCapabilities(modelName, upstreamModel, settings.ParameterCapabilities)
-			capability.ParameterCapabilities = effective.Resolve(upstreamModel)
+			if release != nil {
+				capability.ParameterCapabilities = release.Channels[channel.Id].ParameterCapabilities.Resolve(hostreasoning.BaseModelName(upstreamModel))
+			} else {
+				effective := EffectiveModelParameterCapabilities(modelName, upstreamModel, settings.ParameterCapabilities)
+				capability.ParameterCapabilities = effective.Resolve(upstreamModel)
+			}
 			capability.ParameterCapabilitiesConfigured = len(capability.ParameterCapabilities) > 0
 		}
 		capability.ConfigurationError = strings.Join(configurationErrors, "; ")

@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Option struct {
@@ -45,8 +46,9 @@ type UserGroupTransition struct {
 
 func AllOption() ([]*Option, error) {
 	var options []*Option
-	var err error
-	err = DB.Find(&options).Error
+	// Historical body-policy revisions are only needed by pinned replays and
+	// rollbacks. Keep their cumulative size out of every options sync.
+	err := DB.Not(clause.Like{Column: clause.Column{Name: "key"}, Value: parameterPolicyArchivePrefix + "%"}).Find(&options).Error
 	return options, err
 }
 
@@ -256,7 +258,12 @@ func loadOptionsFromDatabase() {
 	groupPricingOptionMutex.Lock()
 	defer groupPricingOptionMutex.Unlock()
 
-	options, _ := AllOption()
+	options, err := AllOption()
+	if err != nil {
+		common.SysError("failed to load options from database: " + err.Error())
+		return
+	}
+	reloadParameterPolicyReleases(options)
 	optionValues := make(map[string]string, len(options))
 	for _, option := range options {
 		optionValues[option.Key] = option.Value
@@ -283,6 +290,9 @@ func loadOptionsFromDatabase() {
 		}
 	}
 	for _, option := range options {
+		if IsParameterPolicyOption(option.Key) {
+			continue
+		}
 		if IsPasskeyDomainOption(option.Key) {
 			passkeyOptions[option.Key] = option.Value
 			continue
@@ -335,7 +345,7 @@ func validateOptionValue(key string, value string) error {
 	if key == legacyAccessTokenRetireAtKey {
 		return errLegacyRetireAtReadOnly
 	}
-	if strings.HasPrefix(key, UserRequestPolicyOptionPrefix) {
+	if IsParameterPolicyOption(key) || strings.HasPrefix(key, UserRequestPolicyOptionPrefix) {
 		return errors.New("Invalid parameters")
 	}
 	if strings.HasPrefix(key, ModelRequestPolicyOptionPrefix) {
@@ -680,6 +690,36 @@ func applyGroupPricingOptions(groupRatios, modelTieredRatios string) error {
 }
 
 func updateOptionMap(key string, value string) (err error) {
+	if IsParameterPolicyOption(key) {
+		return errors.New("Invalid parameters")
+	}
+	// Replication also reads values written by other nodes. Do not replace a
+	// working V1 policy with a document from a different policy format.
+	if value != "" && (strings.HasPrefix(key, ModelRequestPolicyOptionPrefix) || strings.HasPrefix(key, UserRequestPolicyOptionPrefix)) {
+		common.OptionMapRWMutex.RLock()
+		unchanged := common.OptionMap[key] == value
+		common.OptionMapRWMutex.RUnlock()
+		if unchanged {
+			return nil
+		}
+		if strings.HasPrefix(key, ModelRequestPolicyOptionPrefix) {
+			if err := validateOptionValue(key, value); err != nil {
+				return err
+			}
+		} else {
+			var records []struct {
+				PolicyVersion int `json:"policy_version"`
+			}
+			if err := common.UnmarshalJsonStr(value, &records); err != nil {
+				return err
+			}
+			for _, record := range records {
+				if !isLegacyParameterPolicy(record.PolicyVersion) {
+					return errors.New("Invalid parameters")
+				}
+			}
+		}
+	}
 	if key == DNSPodConfigOptionKey || key == legacyAccessTokenRetireAtKey || IsRetiredPricingOption(key) {
 		common.OptionMapRWMutex.Lock()
 		delete(common.OptionMap, key)

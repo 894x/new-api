@@ -38,7 +38,7 @@ var userRequestPolicyCache sync.Map
 var ErrUserRequestPolicyConflict = errors.New("User overrides changed. Reload and try again.")
 
 func (p *UserRequestPolicy) Validate() error {
-	if p.RoutingGroup == "" || p.RoutingGroup == "auto" || len(p.RoutingGroup) > 64 || strings.TrimSpace(p.RoutingGroup) != p.RoutingGroup || strings.ContainsAny(p.RoutingGroup, ",\x00\r\n") {
+	if !validPolicyRoutingGroup(p.RoutingGroup) {
 		return errors.New("Invalid parameters")
 	}
 	if err := p.ModelRequestPolicy.Validate(); err != nil {
@@ -64,6 +64,10 @@ func (p *UserRequestPolicy) Validate() error {
 		return err
 	}
 	return (&dto.ParameterCapabilityConfig{Defaults: resolved}).Validate()
+}
+
+func validPolicyRoutingGroup(group string) bool {
+	return group != "" && group != "auto" && len(group) <= 64 && strings.TrimSpace(group) == group && !strings.ContainsAny(group, ",\x00\r\n")
 }
 
 func (p *UserRequestPolicy) Empty() bool {
@@ -115,22 +119,34 @@ func GetUserRequestPolicy(userID int, group, name string) *ModelRequestPolicy {
 	return snapshot.byScope[userPolicyScope{group, ratio_setting.FormatMatchingModelName(base)}]
 }
 
-func loadUserRequestPolicies(tx *gorm.DB, key string) ([]UserRequestPolicy, error) {
+func loadUserRequestPolicies(tx *gorm.DB, key string) ([]UserRequestPolicy, []common.RawMessage, error) {
 	var option Option
 	if err := tx.Where(&Option{Key: key}).Limit(1).Find(&option).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	rules := []UserRequestPolicy{}
+	// Keep unrelated tuples in their original form, including fields that
+	// were added by other versions. Never rewrite an unknown format as V1.
+	var records []common.RawMessage
 	if option.Value != "" {
-		if err := common.UnmarshalJsonStr(option.Value, &rules); err != nil {
-			return nil, err
+		if err := common.UnmarshalJsonStr(option.Value, &records); err != nil {
+			return nil, nil, err
 		}
 	}
-	return rules, nil
+	rules := make([]UserRequestPolicy, len(records))
+	for i, record := range records {
+		if err := common.Unmarshal(record, &rules[i]); err != nil {
+			return nil, nil, err
+		}
+		if !isLegacyParameterPolicy(rules[i].PolicyVersion) {
+			return nil, nil, errors.New("Invalid parameters")
+		}
+	}
+	return rules, records, nil
 }
 
 func ListUserRequestPolicies(userID int) ([]UserRequestPolicy, error) {
-	return loadUserRequestPolicies(DB, UserRequestPolicyOptionPrefix+strconv.Itoa(userID))
+	rules, _, err := loadUserRequestPolicies(DB, UserRequestPolicyOptionPrefix+strconv.Itoa(userID))
+	return rules, err
 }
 
 // SaveUserRequestPolicy replaces only one tuple. Check its revision against the
@@ -150,7 +166,7 @@ func SaveUserRequestPolicy(userID int, policy UserRequestPolicy) error {
 		if err := lockForUpdate(tx).Select("id").First(&user, userID).Error; err != nil {
 			return err
 		}
-		rules, err := loadUserRequestPolicies(tx, option.Key)
+		rules, records, err := loadUserRequestPolicies(tx, option.Key)
 		if err != nil {
 			return err
 		}
@@ -164,16 +180,21 @@ func SaveUserRequestPolicy(userID int, policy UserRequestPolicy) error {
 		if currentRevision != policy.Revision || (index < 0 && policy.Empty()) {
 			return ErrUserRequestPolicyConflict
 		}
-		policy.Revision = common.GetUUID()
-		switch {
-		case index < 0:
-			rules = append(rules, policy)
-		case policy.Empty():
-			rules = slices.Delete(rules, index, index+1)
-		default:
-			rules[index] = policy
+		if policy.Empty() {
+			records = slices.Delete(records, index, index+1)
+		} else {
+			policy.Revision = common.GetUUID()
+			record, err := common.Marshal(policy)
+			if err != nil {
+				return err
+			}
+			if index < 0 {
+				records = append(records, record)
+			} else {
+				records[index] = record
+			}
 		}
-		encoded, err := common.Marshal(rules)
+		encoded, err := common.Marshal(records)
 		if err != nil {
 			return err
 		}

@@ -246,7 +246,7 @@ func filterAbilitiesBySelectionFilters(abilities []Ability, filters ChannelSelec
 		}
 		abilities = personalized
 	}
-	if (len(filters.Constraints) == 0 && filters.RequestPath == "" && len(filters.RequestBody) == 0 && filters.RequestBodySize == nil) || len(abilities) == 0 {
+	if (filters.ParameterRelease == nil && len(filters.Constraints) == 0 && filters.RequestPath == "" && len(filters.RequestBody) == 0 && filters.RequestBodySize == nil) || len(abilities) == 0 {
 		return abilities, len(abilities), len(abilities), nil, nil
 	}
 
@@ -295,11 +295,11 @@ func filterAbilitiesBySelectionFilters(abilities []Ability, filters ChannelSelec
 		pathEligibleCount++
 		parameterCandidateCount++
 		channel := channelsByID[ability.ChannelId]
-		if channel == nil {
+		if channel == nil && filters.ParameterRelease == nil {
 			filtered = append(filtered, ability)
 			continue
 		}
-		supported, checkErr := supportsSelectionParameters(channel, parameterConfigs[ability.ChannelId], model, filters.ParameterChecker, filters.UserCapabilities)
+		supported, checkErr := filters.SupportsParameters(channel, parameterConfigs[ability.ChannelId], model)
 		if checkErr != nil {
 			var violation *relayparam.CapabilityViolationError
 			if !errors.As(checkErr, &violation) {

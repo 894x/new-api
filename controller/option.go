@@ -89,7 +89,7 @@ func GetOptions(c *gin.Context) {
 	optionValues := make(map[string]string)
 	common.OptionMapRWMutex.Lock()
 	for k, v := range common.OptionMap {
-		if strings.HasPrefix(k, model.UserRequestPolicyOptionPrefix) || strings.HasPrefix(k, model.ModelRequestPolicyOptionPrefix) {
+		if model.IsParameterPolicyOption(k) || strings.HasPrefix(k, model.UserRequestPolicyOptionPrefix) || strings.HasPrefix(k, model.ModelRequestPolicyOptionPrefix) {
 			continue
 		}
 		if model.IsRetiredPricingOption(k) || k == "theme.frontend" || k == "billing_setting.billing_mode" || k == "billing_setting.billing_expr" || k == operation_setting.WecomBotBotsOptionKey || k == "ResendKeyConfigured" {
@@ -231,7 +231,7 @@ func writePasskeyDomainSettingsError(c *gin.Context, err error) {
 func UpdateOption(c *gin.Context) {
 	var option OptionUpdateRequest
 	err := common.DecodeJson(c.Request.Body, &option)
-	if err != nil || model.IsRetiredPricingOption(option.Key) {
+	if err != nil || model.IsRetiredPricingOption(option.Key) || model.IsParameterPolicyOption(option.Key) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
 		return
 	}

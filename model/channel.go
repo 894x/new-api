@@ -1179,6 +1179,11 @@ func (channel *Channel) ValidateSettings() error {
 			return err
 		}
 	}
+	// A live channel can serve both V1 and V2 requests. Its original settings
+	// remain V1; V2 bodies are published per model in immutable releases.
+	if !isLegacyParameterPolicy(channelOtherSettings.PolicyVersion) {
+		return errors.New("Invalid parameters")
+	}
 	if err := channelOtherSettings.ValidateToolLossPolicy(); err != nil {
 		return err
 	}

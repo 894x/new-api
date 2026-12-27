@@ -19,6 +19,7 @@ import (
 const ModelRequestPolicyOptionPrefix = "ModelRequestPolicy."
 
 type ModelRequestPolicy struct {
+	PolicyVersion          int                            `json:"policy_version,omitempty"`
 	Model                  string                         `json:"model"`
 	ParameterCapabilities  *dto.ParameterCapabilityConfig `json:"parameter_capabilities,omitempty"`
 	ParamOverride          map[string]any                 `json:"param_override,omitempty"`
@@ -49,8 +50,17 @@ func ParseModelRequestPolicy(value string) (*ModelRequestPolicy, error) {
 	return &policy, nil
 }
 
+func isLegacyParameterPolicy(version int) bool {
+	return version == 0 || version == 1
+}
+
 func (policy *ModelRequestPolicy) Validate() error {
-	if policy.Model == "" || len(policy.Model) > 255 || strings.TrimSpace(policy.Model) != policy.Model || strings.ContainsAny(policy.Model, "\x00\r\n") {
+	// This entry point writes the live V1 option. A V2 document is only valid
+	// inside a complete release; validating its old-format projection is unsafe.
+	if !isLegacyParameterPolicy(policy.PolicyVersion) {
+		return fmt.Errorf("Invalid parameters")
+	}
+	if !validPolicyModelName(policy.Model) {
 		return fmt.Errorf("invalid model name")
 	}
 	if err := policy.ParameterCapabilities.Validate(); err != nil {
@@ -80,6 +90,10 @@ func (policy *ModelRequestPolicy) Validate() error {
 		ResponseBodyOverride:   policy.ResponseBodyOverride,
 	})
 	return err
+}
+
+func validPolicyModelName(name string) bool {
+	return name != "" && len(name) <= 255 && strings.TrimSpace(name) == name && !strings.ContainsAny(name, "\x00\r\n")
 }
 
 // GetModelRequestPolicy reads an immutable snapshot. Matching uses the public

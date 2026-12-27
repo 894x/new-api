@@ -314,11 +314,11 @@ func filterChannelRoutingsBySelectionParameters(routings []cachedChannelRouting,
 	var firstConfigurationError error
 	for _, routing := range routings {
 		channel := channels[routing.ChannelId]
-		if channel == nil {
+		if channel == nil && filters.ParameterRelease == nil {
 			filtered = append(filtered, routing)
 			continue
 		}
-		supported, err := supportsSelectionParameters(channel, configs[routing.ChannelId], requestModel, filters.ParameterChecker, filters.UserCapabilities)
+		supported, err := filters.SupportsParameters(channel, configs[routing.ChannelId], requestModel)
 		if err != nil {
 			var violation *relayparam.CapabilityViolationError
 			if !errors.As(err, &violation) {
