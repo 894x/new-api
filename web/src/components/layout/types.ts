@@ -35,6 +35,7 @@ type BaseNavItem = {
 export type NavLink = BaseNavItem & {
   url: LinkProps['to'] | (string & {})
   count?: NavCount
+  warningCount?: NavCount
   items?: never
   type?: never
 }

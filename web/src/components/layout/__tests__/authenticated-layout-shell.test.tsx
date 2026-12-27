@@ -125,17 +125,21 @@ vi.mock('@/hooks/use-sidebar-config', () => ({
   useIsSidebarModuleVisible: () => true,
 }))
 
+const session = vi.hoisted(() => ({ signedIn: true }))
+
 vi.mock('@/stores/auth-store', () => ({
   useAuthStore: (selector?: (state: unknown) => unknown) => {
     const state = {
       auth: {
-        user: {
-          id: 1,
-          username: 'root_admin',
-          display_name: 'Root Admin',
-          role: 100,
-          group: 'default',
-        },
+        user: session.signedIn
+          ? {
+              id: 1,
+              username: 'root_admin',
+              display_name: 'Root Admin',
+              role: 100,
+              group: 'default',
+            }
+          : null,
         accessToken: 'token',
       },
     }
@@ -167,12 +171,28 @@ function renderWithProviders(ui: ReactNode) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  return render(
-    <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>
-  )
+  return render(ui, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  })
 }
 
 describe('AuthenticatedLayout borderless tonal shell', () => {
+  it('unmounts the console and its queries when the session ends', () => {
+    const page = <AuthenticatedLayout>Private page</AuthenticatedLayout>
+    const { rerender } = renderWithProviders(page)
+    expect(screen.getByText('Private page')).toBeVisible()
+    try {
+      session.signedIn = false
+      rerender(<AuthenticatedLayout>Private page</AuthenticatedLayout>)
+      expect(screen.queryByText('Private page')).not.toBeInTheDocument()
+      expect(screen.queryByRole('banner')).not.toBeInTheDocument()
+    } finally {
+      session.signedIn = true
+    }
+  })
+
   it('collapses friend links before the language switcher on narrow screens', async () => {
     const user = userEvent.setup()
     renderWithProviders(<AuthenticatedLayout>Body</AuthenticatedLayout>)

@@ -455,6 +455,8 @@ func TestEventHookRootManagement(t *testing.T) {
 	t.Setenv("CRYPTO_SECRET", "hook-test-encryption-key-012345678901234")
 	f := setupManagedUserE2E(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.AuditLog{}, &model.HookEndpoint{}, &model.HookEvent{}, &model.HookDelivery{}))
+	// A previous replica fixture may have observed the pre-migration schema.
+	require.NoError(t, model.DispatchTopUpHooks(t.Context()))
 	const path = "/api/event-hooks/"
 	for _, user := range []int{0, f.unprivileged.Id} {
 		for _, method := range []string{http.MethodGet, http.MethodPut} {

@@ -4,14 +4,13 @@ import (
 	"bytes"
 	"fmt"
 	"math"
-	"regexp"
 	"strings"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayparam"
 	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 // Only the V2 compiler attaches actions. The V1 and response parsers continue
@@ -163,7 +162,7 @@ func compilePolicyOperation(op *ParamOperation, fields map[string]any, channel b
 			return fmt.Errorf("from is required")
 		}
 		if op.Mode == "regex_replace" {
-			if _, err := regexp.Compile(op.From); err != nil {
+			if _, err := getParamOverrideRegex(op.From); err != nil {
 				return err
 			}
 		}
@@ -214,7 +213,8 @@ func compilePolicyOperation(op *ParamOperation, fields map[string]any, channel b
 		return fmt.Errorf("unsupported operation %q", op.Mode)
 	}
 	// Check unbound condition wildcards and transfer arity before any request.
-	_, _, err := expandWildcardOperation([]byte("{}"), "", *op)
+	snapshot := overrideJSONSnapshot{data: []byte("{}")}
+	_, _, err := snapshot.expandWildcardOperation("", *op)
 	return err
 }
 
@@ -242,16 +242,15 @@ func policyConstraint(fields map[string]any) (dto.ParameterCapability, error) {
 	return rule, nil
 }
 
-func (action *policyAction) apply(data []byte, op ParamOperation, path string, context map[string]any, recorder *paramOverrideAuditRecorder) ([]byte, error) {
-	var next []byte
+func (action *policyAction) apply(doc *ojson.Doc, op ParamOperation, path string, context map[string]any, recorder *paramOverrideAuditRecorder) (*ojson.Doc, error) {
 	var err error
 	switch op.Mode {
 	case "clamp":
-		value := gjson.GetBytes(data, path)
+		value := doc.Get(path)
 		if !value.Exists() {
-			return data, nil
+			return doc, nil
 		}
-		if value.Type != gjson.Number || math.IsInf(value.Num, 0) || math.IsNaN(value.Num) {
+		if value.Type != ojson.Number || math.IsInf(value.Num, 0) || math.IsNaN(value.Num) {
 			return nil, fmt.Errorf("clamp requires a finite number")
 		}
 		number := value.Num
@@ -262,45 +261,48 @@ func (action *policyAction) apply(data []byte, op ParamOperation, path string, c
 			number = min(number, *action.rule.Max)
 		}
 		if number == value.Num {
-			return data, nil
+			return doc, nil
 		}
-		next, err = sjson.SetBytes(data, path, number)
+		err = doc.Set(path, number)
 	case "drop_invalid":
-		value := gjson.GetBytes(data, path)
-		if !value.Exists() || relayparam.CheckCapabilityValueV2(value, action.rule) {
-			return data, nil
+		value := doc.Get(path)
+		if !value.Exists() || relayparam.CheckCapabilityValueV2(gjson.Parse(value.Raw), action.rule) {
+			return doc, nil
 		}
-		next, err = deleteValue(data, path)
+		err = deleteValue(doc, path)
 	case "copy_from_header":
 		headers, _ := context[paramOverrideContextRequestHeaders].(map[string]any)
 		value, exists := headers[normalizeHeaderContextKey(op.From)]
-		if !exists || op.KeepOrigin && gjson.GetBytes(data, path).Exists() {
-			return data, nil
+		if !exists || op.KeepOrigin && doc.Get(path).Exists() {
+			return doc, nil
 		}
-		next, err = sjson.SetBytes(data, path, value)
+		err = doc.Set(path, value)
 	case "convert_media":
+		data := doc.Bytes()
+		var next []byte
 		config := &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{op.Path: action.rule}}
 		var changes []relayparam.CapabilityChange
 		if action.videoTarget == "auto" && action.processor == nil {
 			// A read-only caller can still verify an already-native source.
 			// The local inspector rejects required conversion or unknown limits.
-			return data, relayparam.CheckCapabilitiesV2WithMedia(data, nil, config, action.model, nil)
+			return doc, relayparam.CheckCapabilitiesV2WithMedia(data, nil, config, action.model, nil)
 		}
 		if action.rule.Media != nil {
 			next, changes, err = relayparam.ApplyMediaDelivery(data, config, action.model, action.processor)
 		} else {
 			next, changes, err = relayparam.ApplyMediaTransforms(data, config, action.model, action.transform)
 		}
-		if len(changes) == 0 {
-			return next, err
+		if len(changes) == 0 || err != nil {
+			return doc, err
 		}
+		doc = ojson.NewDoc(next)
 	default:
 		return nil, fmt.Errorf("unsupported policy action")
 	}
 	if err == nil {
 		recorder.recordOperation(op.Mode, path, "", "", nil)
 	}
-	return next, err
+	return doc, err
 }
 
 // ApplyParamOverrideV2 commits header changes only after every operation
@@ -365,15 +367,18 @@ func ApplyParamOverrideV2(data []byte, override map[string]any, info *RelayInfo,
 	if _, hasOperations := override["operations"]; hasOperations {
 		literal = buildLegacyParamOverride(override)
 	}
-	out, err := applyOperationsLegacy(data, literal, recorder)
-	if err != nil {
+	doc := ojson.NewDoc(data)
+	if err := applyOperationsLegacy(doc, literal, recorder); err != nil {
 		return nil, err
 	}
+	var out []byte
 	if len(bound) > 0 {
-		out, err = applyOperations(out, bound, context)
+		out, err = applyOperations(doc, bound, context)
 		if err != nil {
 			return nil, err
 		}
+	} else {
+		out = doc.Bytes()
 	}
 	if info != nil {
 		if channel {

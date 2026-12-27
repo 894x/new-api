@@ -32,6 +32,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { updateUserSettings } from '../api'
 import { ProfileHeader } from '../components/profile-header'
+import { SidebarModulesCard } from '../components/sidebar-modules-card'
 import { NotificationTab } from '../components/tabs/notification-tab'
 import { Profile } from '../index'
 import type { UserProfile } from '../types'
@@ -69,6 +70,52 @@ const settings = {
 afterEach(() => vi.restoreAllMocks())
 
 describe('profile layout', () => {
+  it('keeps disabled admin modules out of personal preferences after reset', async () => {
+    const client = new QueryClient()
+    client.setQueryData(['status'], {
+      SidebarModulesAdmin: JSON.stringify({
+        chat: { enabled: true, playground: false, chat: true },
+        console: { enabled: false },
+        personal: { enabled: false },
+      }),
+    })
+    useAuthStore.getState().auth.setUser(profile)
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: { sidebar_modules: { chat: { enabled: true, chat: false } } },
+      },
+    })
+    const save = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <SidebarModulesCard />
+        </QueryClientProvider>
+      )
+      const chat = await screen.findByRole('switch', { name: 'Chat' })
+      await waitFor(() => expect(chat).not.toBeChecked())
+      expect(screen.queryByRole('switch', { name: 'Playground' })).toBeNull()
+      expect(screen.queryByRole('switch', { name: 'Console Area' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Reset to Default' }))
+      expect(chat).toBeChecked()
+      fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+      await waitFor(() =>
+        expect(save).toHaveBeenCalledWith('/api/user/self', {
+          sidebar_modules: JSON.stringify({
+            chat: { enabled: true, chat: true },
+          }),
+        })
+      )
+    } finally {
+      cleanup()
+      useAuthStore.getState().auth.reset()
+      client.clear()
+    }
+  })
+
   it.each([true, false])(
     'keeps language in the second column with sidebar editing enabled=%s',
     async (enabled) => {

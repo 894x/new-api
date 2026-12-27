@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -37,7 +38,7 @@ type CapabilityChange struct {
 
 // Shared multimodal paths can also contain documents, video, and audio.
 // Filter them consistently during selection, conversion and final validation.
-func (r *jsonPathResolver) matchesMediaField(path string, capability dto.ParameterCapability) bool {
+func (r *JSONPathResolver) matchesMediaField(path string, capability dto.ParameterCapability) bool {
 	if capability.Media != nil && strings.HasSuffix(path, ".source") {
 		return r.isMessagesVideoSource(path)
 	}
@@ -75,7 +76,7 @@ func CheckSelectionCapabilitiesWithBodySize(data []byte, bodySize *int64, config
 // data while the checker is in use; retain it only for the current request.
 type SelectionCapabilityChecker struct {
 	mu          sync.Mutex
-	resolver    jsonPathResolver
+	resolver    JSONPathResolver
 	bodySize    *int64
 	media       *mediaInputs
 	mediaFields map[string]bool
@@ -86,7 +87,7 @@ func NewSelectionCapabilityChecker(data []byte, bodySize *int64) *SelectionCapab
 		size := *bodySize
 		bodySize = &size
 	}
-	return &SelectionCapabilityChecker{resolver: newJSONPathResolver(data), bodySize: bodySize}
+	return &SelectionCapabilityChecker{resolver: NewJSONPathResolver(data), bodySize: bodySize}
 }
 
 // Matches identifies the same immutable backing slice and exact size metadata
@@ -215,7 +216,7 @@ func (checker *SelectionCapabilityChecker) check(config *dto.ParameterCapability
 			}
 			continue
 		}
-		resolvedPaths, err := checker.resolver.resolve(path, capability.Required != nil && *capability.Required)
+		resolvedPaths, err := checker.resolver.Resolve(path, capability.Required != nil && *capability.Required)
 		if err != nil {
 			return err
 		}
@@ -251,16 +252,18 @@ func (checker *SelectionCapabilityChecker) check(config *dto.ParameterCapability
 
 // CheckCapabilityValueV2 tests an individual field against a scalar rule.
 // The caller owns wildcard expansion, virtual fields and media inspection.
-func CheckCapabilityValueV2(value gjson.Result, rule dto.ParameterCapability) bool {
+func CheckCapabilityValueV2(input gjson.Result, rule dto.ParameterCapability) bool {
+	// Preserve the gjson API for callers compiled against earlier relaykit versions.
+	value := ojson.Result{Type: ojson.Type(input.Type), Raw: input.Raw, Str: input.Str, Num: input.Num}
 	return parameterPresenceViolation(value, rule) == "" && (!value.Exists() || capabilityValueViolation(value, rule) == "")
 }
 
-func capabilityValueViolation(value gjson.Result, rule dto.ParameterCapability) string {
+func capabilityValueViolation(value ojson.Result, rule dto.ParameterCapability) string {
 	if rule.Supported != nil && !*rule.Supported {
 		return "parameter is not supported"
 	}
 	if rule.Min != nil || rule.Max != nil {
-		if value.Type != gjson.Number {
+		if value.Type != ojson.Number {
 			return "value must be a number"
 		}
 		number := value.Float()
@@ -297,7 +300,7 @@ func ApplyCapabilities(data []byte, config *dto.ParameterCapabilityConfig, model
 	sort.Strings(paths)
 
 	result := data
-	resolver := newJSONPathResolver(result)
+	resolver := NewJSONPathResolver(result)
 	changes := make([]CapabilityChange, 0)
 	for _, path := range paths {
 		if path == dto.ParameterCapabilityRequestBodySizeBytes {
@@ -308,7 +311,7 @@ func ApplyCapabilities(data []byte, config *dto.ParameterCapabilityConfig, model
 		if action == "" {
 			action = dto.ParameterCapabilityActionReject
 		}
-		resolvedPaths, err := resolver.resolve(path, capability.Required != nil && *capability.Required)
+		resolvedPaths, err := resolver.Resolve(path, capability.Required != nil && *capability.Required)
 		if err != nil {
 			return nil, changes, err
 		}
@@ -334,18 +337,18 @@ func ApplyCapabilities(data []byte, config *dto.ParameterCapabilityConfig, model
 				if err != nil {
 					return nil, changes, err
 				}
-				resolver = newJSONPathResolver(result)
+				resolver = NewJSONPathResolver(result)
 				continue
 			}
 
 			if capability.Min != nil || capability.Max != nil {
-				if value.Type != gjson.Number {
+				if value.Type != ojson.Number {
 					var err error
 					result, changes, err = handleViolation(result, changes, model, resolvedPath, value.Raw, "value must be a number", action, nil)
 					if err != nil {
 						return nil, changes, err
 					}
-					resolver = newJSONPathResolver(result)
+					resolver = NewJSONPathResolver(result)
 					continue
 				}
 				number := value.Float()
@@ -365,7 +368,7 @@ func ApplyCapabilities(data []byte, config *dto.ParameterCapabilityConfig, model
 					if err != nil {
 						return nil, changes, err
 					}
-					resolver = newJSONPathResolver(result)
+					resolver = NewJSONPathResolver(result)
 					continue
 				}
 			}
@@ -377,7 +380,7 @@ func ApplyCapabilities(data []byte, config *dto.ParameterCapabilityConfig, model
 				if err != nil {
 					return nil, changes, err
 				}
-				resolver = newJSONPathResolver(result)
+				resolver = NewJSONPathResolver(result)
 			}
 		}
 	}
@@ -422,7 +425,7 @@ func handleViolation(
 	}
 }
 
-func parameterPresenceViolation(value gjson.Result, capability dto.ParameterCapability) string {
+func parameterPresenceViolation(value ojson.Result, capability dto.ParameterCapability) string {
 	if !value.Exists() {
 		if capability.Required != nil && *capability.Required {
 			return "parameter is required"
@@ -432,12 +435,12 @@ func parameterPresenceViolation(value gjson.Result, capability dto.ParameterCapa
 	if capability.NonEmpty == nil || !*capability.NonEmpty {
 		return ""
 	}
-	empty := value.Type == gjson.Null
-	if value.Type == gjson.String {
+	empty := value.Type == ojson.Null
+	if value.Type == ojson.String {
 		empty = strings.TrimSpace(value.String()) == ""
 	} else if value.IsObject() || value.IsArray() {
 		empty = true
-		value.ForEach(func(_, _ gjson.Result) bool {
+		value.ForEach(func(_, _ ojson.Result) bool {
 			empty = false
 			return false
 		})

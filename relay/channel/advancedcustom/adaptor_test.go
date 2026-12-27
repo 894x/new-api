@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/relay/channel/claude"
@@ -23,7 +24,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
 )
 
 func TestAdaptorUsesExactRouteAndQueryAuth(t *testing.T) {
@@ -1142,10 +1142,10 @@ func TestMessagesThinkingUsageThroughAdaptors(t *testing.T) {
 					stops := 0
 					for line := range strings.SplitSeq(wire, "\n") {
 						if data, ok := strings.CutPrefix(line, "data: "); ok {
-							switch gjson.Get(data, "type").String() {
+							switch ojson.Get(data, "type").String() {
 							case "message_start":
 								if tt.native {
-									assert.EqualValues(t, 25, gjson.Get(data, "message.usage.output_tokens_details.thinking_tokens").Int())
+									assert.EqualValues(t, 25, ojson.Get(data, "message.usage.output_tokens_details.thinking_tokens").Int())
 								}
 							case "message_delta":
 								terminal = data
@@ -1159,15 +1159,15 @@ func TestMessagesThinkingUsageThroughAdaptors(t *testing.T) {
 					assert.Contains(t, wire, "157")
 					wire = terminal
 				} else {
-					assert.Equal(t, "thinking", gjson.Get(wire, "content.0.type").String())
-					assert.Equal(t, "157", gjson.Get(wire, "content.1.text").String())
+					assert.Equal(t, "thinking", ojson.Get(wire, "content.0.type").String())
+					assert.Equal(t, "157", ojson.Get(wire, "content.1.text").String())
 				}
-				assert.EqualValues(t, 271, gjson.Get(wire, "usage.output_tokens").Int())
-				thinking := gjson.Get(wire, "usage.output_tokens_details.thinking_tokens")
+				assert.EqualValues(t, 271, ojson.Get(wire, "usage.output_tokens").Int())
+				thinking := ojson.Get(wire, "usage.output_tokens_details.thinking_tokens")
 				assert.True(t, thinking.Exists(), wire)
 				assert.EqualValues(t, wantThinking, thinking.Int())
-				assert.False(t, gjson.Get(wire, "usage.billing_usage").Exists(), "billing snapshots remain internal")
-				assert.False(t, gjson.Get(wire, "usage.completion_tokens_details").Exists(), "Messages must not expose Chat usage aliases")
+				assert.False(t, ojson.Get(wire, "usage.billing_usage").Exists(), "billing snapshots remain internal")
+				assert.False(t, ojson.Get(wire, "usage.completion_tokens_details").Exists(), "Messages must not expose Chat usage aliases")
 			})
 		}
 	}
@@ -1242,7 +1242,7 @@ func TestAdaptorConvertsClaudeAndGeminiRequestsToResponsesUpstream(t *testing.T)
 				require.NoError(t, err)
 				wire, err := common.Marshal(converted)
 				require.NoError(t, err)
-				assert.JSONEq(t, `[{"type":"web_search"}]`, gjson.GetBytes(wire, "tools").Raw)
+				assert.JSONEq(t, `[{"type":"web_search"}]`, ojson.GetBytes(wire, "tools").Raw)
 				url, err := adaptor.GetRequestURL(info)
 				require.NoError(t, err)
 				assert.Equal(t, "https://fallback.example/v1/responses", url)

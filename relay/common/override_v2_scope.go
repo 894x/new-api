@@ -5,10 +5,10 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayparam"
-	"github.com/tidwall/gjson"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -122,12 +122,12 @@ func validatePolicyConditions(conditions []ConditionOperation, logic string, cha
 			if err != nil {
 				return err
 			}
-			operand := gjson.ParseBytes(encoded)
+			operand := ojson.ParseBytes(encoded)
 			if strings.EqualFold(cond.Mode, "in") || strings.EqualFold(cond.Mode, "subset") {
-				if _, err = compareSetValues(gjson.Result{}, operand, "in"); err != nil {
+				if _, err = compareSetValues(ojson.Result{}, operand, "in"); err != nil {
 					return err
 				}
-			} else if operand.Type != gjson.Number {
+			} else if operand.Type != ojson.Number {
 				return fmt.Errorf("comparison requires a numeric operand")
 			}
 		case "regex":
@@ -138,7 +138,7 @@ func validatePolicyConditions(conditions []ConditionOperation, logic string, cha
 			if !ok {
 				return fmt.Errorf("regex requires a string")
 			}
-			compiled, err := regexp.Compile(pattern)
+			compiled, err := getParamOverrideRegex(pattern)
 			if err != nil {
 				return err
 			}

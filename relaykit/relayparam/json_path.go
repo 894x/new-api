@@ -6,15 +6,15 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"github.com/MoeForge/moego/ojson"
 )
 
 // ResolveJSONPaths expands segment wildcards into concrete object and array
 // paths. When includeMissingLeaf is true, a missing final object field is
 // retained so callers such as parameter overrides can create it.
 func ResolveJSONPaths(data []byte, path string, includeMissingLeaf bool) ([]string, error) {
-	resolver := newJSONPathResolver(data)
-	return resolver.resolve(path, includeMissingLeaf)
+	resolver := NewJSONPathResolver(data)
+	return resolver.Resolve(path, includeMissingLeaf)
 }
 
 type jsonPathResolution struct {
@@ -34,39 +34,43 @@ type jsonPathMemberKey struct {
 
 type jsonPathChild struct {
 	segment string
-	value   gjson.Result
+	value   ojson.Result
 }
 
-// A resolver belongs to one immutable JSON body. It shares wildcard expansion,
+// JSONPathResolver belongs to one immutable JSON body. It shares wildcard expansion,
 // container scans and concrete values across rules without decoding large text
 // or Base64 strings into an application object tree.
-type jsonPathResolver struct {
+type JSONPathResolver struct {
 	data          []byte
 	validated     bool
 	validationErr error
-	root          gjson.Result
-	values        map[string]gjson.Result
+	root          ojson.Result
+	values        map[string]ojson.Result
 	children      map[jsonPathNodeKey][]jsonPathChild
-	members       map[jsonPathMemberKey]gjson.Result
+	members       map[jsonPathMemberKey]ojson.Result
 	ambiguousKeys bool
 	paths         map[jsonPathResolution][]string
 }
 
-func newJSONPathResolver(data []byte) jsonPathResolver {
-	return jsonPathResolver{data: data}
+// NewJSONPathResolver borrows data for the lifetime of the resolver.
+// The resolver is intended for sequential use by one request.
+func NewJSONPathResolver(data []byte) JSONPathResolver {
+	return JSONPathResolver{data: data}
 }
 
-func (r *jsonPathResolver) validJSON() bool {
+func (r *JSONPathResolver) validJSON() bool {
 	if !r.validated {
 		r.validated = true
-		if !gjson.ValidBytes(r.data) {
+		if !ojson.ValidBytes(r.data) {
 			r.validationErr = fmt.Errorf("invalid JSON document")
 		}
 	}
 	return r.validationErr == nil
 }
 
-func (r *jsonPathResolver) resolve(path string, includeMissingLeaf bool) ([]string, error) {
+// Resolve returns the concrete paths for one rule. The returned slice is
+// shared by all calls with the same arguments and must be treated as read-only.
+func (r *JSONPathResolver) Resolve(path string, includeMissingLeaf bool) ([]string, error) {
 	if !HasJSONPathWildcard(path) {
 		return []string{path}, nil
 	}
@@ -74,7 +78,7 @@ func (r *jsonPathResolver) resolve(path string, includeMissingLeaf bool) ([]stri
 		return nil, r.validationErr
 	}
 	if !r.root.Exists() {
-		r.root = gjson.ParseBytes(r.data)
+		r.root = ojson.GetBytesNoCopy(r.data, "@this")
 	}
 	if strings.Contains(path, "#(") {
 		return nil, fmt.Errorf("segment wildcards require a dotted path, without GJSON queries: %s", path)
@@ -84,7 +88,7 @@ func (r *jsonPathResolver) resolve(path string, includeMissingLeaf bool) ([]stri
 		return paths, nil
 	}
 	if r.values == nil {
-		r.values = make(map[string]gjson.Result)
+		r.values = make(map[string]ojson.Result)
 	}
 	paths := r.collect(r.root, JSONPathSegments(path), nil, includeMissingLeaf)
 	if r.paths == nil {
@@ -94,19 +98,19 @@ func (r *jsonPathResolver) resolve(path string, includeMissingLeaf bool) ([]stri
 	return paths, nil
 }
 
-func (r *jsonPathResolver) get(path string) gjson.Result {
+func (r *JSONPathResolver) get(path string) ojson.Result {
 	if value, ok := r.values[path]; ok {
 		return value
 	}
-	value := gjson.GetBytes(r.data, path)
+	value := ojson.GetBytesNoCopy(r.data, path)
 	if r.values == nil {
-		r.values = make(map[string]gjson.Result)
+		r.values = make(map[string]ojson.Result)
 	}
 	r.values[path] = value
 	return value
 }
 
-func (r *jsonPathResolver) isMessagesVideoSource(path string) bool {
+func (r *JSONPathResolver) isMessagesVideoSource(path string) bool {
 	blockPath, ok := strings.CutSuffix(path, ".source")
 	return ok && (r.get(blockPath+".type").String() == "video" ||
 		strings.HasPrefix(r.get(path+".media_type").String(), "video/"))
@@ -163,7 +167,7 @@ var jsonPathKeyEscaper = strings.NewReplacer(
 	`"`, `\"`, `(`, `\(`, `)`, `\)`, `[`, `\[`, `]`, `\]`, `{`, `\{`, `}`, `\}`, `@`, `\@`,
 )
 
-func (r *jsonPathResolver) collect(node gjson.Result, segments []string, prefix []string, includeMissingLeaf bool) []string {
+func (r *JSONPathResolver) collect(node ojson.Result, segments []string, prefix []string, includeMissingLeaf bool) []string {
 	if len(segments) == 0 {
 		return []string{strings.Join(prefix, ".")}
 	}
@@ -182,8 +186,8 @@ func (r *jsonPathResolver) collect(node gjson.Result, segments []string, prefix 
 					children = append(children, jsonPathChild{strconv.Itoa(i), value})
 				}
 			case node.IsObject():
-				node.ForEach(func(key, value gjson.Result) bool {
-					children = append(children, jsonPathChild{key.String(), value})
+				node.ForEach(func(key, value ojson.Result) bool {
+					children = append(children, jsonPathChild{strings.Clone(key.String()), value})
 					return true
 				})
 				sort.Slice(children, func(i, j int) bool { return children[i].segment < children[j].segment })
@@ -224,7 +228,7 @@ func (r *jsonPathResolver) collect(node gjson.Result, segments []string, prefix 
 		if !cached {
 			next = node.Get(segment)
 			if r.members == nil {
-				r.members = make(map[jsonPathMemberKey]gjson.Result)
+				r.members = make(map[jsonPathMemberKey]ojson.Result)
 			}
 			r.members[key] = next
 		}

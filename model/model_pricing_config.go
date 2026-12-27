@@ -349,6 +349,150 @@ func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
 	return result, nil
 }
 
+// Reasons a plugin provider cannot charge a task model with the saved prices.
+const (
+	ModelPricingIssueUnconfigured = "unconfigured"
+	ModelPricingIssueIncompatible = "incompatible"
+	ModelPricingIssueStale        = "stale"
+)
+
+type ModelPricingIssue struct {
+	ModelName  string `json:"model_name"`
+	PluginKey  string `json:"plugin_key"`
+	PluginName string `json:"plugin_name"`
+	Reason     string `json:"reason"`
+}
+
+// GetModelPricingIssues checks the public model price against each serving
+// plugin. A channel cost is never a substitute for a customer price.
+func GetModelPricingIssues(pluginKey string) ([]ModelPricingIssue, error) {
+	generation := jsplugin.DefaultRegistry.Generation()
+	names := make(map[string]bool)
+	for _, plugin := range generation.Plugins() {
+		if pluginKey == "" || plugin.Meta.Key == pluginKey {
+			for _, name := range plugin.Meta.Models {
+				names[name] = true
+			}
+		}
+	}
+	issues := make([]ModelPricingIssue, 0)
+	if len(names) > 0 {
+		snapshot, err := GetModelPricingSnapshot(slices.Sorted(maps.Keys(names)))
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range snapshot.Entries {
+			tiered := entry.Effective["billing_setting.billing_mode"] == billing_setting.BillingModeTieredExpr
+			_, perCall := entry.Effective["ModelPrice"]
+			_, ratio := entry.Effective["ModelRatio"]
+			if !tiered && (perCall || ratio) {
+				continue
+			}
+			var expression string
+			if tiered {
+				expression, _ = entry.Effective["billing_setting.billing_expr"].(string)
+			}
+			retail, supported := billing_setting.TaskRetailExpression(expression)
+			for _, plugin := range generation.PluginsByModel(entry.ModelName) {
+				if pluginKey != "" && plugin.Meta.Key != pluginKey {
+					continue
+				}
+				reason := ModelPricingIssueUnconfigured
+				if expression != "" {
+					schema, _ := plugin.Meta.UsageForModel(entry.ModelName)
+					if generation.SharedModel(entry.ModelName) && slices.Contains(plugin.Meta.Capabilities, "video") {
+						// Shared video routes can obtain these meters from the
+						// validated request, independently of vendor usage.
+						fields := make(map[string]jsplugin.UsageFieldSchema, len(schema)+2)
+						maps.Copy(fields, schema)
+						fields["seconds"] = jsplugin.UsageFieldSchema{Type: "number", Unit: "second"}
+						fields["resolution"] = jsplugin.UsageFieldSchema{}
+						for key := range billingexpr.ZeroPricedUsageKeys(retail) {
+							fields[key] = jsplugin.UsageFieldSchema{Type: "number"}
+						}
+						schema = fields
+					}
+					if supported && billing_setting.TaskExprCompatible(retail, schema) {
+						continue
+					}
+					reason = ModelPricingIssueIncompatible
+				}
+				issues = append(issues, ModelPricingIssue{ModelName: entry.ModelName, PluginKey: plugin.Meta.Key, PluginName: plugin.Meta.Name, Reason: reason})
+			}
+		}
+	}
+	// Before cost migration, flag orphaned provider settings. Once migrated,
+	// the archived option is for recovery only and must not trigger warnings.
+	var options []Option
+	if err := DB.Where(commonKeyCol+" IN ?", []string{billing_setting.PluginBillingExprOption, channelCostsMigratedKey}).Find(&options).Error; err != nil {
+		return nil, err
+	}
+	if len(options) != 1 || options[0].Key != billing_setting.PluginBillingExprOption {
+		return issues, nil
+	}
+	var legacy map[string]string
+	if err := common.UnmarshalJsonStr(options[0].Value, &legacy); err != nil {
+		return nil, err
+	}
+	stopped := make(map[string][]string)
+	for key := range legacy {
+		plugin, name, ok := strings.Cut(key, "::")
+		if !ok || plugin == "" || name == "" || (pluginKey != "" && plugin != pluginKey) {
+			continue
+		}
+		display := plugin
+		if live, ok := generation.Get(plugin); ok {
+			if slices.Contains(live.Meta.Models, name) {
+				continue
+			}
+			display = live.Meta.Name
+		} else {
+			if _, read := stopped[plugin]; !read {
+				models, err := installedTaskPluginModels(plugin)
+				if err != nil {
+					return nil, err
+				}
+				stopped[plugin] = models
+			}
+			if slices.Contains(stopped[plugin], name) {
+				continue
+			}
+		}
+		issues = append(issues, ModelPricingIssue{ModelName: name, PluginKey: plugin, PluginName: display, Reason: ModelPricingIssueStale})
+	}
+	slices.SortFunc(issues, func(a, b ModelPricingIssue) int {
+		if a.ModelName != b.ModelName {
+			return strings.Compare(a.ModelName, b.ModelName)
+		}
+		return strings.Compare(a.PluginKey, b.PluginKey)
+	})
+	return issues, nil
+}
+
+// installedTaskPluginModels returns the models declared by the installed version
+// of a plugin: its active override row, or else its built-in. A plugin that is
+// not installed declares none, and neither does a stored source that no longer
+// compiles.
+func installedTaskPluginModels(key string) ([]string, error) {
+	row, err := GetTaskPluginVersion(key, "")
+	if err == nil {
+		loaded, compileErr := jsplugin.CompilePlugin(string(row.Source), jsplugin.Options{Key: row.Key, Version: row.Version})
+		if compileErr != nil {
+			return nil, nil
+		}
+		return loaded.Meta.Models, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	for _, meta := range jsplugin.DefaultRegistry.Snapshot().Factory {
+		if meta.Key == key {
+			return meta.Models, nil
+		}
+	}
+	return nil, nil
+}
+
 func ValidateModelPricing(name string, values PricingValues) error {
 	previous := PricingValues{}
 	if expression, ok := billing_setting.GetBillingExpr(name); ok {

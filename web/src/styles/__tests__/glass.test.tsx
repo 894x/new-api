@@ -51,7 +51,7 @@ describe('Frosted surfaces', () => {
       document.documentElement.classList.toggle('dark', mode === 'dark')
       render(
         <SidebarProvider data-console-shell='borderless'>
-          <Header />
+          <Header aria-label='Console' />
           <SectionPageLayout>
             <SectionPageLayout.Content>
               <PageFooterPortal>Pagination</PageFooterPortal>
@@ -61,7 +61,10 @@ describe('Frosted surfaces', () => {
       )
 
       const content = getComputedStyle(screen.getByRole('main'))
-      const bars = [screen.getByRole('banner'), screen.getByText('Pagination')]
+      const bars = [
+        screen.getByRole('banner', { name: 'Console' }),
+        screen.getByText('Pagination'),
+      ]
       for (const bar of bars) {
         const style = getComputedStyle(bar)
         expect(style.backgroundColor).toBe(content.backgroundColor)

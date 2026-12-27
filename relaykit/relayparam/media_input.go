@@ -3,8 +3,8 @@ package relayparam
 import (
 	"strings"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/relaykit/dto"
-	"github.com/tidwall/gjson"
 )
 
 // mediaInputs records presence only. Nothing in this pass fetches a URL,
@@ -18,7 +18,7 @@ func (checker *SelectionCapabilityChecker) hasMediaInput(path string) bool {
 	if checker.media == nil {
 		r := &checker.resolver
 		if !r.root.Exists() {
-			r.root = gjson.ParseBytes(r.data)
+			r.root = ojson.GetBytesNoCopy(r.data, "@this")
 		}
 		checker.media = &mediaInputs{}
 		checker.media.observe(r.root, "", 0)
@@ -29,7 +29,7 @@ func (checker *SelectionCapabilityChecker) hasMediaInput(path string) bool {
 
 // isMediaInput is deliberately scoped to the resolved field. A declaration
 // about one protocol's source must not disable unrelated inputs elsewhere.
-func (checker *SelectionCapabilityChecker) isMediaInput(path string, value gjson.Result) bool {
+func (checker *SelectionCapabilityChecker) isMediaInput(path string, value ojson.Result) bool {
 	if present, ok := checker.mediaFields[path]; ok {
 		return present
 	}
@@ -61,7 +61,7 @@ func (checker *SelectionCapabilityChecker) isMediaInput(path string, value gjson
 	return present
 }
 
-func isInputBlock(node gjson.Result) bool {
+func isInputBlock(node ojson.Result) bool {
 	switch node.Get("role").String() {
 	case "tool", "function":
 		return false
@@ -74,7 +74,7 @@ func isInputBlock(node gjson.Result) bool {
 	return dto.ParameterMediaInputField(kind) != ""
 }
 
-func sharedMediaKind(field, blockType string, value gjson.Result) string {
+func sharedMediaKind(field, blockType string, value ojson.Result) string {
 	first, fallback := "mimeType", "mime_type"
 	switch field {
 	case "source":
@@ -105,22 +105,22 @@ func sharedMediaKind(field, blockType string, value gjson.Result) string {
 
 // An empty array, a boolean output toggle, or an object containing only
 // generation options is not an input. Files are represented by "[file]".
-func hasMediaReference(value gjson.Result) bool {
-	if value.Type == gjson.String {
+func hasMediaReference(value ojson.Result) bool {
+	if value.Type == ojson.String {
 		return strings.TrimSpace(value.Str) != ""
 	}
 	found := false
 	if value.IsArray() {
-		value.ForEach(func(_, item gjson.Result) bool {
+		value.ForEach(func(_, item ojson.Result) bool {
 			found = !item.IsArray() && hasMediaReference(item)
 			return !found
 		})
 	} else if value.IsObject() {
-		value.ForEach(func(key, field gjson.Result) bool {
+		value.ForEach(func(key, field ojson.Result) bool {
 			switch key.Str {
 			case "url", "uri", "fileUri", "file_uri", "file_id", "fileId", "asset_id", "data", "__fileRef",
 				"image_url", "video_url", "image", "video", "b64_json", "gcsUri", "bytesBase64Encoded":
-				found = field.Type == gjson.String && strings.TrimSpace(field.Str) != ""
+				found = field.Type == ojson.String && strings.TrimSpace(field.Str) != ""
 			}
 			return !found
 		})
@@ -130,7 +130,7 @@ func hasMediaReference(value gjson.Result) bool {
 
 // Follow only protocol input containers. Tool definitions, arbitrary tool
 // data, output options and URL-like text are opaque.
-func (inputs *mediaInputs) observe(node gjson.Result, container string, depth int) {
+func (inputs *mediaInputs) observe(node ojson.Result, container string, depth int) {
 	if depth > 8 || !node.IsObject() {
 		return
 	}
@@ -138,14 +138,14 @@ func (inputs *mediaInputs) observe(node gjson.Result, container string, depth in
 	// The Responses and Messages converters forward typed media in a tool
 	// result as actual model input. Never interpret arbitrary result objects
 	// or JSON strings returned by the tool as protocol content.
-	var result gjson.Result
+	var result ojson.Result
 	if container == "input" && (kind == "function_call_output" || kind == "custom_tool_call_output") {
 		result = node.Get("output")
 	} else if container == "content" && kind == "tool_result" {
 		result = node.Get("content")
 	}
 	if result.IsArray() {
-		result.ForEach(func(_, part gjson.Result) bool {
+		result.ForEach(func(_, part ojson.Result) bool {
 			if dto.ParameterMediaInputField(part.Get("type").String()) != "" {
 				inputs.observe(part, "content", depth+1)
 			}
@@ -159,12 +159,12 @@ func (inputs *mediaInputs) observe(node gjson.Result, container string, depth in
 			return
 		}
 	}
-	node.ForEach(func(key, value gjson.Result) bool {
+	node.ForEach(func(key, value ojson.Result) bool {
 		var input string
 		switch key.Str {
 		case "messages", "contents", "input", "content", "parts", "media", "subject_reference":
 			if value.IsArray() {
-				value.ForEach(func(_, item gjson.Result) bool {
+				value.ForEach(func(_, item ojson.Result) bool {
 					inputs.observe(item, key.Str, depth+1)
 					return !inputs.image || !inputs.video
 				})
@@ -180,8 +180,8 @@ func (inputs *mediaInputs) observe(node gjson.Result, container string, depth in
 			// User-defined metadata in conversational protocols is opaque.
 			if (depth == 0 || (container == "metadata" && key.Str == "payload")) &&
 				!node.Get("messages").Exists() && !node.Get("contents").Exists() && !node.Get("input").Exists() {
-				if value.Type == gjson.String && gjson.Valid(value.Str) {
-					value = gjson.Parse(value.Str)
+				if value.Type == ojson.String && ojson.Valid(value.Str) {
+					value = ojson.Parse(value.Str)
 				}
 				inputs.observe(value, key.Str, depth+1)
 			}

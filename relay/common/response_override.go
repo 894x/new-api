@@ -2,6 +2,7 @@ package common
 
 import (
 	"fmt"
+	"github.com/MoeForge/moego/ojson"
 	"net/http"
 	"regexp"
 	"strings"
@@ -129,16 +130,20 @@ func validateResponseOperation(op ParamOperation) error {
 			return fmt.Errorf("unsupported condition %q", condition.Mode)
 		}
 	}
-	_, _, err := expandWildcardOperation([]byte("{}"), "", op)
+	snapshot := overrideJSONSnapshot{data: []byte("{}")}
+	_, _, err := snapshot.expandWildcardOperation("", op)
 	return err
 }
 
 // ApplyBody applies literal fields and ordered operations using the original
 // response header values captured before the response was committed.
 func (r *ResponseOverride) ApplyBody(data []byte, headers map[string]string) ([]byte, error) {
-	result, err := applyOperationsLegacy(data, r.fields, nil)
-	if err != nil || len(r.operations) == 0 {
-		return result, err
+	doc := ojson.NewDoc(data)
+	if err := applyOperationsLegacy(doc, r.fields, nil); err != nil {
+		return nil, err
+	}
+	if len(r.operations) == 0 {
+		return doc.Bytes(), nil
 	}
 	operations := r.operations
 	if len(r.BodyHeaderNames) > 0 {
@@ -154,5 +159,5 @@ func (r *ResponseOverride) ApplyBody(data []byte, headers map[string]string) ([]
 			operations = append(operations, op)
 		}
 	}
-	return applyOperations(result, operations, nil)
+	return applyOperations(doc, operations, nil)
 }

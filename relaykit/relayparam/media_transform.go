@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/relaykit/dto"
-	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
@@ -45,8 +45,8 @@ func ApplyMediaTransforms(data []byte, config *dto.ParameterCapabilityConfig, mo
 		if mediaType == "" {
 			mediaType = strings.TrimSuffix(capability.Transform, "_url_to_base64")
 		}
-		resolver := newJSONPathResolver(result)
-		matches, err := resolver.resolve(path, false)
+		resolver := NewJSONPathResolver(result)
+		matches, err := resolver.Resolve(path, false)
 		if err != nil {
 			return nil, changes, err
 		}
@@ -88,11 +88,11 @@ func ApplyMediaTransforms(data []byte, config *dto.ParameterCapabilityConfig, mo
 				source = value.Get("url").String()
 			case mimeKey != "":
 				mime, payload := value.Get(mimeKey).String(), value.Get("data")
-				if !strings.HasPrefix(mime, "image/") || payload.Type != gjson.String || payload.String() == "" {
+				if !strings.HasPrefix(mime, "image/") || payload.Type != ojson.String || payload.String() == "" {
 					return nil, changes, newCapabilityViolation(model, match, "", "expected an inline image with MIME type and Base64 data")
 				}
 				source = "data:" + mime + ";base64," + payload.String()
-			case value.Type == gjson.String:
+			case value.Type == ojson.String:
 				source = value.String()
 			default:
 				return nil, changes, newCapabilityViolation(model, match, "", "media source must be a URL string")
@@ -134,7 +134,7 @@ func ApplyMediaTransforms(data []byte, config *dto.ParameterCapabilityConfig, mo
 				if !ok || format == "" {
 					return nil, changes, newCapabilityViolation(model, match, "", "input_audio requires MP3 or WAV media")
 				}
-				declared := gjson.GetBytes(result, audioPath+".format").String()
+				declared := ojson.GetBytes(result, audioPath+".format").String()
 				if declared != "" && declared != format {
 					return nil, changes, newCapabilityViolation(model, match, "", "input_audio format does not match downloaded media")
 				}

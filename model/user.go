@@ -214,11 +214,7 @@ func UpdateUserSetting(userId int, setting dto.UserSetting) error {
 	if err != nil || !common.RedisEnabled {
 		return err
 	}
-	var current User
-	if err := DB.Select("id", "setting").First(&current, userId).Error; err != nil {
-		return err
-	}
-	return updateUserSettingCache(userId, current.Setting)
+	return PublishUserAuthCache(userId)
 }
 
 func (user *User) UpdateAdminSettingsWithTx(tx *gorm.DB, usage *dto.UserStreamUsage, limits map[string]*int) error {
@@ -1428,7 +1424,7 @@ func GetUserSetting(id int, fromDB bool) (settingMap dto.UserSetting, err error)
 		// Update Redis cache asynchronously on successful DB read
 		if shouldUpdateRedis(fromDB, err) {
 			gopool.Go(func() {
-				if err := updateUserSettingCache(id, setting); err != nil {
+				if err := PublishUserAuthCache(id); err != nil {
 					common.SysLog(common.LogText("failed to update user setting cache: %s", err.Error()))
 				}
 			})
@@ -1693,7 +1689,7 @@ func GetUsernameById(id int, fromDB bool) (username string, err error) {
 		// Update Redis cache asynchronously on successful DB read
 		if shouldUpdateRedis(fromDB, err) {
 			gopool.Go(func() {
-				if err := updateUserNameCache(id, username); err != nil {
+				if err := PublishUserAuthCache(id); err != nil {
 					common.SysLog(common.LogText("failed to update user name cache: %s", err.Error()))
 				}
 			})

@@ -266,6 +266,7 @@ func SetApiRouter(router *gin.Engine) {
 			optionRoute.PUT("/dynamic_routing", controller.UpdateDynamicRoutingOptions)
 			optionRoute.PUT("/passkey/domains", controller.UpdatePasskeyDomains)
 			optionRoute.GET("/model_pricing", controller.GetModelPricingConfig)
+			optionRoute.GET("/model_pricing/issues", controller.GetModelPricingIssues)
 			optionRoute.PATCH("/model_pricing", controller.UpdateModelPricingConfig)
 			optionRoute.GET("/model_pricing/groups", controller.GetModelGroupPrices)
 			optionRoute.PATCH("/model_pricing/groups", controller.UpdateModelGroupPrices)

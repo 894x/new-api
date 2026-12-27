@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/relaykit/relayparam"
-	"github.com/tidwall/gjson"
 )
 
 // wildcardBinding binds a source/path match to targets by capture order, and
@@ -54,16 +54,21 @@ func (b wildcardBinding) bind(path string, target bool) (string, error) {
 	return strings.Join(parts, "."), nil
 }
 
+func (op ParamOperation) wildcardAnchor() string {
+	if op.Mode == "move" || op.Mode == "copy" {
+		return op.From
+	}
+	if isPathBasedOperation(op.Mode) || (op.action != nil && op.Mode != "convert_media") {
+		return op.Path
+	}
+	return ""
+}
+
 // expandWildcardOperation fixes matches and conditions before any item is
 // changed. The outer operations list still executes sequentially.
-func expandWildcardOperation(data []byte, contextJSON string, op ParamOperation) ([]ParamOperation, bool, error) {
-	anchor := ""
+func (snapshot *overrideJSONSnapshot) expandWildcardOperation(contextJSON string, op ParamOperation) ([]ParamOperation, bool, error) {
+	anchor := op.wildcardAnchor()
 	transfer := op.Mode == "move" || op.Mode == "copy"
-	if transfer {
-		anchor = op.From
-	} else if isPathBasedOperation(op.Mode) || (op.action != nil && op.Mode != "convert_media") {
-		anchor = op.Path
-	}
 	if !relayparam.HasJSONPathWildcard(anchor) {
 		if transfer && relayparam.HasJSONPathWildcard(op.To) {
 			return nil, false, fmt.Errorf("target wildcard count must match source: %s", op.To)
@@ -92,7 +97,11 @@ func expandWildcardOperation(data []byte, contextJSON string, op ParamOperation)
 			return nil, false, err
 		}
 	}
-	paths, err := relayparam.ResolveJSONPaths(data, anchor, !transfer)
+	if snapshot.paths == nil {
+		resolver := relayparam.NewJSONPathResolver(snapshot.data)
+		snapshot.paths = &resolver
+	}
+	paths, err := snapshot.paths.Resolve(anchor, !transfer)
 	if err != nil {
 		return nil, true, err
 	}
@@ -102,9 +111,13 @@ func expandWildcardOperation(data []byte, contextJSON string, op ParamOperation)
 	if len(paths) == 0 {
 		return matches, true, nil
 	}
-	snapshot := overrideJSONSnapshot{root: gjson.ParseBytes(data), nodes: make(map[string]gjson.Result)}
-	lookup := func(path string) gjson.Result {
-		return snapshot.get(processNegativeIndex(data, path))
+	if snapshot.nodes == nil {
+		snapshot.root = ojson.GetBytesNoCopy(snapshot.data, "@this")
+		snapshot.nodes = make(map[string]ojson.Result)
+	}
+	doc := ojson.NewDoc(snapshot.data)
+	lookup := func(path string) ojson.Result {
+		return snapshot.get(processNegativeIndex(doc, path))
 	}
 	for _, path := range paths {
 		binding := wildcardBinding{anchor: anchorParts, concrete: relayparam.JSONPathSegments(path)}
@@ -138,7 +151,7 @@ func expandWildcardOperation(data []byte, contextJSON string, op ParamOperation)
 			continue
 		}
 		if transfer {
-			bound.To, err = resolveWildcardTarget(&snapshot, bound.To)
+			bound.To, err = resolveWildcardTarget(snapshot, bound.To)
 			if err != nil {
 				return nil, true, err
 			}

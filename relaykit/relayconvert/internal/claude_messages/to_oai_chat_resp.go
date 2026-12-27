@@ -6,11 +6,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/reasonmap"
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 type ClaudeResponseInfo struct {
@@ -470,18 +469,18 @@ func PatchClaudeMessageDeltaUsageData(data string, usage *dto.ClaudeUsage) strin
 	data = setMessageDeltaUsageInt(data, "usage.input_tokens", usage.InputTokens)
 	data = setMessageDeltaUsageInt(data, "usage.cache_read_input_tokens", usage.CacheReadInputTokens)
 	data = setMessageDeltaUsageInt(data, "usage.cache_creation_input_tokens", usage.CacheCreationInputTokens)
-	if usage.OutputTokensDetails != nil && !gjson.Get(data, "usage.output_tokens_details.thinking_tokens").Exists() {
+	if usage.OutputTokensDetails != nil && !ojson.Get(data, "usage.output_tokens_details.thinking_tokens").Exists() {
 		data = setMessageDeltaUsageInt(data, "usage.output_tokens_details.thinking_tokens", usage.GetThinkingTokens())
 	}
 
-	if usage.CacheCreation == nil || gjson.Get(data, "usage.cache_creation").IsObject() {
+	if usage.CacheCreation == nil || ojson.Get(data, "usage.cache_creation").IsObject() {
 		return data
 	}
 	cacheCreation, err := kitutil.Marshal(usage.CacheCreation)
 	if err != nil {
 		return data
 	}
-	patchedData, err := sjson.SetRaw(data, "usage.cache_creation", string(cacheCreation))
+	patchedData, err := ojson.SetRaw(data, "usage.cache_creation", string(cacheCreation))
 	if err != nil {
 		return data
 	}
@@ -493,12 +492,12 @@ func setMessageDeltaUsageInt(data string, path string, localValue int) string {
 		return data
 	}
 
-	upstreamValue := gjson.Get(data, path)
+	upstreamValue := ojson.Get(data, path)
 	if upstreamValue.Exists() && upstreamValue.Int() > 0 {
 		return data
 	}
 
-	patchedData, err := sjson.Set(data, path, localValue)
+	patchedData, err := ojson.Set(data, path, localValue)
 	if err != nil {
 		return data
 	}

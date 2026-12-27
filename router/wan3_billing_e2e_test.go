@@ -189,8 +189,8 @@ func testWan3ChannelBillingLifecycle(t *testing.T, historical bool, prefix strin
 		}
 		if prefix != "" {
 			invalid = append(invalid, []struct{ body, message string }{
-				{`{"model":"customer-unmapped","input":{"prompt":"reject"}}`, "unsupported Wan model: customer-unmapped"},
-				{`{"model":"customer-foreign","input":{"prompt":"reject"}}`, "unsupported Wan model: foreign-upstream"},
+				{`{"model":"customer-unmapped","input":{"prompt":"reject"}}`, "not served by this plugin"},
+				{`{"model":"customer-foreign","input":{"prompt":"reject"}}`, "not served by this plugin"},
 				{`{"model":"MiniMax-H3","input":{"prompt":"reject"}}`, "not served by this plugin"},
 			}...)
 		}
@@ -202,6 +202,7 @@ func testWan3ChannelBillingLifecycle(t *testing.T, historical bool, prefix strin
 			engine.ServeHTTP(recorder, request)
 			require.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
 			assert.Contains(t, recorder.Body.String(), tc.message)
+			assert.NotContains(t, recorder.Body.String(), "foreign-upstream")
 		}
 		assert.Empty(t, observedSubmits, "invalid mapped requests must never reach the provider")
 		assertWan3E2EBalances(t, user.Id, token.Id, initialQuota, 0, 0)

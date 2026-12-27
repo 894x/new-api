@@ -340,6 +340,8 @@ func TestStripeWebhookCreditsBeforeEventStorageRecovers(t *testing.T) {
 	})
 	setting.StripeApiSecret, setting.StripeWebhookSecret, setting.StripePriceId = "sk_test_example", "whsec_test", "price_example"
 	require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionOrder{}, &model.HookEndpoint{}, &model.HookEvent{}))
+	// A previous replica fixture may have observed the pre-migration schema.
+	require.NoError(t, model.DispatchTopUpHooks(t.Context()))
 	require.NoError(t, model.DB.Create(&model.HookEndpoint{ID: "pay", Enabled: true, TopUps: true, Filters: "{}"}).Error)
 	require.NoError(t, model.DB.Create(&model.User{Id: 1, Username: "event-test"}).Error)
 	require.NoError(t, model.DB.Create(&model.TopUp{TradeNo: "stripe-hook", UserId: 1, PaymentProvider: model.PaymentProviderStripe, Status: common.TopUpStatusPending, Money: 1}).Error)

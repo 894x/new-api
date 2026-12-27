@@ -73,6 +73,23 @@ func SetupLogger() {
 	}
 }
 
+// CloseLogFile releases the active rotation file and detaches both writers.
+func CloseLogFile() {
+	setupLogLock.Lock()
+	defer setupLogLock.Unlock()
+	currentLogPathMu.Lock()
+	defer currentLogPathMu.Unlock()
+	if currentLogFile == nil {
+		return
+	}
+	common.LogWriterMu.Lock()
+	defer common.LogWriterMu.Unlock()
+	gin.DefaultWriter, gin.DefaultErrorWriter = os.Stdout, os.Stderr
+	_ = currentLogFile.Close()
+	currentLogFile = nil
+	currentLogPath = ""
+}
+
 func LogInfo(ctx context.Context, msg string) {
 	logHelper(ctx, loggerINFO, msg)
 }

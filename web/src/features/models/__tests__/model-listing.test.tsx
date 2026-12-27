@@ -146,6 +146,9 @@ async function renderList(
     if (url === '/api/models/7') {
       return { data: { success: true, data: metadata } }
     }
+    if (url === '/api/option/model_pricing/issues') {
+      return { data: { success: true, data: [] } }
+    }
     if (url === '/api/option/model_pricing') {
       return {
         data: {

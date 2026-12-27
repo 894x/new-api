@@ -118,10 +118,14 @@ export function NavGroup({ title, items }: NavGroupProps) {
 /**
  * Navigation badge component
  */
-function NavBadge(props: { children: ReactNode; label?: string }) {
+function NavBadge(props: {
+  children: ReactNode
+  label?: string
+  warning?: boolean
+}) {
   return (
     <Badge
-      variant='secondary'
+      variant={props.warning ? 'warning' : 'secondary'}
       title={props.label}
       className='ms-auto min-w-5 shrink-0 rounded-full px-1.5 py-0 text-[11px] font-medium tabular-nums'
     >
@@ -130,7 +134,7 @@ function NavBadge(props: { children: ReactNode; label?: string }) {
   )
 }
 
-function NavCountBadge(props: { count: NavCount }) {
+function NavCountBadge(props: { count: NavCount; warning?: boolean }) {
   const { i18n } = useTranslation()
   const { data, isError } = useQuery({
     queryKey: props.count.queryKey,
@@ -146,7 +150,7 @@ function NavCountBadge(props: { count: NavCount }) {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const total = formatNumber(data, locale)
   return (
-    <NavBadge label={props.count.label}>
+    <NavBadge label={props.count.label} warning={props.warning}>
       <span className='sr-only'>
         ({props.count.label} {total})
       </span>
@@ -246,6 +250,9 @@ function SidebarMenuCollapsible({
                 <span className='min-w-0 flex-1 truncate'>{subItem.title}</span>
                 {subItem.badge && <NavBadge>{subItem.badge}</NavBadge>}
                 {subItem.count && <NavCountBadge count={subItem.count} />}
+                {subItem.warningCount && (
+                  <NavCountBadge count={subItem.warningCount} warning />
+                )}
               </SidebarMenuSubButton>
             </SidebarMenuSubItem>
           ))}
@@ -304,6 +311,9 @@ function SidebarMenuCollapsedDropdown({
                   <span className='ms-auto text-xs'>{sub.badge}</span>
                 )}
                 {sub.count && <NavCountBadge count={sub.count} />}
+                {sub.warningCount && (
+                  <NavCountBadge count={sub.warningCount} warning />
+                )}
               </DropdownMenuItem>
             ))}
           </DropdownMenuGroup>

@@ -37,6 +37,10 @@ import { channelsQueryKeys } from '@/features/channels/lib/channel-actions'
 import { listRoutingPools, routingPoolKeys } from '@/features/model-routing/api'
 import { getModels } from '@/features/models/api'
 import { modelsQueryKeys } from '@/features/models/lib/query-keys'
+import {
+  getModelPricingIssues,
+  MODEL_PRICING_ISSUES_QUERY_KEY,
+} from '@/features/system-settings/models/pricing-issues'
 import { sidebarListCountQuery } from '@/hooks/use-sidebar-list'
 import {
   ADMIN_PERMISSION_ACTIONS,
@@ -72,6 +76,19 @@ export function getAdminNavGroups(
       },
     }
   }
+  // Price warnings share the sidebar's lazy counts. Hidden links and
+  // users without pricing access must not start a request.
+  const pricingWarning: NavCount | undefined =
+    user.role === ROLE.SUPER_ADMIN
+      ? {
+          label: t('Price needs attention'),
+          queryKey: [...MODEL_PRICING_ISSUES_QUERY_KEY, 'sidebar', user.id],
+          queryFn: async () => {
+            const issues = await getModelPricingIssues()
+            return new Set(issues.map((issue) => issue.model_name)).size || null
+          },
+        }
+      : undefined
   const channels: NavCollapsible['items'] = [
     {
       title: t('Channels'),
@@ -88,6 +105,7 @@ export function getAdminNavGroups(
     {
       title: t('Models'),
       url: '/models/metadata',
+      warningCount: pricingWarning,
       icon: Box,
       count: {
         label: t('All models'),
@@ -183,7 +201,12 @@ export function getAdminNavGroups(
     icon: Server,
     items: [
       { title: t('System Info'), url: '/system-info', icon: ServerCog },
-      { title: t('Task Plugins'), url: '/task-plugins', icon: PlugZap },
+      {
+        title: t('Task Plugins'),
+        url: '/task-plugins',
+        icon: PlugZap,
+        warningCount: pricingWarning,
+      },
     ],
   })
   return [admin, getSystemSettingsNavGroup(t)]

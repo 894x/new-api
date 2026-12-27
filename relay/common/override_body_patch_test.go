@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	commonjson "github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/stretchr/testify/assert"
@@ -30,14 +31,15 @@ func TestWildcardWrappingMatchesSequentialOperations(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			input := []byte(tc.input)
 			op := ParamOperation{Mode: "move", From: tc.from, To: tc.to}
-			matches, expanded, err := expandWildcardOperation(input, "", op)
+			snapshot := overrideJSONSnapshot{data: input}
+			matches, expanded, err := snapshot.expandWildcardOperation("", op)
 			require.NoError(t, err)
 			require.True(t, expanded)
 			wantAudit := &paramOverrideAuditRecorder{}
-			want, err := applyOperations(input, matches, map[string]any{paramOverrideContextAuditRecorder: wantAudit})
+			want, err := applyOperations(ojson.NewDoc(input), matches, map[string]any{paramOverrideContextAuditRecorder: wantAudit})
 			require.NoError(t, err)
 			gotAudit := &paramOverrideAuditRecorder{}
-			got, err := applyOperations(input, []ParamOperation{op}, map[string]any{paramOverrideContextAuditRecorder: gotAudit})
+			got, err := applyOperations(ojson.NewDoc(input), []ParamOperation{op}, map[string]any{paramOverrideContextAuditRecorder: gotAudit})
 			require.NoError(t, err)
 			assert.Equal(t, string(want), string(got))
 			assert.Equal(t, wantAudit.lines, gotAudit.lines)
@@ -80,7 +82,7 @@ func TestWildcardConditionsKeepQueryValuePathsAndContext(t *testing.T) {
 			{Path: "request_path", Mode: "full", Value: "/v1/chat/completions"},
 		},
 	}}
-	got, err := applyOperations(input, operations, map[string]any{"request_path": "/v1/chat/completions"})
+	got, err := applyOperations(ojson.NewDoc(input), operations, map[string]any{"request_path": "/v1/chat/completions"})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"items":[{"name":"first","enabled":true,"actual":false,"expected":false,"selected":true},{"name":"second","actual":true,"expected":true}],"a.b":{"flag":false}}`, string(got))
 }
@@ -122,13 +124,31 @@ func TestRemoveDisabledFieldsPreservesRawValues(t *testing.T) {
 	}
 }
 
+func TestWildcardRulesObserveOnlyPrecedingWrites(t *testing.T) {
+	const body = `{"items":[{"image":"first"},{}]}`
+	input := []byte(body)
+	rules := []ParamOperation{
+		{Mode: "copy", From: "items.*.absent", To: "items.*.never"},
+		{Mode: "set", Path: "items.*.seen", Value: true, Conditions: []ConditionOperation{{Path: "items.*.image", Mode: "full", Value: "second"}}},
+		{Mode: "set", Path: "items.1.image", Value: "second"},
+		{Mode: "move", From: "items.*.image", To: "items.*.image.url"},
+		{Mode: "copy", From: "items.*.image.url", To: "items.*.original"},
+		{Mode: "delete", Path: "items.*.image"},
+		{Mode: "copy", From: "items.*.image", To: "items.*.stale"},
+	}
+	out, err := applyOperations(ojson.NewDoc(input), rules, nil)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"items":[{"original":"first"},{"original":"second"}]}`, string(out))
+	assert.Equal(t, body, string(input))
+}
+
 func TestWildcardRegexUsesEachItemsPattern(t *testing.T) {
 	input := []byte(`{"items":[{"name":"abc","pattern":"^a"},{"name":"abc","pattern":"^b"}]}`)
 	operations := []ParamOperation{{
 		Mode: "set", Path: "items.*.selected", Value: true,
 		Conditions: []ConditionOperation{{Path: "items.*.name", Mode: "regex", ValuePath: "items.*.pattern"}},
 	}}
-	got, err := applyOperations(input, operations, nil)
+	got, err := applyOperations(ojson.NewDoc(input), operations, nil)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"items":[{"name":"abc","pattern":"^a","selected":true},{"name":"abc","pattern":"^b"}]}`, string(got))
 }

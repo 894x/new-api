@@ -43,10 +43,12 @@ import {
   ApiKeysProvider,
   useApiKeys,
 } from '@/features/keys/components/api-keys-provider'
+import { invalidateModelPricing } from '@/features/model-pricing/api'
 import {
   RedemptionsProvider,
   useRedemptions,
 } from '@/features/redemption-codes/components/redemptions-provider'
+import { MODEL_PRICING_ISSUES_QUERY_KEY } from '@/features/system-settings/models/pricing-issues'
 import { api } from '@/lib/api'
 import { ROLE, type RoleValue } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
@@ -245,6 +247,9 @@ it('loads counts when expanded and distinguishes enabled channels from all chann
       status?: string
       include_channel_models?: boolean
     }
+    if (url === '/api/option/model_pricing/issues') {
+      return { data: { success: true, data: [] } }
+    }
     let total = 0
     if (url === '/api/channel') {
       total = params.status === 'enabled' ? 8 : 12
@@ -317,6 +322,17 @@ it('reformats the model count when the interface language changes', async () => 
 
 it('keeps the collapsed menu usable when one count fails and skips hidden modules', async () => {
   const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/option/model_pricing/issues') {
+      return {
+        data: {
+          success: true,
+          data: [
+            { model_name: 'shared-video', plugin_key: 'one' },
+            { model_name: 'shared-video', plugin_key: 'two' },
+          ],
+        },
+      }
+    }
     if (url === '/api/channel') {
       return { data: { success: false, data: { total: 0 } } }
     }
@@ -336,7 +352,52 @@ it('keeps the collapsed menu usable when one count fails and skips hidden module
     'href',
     '/channels'
   )
-  expect(get).toHaveBeenCalledTimes(2)
+  expect(await screen.findByTitle('Price needs attention')).toHaveTextContent(
+    '1'
+  )
+  expect(get).toHaveBeenCalledTimes(3)
+})
+
+it('refreshes deduplicated pricing warnings on the model and plugin links after pricing and plugin changes', async () => {
+  const client = new QueryClient()
+  let issues = [
+    { model_name: 'shared-video', plugin_key: 'one' },
+    { model_name: 'shared-video', plugin_key: 'two' },
+  ]
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data: url === '/api/option/model_pricing/issues' ? issues : { total: 3 },
+    },
+  }))
+  renderSettingsSidebar({ client })
+  const models = await screen.findByRole('button', {
+    name: 'Channels & Models',
+  })
+  expect(get).not.toHaveBeenCalled()
+  fireEvent.click(models)
+  expect(await screen.findByTitle('Price needs attention')).toHaveTextContent(
+    '1'
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'System Administration' }))
+  const plugins = await screen.findByRole('link', { name: /^Task Plugins/ })
+  expect(within(plugins).getByTitle('Price needs attention')).toHaveTextContent(
+    '1'
+  )
+  issues = [...issues, { model_name: 'image', plugin_key: 'one' }]
+  await act(() =>
+    client.invalidateQueries({ queryKey: MODEL_PRICING_ISSUES_QUERY_KEY })
+  )
+  await waitFor(() => {
+    const badges = screen.getAllByTitle('Price needs attention')
+    expect(badges).toHaveLength(2)
+    for (const badge of badges) expect(badge).toHaveTextContent('2')
+  })
+  issues = []
+  await act(() => invalidateModelPricing(client))
+  await waitFor(() =>
+    expect(screen.queryByTitle('Price needs attention')).toBeNull()
+  )
 })
 
 it('only requests model totals for an administrator without channel read access', async () => {

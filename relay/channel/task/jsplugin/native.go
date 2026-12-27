@@ -58,9 +58,11 @@ func (a *TaskAdaptor) nativeCompatibilityRoute(format, method string) (pluginrun
 	default:
 		return pluginruntime.Route{}, false
 	}
-	for _, route := range a.plugin.Meta.Routes {
-		if route.Path == path && route.Method == method {
-			return route, true
+	// A vendor path can acquire its plugin prefix at registration. Match
+	// both generated bindings and explicitly declared legacy addresses.
+	for _, binding := range pluginruntime.PluginRouteBindings(a.plugin) {
+		if binding.Route.Path == path && binding.Route.Method == method {
+			return binding.Route, true
 		}
 	}
 	return pluginruntime.Route{}, false

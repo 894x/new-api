@@ -5,9 +5,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/relaykit/relayparam"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 // A wildcard operation evaluates all conditions against the same input. Cache
@@ -15,11 +14,13 @@ import (
 // entire document. Results borrow from the immutable root string, never from
 // an output buffer that subsequent operations can modify.
 type overrideJSONSnapshot struct {
-	root  gjson.Result
-	nodes map[string]gjson.Result
+	data  []byte
+	paths *relayparam.JSONPathResolver
+	root  ojson.Result
+	nodes map[string]ojson.Result
 }
 
-func (s *overrideJSONSnapshot) get(path string) gjson.Result {
+func (s *overrideJSONSnapshot) get(path string) ojson.Result {
 	if value, ok := s.nodes[path]; ok {
 		return value
 	}
@@ -68,26 +69,25 @@ func wrapJSONValues(data []byte, operations []ParamOperation) ([]byte, bool) {
 		prefix, suffix []byte
 	}
 	wrappers := make([]wrapper, 0, len(operations))
-	// gjson.Get on a string returns views; GetBytes would copy each media
-	// value. Keep this immutable snapshot alive until the output is complete.
-	snapshot := string(data)
+	// The input stays immutable until the output is complete, so offsets
+	// and raw media values can borrow its bytes.
 	size := len(data)
 	for _, op := range operations {
-		source := gjson.Get(snapshot, op.From)
+		source := ojson.GetBytesNoCopy(data, op.From)
 		if !source.Exists() || source.Index <= 0 || source.Indexes != nil ||
 			source.Index+len(source.Raw) > len(data) ||
-			snapshot[source.Index:source.Index+len(source.Raw)] != source.Raw {
+			string(data[source.Index:source.Index+len(source.Raw)]) != source.Raw {
 			return data, false
 		}
 		path := strings.TrimPrefix(op.To, op.From+".")
-		// Ask sjson to construct the same wrapper as the sequential move, but
+		// Ask ojson to construct the same wrapper as the sequential move, but
 		// with a tiny placeholder instead of a potentially huge media value.
-		template, err := sjson.SetRawBytes([]byte(`{}`), path, []byte(`null`))
+		template, err := ojson.SetRawBytes([]byte(`{}`), path, []byte(`null`))
 		if err != nil {
 			// Let the sequential engine retain its original error and audit behavior.
 			return data, false
 		}
-		value := gjson.GetBytes(template, path)
+		value := ojson.GetBytes(template, path)
 		if value.Raw != "null" || value.Index <= 0 || value.Indexes != nil ||
 			value.Index+4 > len(template) || !bytes.Equal(template[value.Index:value.Index+4], []byte("null")) {
 			return data, false

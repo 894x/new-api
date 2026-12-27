@@ -79,6 +79,10 @@ const V1_METADATA_FIELDS = [
   "subject_reference",
 ];
 
+// MiniMax's /v1 status codes for the statuses the gateway answers with
+// (platform.minimax.io/docs/api-reference/errorcode). /v1 answers HTTP 200
+// with the code in base_resp.
+const V1_ERROR_CODES = { 400: 2013, 401: 1004, 403: 1004, 404: 2013, 413: 2013, 429: 1002 };
 export const meta = {
   apiVersion: 1,
   key: "hailuo",
@@ -89,7 +93,7 @@ export const meta = {
     en: "MiniMax Hailuo video generation (text-to-video, image-to-video, and MiniMax-H3 multimodal reference)",
     zh: "MiniMax 海螺视频生成（文生视频、图生视频、MiniMax-H3 多模态参考生视频）",
   },
-  version: "1.3.1",
+  version: "1.4.0",
   author: { name: "QuantumNous" },
   channelTypes: [35],
   models: [H3_MODEL].concat(V1_MODELS),
@@ -152,13 +156,18 @@ export const meta = {
     },
   ],
   // MiniMax request and response bodies, for clients and for a downstream New
-  // API gateway. The task id of a query is a path parameter on both versions,
-  // where MiniMax /v1 reads it from the query string.
+  // API gateway, at MiniMax's own paths; the gateway also serves each under
+  // /hailuo. The /v1 query reads the task id from the query string, as MiniMax
+  // does. /hailuo/v1/query/video_generation/:task_id is the address earlier
+  // gateways serve it at, which a downstream gateway polls.
   routes: [
-    { method: "POST", path: "/hailuo/v1/video_generation", type: "submit", decode: "createTask", render: "taskCreated", models: V1_MODELS },
+    { method: "POST", path: "/v1/video_generation", type: "submit", decode: "createTask", render: "taskCreated", models: V1_MODELS },
+    { method: "GET", path: "/v1/query/video_generation", type: "query", taskIdParam: "task_id", render: "taskStatus" },
     { method: "GET", path: "/hailuo/v1/query/video_generation/:task_id", type: "query", render: "taskStatus" },
-    { method: "POST", path: "/hailuo/v2/video_generation", type: "submit", decode: "createH3Task", render: "taskCreated", models: [H3_MODEL] },
-    { method: "GET", path: "/hailuo/v2/query/video_generation/:task_id", type: "query", render: "h3TaskStatus" },
+    // The video of a /v1 task, under the file id its query reports.
+    { method: "GET", path: "/v1/files/retrieve", type: "query", taskIdParam: "file_id", render: "fileRetrieve" },
+    { method: "POST", path: "/v2/video_generation", type: "submit", decode: "createH3Task", render: "taskCreated", models: [H3_MODEL] },
+    { method: "GET", path: "/v2/query/video_generation/:task_id", type: "query", render: "h3TaskStatus" },
   ],
   protocols: [{ name: "openai_responses", supports: ["stream", "sync", "background"] }, "openai_video"],
 };
@@ -321,7 +330,8 @@ function definedFields(source, keys) {
 }
 
 // On a New API channel the same plugin answers on another gateway, which
-// serves the MiniMax wire format only on the prefixed native routes.
+// serves the MiniMax wire format under /hailuo, the form every gateway release
+// serves.
 function viaGateway(ctx) {
   return Boolean(ctx.upstream && ctx.upstream.kind === "new_api");
 }
@@ -363,6 +373,28 @@ function outboundResolution(req, model) {
   if (metadata.resolution) return resolutionFor(metadata.resolution, model);
   if (req && req.size) return resolutionFor(req.size, model);
   return defaultResolution(model);
+}
+
+// The /v1 resolutions of a model and mode, the dearest last: first-and-last-frame
+// generation runs only on MiniMax-Hailuo-02 and without 512P, which only its
+// image-to-video renders (platform.minimax.io/docs/api-reference/video-generation-fl2v).
+// A model the plugin does not list may render any of them.
+function v1Resolutions(model, hasImage, hasLastFrame) {
+  if (!V1_MODELS.includes(model)) return ["512P", "720P", "768P", "1080P"];
+  if (!isModernHailuo(model)) return ["720P"];
+  if (model === "MiniMax-Hailuo-02" && hasImage && !hasLastFrame) return ["512P", "768P", "1080P"];
+  return ["768P", "1080P"];
+}
+
+// The resolution a native /v1 request is reserved for: its own when the model
+// renders it, the model's default when it names none, and otherwise the
+// model's dearest. The video's size settles it.
+function v1NativeResolution(model, body) {
+  const resolutions = v1Resolutions(model, hasHailuoImage({ metadata: body }, false), Boolean(body.last_frame_image));
+  const resolution = trimmed(body.resolution).toUpperCase();
+  if (resolutions.includes(resolution)) return resolution;
+  if ((body.resolution === undefined || body.resolution === null) && V1_MODELS.includes(model)) return defaultResolution(model);
+  return resolutions[resolutions.length - 1];
 }
 
 function hasHailuoImage(req, hasInputReferenceFile) {
@@ -411,7 +443,8 @@ function h3APIError(body) {
 }
 
 // Older T2V-01*/I2V-01*/S2V-01 official tables disagree on 1080P support (research: 未验证).
-// Keep those models permissive: duration 6 only, resolution optional.
+// Keep those models permissive: duration 6 only, resolution optional. A native
+// request leaves its resolution to MiniMax and passes none.
 function validateHailuoCombo(model, duration, resolution, hasImage) {
   if (isH3(model)) return;
   if (model === "MiniMax-Hailuo-2.3-Fast" && !hasImage) {
@@ -423,6 +456,7 @@ function validateHailuoCombo(model, duration, resolution, hasImage) {
   }
   const n = duration === undefined ? 6 : Number(duration);
   if (n !== 6 && n !== 10) throw new Error(model + " duration must be 6 or 10");
+  if (resolution === undefined) return;
   if (n === 10) {
     if (model === "MiniMax-Hailuo-02" && hasImage) {
       if (resolution !== "768P" && resolution !== "512P") throw new Error("MiniMax-Hailuo-02 duration 10 only allows resolution 768P or 512P");
@@ -485,29 +519,33 @@ function nativeBody(ctx) {
   if (!ctx.body || ctx.body.kind !== "json") throw new Error("JSON body required");
   const body = plainObject(ctx.body.value);
   if (!body) throw new Error("request body must be an object");
+  if (typeof body.model !== "string" || !body.model.trim()) throw new Error("model is required");
   return body;
 }
 
-// The decoders move the vendor fields to where the OpenAI-style requests carry
-// them, so buildSubmitRequest sends MiniMax the body the client sent.
+// MiniMax would call these back with its own task ids, which the gateway does
+// not hand out, so a native request carrying one is refused.
+function refuseCallback(body) {
+  if (body.callback_url !== undefined && body.callback_url !== null) throw new Error("callback_url is not supported; query the task instead");
+}
+
 export const native = {
+  // MiniMax's /v1 body, sent as is. The duration checks of the model the
+  // channel sends run when the request is built; MiniMax checks the rest.
   createTask: function (ctx) {
     const body = nativeBody(ctx);
-    const requestBody = Object.assign(definedFields(body, ["prompt", "duration", "resolution"]), {
-      model: body.model,
-      metadata: definedFields(body, V1_METADATA_FIELDS),
-    });
-    const hasImage = hasHailuoImage(requestBody, false);
-    const duration = requestBody.duration === undefined ? undefined : Number(requestBody.duration);
-    validateHailuoCombo(body.model, duration, outboundResolution(requestBody, body.model), hasImage);
-    return { kind: "submit", model: body.model, action: hasImage ? "image_to_video" : "text_to_video", requestBody: requestBody };
+    refuseCallback(body);
+    const action = hasHailuoImage({ metadata: body }, false) ? "image_to_video" : "text_to_video";
+    return { kind: "submit", model: body.model, action: action, requestBody: { model: body.model, vendorBody: body } };
   },
+  // Validate native H3 fields before the host reserves quota.
   createH3Task: function (ctx) {
     if (!ctx.body || ctx.body.kind !== "json" || !ctx.body.value || Array.isArray(ctx.body.value)) throw new Error("JSON object required");
     if (ctx.body.value.model !== "MiniMax-H3") throw new Error("MiniMax video V2 currently supports model MiniMax-H3");
+    refuseCallback(ctx.body.value);
     if (!Array.isArray(ctx.body.value.content)) throw new Error("content must be an array");
     const request = h3VideoRequest(Object.assign({}, ctx.body.value, { metadata: undefined }), "MiniMax-H3", true);
-    return { kind: "submit", model: "MiniMax-H3", requestBody: request, action: request.content.length > 1 ? "image_to_video" : "text_to_video" };
+    return { kind: "submit", model: "MiniMax-H3", requestBody: request, action: h3HasVisualContent(request.content) ? "image_to_video" : "text_to_video" };
   },
   // MiniMax answers /v1 with a base_resp envelope and /v2 with a bare task_id.
   taskCreated: function (ctx, task) {
@@ -520,18 +558,23 @@ export const native = {
   taskStatus: function (ctx, task) {
     const data = plainObject(task.data) || {};
     const output = Object.assign({}, data, { task_id: task.task_id });
+    // The client downloads the video through the gateway, whose
+    // /v1/files/retrieve takes the task id as the file id.
+    if (typeof output.file_id === "string" && trimmed(output.file_id)) output.file_id = task.task_id;
     if (task.status === "FAILURE") output.status = "Fail";
     else if (typeof data.status !== "string") output.status = task.status === "IN_PROGRESS" ? "Processing" : "Queueing";
     return output;
   },
+  // The /v2 query reply, {task: {...}}. Before the first poll the task holds
+  // the create reply, {task_id}, which is not part of it.
   h3TaskStatus: function (ctx, task) {
     const data = plainObject(task.data) || {};
     if (h3APIError(data)) return data;
     const current = h3QueryTask(data);
     const output = Object.assign({}, current || {}, { id: task.task_id });
     if (task.model) output.model = task.model;
-    if (!output.created_at) output.created_at = task.created_at;
-    if (!output.updated_at) output.updated_at = task.updated_at || task.created_at;
+    if (!output.created_at && task.created_at) output.created_at = task.created_at;
+    if (!output.updated_at && (task.updated_at || task.created_at)) output.updated_at = task.updated_at || task.created_at;
     if (task.status === "SUCCESS" && !output.content && task.result_url) output.content = { url: task.result_url };
     if (task.status === "SUCCESS") output.status = "succeeded";
     else if (task.status === "FAILURE" && output.status !== "failed" && output.status !== "cancelled") {
@@ -540,8 +583,19 @@ export const native = {
     } else if (!current) {
       output.status = task.status === "IN_PROGRESS" ? "running" : "queued";
     }
-    return Object.assign({}, data, { task: output });
+    return current ? Object.assign({}, data, { task: output }) : { task: output };
   },
+  // /v1/files/retrieve for the file id taskStatus reports: download_url is
+  // the gateway's own address for the video, which takes no credentials.
+  fileRetrieve: function (ctx, task) {
+    const video = (ctx.artifacts || {}).video;
+    if (!video || !trimmed((plainObject(task.data) || {}).file_id)) throw new Error("artifact_not_found");
+    const file = { file_id: task.task_id, filename: task.task_id + ".mp4", purpose: "video_generation", download_url: video.url };
+    if (Number(task.finished_at) > 0) file.created_at = Number(task.finished_at);
+    return { file: file, base_resp: { status_code: 0, status_msg: "success" } };
+  },
+  // /v2 answers with a typed error and the HTTP status; /v1 answers 200 with
+  // MiniMax's status code in base_resp.
   // Keep the V2 error envelope for native H3 clients. V1 uses base_resp.
   error: function (ctx, error) {
     if (ctx.model === H3_MODEL || (ctx.path || "").includes("/v2/")) {
@@ -565,7 +619,8 @@ export const native = {
       if (error.requestId) body.request_id = error.requestId;
       return body;
     }
-    return { base_resp: { status_code: error.httpStatus, status_msg: error.message } };
+    const code = V1_ERROR_CODES[error.httpStatus] || (error.httpStatus >= 500 ? 1013 : 1000);
+    return { __status: 200, __body: { base_resp: { status_code: code, status_msg: error.message } } };
   },
 };
 
@@ -583,22 +638,30 @@ export function buildSubmitRequest(ctx) {
     };
   }
   const metadata = taskMetadata(req);
-  if (meta.models.includes(model)) validateHailuoCombo(model, outboundDuration(req), outboundResolution(req, model), hasHailuoImage(req, false));
-  const body = Object.assign(
-    {
-      model: model,
-      prompt: req.prompt || undefined,
-      duration: outboundDuration(req),
-      resolution: outboundResolution(req, model),
-    },
-    definedFields(metadata, V1_METADATA_FIELDS)
-  );
+  let body;
+  if (req.vendorBody) {
+    const vendorBody = req.vendorBody;
+    const duration = vendorBody.duration === undefined || vendorBody.duration === null ? undefined : Number(vendorBody.duration);
+    validateHailuoCombo(model, duration, undefined, hasHailuoImage({ metadata: vendorBody }, false));
+    body = Object.assign({}, vendorBody, { model: model });
+  } else {
+    if (meta.models.includes(model)) validateHailuoCombo(model, outboundDuration(req), outboundResolution(req, model), hasHailuoImage(req, false));
+    body = Object.assign(
+      {
+        model: model,
+        prompt: req.prompt || undefined,
+        duration: outboundDuration(req),
+        resolution: outboundResolution(req, model),
+      },
+      definedFields(metadata, V1_METADATA_FIELDS)
+    );
+  }
   return {
     url: apiRoot(ctx) + "/v1/video_generation",
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json", Authorization: "Bearer " + ctx.apiKey },
     body: body,
-    action: hasHailuoImage(req, false) ? "image_to_video" : "text_to_video",
+    action: hasHailuoImage(req.vendorBody ? { metadata: req.vendorBody } : req, false) ? "image_to_video" : "text_to_video",
   };
 }
 
@@ -645,6 +708,8 @@ export function extractUsage(ctx) {
   if (ctx.usagePurpose === "billing_ratios") return null;
   const req = ctx.requestBody || {};
   const model = ctx.upstreamModel || req.model;
+  if (req.vendorBody)
+    return { seconds: outboundDuration(req.vendorBody), resolution: v1NativeResolution(model, req.vendorBody), input_images: 0, input_video_seconds: 0 };
   return { seconds: outboundDuration(req), resolution: outboundResolution(req, model), input_images: 0, input_video_seconds: 0 };
 }
 
@@ -958,6 +1023,7 @@ protocols.openai_video = {
     }
     const hasImage = hasHailuoImage(req, hasInputReferenceFile);
     const comboModel = ctx.upstreamModel || ctx.model;
+    delete req.vendorBody;
     if (comboModel === "MiniMax-H3") h3VideoRequest(req, comboModel, false);
     else if (meta.models.includes(comboModel)) validateHailuoCombo(comboModel, outboundDuration(req), outboundResolution(req, comboModel), hasImage);
     return {
