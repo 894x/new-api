@@ -81,6 +81,8 @@ func (m *memoryStorage) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if atomic.CompareAndSwapInt32(&m.closed, 0, 1) {
+		// Outstanding independent readers retain their own immutable views.
+		m.data, m.reader = nil, nil
 		DecrementMemoryBuffers(m.size)
 	}
 	return nil
@@ -303,6 +305,50 @@ func CreateBodyStorage(data []byte) (BodyStorage, error) {
 	return newMemoryStorage(data), nil
 }
 
+// Limit initial allocations even for a large declared Content-Length.
+// Grow towards the expected size in stages. A normal upload fills its final
+// buffer directly instead of joining a second collection of full-size chunks.
+func readRequestBody(reader io.Reader, contentLength, maxBytes int64) ([]byte, error) {
+	limited := io.LimitReader(reader, maxBytes+1)
+	if contentLength < 256<<10 || contentLength > maxBytes || int64(int(contentLength)) != contentLength {
+		return io.ReadAll(limited)
+	}
+	size := int(contentLength)
+	initial := size
+	for initial > 64<<10 {
+		initial = (initial-1)/4 + 1
+	}
+	data := make([]byte, 0, initial)
+	for len(data) < size {
+		if len(data) == cap(data) {
+			next := size
+			if len(data) <= size/4 {
+				next = len(data) * 4
+			}
+			buf := make([]byte, len(data), next)
+			copy(buf, data)
+			data = buf
+		}
+		n, err := limited.Read(data[len(data):cap(data)])
+		data = data[:len(data)+n]
+		if err == io.EOF {
+			return data, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	// A short declaration must not silently truncate input or hide errors.
+	rest, err := io.ReadAll(limited)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(rest)) > maxBytes-contentLength {
+		return nil, ErrRequestBodyTooLarge
+	}
+	return append(data, rest...), nil
+}
+
 // CreateBodyStorageFromReader 从 Reader 创建存储（用于大请求的流式处理）
 func CreateBodyStorageFromReader(reader io.Reader, contentLength int64, maxBytes int64) (BodyStorage, error) {
 	threshold := GetDiskCacheThresholdBytes()
@@ -326,7 +372,7 @@ func CreateBodyStorageFromReader(reader io.Reader, contentLength int64, maxBytes
 	}
 
 	// 使用内存读取
-	data, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
+	data, err := readRequestBody(reader, contentLength, maxBytes)
 	if err != nil {
 		return nil, err
 	}
