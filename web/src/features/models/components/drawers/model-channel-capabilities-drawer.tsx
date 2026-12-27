@@ -38,15 +38,23 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ChannelStatusFilter } from '@/features/channels/components/channel-status-filter'
 import { getChannelTypeLabel } from '@/features/channels/lib/channel-utils'
 import {
+  capabilityLabel,
   imageFormatLabels,
   inputConversionLabel,
 } from '@/features/channels/lib/parameter-capabilities'
 
 import { getModelChannelCapabilities } from '../../api'
 import { modelsQueryKeys } from '../../lib'
-import type { Model, ModelChannelCapability } from '../../types'
+import type {
+  Model,
+  ModelChannelCapability,
+  ModelParameterCapability,
+} from '../../types'
 
 const PARAMETER_OVERRIDE_MODE_LABELS: Record<string, string> = {
+  clamp: 'Clamp to range',
+  drop_invalid: 'Drop invalid values',
+  convert_media: 'Convert media',
   set: 'Set',
   delete: 'Delete',
   copy: 'Copy',
@@ -121,6 +129,14 @@ function CapabilityValue(props: {
   }
   if (props.capability.supported === true) parts.push(t('Supported'))
   if (props.capability.supported === false) parts.push(t('Unsupported'))
+  if (props.capability.required) parts.push(t('Required parameter'))
+  if (props.capability.non_empty) parts.push(t('Non-empty value'))
+  if (props.capability.participate_in_selection) {
+    parts.push(t('Use for channel selection'))
+  }
+  if (props.capability.selection_path) {
+    parts.push(`${t('Selection path')} · ${props.capability.selection_path}`)
+  }
   if (props.capability.min !== undefined) {
     parts.push(`${t('Minimum')}: ${props.capability.min}`)
   }
@@ -151,6 +167,12 @@ function formatOverrideValue(value: unknown, hiddenLabel: string): string {
 
 function ParameterOverrideRules(props: { channel: ModelChannelCapability }) {
   const { t } = useTranslation()
+  const mediaKinds = { image: t('Image'), video: t('Video'), audio: t('Audio') }
+  const mediaTargets: Record<string, string> = {
+    base64: 'Base64',
+    url: 'URL',
+    auto: t('Migrated video delivery'),
+  }
   const operations = props.channel.parameter_override_operations ?? []
   const legacyEntries = Object.entries(
     props.channel.parameter_override_legacy ?? {}
@@ -241,6 +263,24 @@ function ParameterOverrideRules(props: { channel: ModelChannelCapability }) {
                         <p className='font-mono break-all'>{operation.path}</p>
                       </div>
                     )}
+                    {operation.mode === 'convert_media' && operation.kind && (
+                      <div>
+                        <p className='text-muted-foreground'>
+                          {t('Media type')}
+                        </p>
+                        <p>{mediaKinds[operation.kind]}</p>
+                      </div>
+                    )}
+                    {operation.mode === 'convert_media' && operation.target && (
+                      <div>
+                        <p className='text-muted-foreground'>
+                          {t('Target format')}
+                        </p>
+                        <p>
+                          {mediaTargets[operation.target] ?? operation.target}
+                        </p>
+                      </div>
+                    )}
                     {operation.from && (
                       <div>
                         <p className='text-muted-foreground'>{t('Source')}</p>
@@ -312,11 +352,42 @@ function ParameterOverrideRules(props: { channel: ModelChannelCapability }) {
   )
 }
 
-function ChannelCapabilityCard(props: { channel: ModelChannelCapability }) {
+function CapabilityList(props: {
+  title: string
+  rules?: Record<string, ModelParameterCapability>
+}) {
   const { t } = useTranslation()
-  const parameterEntries = Object.entries(
-    props.channel.parameter_capabilities ?? {}
-  ).sort(([left], [right]) => left.localeCompare(right))
+  const entries = Object.entries(props.rules ?? {}).sort(([left], [right]) =>
+    left.localeCompare(right)
+  )
+  return (
+    <div className='flex min-w-0 flex-col gap-2'>
+      <p className='text-sm font-medium'>{props.title}</p>
+      {!entries.length && (
+        <p className='text-muted-foreground text-sm'>{t('Not configured')}</p>
+      )}
+      {entries.map(([parameter, capability]) => (
+        <div
+          key={parameter}
+          className='rounded-md border p-3 text-sm break-all'
+        >
+          <p className='font-mono font-medium' title={parameter}>
+            {capabilityLabel(parameter, t)}
+          </p>
+          <p className='text-muted-foreground mt-1 text-xs'>
+            <CapabilityValue capability={capability} />
+          </p>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function ChannelCapabilityCard(props: {
+  channel: ModelChannelCapability
+  publicRules?: Record<string, ModelParameterCapability>
+}) {
+  const { t } = useTranslation()
 
   return (
     <section className='flex flex-col gap-4 rounded-lg border p-4'>
@@ -395,26 +466,29 @@ function ChannelCapabilityCard(props: { channel: ModelChannelCapability }) {
 
       <Separator />
 
-      <div className='grid gap-4'>
-        <div className='flex flex-col gap-2'>
-          <p className='text-sm font-medium'>{t('Parameter capabilities')}</p>
-          {props.channel.parameter_capabilities_configured ? (
-            <div className='flex flex-col gap-2'>
-              {parameterEntries.map(([parameter, capability]) => (
-                <div key={parameter} className='rounded-md border p-3 text-sm'>
-                  <p className='font-mono font-medium'>{parameter}</p>
-                  <p className='text-muted-foreground mt-1 text-xs'>
-                    <CapabilityValue capability={capability} />
-                  </p>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className='text-muted-foreground text-sm'>
-              {t('Not configured')}
-            </p>
-          )}
-        </div>
+      <div
+        className={
+          props.publicRules ? 'grid gap-4 md:grid-cols-2' : 'grid gap-4'
+        }
+      >
+        {props.publicRules && (
+          <CapabilityList
+            title={t('Public admission')}
+            rules={props.publicRules}
+          />
+        )}
+        <CapabilityList
+          title={
+            props.publicRules
+              ? t('Channel constraints')
+              : t('Parameter capabilities')
+          }
+          rules={
+            props.channel.parameter_capabilities_configured
+              ? props.channel.parameter_capabilities
+              : undefined
+          }
+        />
       </div>
 
       <Separator />
@@ -436,6 +510,11 @@ export function ModelChannelCapabilitiesDrawer(
     enabled: props.open && modelName !== '',
   })
   const channels = capabilityQuery.data?.data?.channels ?? []
+  const policy = capabilityQuery.data?.data
+  const publicRules =
+    policy?.policy_version === 2
+      ? (policy.public_parameter_capabilities ?? {})
+      : undefined
   const enabledChannelCount = channels.filter(
     (channel) => channel.channel_status === 1
   ).length
@@ -482,6 +561,16 @@ export function ModelChannelCapabilitiesDrawer(
 
           {!capabilityQuery.isLoading && !capabilityQuery.isError && (
             <>
+              {publicRules && (
+                <Badge variant='outline'>{t('Parameter policy V2')}</Badge>
+              )}
+              {policy?.media_mode === 'support_only' && (
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'Image and video support is checked before channel selection.'
+                  )}
+                </p>
+              )}
               <div className='grid gap-3 sm:grid-cols-3'>
                 <div className='rounded-lg border p-3'>
                   <p className='text-muted-foreground text-xs'>
@@ -532,6 +621,7 @@ export function ModelChannelCapabilitiesDrawer(
                     <ChannelCapabilityCard
                       key={channel.channel_id}
                       channel={channel}
+                      publicRules={publicRules}
                     />
                   ))}
                 </div>

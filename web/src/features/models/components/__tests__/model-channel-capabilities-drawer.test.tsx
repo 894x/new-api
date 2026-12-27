@@ -61,7 +61,7 @@ const model: Model = {
   name_rule: 0,
 }
 
-function installCapabilityFixture(): void {
+function installCapabilityFixture(version2 = false): void {
   apiClient.get = async (url, config) => {
     expect(url).toBe('/api/channel/model-capabilities')
     expect(config?.params).toEqual({ model: 'public-model' })
@@ -70,6 +70,15 @@ function installCapabilityFixture(): void {
         success: true,
         data: {
           model: 'public-model',
+          ...(version2 && {
+            policy_version: 2,
+            media_mode: 'support_only',
+            public_parameter_capabilities: {
+              '$request.image_input': { supported: true },
+              tools: { supported: false },
+              verbosity: { required: true },
+            },
+          }),
           channels: [
             {
               channel_id: 6201,
@@ -92,6 +101,9 @@ function installCapabilityFixture(): void {
               endpoint_types: ['openai', 'openai-response'],
               parameter_capabilities_configured: true,
               parameter_capabilities: {
+                ...(version2 && {
+                  '$request.video_input': { supported: false },
+                }),
                 temperature: {
                   supported: true,
                   max: 1,
@@ -110,6 +122,20 @@ function installCapabilityFixture(): void {
                 temperature: 0.2,
               },
               parameter_override_operations: [
+                ...(version2
+                  ? [
+                      {
+                        order: 2,
+                        mode: 'convert_media',
+                        path: 'vendor.video_url',
+                        kind: 'video',
+                        target: 'auto',
+                        keep_origin: false,
+                        logic: 'AND',
+                        conditions: [],
+                      },
+                    ]
+                  : []),
                 {
                   order: 1,
                   description: 'cap output length',
@@ -207,6 +233,30 @@ describe('model channel capabilities drawer', () => {
       'aria-pressed',
       'true'
     )
+  })
+
+  test('separates public admission from each vendor in the V2 matrix', async () => {
+    installCapabilityFixture(true)
+    renderWithProviders(
+      <ModelChannelCapabilitiesDrawer
+        open
+        onOpenChange={() => undefined}
+        model={model}
+      />
+    )
+    expect(await screen.findByText('Parameter policy V2')).toBeInTheDocument()
+    expect(screen.getByText('Public admission')).toBeInTheDocument()
+    expect(screen.getByText('Required parameter')).toBeInTheDocument()
+    expect(screen.getByText('Channel constraints')).toBeInTheDocument()
+    expect(screen.getByText('Image input').parentElement).toHaveTextContent(
+      'Supported'
+    )
+    expect(screen.getByText('Video input').parentElement).toHaveTextContent(
+      'Unsupported'
+    )
+    expect(screen.getByText('Migrated video delivery')).toBeInTheDocument()
+    expect(screen.getByText('Video')).toBeInTheDocument()
+    expect(screen.getByText('tools')).toBeInTheDocument()
   })
 
   test('shows routing, mapping, groups, endpoints, effective capabilities, and unknown configuration states', async () => {

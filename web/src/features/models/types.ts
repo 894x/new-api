@@ -37,6 +37,10 @@ export interface ModelParameterCapability {
   accepted_formats?: ParameterCapability['accepted_formats']
   transform?: ParameterCapability['transform']
   supported?: boolean
+  required?: boolean
+  non_empty?: boolean
+  participate_in_selection?: boolean
+  selection_path?: string
   min?: number
   max?: number
   allowed_values?: string[]
@@ -53,6 +57,8 @@ export interface ModelChannelParameterOverrideCondition {
 }
 
 export interface ModelChannelParameterOverrideOperation {
+  kind?: 'image' | 'audio' | 'video'
+  target?: string
   order: number
   description?: string
   path?: string
@@ -92,7 +98,10 @@ export interface ModelChannelCapability {
 }
 
 export interface ModelChannelCapabilities {
+  media_mode?: 'support_only'
   model: string
+  policy_version?: number
+  public_parameter_capabilities?: Record<string, ModelParameterCapability>
   channels: ModelChannelCapability[]
 }
 

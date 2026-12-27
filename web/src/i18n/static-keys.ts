@@ -19,10 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
-  // V2 migration findings and operation labels.
+  // V2 migration findings, audit events and operation labels.
   'Drop invalid values',
   'Convert media',
   'Convert audio',
+  'Published parameter policies for {{model}}',
+  'Rolled back parameter policies for {{model}}',
   'No reachable channels were found.',
   'Sensitive policy values were omitted.',
   'This policy version cannot be migrated.',

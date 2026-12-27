@@ -19,11 +19,38 @@ For commercial licensing, please contact support@quantumnous.com
 import assert from 'node:assert/strict'
 
 import { createInstance } from 'i18next'
-import { describe, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
 
 import en from '@/i18n/locales/en.json'
 
 import { parseAuditChangedFields, renderAuditContent } from '../format'
+
+test('policy release audits identify the model without rendering internal revision details', async () => {
+  const i18n = createInstance()
+  await i18n.init({ lng: 'en', resources: { en } })
+  for (const [action, expected] of [
+    [
+      'model.parameter_policy.publish',
+      'Published parameter policies for public-model',
+    ],
+    [
+      'model.parameter_policy.rollback',
+      'Rolled back parameter policies for public-model',
+    ],
+  ] as const) {
+    expect(
+      renderAuditContent(
+        {
+          op: {
+            action,
+            params: { model: 'public-model', revision: 'internal-revision' },
+          },
+        },
+        i18n.t.bind(i18n)
+      )
+    ).toBe(expected)
+  }
+})
 
 describe('asset library audit content', () => {
   test('normalizes current and legacy changed field descriptors', () => {

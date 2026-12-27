@@ -619,6 +619,10 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'model.update': 'Updated a model',
   'model.delete': 'Deleted a model',
   'model.sync_upstream': 'Synced upstream models',
+  'model.parameter_policy.publish':
+    'Published parameter policies for {{model}}',
+  'model.parameter_policy.rollback':
+    'Rolled back parameter policies for {{model}}',
   // Deployments
   'deployment.create': 'Created a deployment',
   'deployment.update': 'Updated a deployment',
