@@ -213,6 +213,8 @@ func InitDB() (err error) {
 		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
 
 		if !common.IsMasterNode {
+			// During rolling upgrades the master may not have added the order marker yet.
+			legacyTopUpSchema.Store(!topUpMarkerAvailable(DB))
 			// Only the master node migrates. A node that cannot read the deadline
 			// keeps rejecting legacy access tokens instead of refusing to start.
 			if err := EnsureLegacyAccessTokenRetireAt(common.GetTimestamp()); err != nil {
@@ -225,6 +227,9 @@ func InitDB() (err error) {
 		}
 		common.SysLog(common.LogText("database migration started"))
 		err = migrateDB()
+		if err == nil {
+			legacyTopUpSchema.Store(false)
+		}
 		return err
 	} else {
 		common.FatalLog(err)
@@ -381,6 +386,9 @@ func migrateDB() error {
 		&Log{},
 		&Midjourney{},
 		&TopUp{},
+		&HookEndpoint{},
+		&HookEvent{},
+		&HookDelivery{},
 		&QuotaData{},
 		&Task{},
 		&TaskPlugin{},

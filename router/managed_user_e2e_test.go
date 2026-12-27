@@ -450,3 +450,98 @@ func TestManagedUserPermissionsEndToEnd(t *testing.T) {
 	require.Equal(t, http.StatusOK, status)
 	assert.ElementsMatch(t, []int{childA.Id, childB.Id, legacy.Id}, itemIDs(t, pageItems(t, response), "user_id"))
 }
+
+func TestEventHookRootManagement(t *testing.T) {
+	t.Setenv("CRYPTO_SECRET", "hook-test-encryption-key-012345678901234")
+	f := setupManagedUserE2E(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.AuditLog{}, &model.HookEndpoint{}, &model.HookEvent{}, &model.HookDelivery{}))
+	const path = "/api/event-hooks/"
+	for _, user := range []int{0, f.unprivileged.Id} {
+		for _, method := range []string{http.MethodGet, http.MethodPut} {
+			status, _ := f.request(t, method, path, user, nil)
+			assert.Contains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, status)
+		}
+	}
+	secure := common.SessionCookieSecure
+	t.Cleanup(func() { common.SessionCookieSecure = secure })
+	common.SessionCookieSecure = true
+	status, _ := f.request(t, http.MethodPut, path, f.root.Id, nil, map[string]string{"Origin": "https://untrusted.example"})
+	assert.Equal(t, http.StatusForbidden, status)
+	common.SessionCookieSecure = false
+	payload := map[string]any{"name": "Payments", "url": "https://127.0.0.1/private", "enabled": true, "topups": true}
+	_, result := f.request(t, http.MethodPut, path, f.root.Id, payload)
+	require.Equal(t, false, result["success"])
+	payload["url"] = "https://1.1.1.1/private?token=test"
+	_, result = f.request(t, http.MethodPut, path, f.root.Id, payload)
+	require.Equal(t, true, result["success"], result["message"])
+	saved := result["data"].(map[string]any)
+	id := saved["id"].(string)
+	key := saved["secret"].(string)
+	require.NotEmpty(t, key)
+	_, result = f.request(t, http.MethodGet, path, f.root.Id, nil)
+	raw, err := common.Marshal(result)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), key)
+	assert.NotContains(t, string(raw), "private")
+	require.NoError(t, model.DB.Create(&model.HookDelivery{EndpointID: id, Revision: 1, Type: model.HookTopUp, EventID: "evt_paid", Status: "pending"}).Error)
+	payload["url"] = ""
+	payload["version"] = 1
+	payload["errors"] = true
+	payload["filters"] = map[string]any{"status_codes": []int{429, 503}}
+	_, result = f.request(t, http.MethodPost, path+id, f.root.Id, payload)
+	require.Equal(t, true, result["success"])
+	var paid model.HookDelivery
+	require.NoError(t, model.DB.First(&paid).Error)
+	assert.Equal(t, "pending", paid.Status)
+	var endpoint model.HookEndpoint
+	require.NoError(t, model.DB.Where("id = ?", id).First(&endpoint).Error)
+	assert.Equal(t, paid.Revision, endpoint.Revision)
+	payload["url"] = ""
+	pay := func(ref string) {
+		require.NoError(t, model.DB.Create(&model.TopUp{UserId: f.root.Id, TradeNo: ref, PaymentProvider: model.PaymentProviderEpay, Status: common.TopUpStatusPending, CreditedQuota: 10}).Error)
+		_, err := model.RechargeEpay(ref, "alipay", "")
+		require.NoError(t, err)
+	}
+	pay("before-pause")
+	payload["version"] = 2
+	payload["enabled"] = false
+	_, result = f.request(t, http.MethodPost, path+id, f.root.Id, payload)
+	require.Equal(t, true, result["success"])
+	_, result = f.request(t, http.MethodPost, path+id, f.root.Id, payload)
+	assert.Equal(t, false, result["success"])
+	pay("during-pause")
+	payload["enabled"] = true
+	payload["version"] = 3
+	_, result = f.request(t, http.MethodPost, path+id, f.root.Id, payload)
+	require.Equal(t, true, result["success"])
+	pay("after-resume")
+	require.NoError(t, model.DispatchTopUpHooks(t.Context()))
+	var events []model.HookEvent
+	require.NoError(t, model.DB.Order("order_id").Find(&events).Error)
+	require.Len(t, events, 2)
+	assert.Contains(t, events[0].Payload, "before-pause")
+	assert.Contains(t, events[1].Payload, "after-resume")
+	// Configuration damage must be visible and repairable without discarding previous receipts.
+	require.NoError(t, model.DB.Model(&model.HookEndpoint{}).Where("id = ?", id).Update("filters", "{").Error)
+	pay("during-repair")
+	require.Error(t, model.DispatchTopUpHooks(t.Context()))
+	_, result = f.request(t, http.MethodGet, path, f.root.Id, nil)
+	require.Equal(t, true, result["success"])
+	entry := result["data"].([]any)[0].(map[string]any)
+	assert.Equal(t, true, entry["invalid_filters"])
+	payload["version"] = 4
+	_, result = f.request(t, http.MethodPost, path+id, f.root.Id, payload)
+	require.Equal(t, true, result["success"])
+	require.NoError(t, model.DB.Table("top_ups").Where("trade_no = ?", "during-repair").Update("hook_retry_at", 0).Error)
+	require.NoError(t, model.DispatchTopUpHooks(t.Context()))
+	require.NoError(t, model.DB.Order("order_id").Find(&events).Error)
+	require.Len(t, events, 3)
+	assert.Contains(t, events[2].Payload, "during-repair")
+	_, result = f.request(t, http.MethodPost, path+id+"/rotate", f.root.Id, nil)
+	require.Equal(t, true, result["success"])
+	assert.NotEqual(t, key, result["data"].(map[string]any)["secret"])
+	_, result = f.request(t, http.MethodDelete, path+id, f.root.Id, nil)
+	require.Equal(t, true, result["success"])
+	_, result = f.request(t, http.MethodGet, path, f.root.Id, nil)
+	assert.Empty(t, result["data"])
+}

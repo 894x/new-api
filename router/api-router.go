@@ -293,6 +293,16 @@ func SetApiRouter(router *gin.Engine) {
 			customOAuthRoute.PUT("/:id", controller.UpdateCustomOAuthProvider)
 			customOAuthRoute.DELETE("/:id", controller.DeleteCustomOAuthProvider)
 		}
+		eventHooks := apiRouter.Group("/event-hooks", middleware.RootAuth(), middleware.DisableCache())
+		eventHooks.GET("/", controller.ListEventHooks)
+		eventHooks.PUT("/", middleware.SessionCookieOriginGuard(), controller.SaveEventHook)
+		eventHooks.POST("/:id", middleware.SessionCookieOriginGuard(), controller.SaveEventHook)
+		eventHooks.DELETE("/:id", middleware.SessionCookieOriginGuard(), controller.DeleteEventHook)
+		eventHooks.POST("/:id/test", middleware.SessionCookieOriginGuard(), middleware.CriticalRateLimit(), controller.TestEventHook)
+		eventHooks.POST("/:id/rotate", middleware.SessionCookieOriginGuard(), middleware.CriticalRateLimit(), controller.RotateEventHook)
+		eventHooks.GET("/deliveries", controller.ListHookDeliveries)
+		eventHooks.POST("/deliveries/:id/replay", middleware.SessionCookieOriginGuard(), controller.ReplayHookDelivery)
+
 		// WeCom channel alert bot management (root only)
 		wecomBotRoute := apiRouter.Group("/wecom-bot")
 		wecomBotRoute.Use(middleware.RootAuth())

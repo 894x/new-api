@@ -26,6 +26,12 @@ type TopUp struct {
 	CreateTime            int64   `json:"create_time"`
 	CompleteTime          int64   `json:"complete_time"`
 	Status                string  `json:"status"`
+	// These fields are written only by online settlement and the dispatcher.
+	// Ordinary creates, manual completions and subscription rows leave them alone.
+	HookPaidMinor int64  `gorm:"->" json:"-"`
+	HookCurrency  string `gorm:"->;size:3" json:"-"`
+	HookPendingAt int64  `gorm:"->;index:idx_topup_hook_pending" json:"-"`
+	HookRetryAt   int64  `gorm:"->" json:"-"`
 }
 
 const (
@@ -223,12 +229,7 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 		if quotaErr != nil || quotaToAdd <= 0 {
 			return ErrInvalidTopUpQuota
 		}
-		topUp.CompleteTime = common.GetTimestamp()
-		topUp.Status = common.TopUpStatusSuccess
-		if err := tx.Save(topUp).Error; err != nil {
-			return err
-		}
-		return creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil)
+		return creditOnlineTopUp(tx, topUp, quotaToAdd, nil, TopUpReceipt{})
 	})
 	if err != nil {
 		if !errors.Is(err, ErrTopUpNotFound) && !errors.Is(err, ErrPaymentMethodMismatch) && !errors.Is(err, ErrTopUpStatusInvalid) {
@@ -296,12 +297,7 @@ func RechargeWechatPay(tradeNo string, paidAmountCents int64, providerTransactio
 		}
 
 		topUp.ProviderTransactionId = providerTransactionId
-		topUp.CompleteTime = common.GetTimestamp()
-		topUp.Status = common.TopUpStatusSuccess
-		if err := tx.Save(topUp).Error; err != nil {
-			return err
-		}
-		return creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil)
+		return creditOnlineTopUp(tx, topUp, quotaToAdd, nil, TopUpReceipt{AmountMinor: paidAmountCents, Currency: "CNY"})
 	})
 	if err != nil {
 		if !errors.Is(err, ErrTopUpNotFound) &&
@@ -325,7 +321,11 @@ func RechargeWechatPay(tradeNo string, paidAmountCents int64, providerTransactio
 	return false, nil
 }
 
-func Recharge(referenceId string, customerId string, callerIp string) (err error) {
+func Recharge(referenceId string, customerId string, callerIp string) error {
+	return RechargeStripeWithReceipt(referenceId, customerId, callerIp, TopUpReceipt{})
+}
+
+func RechargeStripeWithReceipt(referenceId string, customerId string, callerIp string, receipt TopUpReceipt) (err error) {
 	if referenceId == "" {
 		return errors.New("payment order number not provided")
 	}
@@ -352,22 +352,15 @@ func Recharge(referenceId string, customerId string, callerIp string) (err error
 			return errors.New("invalid top-up order status")
 		}
 
-		topUp.CompleteTime = common.GetTimestamp()
-		topUp.Status = common.TopUpStatusSuccess
-		err = tx.Save(topUp).Error
-		if err != nil {
-			return err
-		}
-
 		quota, err = common.WalletQuotaFromDecimalStrict(
 			decimal.NewFromFloat(topUp.Money).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
 		)
 		if err != nil || quota <= 0 {
 			return ErrInvalidTopUpQuota
 		}
-		return creditTopUpQuota(tx, topUp.UserId, quota, map[string]any{
+		return creditOnlineTopUp(tx, topUp, quota, map[string]any{
 			"stripe_customer": customerId,
-		})
+		}, receipt)
 	})
 
 	if err != nil {
@@ -645,7 +638,11 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 	RecordTopupLog(userId, common.NewMessage("Administrator completed the order, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"quota": logger.FormatQuota(quotaToAdd), "amount": fmt.Sprintf("%f", payMoney)}), callerIp, paymentMethod, "admin")
 	return nil
 }
-func RechargeCreem(referenceId string, customerEmail string, customerName string, callerIp string) (err error) {
+func RechargeCreem(referenceId string, customerEmail string, customerName string, callerIp string) error {
+	return RechargeCreemWithReceipt(referenceId, customerEmail, customerName, callerIp, TopUpReceipt{})
+}
+
+func RechargeCreemWithReceipt(referenceId string, customerEmail string, customerName string, callerIp string, receipt TopUpReceipt) (err error) {
 	if referenceId == "" {
 		return errors.New("payment order number not provided")
 	}
@@ -672,13 +669,6 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 			return errors.New("invalid top-up order status")
 		}
 
-		topUp.CompleteTime = common.GetTimestamp()
-		topUp.Status = common.TopUpStatusSuccess
-		err = tx.Save(topUp).Error
-		if err != nil {
-			return err
-		}
-
 		// Creem 直接使用 Amount 作为充值额度（整数）
 		quota, err = common.WalletQuotaFromDecimalStrict(decimal.NewFromInt(topUp.Amount))
 		if err != nil || quota <= 0 {
@@ -703,7 +693,7 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 			}
 		}
 
-		return creditTopUpQuota(tx, topUp.UserId, quota, updateFields)
+		return creditOnlineTopUp(tx, topUp, quota, updateFields, receipt)
 	})
 
 	if err != nil {
@@ -757,13 +747,7 @@ func RechargeWaffo(tradeNo string, callerIp string) (err error) {
 			return ErrInvalidTopUpQuota
 		}
 
-		topUp.CompleteTime = common.GetTimestamp()
-		topUp.Status = common.TopUpStatusSuccess
-		if err := tx.Save(topUp).Error; err != nil {
-			return err
-		}
-
-		return creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil)
+		return creditOnlineTopUp(tx, topUp, quotaToAdd, nil, TopUpReceipt{})
 	})
 
 	if err != nil {
@@ -818,13 +802,7 @@ func RechargeWaffoPancake(tradeNo string) (err error) {
 			return ErrInvalidTopUpQuota
 		}
 
-		topUp.CompleteTime = common.GetTimestamp()
-		topUp.Status = common.TopUpStatusSuccess
-		if err := tx.Save(topUp).Error; err != nil {
-			return err
-		}
-
-		return creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil)
+		return creditOnlineTopUp(tx, topUp, quotaToAdd, nil, TopUpReceipt{})
 	})
 
 	if err != nil {

@@ -138,6 +138,7 @@ func main() {
 	// Report this process as a system instance so the System Info page can show
 	// all currently alive nodes in multi-instance deployments.
 	service.StartSystemInstanceReporter()
+	stopEventHooks := service.StartEventHooks()
 	service.StartRequestCaptureStorage()
 	service.StartChannelTrafficMonitoring()
 
@@ -246,6 +247,9 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		common.SysError(common.LogText("server forced to shutdown: %v", err))
 	}
+	hookFlushContext, hookFlushCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	stopEventHooks(hookFlushContext)
+	hookFlushCancel()
 	captureFlushContext, captureFlushCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	service.StopRequestCaptureStorage(captureFlushContext)
 	captureFlushCancel()

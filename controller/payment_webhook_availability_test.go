@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Calcium-Ion/go-epay/epay"
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -15,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/stripe/stripe-go/v81/webhook"
 )
 
 func confirmPaymentComplianceForTest(t *testing.T) {
@@ -327,4 +330,48 @@ func TestEpayCallbacksVerifyBeforeSettlement(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestStripeWebhookCreditsBeforeEventStorageRecovers(t *testing.T) {
+	setupWechatPayControllerTest(t)
+	apiKey, secret, price := setting.StripeApiSecret, setting.StripeWebhookSecret, setting.StripePriceId
+	t.Cleanup(func() {
+		setting.StripeApiSecret, setting.StripeWebhookSecret, setting.StripePriceId = apiKey, secret, price
+	})
+	setting.StripeApiSecret, setting.StripeWebhookSecret, setting.StripePriceId = "sk_test_example", "whsec_test", "price_example"
+	require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionOrder{}, &model.HookEndpoint{}, &model.HookEvent{}))
+	require.NoError(t, model.DB.Create(&model.HookEndpoint{ID: "pay", Enabled: true, TopUps: true, Filters: "{}"}).Error)
+	require.NoError(t, model.DB.Create(&model.User{Id: 1, Username: "event-test"}).Error)
+	require.NoError(t, model.DB.Create(&model.TopUp{TradeNo: "stripe-hook", UserId: 1, PaymentProvider: model.PaymentProviderStripe, Status: common.TopUpStatusPending, Money: 1}).Error)
+	signed := webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Secret: setting.StripeWebhookSecret, Payload: []byte(`{"type":"checkout.session.completed","data":{"object":{"status":"complete","payment_status":"paid","client_reference_id":"stripe-hook","currency":"usd","amount_total":125}}}`)})
+	engine := gin.New()
+	engine.POST("/stripe", StripeWebhook)
+	for i := range 2 {
+		req := httptest.NewRequest(http.MethodPost, "/stripe", bytes.NewReader(signed.Payload))
+		req.Header.Set("Stripe-Signature", signed.Header)
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		saved := model.GetTopUpByTradeNo("stripe-hook")
+		require.NotNil(t, saved)
+		require.Equal(t, common.TopUpStatusSuccess, saved.Status)
+		require.Positive(t, saved.HookPendingAt)
+		if i == 0 {
+			require.Error(t, model.DispatchTopUpHooks(t.Context()))
+			require.NoError(t, model.DB.AutoMigrate(&model.HookDelivery{}))
+			// Advance the retry deadline without waiting for the background ticker.
+			require.NoError(t, model.DB.Table("top_ups").Where("id = ?", saved.Id).Update("hook_retry_at", 0).Error)
+		}
+	}
+	require.NoError(t, model.DispatchTopUpHooks(t.Context()))
+	require.NoError(t, model.DispatchTopUpHooks(t.Context()))
+	require.Zero(t, model.GetTopUpByTradeNo("stripe-hook").HookPendingAt)
+	var events []model.HookEvent
+	require.NoError(t, model.DB.Find(&events).Error)
+	require.Len(t, events, 1)
+	assert.Contains(t, events[0].Payload, `"paid_amount_minor":125`)
+	assert.Contains(t, events[0].Payload, `"currency":"USD"`)
+	var user model.User
+	require.NoError(t, model.DB.First(&user, 1).Error)
+	assert.Equal(t, 500000, user.Quota)
 }

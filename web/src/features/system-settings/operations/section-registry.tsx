@@ -28,12 +28,14 @@ import {
   ScrollText,
   ServerCog,
   Settings2,
+  Webhook,
 } from '@/components/icons'
 
 import { SystemBehaviorSection } from '../general/system-behavior-section'
 import { TemporaryMediaSection } from '../general/temporary-media-section'
 import { BalancePatrolSettingsSection } from '../integrations/balance-patrol-settings-section'
 import { EmailSettingsSection } from '../integrations/email-settings-section'
+import { EventHooksSection } from '../integrations/event-hooks'
 import { MonitoringSettingsSection } from '../integrations/monitoring-settings-section'
 import { WecomAIBotSettingsSection } from '../integrations/wecom-aibot-settings-section'
 import { WecomBotSettingsSection } from '../integrations/wecom-bot-settings-section'
@@ -89,6 +91,12 @@ const OPERATIONS_SECTIONS = [
         }}
       />
     ),
+  },
+  {
+    id: 'event-hooks',
+    icon: Webhook,
+    titleKey: 'Event hooks',
+    build: () => <EventHooksSection />,
   },
   {
     id: 'wecom-bot',
