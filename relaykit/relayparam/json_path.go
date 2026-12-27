@@ -56,20 +56,25 @@ func newJSONPathResolver(data []byte) jsonPathResolver {
 	return jsonPathResolver{data: data}
 }
 
-func (r *jsonPathResolver) resolve(path string, includeMissingLeaf bool) ([]string, error) {
-	if !HasJSONPathWildcard(path) {
-		return []string{path}, nil
-	}
+func (r *jsonPathResolver) validJSON() bool {
 	if !r.validated {
 		r.validated = true
 		if !gjson.ValidBytes(r.data) {
 			r.validationErr = fmt.Errorf("invalid JSON document")
-		} else {
-			r.root = gjson.ParseBytes(r.data)
 		}
 	}
-	if r.validationErr != nil {
+	return r.validationErr == nil
+}
+
+func (r *jsonPathResolver) resolve(path string, includeMissingLeaf bool) ([]string, error) {
+	if !HasJSONPathWildcard(path) {
+		return []string{path}, nil
+	}
+	if !r.validJSON() {
 		return nil, r.validationErr
+	}
+	if !r.root.Exists() {
+		r.root = gjson.ParseBytes(r.data)
 	}
 	if strings.Contains(path, "#(") {
 		return nil, fmt.Errorf("segment wildcards require a dotted path, without GJSON queries: %s", path)

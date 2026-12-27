@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -106,6 +107,44 @@ type MediaDeliveryPlan struct {
 	Target string
 	Info   MediaInfo
 	Limit  int64
+}
+
+// A read-only check can verify inline videos without a host or network I/O.
+// A remote video has no observable byte count unless the host supplies one.
+type localVideoInspector struct{}
+
+func (localVideoInspector) Inspect(source string) (MediaInfo, error) {
+	if strings.HasPrefix(source, "data:") {
+		return Base64VideoInfo(source)
+	}
+	u, err := url.Parse(source)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return MediaInfo{}, fmt.Errorf("video source requires a video data URI or an HTTP(S) URL without credentials")
+	}
+	return MediaInfo{Format: "url", Bytes: -1}, nil
+}
+
+func (localVideoInspector) Convert(string, string, int64) (string, error) {
+	return "", errors.New("media conversion is unavailable in a read-only check")
+}
+
+func checkMediaDeliveryV2(data []byte, config *dto.ParameterCapabilityConfig, model string, processor MediaProcessor) error {
+	if processor == nil {
+		processor = localVideoInspector{}
+	}
+	plans, _, err := PlanMediaDelivery(data, config, model, processor, false)
+	if err != nil {
+		return err
+	}
+	for _, plan := range plans {
+		if plan.Target != plan.Info.Format {
+			return newCapabilityViolation(model, plan.Path, "", "video requires conversion before validation")
+		}
+		if plan.Limit > 0 && plan.Info.Bytes < 0 {
+			return newCapabilityViolation(model, plan.Path, "", "video size is unavailable for validation")
+		}
+	}
+	return nil
 }
 
 // Base64VideoInfo validates without allocating a decoded copy of the video.

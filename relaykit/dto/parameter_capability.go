@@ -22,9 +22,14 @@ const (
 	ParameterTransformVideo = "video_url_to_base64"
 
 	// ParameterCapabilityRequestBodySizeBytes is a virtual parameter populated
-	// from the original client request body. It is available only to channel
-	// selection and never reads or mutates a JSON field with this name.
+	// from the original client request body. It is used for V2 admission
+	// and channel selection, never as a JSON field or outbound body size.
 	ParameterCapabilityRequestBodySizeBytes = "$request.body_size_bytes"
+
+	// These V2 parameters describe the presence of input media across protocols.
+	// They are computed from the request, never read as client-supplied fields.
+	ParameterCapabilityImageInput = "$request.image_input"
+	ParameterCapabilityVideoInput = "$request.video_input"
 
 	maxParameterCapabilityRules      = 256
 	maxParameterCapabilitiesPerScope = 128
@@ -78,6 +83,7 @@ type ParameterCapability struct {
 	AllowedValues          []string         `json:"allowed_values,omitempty"`
 	OnViolation            string           `json:"on_violation,omitempty"`
 	ParticipateInSelection *bool            `json:"participate_in_selection,omitempty"`
+	SelectionPath          string           `json:"selection_path,omitempty"`
 	// Required checks missing leaves within existing wildcard parents.
 	Required *bool `json:"required,omitempty"`
 	// NonEmpty rejects null, blank strings, and empty collections, preserving zero and false.
@@ -85,10 +91,14 @@ type ParameterCapability struct {
 }
 
 func (c *ParameterCapabilityConfig) Validate() error {
+	return c.validate(false)
+}
+
+func (c *ParameterCapabilityConfig) validate(v2 bool) error {
 	if c == nil {
 		return nil
 	}
-	if err := validateParameterCapabilityMap(c.Defaults); err != nil {
+	if err := validateParameterCapabilityMap(c.Defaults, v2); err != nil {
 		return fmt.Errorf("invalid parameter capability defaults: %w", err)
 	}
 	if len(c.Rules) > maxParameterCapabilityRules {
@@ -98,8 +108,89 @@ func (c *ParameterCapabilityConfig) Validate() error {
 		if err := rule.Selector.Validate(); err != nil {
 			return fmt.Errorf("invalid parameter capability rule %d: %w", i+1, err)
 		}
-		if err := validateParameterCapabilityMap(rule.Parameters); err != nil {
+		if err := validateParameterCapabilityMap(rule.Parameters, v2); err != nil {
 			return fmt.Errorf("invalid parameter capability rule %d: %w", i+1, err)
+		}
+	}
+	return nil
+}
+
+// ValidateV2 checks declarations in their own scope. Pass the concrete model
+// names served by the policy so overlapping pattern rules are checked together.
+// Exact selectors can always be checked, even without a model catalog.
+func (c *ParameterCapabilityConfig) ValidateV2(channel bool, models ...string) error {
+	return c.validateV2(channel, false, models...)
+}
+
+// ValidateSupportOnlyV2 checks newly published policies. ValidateV2 remains
+// available for loading earlier V2 releases with native media constraints.
+func (c *ParameterCapabilityConfig) ValidateSupportOnlyV2(channel bool, models ...string) error {
+	return c.validateV2(channel, true, models...)
+}
+
+func (c *ParameterCapabilityConfig) validateV2(channel, supportOnly bool, models ...string) error {
+	if c == nil {
+		return nil
+	}
+	if err := c.validate(true); err != nil {
+		return err
+	}
+	if err := validateReadOnlyCapabilities(c.Defaults, channel, supportOnly); err != nil {
+		return fmt.Errorf("invalid parameter capability defaults: %w", err)
+	}
+	if len(c.Rules) == 0 {
+		return nil
+	}
+	names := make(map[string]struct{}, len(models)+len(c.Rules))
+	for _, model := range models {
+		names[model] = struct{}{}
+	}
+	for i, rule := range c.Rules {
+		if err := validateReadOnlyCapabilities(rule.Parameters, channel, supportOnly); err != nil {
+			return fmt.Errorf("invalid parameter capability rule %d: %w", i+1, err)
+		}
+		if rule.Selector.Type == ParameterCapabilitySelectorExact {
+			names[strings.TrimSpace(rule.Selector.Value)] = struct{}{}
+		}
+	}
+	for model := range names {
+		if err := validateReadOnlyCapabilities(c.Resolve(model), channel, supportOnly); err != nil {
+			return fmt.Errorf("invalid resolved capabilities for model %q: %w", model, err)
+		}
+	}
+	return nil
+}
+
+func validateReadOnlyCapabilities(parameters map[string]ParameterCapability, channel, supportOnly bool) error {
+	for path, capability := range parameters {
+		if supportOnly && capability.Media != nil {
+			return fmt.Errorf("parameter %s: media delivery belongs to parameter overrides", path)
+		}
+		if path == ParameterCapabilityImageInput || path == ParameterCapabilityVideoInput || (supportOnly && IsParameterMediaPath(path)) {
+			if capability.Supported == nil || capability.Media != nil || capability.Transform != "" || capability.AcceptedFormats != nil ||
+				capability.Min != nil || capability.Max != nil || capability.AllowedValues != nil || capability.OnViolation != "" ||
+				capability.ParticipateInSelection != nil || capability.SelectionPath != "" || capability.Required != nil || capability.NonEmpty != nil {
+				return fmt.Errorf("parameter %s: image and video inputs only accept an explicit supported boolean", path)
+			}
+			continue
+		}
+		if capability.OnViolation != "" || capability.Transform != "" {
+			return fmt.Errorf("parameter %s: V2 capabilities cannot specify on_violation or transform", path)
+		}
+		if media := capability.Media; media != nil && (media.Conversions.URLToBase64 != nil || media.Conversions.Base64ToURL != nil) {
+			return fmt.Errorf("parameter %s: V2 media conversions belong to parameter overrides", path)
+		}
+		if !channel && (capability.ParticipateInSelection != nil || capability.SelectionPath != "") {
+			return fmt.Errorf("parameter %s: only channel policies can specify selection rules", path)
+		}
+		if capability.SelectionPath != "" && (path == ParameterCapabilityRequestBodySizeBytes || !parameterCapabilityPathPattern.MatchString(capability.SelectionPath) || capability.Media != nil) {
+			return fmt.Errorf("parameter %s: invalid selection_path", path)
+		}
+		if capability.Required != nil && *capability.Required && capability.Supported != nil && !*capability.Supported {
+			return fmt.Errorf("parameter %s cannot be both required and unsupported", path)
+		}
+		if capability.Min != nil && capability.Max != nil && *capability.Min > *capability.Max {
+			return fmt.Errorf("parameter %s minimum cannot exceed maximum", path)
 		}
 	}
 	return nil
@@ -153,18 +244,55 @@ func (c *ParameterCapabilityConfig) Resolve(model string) map[string]ParameterCa
 	return result
 }
 
+// ParameterMediaInputField maps unambiguous field names to their media kind.
+// Protocol-specific containers such as source and inlineData need the type
+// of the actual content block and are handled separately.
+func ParameterMediaInputField(name string) string {
+	switch name {
+	case "image", "images", "image_url", "image_urls", "imageUrl", "imageUrls", "input_image", "input_images",
+		"image_base64", "image_refs", "image_tail", "reference_image", "reference_images",
+		"start_frame", "end_frame", "first_frame_image", "last_frame_image",
+		"first_frame_url", "last_frame_url", "img_url", "input_reference":
+		return ParameterCapabilityImageInput
+	case "video", "videos", "video_url", "video_urls", "videoUrl", "videoUrls", "input_video", "input_videos",
+		"reference_video", "reference_videos", "video_refs", "video_reference":
+		return ParameterCapabilityVideoInput
+	}
+	return ""
+}
+
+// IsParameterMediaPath identifies support-only declarations. A concrete path
+// still applies only to that field, even when its last segment is recognized.
+func IsParameterMediaPath(path string) bool {
+	if path == ParameterCapabilityImageInput || path == ParameterCapabilityVideoInput {
+		return true
+	}
+	field, _ := strings.CutSuffix(path, ".url")
+	if ParameterMediaInputField(field[strings.LastIndexByte(field, '.')+1:]) != "" {
+		return true
+	}
+	for _, suffix := range []string{"content.*.source", "parts.*.inlineData", "parts.*.inline_data", "parts.*.fileData", "parts.*.file_data"} {
+		if path == suffix || strings.HasSuffix(path, "."+suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *ParameterCapabilityConfig) HasSelectionConstraints() bool {
 	if c == nil {
 		return false
 	}
-	for _, capability := range c.Defaults {
-		if capability.ParticipateInSelection != nil && *capability.ParticipateInSelection {
+	for path, capability := range c.Defaults {
+		if path == ParameterCapabilityImageInput || path == ParameterCapabilityVideoInput ||
+			(capability.ParticipateInSelection != nil && *capability.ParticipateInSelection) {
 			return true
 		}
 	}
 	for _, rule := range c.Rules {
-		for _, capability := range rule.Parameters {
-			if capability.ParticipateInSelection != nil && *capability.ParticipateInSelection {
+		for path, capability := range rule.Parameters {
+			if path == ParameterCapabilityImageInput || path == ParameterCapabilityVideoInput ||
+				(capability.ParticipateInSelection != nil && *capability.ParticipateInSelection) {
 				return true
 			}
 		}
@@ -172,11 +300,14 @@ func (c *ParameterCapabilityConfig) HasSelectionConstraints() bool {
 	return false
 }
 
-func validateParameterCapabilityMap(parameters map[string]ParameterCapability) error {
+func validateParameterCapabilityMap(parameters map[string]ParameterCapability, v2 bool) error {
 	if len(parameters) > maxParameterCapabilitiesPerScope {
 		return fmt.Errorf("too many parameters in one scope: %d", len(parameters))
 	}
 	for path, capability := range parameters {
+		if v2 && (path == ParameterCapabilityImageInput || path == ParameterCapabilityVideoInput) {
+			continue
+		}
 		if len(capability.AcceptedFormats) > 0 {
 			if capability.ImageTargetMIME() == "" {
 				return fmt.Errorf("parameter %s requires an image conversion for accepted_formats", path)
@@ -302,6 +433,9 @@ func mergeParameterCapabilityMap(target map[string]ParameterCapability, source m
 		}
 		if override.ParticipateInSelection != nil {
 			base.ParticipateInSelection = override.ParticipateInSelection
+		}
+		if override.SelectionPath != "" {
+			base.SelectionPath = override.SelectionPath
 		}
 		target[path] = base
 	}

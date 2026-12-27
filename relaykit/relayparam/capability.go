@@ -74,9 +74,11 @@ func CheckSelectionCapabilitiesWithBodySize(data []byte, bodySize *int64, config
 // resolves the supplied model/configuration again. The caller must not mutate
 // data while the checker is in use; retain it only for the current request.
 type SelectionCapabilityChecker struct {
-	mu       sync.Mutex
-	resolver jsonPathResolver
-	bodySize *int64
+	mu          sync.Mutex
+	resolver    jsonPathResolver
+	bodySize    *int64
+	media       *mediaInputs
+	mediaFields map[string]bool
 }
 
 func NewSelectionCapabilityChecker(data []byte, bodySize *int64) *SelectionCapabilityChecker {
@@ -97,10 +99,61 @@ func (checker *SelectionCapabilityChecker) Matches(data []byte, bodySize *int64)
 }
 
 func (checker *SelectionCapabilityChecker) Check(config *dto.ParameterCapabilityConfig, model string) error {
+	return checker.check(config, model, selectionV1, nil)
+}
+
+// CheckV2 retains the selection semantics of previously released V2 policies.
+func (checker *SelectionCapabilityChecker) CheckV2(config *dto.ParameterCapabilityConfig, model string) error {
+	return checker.check(config, model, selectionV2, nil)
+}
+
+// CheckSupportOnlyV2 automatically filters explicitly unsupported image and
+// video inputs. Ordinary fields still opt in to selection independently.
+func (checker *SelectionCapabilityChecker) CheckSupportOnlyV2(config *dto.ParameterCapabilityConfig, model string) error {
+	return checker.check(config, model, selectionSupportOnlyV2, nil)
+}
+
+// CheckSupportOnlyCapabilitiesV2 checks admission or outbound parameters for
+// newly published policies. It never inspects remote media or applies overrides.
+func CheckSupportOnlyCapabilitiesV2(data []byte, originalSize *int64, config *dto.ParameterCapabilityConfig, model string) error {
+	if config == nil {
+		return nil
+	}
+	return NewSelectionCapabilityChecker(data, originalSize).check(config, model, validationSupportOnlyV2, nil)
+}
+
+// CheckCapabilitiesV2 validates all ordinary fields without mutating the body.
+// Admission supplies the measured original size. Outbound checks pass nil,
+// since a converted JSON body cannot stand in for the client's wire size.
+func CheckCapabilitiesV2(data []byte, originalSize *int64, config *dto.ParameterCapabilityConfig, model string) error {
+	return CheckCapabilitiesV2WithMedia(data, originalSize, config, model, nil)
+}
+
+// CheckCapabilitiesV2WithMedia uses only media inspection, never conversion.
+// Without a host processor, URL size cannot be verified and a size limit
+// must fail closed. Base64 input can always be checked locally.
+func CheckCapabilitiesV2WithMedia(data []byte, originalSize *int64, config *dto.ParameterCapabilityConfig, model string, processor MediaProcessor) error {
+	if config == nil {
+		return nil
+	}
+	return NewSelectionCapabilityChecker(data, originalSize).check(config, model, validationV2, processor)
+}
+
+type capabilityCheckStage uint8
+
+const (
+	selectionV1 capabilityCheckStage = iota
+	selectionV2
+	validationV2
+	selectionSupportOnlyV2
+	validationSupportOnlyV2
+)
+
+func (checker *SelectionCapabilityChecker) check(config *dto.ParameterCapabilityConfig, model string, stage capabilityCheckStage, processor MediaProcessor) error {
 	checker.mu.Lock()
 	defer checker.mu.Unlock()
 	data, bodySize := checker.resolver.data, checker.bodySize
-	if !config.HasSelectionConstraints() {
+	if (stage == selectionV1 || stage == selectionV2) && !config.HasSelectionConstraints() {
 		return nil
 	}
 	capabilities := config.Resolve(model)
@@ -109,17 +162,31 @@ func (checker *SelectionCapabilityChecker) Check(config *dto.ParameterCapability
 	}
 
 	paths := make([]string, 0, len(capabilities))
+	validation := stage == validationV2 || stage == validationSupportOnlyV2
+	supportOnly := stage == selectionSupportOnlyV2 || stage == validationSupportOnlyV2
+	hasMedia := false
 	for path, capability := range capabilities {
-		if capability.ParticipateInSelection != nil && *capability.ParticipateInSelection {
+		if stage != selectionV1 && (path == dto.ParameterCapabilityImageInput || path == dto.ParameterCapabilityVideoInput ||
+			(supportOnly && dto.IsParameterMediaPath(path))) {
+			if capability.Supported != nil && !*capability.Supported {
+				paths = append(paths, path)
+			}
+			continue
+		}
+		if validation || (capability.ParticipateInSelection != nil && *capability.ParticipateInSelection) {
 			paths = append(paths, path)
+			hasMedia = hasMedia || capability.Media != nil
 		}
 	}
-	sort.Strings(paths)
+	slices.Sort(paths)
 
 	for _, path := range paths {
 		capability := capabilities[path]
 		if path == dto.ParameterCapabilityRequestBodySizeBytes {
 			if bodySize == nil {
+				if stage == selectionV2 || stage == selectionSupportOnlyV2 {
+					return newCapabilityViolation(model, path, "", "original request body size is unavailable")
+				}
 				continue
 			}
 			value := float64(*bodySize)
@@ -132,7 +199,20 @@ func (checker *SelectionCapabilityChecker) Check(config *dto.ParameterCapability
 			}
 			continue
 		}
-		if len(data) == 0 {
+		if stage == selectionV1 && len(data) == 0 {
+			continue
+		}
+		mediaField := supportOnly && dto.IsParameterMediaPath(path)
+		if (stage == selectionV2 || stage == selectionSupportOnlyV2) && capability.SelectionPath != "" {
+			path = capability.SelectionPath
+		}
+		if stage != selectionV1 && !checker.resolver.validJSON() {
+			return newCapabilityViolation(model, path, "", "request parameters are unavailable for validation")
+		}
+		if path == dto.ParameterCapabilityImageInput || path == dto.ParameterCapabilityVideoInput {
+			if checker.hasMediaInput(path) {
+				return newCapabilityViolation(model, path, "", "parameter is not supported")
+			}
 			continue
 		}
 		resolvedPaths, err := checker.resolver.resolve(path, capability.Required != nil && *capability.Required)
@@ -144,33 +224,57 @@ func (checker *SelectionCapabilityChecker) Check(config *dto.ParameterCapability
 				continue
 			}
 			value := checker.resolver.get(resolvedPath)
+			if mediaField && !checker.isMediaInput(resolvedPath, value) {
+				continue
+			}
 			if reason := parameterPresenceViolation(value, capability); reason != "" {
 				return newCapabilityViolation(model, resolvedPath, "", reason)
 			}
 			if !value.Exists() {
 				continue
 			}
-			if capability.Supported != nil && !*capability.Supported {
-				return newCapabilityViolation(model, resolvedPath, value.Raw, "parameter is not supported")
-			}
-			if capability.Min != nil || capability.Max != nil {
-				if value.Type != gjson.Number {
-					return newCapabilityViolation(model, resolvedPath, value.Raw, "value must be a number")
+			if reason := capabilityValueViolation(value, capability); reason != "" {
+				// Keep V1's diagnostic value. V2 must not retain prompts or media.
+				raw := ""
+				if stage == selectionV1 {
+					raw = value.Raw
 				}
-				number := value.Float()
-				if capability.Min != nil && number < *capability.Min {
-					return newCapabilityViolation(model, resolvedPath, value.Raw, fmt.Sprintf("value must be greater than or equal to %v", *capability.Min))
-				}
-				if capability.Max != nil && number > *capability.Max {
-					return newCapabilityViolation(model, resolvedPath, value.Raw, fmt.Sprintf("value must be less than or equal to %v", *capability.Max))
-				}
-			}
-			if len(capability.AllowedValues) > 0 && !containsAllowedValue(capability.AllowedValues, value.String()) {
-				return newCapabilityViolation(model, resolvedPath, value.Raw, fmt.Sprintf("value must be one of: %s", strings.Join(capability.AllowedValues, ", ")))
+				return newCapabilityViolation(model, resolvedPath, raw, reason)
 			}
 		}
 	}
+	if stage == validationV2 && hasMedia {
+		return checkMediaDeliveryV2(data, config, model, processor)
+	}
 	return nil
+}
+
+// CheckCapabilityValueV2 tests an individual field against a scalar rule.
+// The caller owns wildcard expansion, virtual fields and media inspection.
+func CheckCapabilityValueV2(value gjson.Result, rule dto.ParameterCapability) bool {
+	return parameterPresenceViolation(value, rule) == "" && (!value.Exists() || capabilityValueViolation(value, rule) == "")
+}
+
+func capabilityValueViolation(value gjson.Result, rule dto.ParameterCapability) string {
+	if rule.Supported != nil && !*rule.Supported {
+		return "parameter is not supported"
+	}
+	if rule.Min != nil || rule.Max != nil {
+		if value.Type != gjson.Number {
+			return "value must be a number"
+		}
+		number := value.Float()
+		if rule.Min != nil && number < *rule.Min {
+			return fmt.Sprintf("value must be greater than or equal to %v", *rule.Min)
+		}
+		if rule.Max != nil && number > *rule.Max {
+			return fmt.Sprintf("value must be less than or equal to %v", *rule.Max)
+		}
+	}
+	if len(rule.AllowedValues) > 0 && !containsAllowedValue(rule.AllowedValues, value.String()) {
+		return fmt.Sprintf("value must be one of: %s", strings.Join(rule.AllowedValues, ", "))
+	}
+	return ""
 }
 
 func newCapabilityViolation(model string, parameter string, value string, reason string) *CapabilityViolationError {
