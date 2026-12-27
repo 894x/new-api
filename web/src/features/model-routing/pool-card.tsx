@@ -39,6 +39,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { ChannelMonitoringStrip } from '@/features/channel-monitoring/monitoring-strip'
 import { dynamicRoutingSettingsSchema } from '@/features/system-settings/models/lib/dynamic-routing-schema'
 import {
   ADMIN_PERMISSION_ACTIONS,
@@ -67,6 +68,7 @@ import { PoolModeSelect } from './pool-mode-select'
 import { PoolMonitorDisplay } from './pool-monitor-display'
 import { PoolTuningPanel } from './pool-tuning-panel'
 import { ROUTING_MODES } from './routing-mode'
+import { useVideoHistory } from './video-pool-api'
 import { VideoPoolControl } from './video-pool-control'
 
 const poolFormSchema = z.object({
@@ -175,7 +177,7 @@ export function PoolCard(props: {
         props.pool.model,
         props.pool.service_type_id
       ),
-    enabled: tuningOpen || (adding && props.canWrite),
+    enabled: props.pool.video_only || tuningOpen || (adding && props.canWrite),
     refetchOnWindowFocus: false,
     meta: { errorToast: false },
   })
@@ -280,13 +282,17 @@ export function PoolCard(props: {
     save.mutate(data)
   }
 
+  const videoScope = {
+    model: props.pool.model,
+    routing_group: props.pool.routing_group,
+    service_type_id: props.pool.service_type_id,
+  }
+  const videoHistory = useVideoHistory(
+    props.pool.video_only ? videoScope : undefined
+  )
   const videoControl = (
     <VideoPoolControl
-      scope={{
-        model: props.pool.model,
-        routing_group: props.pool.routing_group,
-        service_type_id: props.pool.service_type_id,
-      }}
+      scope={videoScope}
       canWrite={props.canWrite}
       disabled={dirty || save.isPending || restore.isPending}
       resolutions={props.pool.video_resolutions}
@@ -304,10 +310,35 @@ export function PoolCard(props: {
         >
           {videoControl}
         </PoolCardHeader>
-        <CardContent className='px-3'>
+        <CardContent className='space-y-3 px-3'>
           <p className='text-muted-foreground text-xs'>
             {t('The default pool is inherited.')}
           </p>
+          {!videoHistory.isError &&
+            videoHistory.data?.map((summary) => {
+              const id = summary.channel_id
+              const name = available.find(
+                (channel) => channel.channel_id === id
+              )?.channel_name
+              return (
+                <div
+                  key={id}
+                  className='bg-background space-y-2 rounded-lg p-2'
+                >
+                  <p className='truncate text-xs font-medium'>
+                    {name} #{id}
+                  </p>
+                  <ChannelMonitoringStrip
+                    historyOnly
+                    showTimelineLabels={false}
+                    channelName={name ?? `#${id}`}
+                    summary={summary}
+                    loading={false}
+                    error={false}
+                  />
+                </div>
+              )
+            })}
         </CardContent>
       </Card>
     )
@@ -451,6 +482,8 @@ export function PoolCard(props: {
             ) : (
               <PoolChannelList
                 model={props.pool.model}
+                videoScope={videoScope}
+                videoResolutions={props.pool.video_resolutions}
                 validationAttempt={form.formState.submitCount}
                 channels={values.channels}
                 candidates={available}

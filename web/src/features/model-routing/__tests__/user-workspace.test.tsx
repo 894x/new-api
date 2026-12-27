@@ -558,6 +558,77 @@ test('editing an existing user pool disables strategy and service changes before
   ).toBeDisabled()
 })
 
+test('a user video pool shows real completions and active tasks directly on its channel rows', async () => {
+  const model = 'doubao-seedance-2-5-260628'
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  clients.push(client)
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/user/42/channel-routing-overrides') {
+      return {
+        data: {
+          success: true,
+          data: { ...fixture(), model, configured: true, source: 'user' },
+        },
+      }
+    }
+    if (url === '/api/user/42/video-routing-pools') {
+      return {
+        data: {
+          success: true,
+          data: {
+            start: 1800000000,
+            truncated: false,
+            channels: [
+              {
+                channel_id: 1,
+                active: 2,
+                average_seconds: 75,
+                buckets: { 95: { successes: 3, failures: 1 } },
+              },
+              { channel_id: 2, active: 1, buckets: {} },
+            ],
+          },
+        },
+      }
+    }
+    return { data: { success: true, data: [] } }
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <UserPoolCard
+        userId={42}
+        model={model}
+        group='vip'
+        groupLabel='VIP'
+        onDirtyChange={vi.fn()}
+      />
+    </QueryClientProvider>
+  )
+  const history = await screen.findByRole('button', {
+    name: '24-hour channel history for Primary',
+  })
+  expect(get).toHaveBeenCalledWith(
+    '/api/user/42/video-routing-pools',
+    expect.objectContaining({
+      params: { model, routing_group: 'vip', history: true },
+    })
+  )
+  expect(screen.getByText('75%')).toBeVisible()
+  expect(screen.getByText('Average 75 s')).toBeVisible()
+  expect(screen.getByText('In progress 2')).toBeVisible()
+  expect(screen.getByText('In progress 1')).toBeVisible()
+  expect(screen.queryByText('Very slow response')).not.toBeInTheDocument()
+  await userEvent.click(history)
+  const dialog = within(
+    await screen.findByRole('dialog', { name: 'Monitoring details' })
+  )
+  expect(dialog.getByText('3')).toBeVisible()
+  expect(dialog.getByText('Failed')).toBeVisible()
+  expect(dialog.queryByText('P50 first response')).not.toBeInTheDocument()
+})
+
 test('user pool settings keep resolution shortcuts off the card and open the selected tier for that user and group', async () => {
   const user = userEvent.setup()
   const model = 'doubao-seedance-2-5-260628'

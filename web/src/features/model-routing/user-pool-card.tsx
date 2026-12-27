@@ -168,6 +168,8 @@ export function UserPoolCard(props: {
             key={`${props.userId}:${props.group}:${props.model}`}
             config={query.data}
             pool={pool}
+            videoResolutions={props.videoResolutions}
+            canMonitor={canMonitor}
             loadError={loadError}
             expanded={props.embedded || (monitorOpen && canMonitor)}
             onDirtyChange={setEditorDirty}
@@ -206,6 +208,8 @@ export function UserPoolCard(props: {
 }
 
 function UserPoolEditor(props: {
+  videoResolutions?: string[]
+  canMonitor: boolean
   config: UserRoutingPoolConfig
   pool: ComponentProps<typeof PoolCardHeader>
   loadError: ReactNode
@@ -224,6 +228,16 @@ function UserPoolEditor(props: {
     null
   )
   const config = editingBase ?? props.config
+  const videoScope = {
+    model: config.model,
+    routing_group: props.pool.group,
+    user_id:
+      config.configured || props.videoResolutions?.length
+        ? config.user_id
+        : undefined,
+    service_type_id:
+      config.source === 'service_type' ? config.service_type_id : undefined,
+  }
   const editing = editingBase !== null
   const canWrite =
     !props.readOnly &&
@@ -486,6 +500,8 @@ function UserPoolEditor(props: {
         ) : (
           <PoolChannelList
             model={config.model}
+            videoScope={props.canMonitor ? videoScope : undefined}
+            videoResolutions={props.videoResolutions}
             validationAttempt={form.formState.submitCount}
             channels={displayed}
             candidates={candidates}

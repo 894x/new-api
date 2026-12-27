@@ -131,6 +131,9 @@ export function ChannelMonitoringStatus(props: {
   let label = 'Monitoring unavailable'
   if (props.loading) label = 'Loading monitoring data'
   if (props.summary) label = (states[props.summary.state] ?? states.empty).label
+  if (props.summary?.video && props.summary.sample_count) {
+    label = 'Based on history'
+  }
   return (
     <p className='text-muted-foreground flex flex-wrap justify-between gap-1 text-xs'>
       <span>{t('Channel monitoring')}</span>
@@ -207,6 +210,7 @@ export function ChannelMonitoringStrip(props: {
     )
   }
   const summary = props.summary
+  const video = summary.video
   let status = states[summary.state] ?? states.empty
   if (
     !props.historyOnly &&
@@ -277,7 +281,36 @@ export function ChannelMonitoringStrip(props: {
       })}
     >
       <div className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] empty:hidden'>
-        {showStatus && (
+        {video && (
+          <>
+            <span
+              className='text-muted-foreground tabular-nums'
+              title={t('Completed attempts')}
+            >
+              24h · {formatNumber(summary.sample_count, locale)}
+            </span>
+            {video.average_seconds != null && (
+              <span
+                className='tabular-nums'
+                title={t('Average generation time (s)')}
+              >
+                {t('Average')}{' '}
+                {formatNumber(
+                  Math.round(video.average_seconds * 10) / 10,
+                  locale
+                )}{' '}
+                s
+              </span>
+            )}
+            <span className='tabular-nums'>
+              {t('In progress')} {formatNumber(video.active, locale)}
+            </span>
+            {summary.truncated && (
+              <span>{t('Partial monitoring history')}</span>
+            )}
+          </>
+        )}
+        {!video && showStatus && (
           <span
             role='img'
             aria-label={t(status.label)}
@@ -317,6 +350,11 @@ export function ChannelMonitoringStrip(props: {
             title={`24h ${t('Success rate')}`}
             aria-label={`24h ${t('Success rate')}: ${successRateValue}`}
           >
+            {video && (
+              <span className='text-muted-foreground'>
+                {t('Success rate')}{' '}
+              </span>
+            )}
             {successRateValue}
           </span>
         )}
@@ -422,7 +460,9 @@ export function ChannelMonitoringStrip(props: {
                             states[state].fill
                           )}
                         />
-                        {t(tooltipLabels[state])}{' '}
+                        {video && state === 'healthy'
+                          ? t('Success')
+                          : t(tooltipLabels[state])}{' '}
                         {formatNumber(bucketCounts[state], locale)}
                       </span>
                     ))}
@@ -457,8 +497,12 @@ export function ChannelMonitoringStrip(props: {
       >
         {bucket && (
           <dl className='grid grid-cols-2 gap-x-4 gap-y-3 text-sm'>
-            <dt className='text-muted-foreground'>{t('Status')}</dt>
-            <dd>{t(bucketStatus.label)}</dd>
+            {!video && (
+              <>
+                <dt className='text-muted-foreground'>{t('Status')}</dt>
+                <dd>{t(bucketStatus.label)}</dd>
+              </>
+            )}
             <dt className='text-muted-foreground'>{t('Sample count')}</dt>
             <dd>{formatNumber(bucket.count, locale)}</dd>
             {bucket.source_counts && (
@@ -474,6 +518,7 @@ export function ChannelMonitoringStrip(props: {
             <dt className='text-muted-foreground'>{t('Successful samples')}</dt>
             <dd>{formatNumber(bucket.success_count, locale)}</dd>
             {bucketStates
+              .filter((state) => !video || state === 'unavailable')
               .filter((state) => (bucketCounts[state] ?? 0) > 0)
               .map((state) => (
                 <div key={state} className='col-span-2 grid grid-cols-subgrid'>
@@ -481,33 +526,39 @@ export function ChannelMonitoringStrip(props: {
                     <span
                       className={cn('size-2 rounded-[1px]', states[state].fill)}
                     />
-                    {t(states[state].label)}
+                    {video ? t('Failed') : t(states[state].label)}
                   </dt>
                   <dd>{formatNumber(bucketCounts[state], locale)}</dd>
                 </div>
               ))}
-            <dt className='text-muted-foreground'>{t('P50 first response')}</dt>
-            <dd>
-              {bucket.performance?.ttft_p50_ms == null
-                ? '—'
-                : `≈ ${formatNumber(bucket.performance.ttft_p50_ms, locale)} ms`}
-            </dd>
-            <dt className='text-muted-foreground'>
-              {t('P50 request duration')}
-            </dt>
-            <dd>
-              {bucket.performance?.duration_p50_ms == null
-                ? '—'
-                : `≈ ${formatNumber(bucket.performance.duration_p50_ms, locale)} ms`}
-            </dd>
-            <dt className='text-muted-foreground'>
-              {t('Latest successful request duration')}
-            </dt>
-            <dd>
-              {bucket.latency_ms === null
-                ? '—'
-                : `${formatNumber(bucket.latency_ms, locale)} ms`}
-            </dd>
+            {!video && (
+              <>
+                <dt className='text-muted-foreground'>
+                  {t('P50 first response')}
+                </dt>
+                <dd>
+                  {bucket.performance?.ttft_p50_ms == null
+                    ? '—'
+                    : `≈ ${formatNumber(bucket.performance.ttft_p50_ms, locale)} ms`}
+                </dd>
+                <dt className='text-muted-foreground'>
+                  {t('P50 request duration')}
+                </dt>
+                <dd>
+                  {bucket.performance?.duration_p50_ms == null
+                    ? '—'
+                    : `≈ ${formatNumber(bucket.performance.duration_p50_ms, locale)} ms`}
+                </dd>
+                <dt className='text-muted-foreground'>
+                  {t('Latest successful request duration')}
+                </dt>
+                <dd>
+                  {bucket.latency_ms === null
+                    ? '—'
+                    : `${formatNumber(bucket.latency_ms, locale)} ms`}
+                </dd>
+              </>
+            )}
           </dl>
         )}
       </Dialog>

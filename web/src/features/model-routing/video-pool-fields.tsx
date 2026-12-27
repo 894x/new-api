@@ -279,6 +279,8 @@ export function VideoPoolFields(props: {
         </Alert>
       )}
       <PoolChannelList
+        videoScope={props.data.preview.scope}
+        resolution={props.resolution}
         channels={values.channels}
         candidates={props.data.candidates}
         disabled={disabled}

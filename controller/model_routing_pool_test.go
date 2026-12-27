@@ -349,6 +349,68 @@ func TestRetiredDiscountRoutingPoolDatabaseMatrix(t *testing.T) {
 	}
 }
 
+func TestVideoPoolHistoryDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			if dialect != "sqlite" && os.Getenv("TEST_"+strings.ToUpper(dialect)+"_DSN") == "" {
+				t.Skip("isolated database DSN not configured")
+			}
+			t.Setenv("TEST_MANAGE_USER_DIALECT", dialect)
+			db := setupManageUserTestDB(t)
+			require.NoError(t, db.AutoMigrate(&model.Task{}))
+			user := model.User{Username: "video-history", Group: "default", AffCode: "vhist"}
+			require.NoError(t, db.Create(&user).Error)
+			scope := model.VideoPoolScope{Model: "seedance", RoutingGroup: "default", UserID: user.Id}
+			other := scope
+			other.UserID = 0
+			now := time.Now().UnixMilli()
+			rows := []model.VideoRouteAttempt{
+				{ChannelID: 1, PoolKey: scope.MetricKey("720p"), StartedMS: now - 120000, AcceptedMS: now - 91000, FinishedMS: now - 1000, Success: true},
+				{ChannelID: 1, PoolKey: scope.MetricKey("1080p"), StartedMS: now - 100000, FinishedMS: now - 40000, Success: true},
+				{ChannelID: 1, PoolKey: scope.MetricKey("720p"), StartedMS: now - 2000000, FinishedMS: now - 1800000},
+				{ChannelID: 2, PoolKey: scope.MetricKey("unspecified"), StartedMS: now - 5000},
+				{ChannelID: 2, PoolKey: scope.MetricKey("720p"), StartedMS: now - 7200000},
+				{ChannelID: 3, PoolKey: other.MetricKey("720p"), FinishedMS: now - 1000},
+				{ChannelID: 4, PoolKey: scope.MetricKey("720p"), FinishedMS: now - 86400000},
+			}
+			require.NoError(t, db.Create(&rows).Error)
+			url := fmt.Sprintf("/api/user/%d/video-routing-pools?model=seedance&routing_group=default&history=true", user.Id)
+			rec := userRoutingRequestAtURL(t, user.Id, http.MethodGet, url, "", GetVideoRoutingPools)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var response struct {
+				Data model.VideoPoolHistory `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
+			history := response.Data
+			require.Len(t, history.Channels, 2)
+			require.Equal(t, 1, history.Channels[0].ChannelID)
+			assert.Equal(t, common.GetPointer(75.0), history.Channels[0].AverageSeconds)
+			for _, row := range rows[:3] {
+				bucket := history.Channels[0].Buckets[(row.FinishedMS/1000-history.Start)/900]
+				if row.Success {
+					assert.Positive(t, bucket.Successes)
+				} else {
+					assert.Equal(t, 1, bucket.Failures)
+				}
+			}
+			assert.Equal(t, 1, history.Channels[1].Active)
+			assert.Empty(t, history.Channels[1].Buckets)
+			assert.Nil(t, history.Channels[1].AverageSeconds)
+			assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+
+			rec = userRoutingRequestAtURL(t, user.Id, http.MethodGet, url+"&resolution=1080p", "", GetVideoRoutingPools)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			response.Data = model.VideoPoolHistory{}
+			require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
+			require.Len(t, response.Data.Channels, 1)
+			assert.Equal(t, common.GetPointer(60.0), response.Data.Channels[0].AverageSeconds)
+			require.Len(t, response.Data.Channels[0].Buckets, 1)
+			rec = userRoutingRequestAtURL(t, user.Id, http.MethodGet, url+"&resolution=bogus", "", GetVideoRoutingPools)
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+		})
+	}
+}
+
 func TestRoutingPoolChannelMetricsDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {

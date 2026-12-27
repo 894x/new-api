@@ -16,8 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { skipToken, useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 
+import type { ChannelMonitorSummary } from '@/features/channel-monitoring/api'
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
@@ -128,6 +130,80 @@ function endpoint(scope: VideoScope) {
       : {}),
   }
   return { url: `${prefix}/video-routing-pools`, params }
+}
+
+type VideoHistory = {
+  start: number
+  truncated: boolean
+  channels: {
+    channel_id: number
+    active: number
+    average_seconds?: number
+    buckets: Record<number, { successes: number; failures: number }>
+  }[]
+}
+
+export function useVideoHistory(scope?: VideoScope, resolution?: string) {
+  return useQuery({
+    queryKey: ['video-routing-pools', 'history', scope, resolution],
+    queryFn: scope
+      ? ({ signal }) => getVideoHistory(scope, resolution, signal)
+      : skipToken,
+    staleTime: 30_000,
+    refetchInterval: 30_000,
+    retry: false,
+    meta: { errorToast: false },
+  })
+}
+
+async function getVideoHistory(
+  scope: VideoScope,
+  resolution: string | undefined,
+  signal: AbortSignal
+): Promise<ChannelMonitorSummary[]> {
+  const { url, params } = endpoint(scope)
+  const response = await api.get<Result<VideoHistory>>(url, {
+    params: { ...params, history: true, ...(resolution && { resolution }) },
+    signal,
+    disableDuplicate: true,
+  })
+  const history = requireServerSuccess(response.data).data
+  return history.channels.map((channel) => {
+    let completed = 0
+    let successful = 0
+    const buckets = Array.from({ length: 96 }, (_, index) => {
+      const { successes = 0, failures = 0 } = channel.buckets[index] ?? {}
+      const count = successes + failures
+      completed += count
+      successful += successes
+      let state = 'empty'
+      if (failures) state = 'unavailable'
+      else if (successes) state = 'healthy'
+      return {
+        timestamp: history.start + index * 900,
+        count,
+        success_count: successes,
+        state,
+        state_counts: { healthy: successes, unavailable: failures },
+        latency_ms: null,
+      }
+    })
+    return {
+      channel_id: channel.channel_id,
+      enabled: true,
+      registered: true,
+      state: completed ? 'measured' : 'pending',
+      latest: null,
+      sample_count: completed,
+      success_rate: completed ? (successful * 100) / completed : null,
+      truncated: history.truncated,
+      video: {
+        active: channel.active,
+        average_seconds: channel.average_seconds,
+      },
+      buckets,
+    }
+  })
 }
 
 export async function getVideoPools(scope: VideoScope, resolution: string) {
