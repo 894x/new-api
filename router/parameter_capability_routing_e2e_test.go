@@ -198,6 +198,109 @@ func TestParameterPolicyV2ReleaseE2E(t *testing.T) {
 	assert.Equal(t, int32(2), calls[1].Load())
 }
 
+func TestSharedChatMediaRetriesIsolateChannelsAndSettleOnce(t *testing.T) {
+	wait := setupModelSpecialRatioE2E(t)
+	require.NoError(t, i18n.Init())
+	require.NoError(t, model.MigrateGrossProfit(model.DB))
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"kimi-k3":0.1}`))
+	require.NoError(t, operation_setting.AutomaticRetryStatusCodesFromString("503"))
+	common.RetryTimes = 1
+	const name = "kimi-k3"
+	const quota = 1_000_000
+	user := model.User{Username: "media-retry", Group: "pool-a", Status: common.UserStatusEnabled, Quota: quota}
+	require.NoError(t, model.DB.Create(&user).Error)
+	token := model.Token{UserId: user.Id, Key: "parametercapabilitye2ekey", Name: "media", Group: user.Group, Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: quota}
+	require.NoError(t, model.DB.Create(&token).Error)
+	var failBoth atomic.Bool
+	var attempts [2]atomic.Int32
+	var received [2]atomic.Value
+	policies := map[int]model.ChannelParameterPolicy{}
+	marker := func(label string) map[string]any {
+		return map[string]any{"mode": "append", "path": "messages.0.content.0.text", "value": label}
+	}
+	const from = "messages.*.content.*.image_url"
+	for i, letter := range []string{"A", "B"} {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			data, err := io.ReadAll(r.Body)
+			assert.NoError(t, err)
+			assert.EqualValues(t, len(data), r.ContentLength)
+			received[i].Store(string(data))
+			attempts[i].Add(1)
+			if i == 0 || failBoth.Load() {
+				w.Header().Set("Content-Type", gin.MIMEJSON)
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"error":{"message":"busy","type":"upstream_error"}}`)
+				return
+			}
+			writeKimiK3ChatE2EResponse(w, "chat-ok")
+		}))
+		t.Cleanup(upstream.Close)
+		policy := map[string]any{"operations": []any{
+			marker(letter),
+			map[string]any{"mode": "move", "from": from, "to": from + ".url", "conditions": []any{map[string]any{"path": from, "mode": "prefix", "value": "data:"}}},
+		}}
+		encoded, err := common.Marshal(policy)
+		require.NoError(t, err)
+		channel := model.Channel{Name: "media-" + letter, Key: "local", Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Group: user.Group, Models: name, BaseURL: new(upstream.URL), Priority: new(int64(100 - i*50)), ParamOverride: new(string(encoded))}
+		require.NoError(t, model.DB.Create(&channel).Error)
+		require.NoError(t, channel.AddAbilities(nil))
+		policies[channel.Id] = model.ChannelParameterPolicy{PolicyVersion: 2, UpstreamModel: name, ParamOverride: policy}
+	}
+	model.InitChannelCache()
+	engine := gin.New()
+	SetRelayRouter(engine)
+	image := "data:image/png;base64," + strings.Repeat("QUJD", 20<<10)
+	raw := `{"model":"kimi-k3","stream":false,"temperature":0,"service_tier":"auto","messages":[{"role":"user","content":[{"type":"text","text":"prompt"},{"type":"image_url","image_url":"` + image + `"}]}]}`
+	for i, public := range []string{"", "P", "P"} {
+		if i == 1 {
+			src, err := model.InspectParameterPolicySources(name, user.Id)
+			require.NoError(t, err)
+			release := model.ParameterPolicyRelease{UserID: user.Id, SourceDigest: src.SourceDigest, Model: model.ModelRequestPolicy{
+				PolicyVersion: 2, Model: name, ParamOverride: map[string]any{"operations": []any{marker(public)}},
+			}, Channels: policies}
+			active, err := model.PublishParameterPolicy(release, "")
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				_, err := model.RollbackParameterPolicy(name, user.Id, active.Revision)
+				require.NoError(t, err)
+			})
+			invalid := strings.Replace(raw, `"temperature":0`, `"temperature":0,"max_tokens":4294967296`, 1)
+			rejected := serveParameterCapabilityE2ERequest(engine, []byte(invalid))
+			require.Equal(t, http.StatusBadRequest, rejected.Code)
+		}
+		failBoth.Store(i == 2)
+		request := []byte(raw)
+		response := serveParameterCapabilityE2ERequest(engine, request)
+		want := http.StatusOK
+		if i == 2 {
+			want = http.StatusServiceUnavailable
+		}
+		require.Equal(t, want, response.Code, response.Body.String())
+		assert.Equal(t, raw, string(request))
+		for j, letter := range []string{"A", "B"} {
+			require.Equal(t, int32(i+1), attempts[j].Load())
+			wire := received[j].Load().(string)
+			assert.Equal(t, "prompt"+public+letter, gjson.Get(wire, "messages.0.content.0.text").String())
+			assert.Equal(t, image, gjson.Get(wire, "messages.0.content.1.image_url.url").String())
+			assert.Equal(t, "0", gjson.Get(wire, "temperature").Raw)
+			assert.Equal(t, "false", gjson.Get(wire, "stream").Raw)
+			assert.False(t, gjson.Get(wire, "service_tier").Exists())
+		}
+		wait(t)
+		require.NoError(t, model.DB.First(&user, user.Id).Error)
+		require.NoError(t, model.DB.First(&token, token.Id).Error)
+		var logs []model.Log
+		require.NoError(t, model.DB.Where("type = ?", model.LogTypeConsume).Find(&logs).Error)
+		successes := min(i+1, 2)
+		require.Len(t, logs, successes)
+		assert.Equal(t, quota-200*successes, user.Quota)
+		assert.Equal(t, quota-200*successes, token.RemainQuota)
+		for _, entry := range logs {
+			assert.Equal(t, 200, entry.Quota)
+		}
+	}
+}
+
 func TestParameterPolicyV2AutoGroupRepricesNormalizedInput(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	waitForRefunds := setupModelSpecialRatioE2E(t)
