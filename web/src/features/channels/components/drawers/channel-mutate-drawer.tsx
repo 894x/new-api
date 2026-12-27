@@ -31,6 +31,7 @@ import { type SubmitErrorHandler, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   sideDrawerContentClassName,
   sideDrawerFooterClassName,
@@ -61,9 +62,7 @@ import {
   Route,
   Settings,
   SlidersHorizontal,
-  Wand2,
 } from '@/components/icons'
-import { JsonCodeEditor } from '@/components/json-code-editor'
 import { JsonEditor } from '@/components/json-editor'
 import { LearnMore } from '@/components/learn-more'
 import { LoadingState } from '@/components/loading-state'
@@ -106,6 +105,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
 import { ChannelMonitorConfigEditor } from '@/features/channel-monitoring/channel-monitor-config'
+import { ParameterSettings } from '@/features/models/components/parameter-settings'
 import { PluginIcon } from '@/features/task-plugins/components/plugin-icon'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { useHiddenClickUnlock } from '@/hooks/use-hidden-click-unlock'
@@ -198,7 +198,6 @@ import {
   supportsNewAPIUpstream,
 } from '../../lib/channel-plugin-extensions'
 import { getChannelTypeConfig } from '../../lib/channel-type-config'
-import { parseParameterCapabilityConfig } from '../../lib/parameter-capabilities'
 import {
   collectInvalidStatusCodeEntries,
   collectNewDisallowedStatusCodeRedirects,
@@ -219,8 +218,7 @@ import {
   MissingModelsConfirmationDialog,
   type MissingModelsAction,
 } from '../dialogs/missing-models-confirmation-dialog'
-import { ParamOverrideEditorDialog } from '../dialogs/param-override-editor-dialog'
-import { ParameterCapabilityEditorDialog } from '../dialogs/parameter-capability-editor-dialog'
+import type { ParameterField } from '../dialogs/parameter-editor'
 import {
   PassthroughWarningDialog,
   type PassthroughKind,
@@ -237,8 +235,6 @@ import {
 } from '../model-mapping-editor'
 import { ModelRedirectPanel } from '../model-redirect-panel'
 import { ModelRoutingOverridesEditor } from '../model-routing-overrides-editor'
-import { RequestHeaderOverrideSettings } from '../request-header-override-settings'
-import { ResponseOverrideSettings } from '../response-override-settings'
 import { ResponsesWebSocketSetting } from '../responses-websocket-setting'
 import { StreamResponseHeaderSetting } from '../stream-response-header-setting'
 import { UpstreamModelSelection } from '../upstream-model-selection'
@@ -477,9 +473,8 @@ export function ChannelMutateDrawer({
   const [modelConfiguration, setModelConfiguration] = useState<{
     pluginKey?: string
   } | null>(null)
-  const [paramOverrideEditorOpen, setParamOverrideEditorOpen] = useState(false)
-  const [parameterCapabilityEditorOpen, setParameterCapabilityEditorOpen] =
-    useState(false)
+  const [policyDirty, setPolicyDirty] = useState(false)
+  const [discardPolicy, setDiscardPolicy] = useState(false)
   const [advancedCustomEditorOpen, setAdvancedCustomEditorOpen] =
     useState(false)
   const [clipboardConnectionInfo, setClipboardConnectionInfo] =
@@ -639,8 +634,6 @@ export function ChannelMutateDrawer({
   const currentProxy = formValues.proxy
   const currentHttpProtocol = formValues.http_protocol
   const doubaoVideoAPIMode = formValues.doubao_video_api_mode
-  const currentParamOverride = formValues.param_override
-  const currentParameterCapabilities = formValues.parameter_capabilities
   const {
     unlocked: doubaoApiEditUnlocked,
     handleClick: handleApiConfigSecretClick,
@@ -790,24 +783,6 @@ export function ChannelMutateDrawer({
     () => parseModelsString(currentModels),
     [currentModels]
   )
-
-  const parameterCapabilityStats = useMemo(() => {
-    const config = parseParameterCapabilityConfig(
-      currentParameterCapabilities || ''
-    )
-    const defaultCount = Object.keys(config.defaults || {}).length
-    const rules = config.rules || []
-    const overrideCount = rules.reduce(
-      (count, rule) => count + Object.keys(rule.parameters || {}).length,
-      0
-    )
-    return {
-      configured: defaultCount > 0 || rules.length > 0,
-      defaultCount,
-      ruleCount: rules.length,
-      overrideCount,
-    }
-  }, [currentParameterCapabilities])
 
   const currentTypeLabel = useMemo(
     () =>
@@ -1086,6 +1061,8 @@ export function ChannelMutateDrawer({
   useEffect(() => {
     if (!open) {
       setModelConfiguration(null)
+      setPolicyDirty(false)
+      setDiscardPolicy(false)
       form.reset(CHANNEL_FORM_DEFAULT_VALUES)
       loadedForm.current = null
       setProviderTarget(null)
@@ -1664,6 +1641,7 @@ export function ChannelMutateDrawer({
   // Submit handler
   const onSubmit = useCallback(
     async (data: ChannelFormValues) => {
+      if (policyDirty) return
       if (isEditing && !channelData?.data) return
       if (!isEditing && (!providerTarget || !canEditSensitive)) return
       // Validate key is required when creating
@@ -1792,6 +1770,7 @@ export function ChannelMutateDrawer({
       channelData,
       form,
       confirmMissingModelMappings,
+      policyDirty,
       confirmStatusCodeRisk,
       channelMutation,
       t,
@@ -1836,6 +1815,11 @@ export function ChannelMutateDrawer({
   >(
     (v, details) => {
       if (!v && isSubmitting) return
+      if (!v && policyDirty) {
+        details.cancel()
+        setDiscardPolicy(true)
+        return
+      }
       if (
         !v &&
         showProviderPicker &&
@@ -1852,7 +1836,14 @@ export function ChannelMutateDrawer({
         setClipboardConnectionInfo(null)
       }
     },
-    [onOpenChange, form, isSubmitting, showProviderPicker, providerTarget]
+    [
+      onOpenChange,
+      form,
+      isSubmitting,
+      showProviderPicker,
+      providerTarget,
+      policyDirty,
+    ]
   )
 
   const proxyFields = (
@@ -2870,108 +2861,7 @@ export function ChannelMutateDrawer({
         )}
       />
 
-      {sensitiveLocked && (
-        <p className='text-muted-foreground text-xs'>
-          {t('No permission to perform this action')}
-        </p>
-      )}
-      <fieldset
-        disabled={sensitiveLocked}
-        className='space-y-4 disabled:opacity-60'
-      >
-        <FormField
-          control={form.control}
-          name='param_override'
-          render={({ field }) => (
-            <FormItem className='space-y-3 border-t pt-4'>
-              <div className='flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between'>
-                <div className='space-y-1'>
-                  <FormLabel>{t('Parameter Override')}</FormLabel>
-                  <FormDescription>
-                    {t(
-                      'Override request parameters. Cannot override stream parameter.'
-                    )}
-                  </FormDescription>
-                </div>
-                <div className='flex flex-wrap gap-2'>
-                  <Button
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    onClick={() => setParamOverrideEditorOpen(true)}
-                  >
-                    <Wand2 className='mr-2 h-4 w-4' />
-                    {t('Visual edit')}
-                  </Button>
-                  <Button
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    onClick={() => {
-                      field.onChange(
-                        JSON.stringify(
-                          {
-                            operations: [
-                              {
-                                path: 'temperature',
-                                mode: 'set',
-                                value: 0.7,
-                                conditions: [
-                                  {
-                                    path: 'model',
-                                    mode: 'prefix',
-                                    value: 'gpt',
-                                  },
-                                ],
-                                logic: 'AND',
-                              },
-                            ],
-                          },
-                          null,
-                          2
-                        )
-                      )
-                    }}
-                  >
-                    <Code className='mr-2 h-4 w-4' />
-                    {t('New Format Template')}
-                  </Button>
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    size='sm'
-                    onClick={() => field.onChange('')}
-                  >
-                    {t('Clear')}
-                  </Button>
-                </div>
-              </div>
-              <FormControl>
-                <JsonCodeEditor
-                  value={field.value || ''}
-                  onChange={field.onChange}
-                  name={field.name}
-                  onBlur={field.onBlur}
-                  textareaRef={field.ref}
-                  disabled={sensitiveLocked || isSubmitting}
-                  placeholder={t(
-                    'Override request parameters. Cannot override stream parameter.'
-                  )}
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        <RequestHeaderOverrideSettings
-          disabled={sensitiveLocked || isSubmitting}
-        />
-        <StreamResponseHeaderSetting
-          disabled={sensitiveLocked || isSubmitting}
-        />
-        <ResponseOverrideSettings disabled={sensitiveLocked || isSubmitting} />
-      </fieldset>
+      <StreamResponseHeaderSetting disabled={sensitiveLocked || isSubmitting} />
     </div>
   )
 
@@ -4965,74 +4855,23 @@ export function ChannelMutateDrawer({
         }
         request={
           <>
-            {overrideFields}
-            <div className='rounded-xl bg-[var(--console-surface-subtle)] p-4'>
-              <FormField
-                control={form.control}
-                name='parameter_capabilities'
-                render={() => (
-                  <FormItem className='space-y-3'>
-                    <div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
-                      <div className='space-y-1'>
-                        <FormLabel>
-                          {t('Model Parameter Capabilities')}
-                        </FormLabel>
-                        <FormDescription>
-                          {t(
-                            'Define channel defaults and model-specific parameter constraints used before sending requests upstream.'
-                          )}
-                        </FormDescription>
-                      </div>
-                      <Button
-                        type='button'
-                        variant='outline'
-                        size='sm'
-                        onClick={() => setParameterCapabilityEditorOpen(true)}
-                        disabled={sensitiveLocked || isSubmitting}
-                      >
-                        <SlidersHorizontal className='mr-2 h-4 w-4' />
-                        {parameterCapabilityStats.configured
-                          ? t('Edit capabilities')
-                          : t('Configure capabilities')}
-                      </Button>
-                    </div>
-                    <div className='flex flex-wrap gap-2'>
-                      {parameterCapabilityStats.configured ? (
-                        <>
-                          <Badge variant='secondary'>
-                            {t('{{count}} channel default(s)', {
-                              count: parameterCapabilityStats.defaultCount,
-                            })}
-                          </Badge>
-                          <Badge variant='outline'>
-                            {t('{{count}} model rule(s)', {
-                              count: parameterCapabilityStats.ruleCount,
-                            })}
-                          </Badge>
-                          <Badge variant='outline'>
-                            {t('{{count}} parameter override(s)', {
-                              count: parameterCapabilityStats.overrideCount,
-                            })}
-                          </Badge>
-                        </>
-                      ) : (
-                        <span className='text-muted-foreground text-sm'>
-                          {t(
-                            'No channel-specific constraints. Model defaults apply when configured.'
-                          )}
-                        </span>
-                      )}
-                    </div>
-                    {sensitiveLocked && (
-                      <FormDescription>
-                        {t('No permission to perform this action')}
-                      </FormDescription>
-                    )}
-                    <FormMessage />
-                  </FormItem>
-                )}
+            <div className='flex min-w-0 flex-col gap-3'>
+              <ParameterSettings
+                key={channelId ?? 'new'}
+                channel={{
+                  id: channelId,
+                  models: currentModelsArray,
+                  capabilityModels: capabilityModelOptions,
+                  channelType: currentType,
+                  pluginKeys: templatePluginKeys,
+                }}
+                readOnly={sensitiveLocked}
+                disabled={isSubmitting}
+                invalidField={pendingErrorFocus as ParameterField | undefined}
+                onDraftChange={setPolicyDirty}
               />
             </div>
+            {overrideFields}
             <div
               role='group'
               aria-label={t('Request processing')}
@@ -5337,6 +5176,7 @@ export function ChannelMutateDrawer({
                 type='submit'
                 disabled={
                   isSubmitting ||
+                  policyDirty ||
                   (!isEditing && !canEditSensitive) ||
                   (isEditing && !channelData?.data)
                 }
@@ -5382,20 +5222,16 @@ export function ChannelMutateDrawer({
         </SheetContent>
       </Sheet>
 
-      {parameterCapabilityEditorOpen && !sensitiveLocked && (
-        <ParameterCapabilityEditorDialog
-          open={parameterCapabilityEditorOpen}
-          value={form.watch('parameter_capabilities') || ''}
-          models={capabilityModelOptions}
-          channelType={currentType}
-          pluginKeys={templatePluginKeys}
-          paramOverrideConfigured={Boolean(currentParamOverride?.trim())}
-          onOpenChange={setParameterCapabilityEditorOpen}
-          onSave={(nextValue) => {
-            form.setValue('parameter_capabilities', nextValue, {
-              shouldDirty: true,
-              shouldValidate: true,
-            })
+      {open && discardPolicy && (
+        <ConfirmDialog
+          open
+          onOpenChange={setDiscardPolicy}
+          title={t('Discard unsaved changes?')}
+          desc={t('Your changes have not been saved.')}
+          confirmText={t('Discard changes')}
+          handleConfirm={() => {
+            setDiscardPolicy(false)
+            onOpenChange(false)
           }}
         />
       )}
@@ -5423,20 +5259,6 @@ export function ChannelMutateDrawer({
             if (!nextOpen) setBatchMapping(null)
           }}
           onApply={handleBatchMappingApply}
-        />
-      )}
-
-      {paramOverrideEditorOpen && !sensitiveLocked && (
-        <ParamOverrideEditorDialog
-          open={paramOverrideEditorOpen}
-          value={formValues.param_override || ''}
-          onOpenChange={setParamOverrideEditorOpen}
-          onSave={(nextValue) => {
-            form.setValue('param_override', nextValue, {
-              shouldDirty: true,
-              shouldValidate: true,
-            })
-          }}
         />
       )}
 

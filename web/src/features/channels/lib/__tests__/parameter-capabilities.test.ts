@@ -29,6 +29,118 @@ import {
 } from '../parameter-capabilities'
 
 describe('parameter capability resolution', () => {
+  it('limits V2 image and video inputs to explicit support in every scope and rule', () => {
+    for (const scope of ['model', 'user', 'channel'] as const) {
+      const config: ParameterCapabilityConfig = {
+        defaults: {
+          '$request.image_input': { supported: true },
+          '$request.video_input': { supported: false },
+          'metadata.source': { required: true },
+          'input.*.content.*.audio_url': { non_empty: true },
+          resolution: { allowed_values: ['1080p'] },
+        },
+        rules: [
+          {
+            selector: { type: 'exact', value: 'model' },
+            parameters: {
+              'messages.*.content.*.image_url.url': { supported: false },
+              'contents.*.parts.*.inlineData': { supported: true },
+            },
+          },
+        ],
+      }
+      expect(validateParameterCapabilityConfig(config, false, scope)).toEqual(
+        []
+      )
+      const invalid: ParameterCapabilityConfig = {
+        defaults: {
+          '$request.image_input': {},
+          '$request.video_input': {
+            supported: false,
+            participate_in_selection: false,
+          },
+          'messages.*.content.*.source': { supported: false, required: false },
+          'contents.*.parts.*.file_data': { supported: true, non_empty: true },
+          'nested.video_url.url': {
+            media: { kind: 'video', formats: { url: { supported: true } } },
+          },
+          my_field: { media: { kind: 'video' } },
+          image_urls: { supported: true, selection_path: 'images' },
+          image_base64: { supported: true, required: true },
+          start_frame: { non_empty: true },
+          video_reference: { allowed_values: ['test'] },
+        },
+        rules: [
+          {
+            selector: { type: 'pattern', value: '*' },
+            parameters: { input_image: { max: 2 } },
+          },
+        ],
+      }
+      expect(
+        validateParameterCapabilityConfig(invalid, false, scope).map(
+          (error) => error.path
+        )
+      ).toEqual([...Object.keys(invalid.defaults ?? {}), 'input_image'])
+    }
+  })
+
+  it('keeps legacy transformations in V1 and rejects them for each V2 scope', () => {
+    const config: ParameterCapabilityConfig = {
+      defaults: {
+        temperature: { max: 1, on_violation: 'clamp' },
+        'messages.*.content.*.image_url': { transform: 'image_url_to_base64' },
+        'messages.*.content.*.video_url': {
+          media: { kind: 'video', conversions: { url_to_base64: false } },
+        },
+      },
+    }
+    expect(validateParameterCapabilityConfig(config)).toEqual([])
+    for (const scope of ['model', 'user', 'channel'] as const) {
+      const errors = validateParameterCapabilityConfig(
+        config,
+        scope === 'user',
+        scope
+      )
+      expect(
+        errors.filter((err) => err.code === 'invalid_policy_scope')
+      ).toHaveLength(3)
+    }
+  })
+
+  it('applies selection paths only to V2 channels and checks merged ranges for the selected vendor model', () => {
+    const config: ParameterCapabilityConfig = {
+      defaults: {
+        'generationConfig.temperature': {
+          min: 0,
+          participate_in_selection: true,
+          selection_path: 'temperature',
+        },
+      },
+      rules: [
+        {
+          selector: { type: 'pattern', value: 'vendor-*' },
+          parameters: { 'generationConfig.temperature': { max: -1 } },
+        },
+      ],
+    }
+    const raw = JSON.stringify(config)
+    expect(parseParameterCapabilityConfigStrict(raw).success).toBe(false)
+    expect(parseParameterCapabilityConfigStrict(raw, 'channel').success).toBe(
+      true
+    )
+    expect(
+      validateParameterCapabilityConfig(config, false, 'model')
+    ).toContainEqual(expect.objectContaining({ code: 'invalid_policy_scope' }))
+    expect(
+      validateParameterCapabilityConfig(config, false, 'channel', ['other'])
+    ).toEqual([])
+    expect(
+      validateParameterCapabilityConfig(config, false, 'channel', ['vendor-a'])
+    ).toContainEqual(
+      expect.objectContaining({ code: 'inverted_range', scope: 'vendor-a' })
+    )
+  })
   it('distinguishes channel selection, final rewriting and pass-through', () => {
     const config: ParameterCapabilityConfig = {
       defaults: {

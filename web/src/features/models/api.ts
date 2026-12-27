@@ -50,6 +50,7 @@ export type ModelRequestPolicy = Pick<
   'response_header_override' | 'response_body_override'
 > & {
   model: string
+  policy_version?: number
   parameter_capabilities?: ParameterCapabilityConfig
   param_override?: Record<string, unknown>
   header_override?: Record<string, unknown>

@@ -30,7 +30,10 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
 import { getParameterCapabilityTemplates } from '../../api'
-import { stringifyParameterCapabilityConfig } from '../../lib/parameter-capabilities'
+import {
+  hasMediaCapability,
+  stringifyParameterCapabilityConfig,
+} from '../../lib/parameter-capabilities'
 import {
   applyParameterCapabilityTemplate,
   rankParameterCapabilityTemplates,
@@ -39,6 +42,7 @@ import {
 import type { ParameterCapabilityConfig } from '../../types'
 
 type TemplatePanelProps = TemplateContext & {
+  legacyChannel?: boolean
   config: ParameterCapabilityConfig
   onApply: (config: ParameterCapabilityConfig) => void
 }
@@ -85,7 +89,8 @@ function TemplatePreview(
     props.config,
     template,
     model,
-    replace
+    replace,
+    props.legacyChannel
   )
   return (
     <div className='flex h-full flex-col gap-3 overflow-auto p-5'>
@@ -109,7 +114,7 @@ function TemplatePreview(
             setSelected(id)
             setAlias(null)
           }}
-          className='w-full sm:w-64'
+          className='h-8 w-full sm:w-64'
         />
         <div className='flex min-w-0 flex-1 basis-80 items-center gap-2'>
           <Label className='shrink-0' htmlFor={modelId}>
@@ -151,6 +156,15 @@ function TemplatePreview(
           {t('Apply template')}
         </Button>
       </div>
+      {Object.entries(template.parameters).some(([path, parameter]) =>
+        hasMediaCapability(path, parameter)
+      ) && (
+        <p className='text-muted-foreground text-xs'>
+          {t(
+            'Only image and video support is imported. Configure conversions in channel parameter overrides.'
+          )}
+        </p>
+      )}
       <pre
         aria-label={t('Template configuration preview')}
         className='bg-muted min-h-32 flex-1 overflow-auto rounded-md p-3 text-xs'

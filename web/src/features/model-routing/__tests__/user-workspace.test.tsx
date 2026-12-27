@@ -192,6 +192,12 @@ test('the pool shortcut pins user, group and model without editing channel membe
       name: 'Request and response overrides',
     })
   )
+  await userEvent.click(
+    await dialog.findByRole('button', { name: 'JSON Editor' })
+  )
+  await userEvent.click(
+    dialog.getByRole('button', { name: 'Request Header Override' })
+  )
   const header = await dialog.findByRole('textbox', {
     name: 'Request Header Override',
   })

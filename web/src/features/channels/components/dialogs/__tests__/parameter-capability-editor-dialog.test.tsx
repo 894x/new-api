@@ -85,7 +85,8 @@ type RenderedDialog = {
 }
 
 async function renderDialog(
-  onSave: (value: string) => void
+  onSave: (value: string) => void,
+  policyScope?: 'model' | 'user' | 'channel'
 ): Promise<RenderedDialog> {
   const container = document.createElement('div')
   document.body.append(container)
@@ -100,6 +101,7 @@ async function renderDialog(
       <QueryClientProvider client={client}>
         <ParameterCapabilityEditorDialog
           open
+          policyScope={policyScope}
           value=''
           models={['kimi-k3']}
           paramOverrideConfigured={false}
@@ -148,6 +150,56 @@ describe('ParameterCapabilityEditorDialog JSON editing', () => {
 
   afterAll(() => {
     domWindow.close()
+  })
+
+  test('V2 offers one support selector for each media input and removes inherited entries', async () => {
+    const saved: string[] = []
+    rendered = await renderDialog((value) => saved.push(value), 'channel')
+    const { getByRole, getByLabelText, queryByLabelText } =
+      await import('@testing-library/dom')
+    expect(findButton('messages.*.content.*.image_url')).toBeUndefined()
+    expect(findButton('messages.*.content.*.video_url')).toBeUndefined()
+    expect(findButton('messages.*.content.*.input_audio')).toBeDefined()
+    for (const [name, status] of [
+      ['Image input', 'Unsupported'],
+      ['Video input', 'Supported'],
+      ['Video input', 'Inherit'],
+    ]) {
+      await act(async () =>
+        getByRole(document.body, 'button', { name }).click()
+      )
+      for (const label of [
+        'Selection path',
+        'Channel selection',
+        'Required parameter',
+        'Allowed values',
+        'Maximum',
+        'Input conversion',
+      ]) {
+        expect(queryByLabelText(document.body, label)).toBeNull()
+      }
+      await act(async () =>
+        getByLabelText(document.body, 'Support status').click()
+      )
+      await act(async () =>
+        getByRole(document.body, 'option', { name: status }).click()
+      )
+    }
+    await act(async () => findButton('Save')?.click())
+    expect(JSON.parse(saved[0]).defaults).toEqual({
+      '$request.image_input': { supported: false },
+    })
+  })
+
+  test('blocks advanced image constraints in V2 JSON without changing the draft', async () => {
+    const saved: string[] = []
+    rendered = await renderDialog((value) => saved.push(value), 'model')
+    const raw =
+      '{"defaults":{"custom.image_url":{"supported":true,"required":false}}}'
+    const textarea = await enterJsonDraft(raw)
+    await act(async () => findButton('Save')?.click())
+    expect(saved).toEqual([])
+    expect(textarea.value).toBe(raw)
   })
 
   test('saves an applied built-in template through the channel editor', async () => {
@@ -219,147 +271,81 @@ describe('ParameterCapabilityEditorDialog JSON editing', () => {
     assert.equal(textarea.value, '{"defaults":')
   })
 
-  test('saves a media conversion selected in the capability form', async () => {
+  test('keeps existing V1 image conversion and video delivery intact when support changes', async () => {
     const saved: string[] = []
     rendered = await renderDialog((value) => saved.push(value))
-    await enterJsonDraft(
-      '{"defaults":{"messages.*.content.*.image_url":{"supported":true}}}'
-    )
-    await act(async () => findButton('Capabilities')?.click())
-    const { getByRole, getByLabelText } = await import('@testing-library/dom')
-    const trigger = getByLabelText(document.body, 'Input conversion')
-    await act(async () => trigger.click())
-    await act(async () =>
-      getByRole(document.body, 'option', {
-        name: 'Image URL to Base64',
-      }).click()
-    )
-    expect(trigger.textContent).toContain('Image URL to Base64')
-    await act(async () => findButton('Save')?.click())
-    expect(saved).toHaveLength(1)
-    expect(
-      JSON.parse(saved[0]).defaults['messages.*.content.*.image_url'].transform
-    ).toBe('image_url_to_base64')
-  })
-
-  test('selects an image format and explains first-frame conversion before saving', async () => {
-    const saved: string[] = []
-    rendered = await renderDialog((value) => saved.push(value))
-    await enterJsonDraft('{"defaults":{"messages.*.content.*.image_url":{}}}')
-    await act(async () => findButton('Capabilities')?.click())
-    const { getByRole, getByLabelText, getByText } =
-      await import('@testing-library/dom')
-    const trigger = getByLabelText(document.body, 'Input conversion')
-    await act(async () => trigger.click())
-    for (const format of [
-      'JPEG',
-      'PNG',
-      'GIF',
-      'WebP',
-      'BMP',
-      'HEIC',
-      'HEIF',
-    ]) {
-      expect(
-        getByRole(document.body, 'option', {
-          name: `Convert image to ${format}`,
-        })
-      ).toBeDefined()
+    const defaults = {
+      image_url: {
+        transform: 'image_to_jpeg',
+        accepted_formats: ['image/png'],
+      },
+      'messages.*.content.*.source': {
+        supported: true,
+        participate_in_selection: false,
+        media: {
+          kind: 'video',
+          formats: { base64: { max_media_bytes: 10485760 } },
+          conversions: { url_to_base64: true },
+        },
+      },
     }
-    await act(async () =>
-      getByRole(document.body, 'option', {
-        name: 'Convert image to WebP',
-      }).click()
-    )
-    expect(trigger.textContent).toContain('Convert image to WebP')
-    expect(getByText(document.body, /first animation frame/)).toBeDefined()
-    await act(async () => findButton('Save')?.click())
-    expect(
-      JSON.parse(saved[0]).defaults['messages.*.content.*.image_url'].transform
-    ).toBe('image_to_webp')
-  })
-
-  test('saves selected image formats as MIME types alongside the fallback', async () => {
-    const saved: string[] = []
-    rendered = await renderDialog((value) => saved.push(value))
-    await enterJsonDraft(
-      '{"defaults":{"image_url":{"transform":"image_to_jpeg","accepted_formats":["image/jpeg"]}}}'
-    )
+    await enterJsonDraft(JSON.stringify({ defaults }))
     await act(async () => findButton('Capabilities')?.click())
-    const { getByRole, queryByRole } = await import('@testing-library/dom')
-    const { default: userEvent } = await import('@testing-library/user-event')
-    const user = userEvent.setup({ document })
-    const input = getByRole(document.body, 'combobox', {
-      name: 'Accepted image formats',
-    })
-    for (const format of ['PNG', 'WebP']) {
-      if (!queryByRole(document.body, 'option', { name: format })) {
-        await act(async () => user.click(input))
-      }
-      await act(async () =>
-        user.click(getByRole(document.body, 'option', { name: format }))
-      )
-    }
-    await act(async () => user.keyboard('{Escape}'))
-    await act(async () => findButton('Save')?.click())
-    expect(JSON.parse(saved[0]).defaults.image_url).toEqual({
-      transform: 'image_to_jpeg',
-      accepted_formats: ['image/jpeg', 'image/png', 'image/webp'],
-    })
-  })
-
-  test('removes accepted formats when switching off image conversion', async () => {
-    const saved: string[] = []
-    rendered = await renderDialog((value) => saved.push(value))
-    await enterJsonDraft(
-      '{"defaults":{"messages.*.content.*.image_url":{"transform":"image_to_jpeg","accepted_formats":["image/png"]}}}'
-    )
-    await act(async () => findButton('Capabilities')?.click())
-    const { getByRole, getByLabelText, queryByLabelText } =
+    const { getByRole, getByLabelText, queryByLabelText, getByText } =
       await import('@testing-library/dom')
-    await act(async () =>
-      getByLabelText(document.body, 'Input conversion').click()
-    )
-    await act(async () =>
-      getByRole(document.body, 'option', { name: 'No conversion' }).click()
-    )
+    expect(queryByLabelText(document.body, 'Input conversion')).toBeNull()
     expect(queryByLabelText(document.body, 'Accepted image formats')).toBeNull()
-    await act(async () => findButton('Save')?.click())
-    expect(
-      JSON.parse(saved[0]).defaults['messages.*.content.*.image_url']
-    ).toEqual({ transform: 'none' })
-  })
-
-  test('prevents conflicting video delivery and image conversion on a shared source field', async () => {
-    rendered = await renderDialog(() => {})
-    await enterJsonDraft(
-      '{"defaults":{"messages.*.content.*.source":{"transform":"image_to_png"}}}'
-    )
-    await act(async () => findButton('Capabilities')?.click())
+    expect(getByText(document.body, /V1 media settings/)).toBeDefined()
+    await act(async () => findButton('messages.*.content.*.source')?.click())
     expect(findButton('Configure video delivery')).toBeUndefined()
-    const { getByRole, getByLabelText } = await import('@testing-library/dom')
-    const trigger = getByLabelText(document.body, 'Input conversion')
-    await act(async () => trigger.click())
+    expect(queryByLabelText(document.body, 'Base64 maximum bytes')).toBeNull()
     await act(async () =>
-      getByRole(document.body, 'option', { name: 'No conversion' }).click()
+      getByLabelText(document.body, 'Support status').click()
     )
-    const configure = findButton('Configure video delivery')
-    assert.ok(configure)
-    await act(async () => configure.click())
-    await act(async () => trigger.click())
-    expect(
-      getByRole(document.body, 'option', {
-        name: 'Convert image to PNG',
-      }).getAttribute('aria-disabled')
-    ).toBe('true')
+    await act(async () =>
+      getByRole(document.body, 'option', { name: 'Unsupported' }).click()
+    )
+    await act(async () => findButton('Save')?.click())
+    expect(JSON.parse(saved[0]).defaults).toEqual({
+      ...defaults,
+      'messages.*.content.*.source': {
+        ...defaults['messages.*.content.*.source'],
+        supported: false,
+      },
+    })
   })
 
-  test('configures required and non-empty fields and saves them through the form', async () => {
+  test('keeps the V1 audio conversion selector without offering image or video conversions', async () => {
     const saved: string[] = []
     rendered = await renderDialog((value) => saved.push(value))
     await enterJsonDraft(
-      '{"defaults":{"messages.*.content.*.video_url.url":{"on_violation":"drop"}}}'
+      '{"defaults":{"messages.*.content.*.audio_url":{"supported":true}}}'
     )
+    await act(async () => findButton('Capabilities')?.click())
+    const { getByLabelText, getByRole, queryByRole } =
+      await import('@testing-library/dom')
+    const trigger = getByLabelText(document.body, 'Input conversion')
+    await act(async () => trigger.click())
+    expect(
+      queryByRole(document.body, 'option', {
+        name: /Image URL|Video URL|Convert image/,
+      })
+    ).toBeNull()
+    await act(async () =>
+      getByRole(document.body, 'option', {
+        name: 'Audio URL to Base64',
+      }).click()
+    )
+    await act(async () => findButton('Save')?.click())
+    expect(
+      JSON.parse(saved[0]).defaults['messages.*.content.*.audio_url'].transform
+    ).toBe('audio_url_to_base64')
+  })
+
+  test('configures required and non-empty fields for ordinary parameters', async () => {
+    const saved: string[] = []
+    rendered = await renderDialog((value) => saved.push(value))
+    await enterJsonDraft('{"defaults":{"prompt":{"on_violation":"drop"}}}')
     await act(async () => findButton('Capabilities')?.click())
     const { getByRole, getByLabelText } = await import('@testing-library/dom')
     for (const label of ['Required parameter', 'Non-empty value']) {
@@ -372,40 +358,29 @@ describe('ParameterCapabilityEditorDialog JSON editing', () => {
     }
     await act(async () => findButton('Save')?.click())
     expect(saved).toHaveLength(1)
-    expect(
-      JSON.parse(saved[0]).defaults['messages.*.content.*.video_url.url']
-    ).toMatchObject({ required: true, non_empty: true, on_violation: 'reject' })
+    expect(JSON.parse(saved[0]).defaults.prompt).toMatchObject({
+      required: true,
+      non_empty: true,
+      on_violation: 'reject',
+    })
   })
 
-  test('configures video delivery for a Messages source and saves the decoded byte limit', async () => {
+  test('opts new V1 channel support constraints into selection without writing virtual keys', async () => {
     const saved: string[] = []
     rendered = await renderDialog((value) => saved.push(value))
-    await enterJsonDraft(
-      '{"defaults":{"messages.*.content.*.source":{"supported":true}}}'
-    )
-    await act(async () => findButton('Capabilities')?.click())
-    const { fireEvent, getByRole } = await import('@testing-library/dom')
+    const { getByRole, getByLabelText } = await import('@testing-library/dom')
+    await act(async () => findButton('messages.*.content.*.video_url')?.click())
     await act(async () =>
-      getByRole(document.body, 'button', {
-        name: 'Configure video delivery',
-      }).click()
+      getByLabelText(document.body, 'Support status').click()
     )
-    const bytes = getByRole<HTMLInputElement>(document.body, 'spinbutton', {
-      name: 'Base64 maximum bytes',
-    })
-    await act(async () => {
-      fireEvent.change(bytes, { target: { value: '10485760' } })
-    })
+    await act(async () =>
+      getByRole(document.body, 'option', { name: 'Unsupported' }).click()
+    )
     await act(async () => findButton('Save')?.click())
-    expect(saved).toHaveLength(1)
-    expect(
-      JSON.parse(saved[0]).defaults['messages.*.content.*.source']
-    ).toEqual({
-      supported: true,
-      participate_in_selection: true,
-      media: {
-        kind: 'video',
-        formats: { base64: { max_media_bytes: 10485760 } },
+    expect(JSON.parse(saved[0]).defaults).toEqual({
+      'messages.*.content.*.video_url': {
+        supported: false,
+        participate_in_selection: true,
       },
     })
   })

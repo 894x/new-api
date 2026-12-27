@@ -137,6 +137,7 @@ describe('channel form parameter capability persistence', () => {
         multi_key_mode: 'random',
       },
       settings: JSON.stringify({
+        policy_version: 1,
         parameter_capabilities: parameterCapabilities,
       }),
     }
@@ -146,5 +147,10 @@ describe('channel form parameter capability persistence', () => {
     expect(JSON.parse(defaults.parameter_capabilities || '{}')).toEqual(
       parameterCapabilities
     )
+    const saved = transformFormDataToCreatePayload(defaults)
+    expect(JSON.parse(saved.channel.settings || '{}')).toMatchObject({
+      policy_version: 1,
+      parameter_capabilities: parameterCapabilities,
+    })
   })
 })

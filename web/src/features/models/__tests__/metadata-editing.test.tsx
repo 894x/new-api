@@ -351,43 +351,51 @@ describe('metadata editing', () => {
     )
     await screen.findByLabelText('Description')
     fireEvent.click(screen.getByRole('tab', { name: 'Request and response' }))
-    const header = await screen.findByRole('textbox', {
-      name: 'Response Header Override',
-    })
+    fireEvent.click(await screen.findByRole('button', { name: 'JSON Editor' }))
+    function editField(name: string) {
+      fireEvent.click(screen.getByRole('button', { name }))
+      return screen.getByRole('textbox', { name })
+    }
+    const header = editField('Response Header Override')
     expect(header).toHaveValue(
       JSON.stringify(policy.response_header_override, null, 2)
     )
-    const requestHeader = screen.getByRole('textbox', {
-      name: 'Request Header Override',
-    })
+    fireEvent.input(header, { target: { value: '{"Set-Cookie":"invalid"}' } })
+    const requestHeader = editField('Request Header Override')
     expect(requestHeader).toHaveValue(
       JSON.stringify(policy.header_override, null, 2)
     )
     fireEvent.input(requestHeader, {
       target: { value: '{"X-A":"one","x-a":"two"}' },
     })
-    const body = screen.getByRole('textbox', { name: 'Response Body Override' })
-    expect(body).toHaveValue(
+    expect(editField('Response Body Override')).toHaveValue(
       JSON.stringify(policy.response_body_override, null, 2)
     )
-    fireEvent.input(header, { target: { value: '{"Set-Cookie":"invalid"}' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await screen.findByText(/Use up to 64 unique/)
-    expect(screen.getByText('Invalid request header override')).toBeVisible()
+    expect(
+      await screen.findByText('Invalid request header override')
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Response Header Override' })
+    ).toHaveAttribute('aria-invalid', 'true')
+    editField('Response Header Override')
+    expect(await screen.findByText(/Use up to 64 unique/)).toBeVisible()
     expect(put).not.toHaveBeenCalled()
     const requestHeaders = {
       'X-Trace': '{client_header:X-Trace}',
       Authorization: 'Bearer {api_key}',
     }
-    fireEvent.input(requestHeader, {
+    fireEvent.input(editField('Request Header Override'), {
       target: { value: JSON.stringify(requestHeaders) },
     })
     const responseHeaders = { 'X-Id': { from_body: 'id' } }
     const responseBody = { operations: [{ mode: 'delete', path: 'internal' }] }
-    fireEvent.input(header, {
+    fireEvent.input(editField('Response Header Override'), {
       target: { value: JSON.stringify(responseHeaders) },
     })
-    fireEvent.input(body, { target: { value: JSON.stringify(responseBody) } })
+    fireEvent.input(editField('Response Body Override'), {
+      target: { value: JSON.stringify(responseBody) },
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith('/api/models/request-policy', {

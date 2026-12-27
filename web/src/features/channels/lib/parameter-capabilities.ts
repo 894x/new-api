@@ -22,10 +22,85 @@ import {
   IMAGE_TRANSFORMS,
   type ParameterCapability,
   type ParameterCapabilityConfig,
+  type ParameterPolicyScope,
   type VideoMediaCapability,
 } from '../types'
 
 export const REQUEST_BODY_SIZE_CAPABILITY = '$request.body_size_bytes'
+export const IMAGE_INPUT_CAPABILITY = '$request.image_input'
+export const VIDEO_INPUT_CAPABILITY = '$request.video_input'
+
+export function capabilityLabel(
+  path: string,
+  t: (key: string) => string
+): string {
+  if (path === IMAGE_INPUT_CAPABILITY) return t('Image input')
+  if (path === VIDEO_INPUT_CAPABILITY) return t('Video input')
+  return path
+}
+
+// Match dto.IsParameterMediaPath, including protocol-specific legacy paths.
+const mediaFields = new Set([
+  'image',
+  'images',
+  'image_url',
+  'image_urls',
+  'imageUrl',
+  'imageUrls',
+  'image_base64',
+  'image_refs',
+  'image_tail',
+  'input_image',
+  'input_images',
+  'reference_image',
+  'reference_images',
+  'first_frame_image',
+  'last_frame_image',
+  'first_frame_url',
+  'last_frame_url',
+  'start_frame',
+  'end_frame',
+  'img_url',
+  'input_reference',
+  'video',
+  'videos',
+  'video_url',
+  'video_urls',
+  'videoUrl',
+  'videoUrls',
+  'input_video',
+  'input_videos',
+  'reference_video',
+  'reference_videos',
+  'video_refs',
+  'video_reference',
+])
+
+export function isMediaCapabilityPath(path: string): boolean {
+  if (path === IMAGE_INPUT_CAPABILITY || path === VIDEO_INPUT_CAPABILITY) {
+    return true
+  }
+  const field = path.endsWith('.url') ? path.slice(0, -4) : path
+  return (
+    mediaFields.has(field.slice(field.lastIndexOf('.') + 1)) ||
+    /(?:^|\.)(?:content\.\*\.source|parts\.\*\.(?:inlineData|inline_data|fileData|file_data))$/.test(
+      path
+    )
+  )
+}
+
+// V1 also allowed conversions on custom vendor fields.
+export function hasMediaCapability(
+  path: string,
+  rule?: ParameterCapability
+): boolean {
+  return (
+    isMediaCapabilityPath(path) ||
+    !!rule?.media ||
+    !!rule?.transform?.startsWith('image_') ||
+    rule?.transform === 'video_url_to_base64'
+  )
+}
 
 export const IMAGE_FORMAT_OPTIONS = Object.values(IMAGE_TRANSFORMS).map(
   (label) => ({
@@ -178,6 +253,7 @@ export interface ParameterCapabilityConfigError {
     | 'invalid_accepted_formats'
     | 'invalid_request_body_size'
     | 'invalid_presence_constraints'
+    | 'invalid_policy_scope'
   scope: string
   path?: string
 }
@@ -270,7 +346,8 @@ export type ParameterCapabilityConfigParseResult =
   | { success: false; error: 'invalid_json' | 'invalid_schema' }
 
 export function parseParameterCapabilityConfigStrict(
-  value: string
+  value: string,
+  policyScope?: ParameterPolicyScope
 ): ParameterCapabilityConfigParseResult {
   const trimmed = value.trim()
   if (!trimmed) {
@@ -293,7 +370,14 @@ export function parseParameterCapabilityConfigStrict(
   if (
     !isParameterCapabilityMap(defaults) ||
     !Array.isArray(rules) ||
-    !rules.every(isModelParameterCapabilityRule)
+    !rules.every(isModelParameterCapabilityRule) ||
+    (!policyScope &&
+      [defaults, ...rules.map((rule) => rule.parameters ?? {})].some(
+        (parameters) =>
+          Object.values(parameters).some(
+            (rule) => rule.selection_path !== undefined
+          )
+      ))
   ) {
     return { success: false, error: 'invalid_schema' }
   }
@@ -343,6 +427,7 @@ function isParameterCapability(value: unknown): value is ParameterCapability {
       'allowed_values',
       'on_violation',
       'participate_in_selection',
+      'selection_path',
       'transform',
       'accepted_formats',
       'media',
@@ -366,6 +451,8 @@ function isParameterCapability(value: unknown): value is ParameterCapability {
     (value.supported === undefined || typeof value.supported === 'boolean') &&
     (value.required === undefined || typeof value.required === 'boolean') &&
     (value.non_empty === undefined || typeof value.non_empty === 'boolean') &&
+    (value.selection_path === undefined ||
+      typeof value.selection_path === 'string') &&
     (value.min === undefined ||
       (typeof value.min === 'number' && Number.isFinite(value.min))) &&
     (value.max === undefined ||
@@ -382,7 +469,9 @@ function isParameterCapability(value: unknown): value is ParameterCapability {
   )
 }
 
-function isVideoMediaCapability(value: unknown): value is VideoMediaCapability {
+export function isVideoMediaCapability(
+  value: unknown
+): value is VideoMediaCapability {
   if (
     !isPlainRecord(value) ||
     !hasOnlyKeys(value, ['kind', 'formats', 'conversions'])
@@ -563,14 +652,17 @@ export function resolveParameterCapabilities(
 
 export function validateParameterCapabilityConfig(
   config: ParameterCapabilityConfig,
-  userScope = false
+  userScope = false,
+  policyScope?: ParameterPolicyScope,
+  models: string[] = []
 ): ParameterCapabilityConfigError[] {
   const errors: ParameterCapabilityConfigError[] = []
   validateCapabilityMap(
     config.defaults || {},
     userScope ? 'User override' : 'Channel default',
     errors,
-    userScope
+    userScope,
+    policyScope
   )
   for (const [index, rule] of (config.rules || []).entries()) {
     const label =
@@ -578,7 +670,28 @@ export function validateParameterCapabilityConfig(
     if (!rule.selector.value.trim()) {
       errors.push({ code: 'selector_required', scope: label })
     }
-    validateCapabilityMap(rule.parameters || {}, label, errors, userScope)
+    validateCapabilityMap(
+      rule.parameters || {},
+      label,
+      errors,
+      userScope,
+      policyScope
+    )
+  }
+  if (policyScope && !errors.length && config.rules?.length) {
+    const names = new Set([
+      ...models,
+      ...config.rules
+        .filter((rule) => rule.selector.type === 'exact')
+        .map((rule) => rule.selector.value.trim()),
+    ])
+    for (const name of names) {
+      const resolved = resolveParameterCapabilities(config, name)
+      const parameters = Object.fromEntries(
+        Object.entries(resolved).map(([path, rule]) => [path, rule.capability])
+      )
+      validateCapabilityMap(parameters, name, errors, userScope, policyScope)
+    }
   }
   return errors
 }
@@ -849,10 +962,50 @@ function validateCapabilityMap(
   parameters: Record<string, ParameterCapability>,
   scope: string,
   errors: ParameterCapabilityConfigError[],
-  userScope: boolean
+  userScope: boolean,
+  policyScope?: ParameterPolicyScope
 ): void {
   for (const [path, capability] of Object.entries(parameters)) {
-    if (userScope && capability.required && capability.supported === false) {
+    if (policyScope && isMediaCapabilityPath(path)) {
+      if (
+        path !== IMAGE_INPUT_CAPABILITY &&
+        path !== VIDEO_INPUT_CAPABILITY &&
+        !PARAMETER_PATH_PATTERN.test(path)
+      ) {
+        errors.push({ code: 'invalid_path', scope, path })
+      } else if (
+        typeof capability.supported !== 'boolean' ||
+        Object.entries(capability).some(
+          ([key, value]) => key !== 'supported' && value !== undefined
+        )
+      ) {
+        errors.push({ code: 'invalid_policy_scope', scope, path })
+      }
+      continue
+    }
+    if (policyScope && capability.media !== undefined) {
+      errors.push({ code: 'invalid_policy_scope', scope, path })
+      continue
+    }
+    if (
+      policyScope &&
+      (capability.on_violation !== undefined ||
+        capability.transform !== undefined ||
+        capability.accepted_formats !== undefined ||
+        (policyScope !== 'channel' &&
+          capability.participate_in_selection !== undefined) ||
+        (capability.selection_path !== undefined &&
+          (policyScope !== 'channel' ||
+            path === REQUEST_BODY_SIZE_CAPABILITY ||
+            !PARAMETER_PATH_PATTERN.test(capability.selection_path))))
+    ) {
+      errors.push({ code: 'invalid_policy_scope', scope, path })
+    }
+    if (
+      (userScope || policyScope) &&
+      capability.required &&
+      capability.supported === false
+    ) {
       errors.push({ code: 'unsupported_required', scope, path })
     }
     if (

@@ -30,6 +30,10 @@ import { Combobox } from '@/components/ui/combobox'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CapabilityValidationPanel } from '@/features/channels/components/dialogs/parameter-capability-editor-dialog'
+import {
+  capabilityLabel,
+  isMediaCapabilityPath,
+} from '@/features/channels/lib/parameter-capabilities'
 import type { ParameterCapabilityConfig } from '@/features/channels/types'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
@@ -64,7 +68,10 @@ function capabilityRows(
     model: data.model,
     channel: channel.channel,
     user: data.user,
-    effective: channel.effective,
+    effective:
+      data.policy_version === 2
+        ? data.public_parameter_capabilities
+        : channel.effective,
   }
   for (const layer of ['model', 'channel', 'user', 'effective'] as const) {
     for (const [parameter, config] of Object.entries(layers[layer] ?? {})) {
@@ -73,7 +80,7 @@ function capabilityRows(
   }
   // An empty object deliberately removes every inherited constraint.
   const visible = new Set([...rows.values()].map((row) => row.parameter))
-  for (const parameter of Object.keys(channel.effective ?? {})) {
+  for (const parameter of Object.keys(layers.effective ?? {})) {
     if (!visible.has(parameter)) add('effective', parameter, '', undefined)
   }
   return [...rows.values()].sort(
@@ -112,6 +119,7 @@ export function UserCapabilityPreviewDialog(props: {
     meta: { errorToast: false },
   })
   const data = query.data
+  const version2 = data?.policy_version === 2
   const channels = data?.channels ?? []
   const channel =
     channels.find((item) => String(item.channel_id) === selected) ?? channels[0]
@@ -124,6 +132,7 @@ export function UserCapabilityPreviewDialog(props: {
     non_empty: t('Non-empty value'),
     on_violation: t('On violation'),
     participate_in_selection: t('Use for channel selection'),
+    selection_path: t('Selection path'),
     transform: t('Input conversion'),
     accepted_formats: t('Accepted image formats'),
     'media.kind': t('Video delivery'),
@@ -134,8 +143,15 @@ export function UserCapabilityPreviewDialog(props: {
     'media.conversions.url_to_base64': t('Video URL to Base64'),
     'media.conversions.base64_to_url': t('Video Base64 to URL'),
   }
-  function formatValue(value: unknown): string {
+  function formatValue(value: unknown, row: CapabilityRow): string {
     if (value === undefined) return '—'
+    if (
+      row.field === 'supported' &&
+      isMediaCapabilityPath(row.parameter) &&
+      typeof value === 'boolean'
+    ) {
+      return value ? t('Supported') : t('Unsupported')
+    }
     if (typeof value === 'boolean') return value ? t('Enabled') : t('Disabled')
     if (typeof value === 'number') {
       if (Number.isInteger(value)) return formatNumber(value, locale)
@@ -157,14 +173,27 @@ export function UserCapabilityPreviewDialog(props: {
         if (!open) props.onClose()
       }}
       title={t('Preview effective capabilities')}
-      description={t(
-        'Preview the current draft for {{model}} in API group {{group}} without saving.',
-        { model: props.model, group: props.group }
-      )}
+      description={
+        version2
+          ? t('V2 keeps public admission separate from channel constraints.')
+          : t(
+              'Preview the current draft for {{model}} in API group {{group}} without saving.',
+              { model: props.model, group: props.group }
+            )
+      }
       contentClassName='sm:max-w-5xl'
       bodyClassName='space-y-4'
     >
       {query.isPending && <LoadingState />}
+      {version2 && (
+        <Alert>
+          <AlertDescription>
+            {t(
+              'This preview shows the published V2 policy. Unsaved V1 edits are excluded.'
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
       {query.isError && (
         <ErrorState
           description={query.error.message}
@@ -201,9 +230,11 @@ export function UserCapabilityPreviewDialog(props: {
                 <TabsTrigger value='limits'>
                   {t('Parameter capabilities')}
                 </TabsTrigger>
-                <TabsTrigger value='test'>
-                  {t('Request validation')}
-                </TabsTrigger>
+                {!version2 && (
+                  <TabsTrigger value='test'>
+                    {t('Request validation')}
+                  </TabsTrigger>
+                )}
               </TabsList>
               <TabsContent value='limits'>
                 <StaticDataTable
@@ -220,39 +251,48 @@ export function UserCapabilityPreviewDialog(props: {
                       id: 'parameter',
                       header: t('Parameter'),
                       cell: (row) => (
-                        <code className='break-all whitespace-normal'>
-                          {row.parameter}
+                        <code
+                          className='break-all whitespace-normal'
+                          title={row.parameter}
+                        >
+                          {capabilityLabel(row.parameter, t)}
                         </code>
                       ),
                     },
                     {
                       id: 'field',
                       header: t('Field'),
-                      cell: (row) => labels[row.field] ?? (row.field || '—'),
+                      cell: (row) =>
+                        row.field === 'supported' &&
+                        isMediaCapabilityPath(row.parameter)
+                          ? t('Support status')
+                          : (labels[row.field] ?? (row.field || '—')),
                     },
                     {
                       id: 'model',
                       header: t('Model'),
-                      cell: (row) => formatValue(row.model),
+                      cell: (row) => formatValue(row.model, row),
                     },
                     {
                       id: 'channel',
-                      header: t('Channel'),
-                      cell: (row) => formatValue(row.channel),
+                      header: version2
+                        ? t('Channel constraints')
+                        : t('Channel'),
+                      cell: (row) => formatValue(row.channel, row),
                     },
                     {
                       id: 'user',
                       header: t('User'),
-                      cell: (row) => formatValue(row.user),
+                      cell: (row) => formatValue(row.user, row),
                     },
                     {
                       id: 'effective',
-                      header: t('Effective'),
+                      header: version2 ? t('Public admission') : t('Effective'),
                       cell: (row) => (
                         <strong>
                           {row.effective === undefined
                             ? t('Not set')
-                            : formatValue(row.effective)}
+                            : formatValue(row.effective, row)}
                         </strong>
                       ),
                     },
@@ -264,9 +304,16 @@ export function UserCapabilityPreviewDialog(props: {
                           return t('User')
                         }
                         if (
+                          !version2 &&
                           Object.hasOwn(channel.channel ?? {}, row.parameter)
                         ) {
                           return t('Channel')
+                        }
+                        if (
+                          version2 &&
+                          !Object.hasOwn(data.model ?? {}, row.parameter)
+                        ) {
+                          return '—'
                         }
                         return t('Model')
                       },

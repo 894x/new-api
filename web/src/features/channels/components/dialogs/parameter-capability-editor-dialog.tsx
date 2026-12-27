@@ -20,18 +20,15 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Dialog } from '@/components/dialog'
 import {
-  Braces,
+  Check,
   CircleAlert,
   FlaskConical,
   Plus,
   Search,
-  Settings2,
   Trash2,
 } from '@/components/icons'
 import { JsonCodeEditor } from '@/components/json-code-editor'
-import { MultiSelect } from '@/components/multi-select'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -58,21 +55,24 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Separator } from '@/components/ui/separator'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { TableCell, TableRow } from '@/components/ui/table'
+import { TabsContent } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import {
   evaluateParameterCapabilities,
-  IMAGE_FORMAT_OPTIONS,
+  capabilityLabel,
+  hasMediaCapability,
+  IMAGE_INPUT_CAPABILITY,
   imageFormatLabels,
   inputConversionLabel,
   isBillingSensitiveParameter,
-  isImageTransform,
-  isVideoMediaParameterPath,
+  isMediaCapabilityPath,
   PARAMETER_CAPABILITY_CATALOG,
   REQUEST_BODY_SIZE_CAPABILITY,
+  VIDEO_INPUT_CAPABILITY,
   parseParameterCapabilityConfig,
   parseParameterCapabilityConfigStrict,
   resolveParameterCapabilities,
@@ -82,22 +82,31 @@ import {
   type ParameterCapabilityConfigError,
 } from '../../lib/parameter-capabilities'
 import type { TemplateContext } from '../../lib/parameter-capability-templates'
-import {
-  IMAGE_TRANSFORMS,
-  type ModelParameterCapabilityRule,
-  type ParameterCapability,
-  type ParameterCapabilityAction,
-  type ParameterCapabilityConfig,
+import type {
+  ModelParameterCapabilityRule,
+  ParameterCapability,
+  ParameterCapabilityAction,
+  ParameterCapabilityConfig,
+  ParameterPolicyScope,
 } from '../../types'
+import { ACTION_OPTIONS } from '../parameter-view'
 import { ParameterCapabilityTemplatePanel } from './parameter-capability-template-panel'
-import { VideoMediaCapabilityFields } from './video-media-capability-fields'
+import {
+  ParameterEditor,
+  ParameterTable,
+  ParameterPreview,
+  type ParameterField,
+  type ParameterNavigation,
+} from './parameter-editor'
 
 export interface ParameterCapabilityEditorDialogProps extends TemplateContext {
+  navigation?: ParameterNavigation
   open: boolean
   value: string
   paramOverrideConfigured: boolean
   modelScope?: boolean
   userScope?: boolean
+  policyScope?: ParameterPolicyScope
   onOpenChange: (open: boolean) => void
   onSave: (value: string) => void
 }
@@ -113,7 +122,7 @@ const PARAMETER_CAPABILITY_JSON_PLACEHOLDER = JSON.stringify(
         name: 'Model constraints',
         selector: { type: 'exact', value: 'model-name' },
         parameters: {
-          'messages.*.content.*.image_url': {
+          tools: {
             supported: false,
             on_violation: 'reject',
             participate_in_selection: true,
@@ -132,15 +141,6 @@ const SUPPORT_OPTIONS = [
   { value: 'unsupported', label: 'Unsupported' },
 ] as const
 
-const ACTION_OPTIONS: Array<{
-  value: ParameterCapabilityAction
-  label: string
-}> = [
-  { value: 'reject', label: 'Reject request' },
-  { value: 'drop', label: 'Drop parameter' },
-  { value: 'clamp', label: 'Clamp to range' },
-]
-
 const SELECTION_OPTIONS = [
   { value: 'inherit', label: 'Inherit' },
   { value: 'enabled', label: 'Use for channel selection' },
@@ -154,6 +154,7 @@ export function ParameterCapabilityEditorDialog(
   return (
     <ParameterCapabilityEditorSession
       key={props.value}
+      navigation={props.navigation}
       value={props.value}
       models={props.models}
       channelType={props.channelType}
@@ -161,6 +162,7 @@ export function ParameterCapabilityEditorDialog(
       paramOverrideConfigured={props.paramOverrideConfigured}
       modelScope={props.modelScope}
       userScope={props.userScope}
+      policyScope={props.policyScope}
       onOpenChange={props.onOpenChange}
       onSave={props.onSave}
     />
@@ -171,23 +173,41 @@ function ParameterCapabilityEditorSession(
   props: Omit<ParameterCapabilityEditorDialogProps, 'open'>
 ) {
   const { t } = useTranslation()
+  const [initial] = useState(() =>
+    parseParameterCapabilityConfigStrict(props.value, props.policyScope)
+  )
   const [config, setConfig] = useState<ParameterCapabilityConfig>(() =>
-    parseParameterCapabilityConfig(props.value)
+    initial.success ? initial.config : parseParameterCapabilityConfig('')
   )
-  const [activeTab, setActiveTab] = useState<EditorTab>('capabilities')
-  const [jsonDraft, setJsonDraft] = useState(() =>
-    stringifyParameterCapabilityConfig(config)
+  const [activeTab, setActiveTab] = useState<EditorTab>(
+    initial.success ? 'capabilities' : 'json'
   )
-  const [selection, setSelection] = useState<ScopeSelection>({
-    type: 'default',
-  })
+  const [jsonDraft, setJsonDraft] = useState(props.value)
+  const pick = props.navigation?.initialSelection
+  const capability = pick && 'path' in pick ? pick : undefined
+  const [selectedPath, setSelectedPath] = useState(capability?.path ?? '')
+  const [selection, setSelection] = useState<ScopeSelection>(
+    capability?.ruleIndex === undefined
+      ? { type: 'default' }
+      : { type: 'rule', index: capability.ruleIndex }
+  )
   const [parameterSearch, setParameterSearch] = useState('')
   const [customParameter, setCustomParameter] = useState('')
 
-  const errors = validateParameterCapabilityConfig(config, props.userScope)
-  const jsonParseResult = parseParameterCapabilityConfigStrict(jsonDraft)
+  const validate = (value: ParameterCapabilityConfig) =>
+    validateParameterCapabilityConfig(
+      value,
+      props.userScope,
+      props.policyScope,
+      props.models
+    )
+  const errors = validate(config)
+  const jsonParseResult = parseParameterCapabilityConfigStrict(
+    jsonDraft,
+    props.policyScope
+  )
   const jsonConfigErrors = jsonParseResult.success
-    ? validateParameterCapabilityConfig(jsonParseResult.config, props.userScope)
+    ? validate(jsonParseResult.config)
     : []
   let jsonErrorMessage = ''
   if (!jsonParseResult.success) {
@@ -214,16 +234,41 @@ function ParameterCapabilityEditorSession(
   const resolved = resolveParameterCapabilities(config, previewModel)
 
   const catalogPaths = PARAMETER_CAPABILITY_CATALOG.map((item) => item.path)
+  const catalog = props.policyScope
+    ? [
+        IMAGE_INPUT_CAPABILITY,
+        VIDEO_INPUT_CAPABILITY,
+        ...catalogPaths.filter((path) => !isMediaCapabilityPath(path)),
+        ...Object.keys(resolved).filter(isMediaCapabilityPath),
+      ]
+    : catalogPaths
   const parameterPaths = [
-    ...new Set([...catalogPaths, ...Object.keys(selectedParameters)]),
+    ...new Set([...Object.keys(selectedParameters), ...catalog]),
   ]
   const parameterQuery = parameterSearch.trim().toLowerCase()
   const visibleParameters = parameterQuery
-    ? parameterPaths.filter((path) =>
-        path.toLowerCase().includes(parameterQuery)
+    ? parameterPaths.filter(
+        (path) =>
+          path.toLowerCase().includes(parameterQuery) ||
+          capabilityLabel(path, t).toLowerCase().includes(parameterQuery)
       )
     : parameterPaths
 
+  const path = visibleParameters.includes(selectedPath)
+    ? selectedPath
+    : visibleParameters[0]
+  const previewCapability =
+    selectedParameters[path] ?? resolved[path]?.capability
+  const columns: [string, string][] = [
+    [t('Parameter'), 'w-[34%]'],
+    [t('Support status'), 'w-[16%]'],
+    [t('Constraints'), ''],
+  ]
+  if (!props.policyScope) columns.push([t('On violation'), 'w-[19%]'])
+  const showSelection = !props.policyScope || props.policyScope === 'channel'
+  const legacyChannel =
+    !props.policyScope && !props.modelScope && !props.userScope
+  if (showSelection) columns.push([t('Selection'), 'w-[10%]'])
   function updateSelectedParameters(
     nextParameters: Record<string, ParameterCapability>
   ): void {
@@ -243,9 +288,8 @@ function ParameterCapabilityEditorSession(
     path: string,
     capability: ParameterCapability | null
   ): void {
-    const nextParameters = { ...selectedParameters }
-    if (capability) nextParameters[path] = capability
-    else delete nextParameters[path]
+    const nextParameters = { ...selectedParameters, [path]: capability ?? {} }
+    if (!capability) delete nextParameters[path]
     updateSelectedParameters(nextParameters)
   }
 
@@ -282,6 +326,8 @@ function ParameterCapabilityEditorSession(
     }
     const nextRules = [...rules, nextRule]
     setConfig((current) => ({ ...current, rules: nextRules }))
+    setParameterSearch('')
+    setSelectedPath('')
     setSelection({ type: 'rule', index: nextRules.length - 1 })
   }
 
@@ -296,7 +342,7 @@ function ParameterCapabilityEditorSession(
     setSelection({ type: 'default' })
   }
 
-  function handleSave(): void {
+  function handleSave(next?: ParameterField): void {
     let nextConfig = config
     if (activeTab === 'json') {
       if (!jsonParseResult.success) {
@@ -306,14 +352,24 @@ function ParameterCapabilityEditorSession(
       nextConfig = jsonParseResult.config
     }
 
-    if (
-      validateParameterCapabilityConfig(nextConfig, props.userScope).length > 0
-    ) {
+    if (validate(nextConfig).length > 0) {
       toast.error(t('Fix parameter capability errors before saving.'))
       return
     }
-    props.onSave(stringifyParameterCapabilityConfig(nextConfig))
-    props.onOpenChange(false)
+    let value = stringifyParameterCapabilityConfig(nextConfig)
+    if (
+      props.navigation &&
+      initial.success &&
+      value === stringifyParameterCapabilityConfig(initial.config)
+    ) {
+      value = props.value
+    }
+    if (next && props.navigation) {
+      props.navigation.onSwitch(next, value)
+      return
+    }
+    props.onSave(value)
+    if (!props.navigation) props.onOpenChange(false)
   }
 
   function handleTabChange(value: string): void {
@@ -332,19 +388,27 @@ function ParameterCapabilityEditorSession(
         return
       }
       setConfig(jsonParseResult.config)
+      setSelection({ type: 'default' })
+      setSelectedPath('')
+      setParameterSearch('')
     }
     setActiveTab(nextTab)
   }
 
   function addCustomParameter(): void {
     const path = customParameter.trim()
-    if (!path || selectedParameters[path]) return
+    if (!path || Object.hasOwn(selectedParameters, path)) return
     updateCapability(
       path,
-      path === REQUEST_BODY_SIZE_CAPABILITY
-        ? { on_violation: 'reject', participate_in_selection: true }
-        : { on_violation: 'reject' }
+      isMediaCapabilityPath(path)
+        ? {
+            supported: true,
+            ...(legacyChannel && { participate_in_selection: true }),
+          }
+        : newCapability(path, props.policyScope)
     )
+    setSelectedPath(path)
+    setParameterSearch('')
     setCustomParameter('')
   }
 
@@ -363,183 +427,182 @@ function ParameterCapabilityEditorSession(
       'A user rule replaces the entire rule for that parameter. Other parameters keep their model and channel settings.'
     )
   }
+  if (props.policyScope) {
+    description =
+      props.policyScope === 'channel'
+        ? t(
+            'Selection checks the normalized request. Final validation checks the outgoing request after channel overrides.'
+          )
+        : t(
+            'Admission checks the original request before model and user overrides.'
+          )
+  }
   return (
-    <Dialog
+    <ParameterEditor
       open
       onOpenChange={props.onOpenChange}
+      navigation={props.navigation}
+      heading={
+        props.modelScope || props.userScope
+          ? t('Model capabilities')
+          : t('Channel capabilities')
+      }
       title={
         props.userScope
           ? t('User parameter capabilities')
           : t('Model Parameter Capabilities')
       }
       description={description}
-      contentClassName='flex max-h-[94vh] flex-col gap-0 p-0 sm:max-w-7xl'
-      headerClassName='border-b px-6 py-4'
-      footerClassName='border-t px-6 py-4'
-      bodyClassName='h-full p-0'
-      contentHeight='min(78vh, 820px)'
-      footer={
-        <>
-          <div className='mr-auto flex items-center gap-2 text-sm'>
-            <Badge
-              variant={displayedErrorCount > 0 ? 'destructive' : 'secondary'}
-            >
-              {displayedErrorCount > 0
-                ? t('{{count}} configuration error(s)', {
-                    count: displayedErrorCount,
-                  })
-                : t('Configuration valid')}
-            </Badge>
-          </div>
-          <Button
-            type='button'
-            variant='outline'
-            onClick={() => props.onOpenChange(false)}
-          >
-            {t('Cancel')}
-          </Button>
-          <Button type='button' onClick={handleSave}>
-            {t('Save')}
-          </Button>
-        </>
+      onSubmit={handleSave}
+      mode={activeTab}
+      onModeChange={handleTabChange}
+      capabilityTabs={
+        props.userScope || props.policyScope ? 'basic' : 'extended'
+      }
+      status={
+        displayedErrorCount > 0 ? (
+          <Badge variant='destructive'>
+            {t('{{count}} configuration error(s)', {
+              count: displayedErrorCount,
+            })}
+          </Badge>
+        ) : undefined
       }
     >
-      <Tabs
-        value={activeTab}
-        onValueChange={handleTabChange}
-        className='h-full gap-0'
-      >
-        <div className='flex items-center justify-between border-b px-4 py-2'>
-          <TabsList>
-            <TabsTrigger value='capabilities'>
-              <Settings2 data-icon='inline-start' />
-              {t('Capabilities')}
-            </TabsTrigger>
-            <TabsTrigger value='json'>
-              <Braces data-icon='inline-start' />
-              {t('JSON Editor')}
-            </TabsTrigger>
-            {!props.userScope && (
-              <TabsTrigger value='validation'>
-                <FlaskConical data-icon='inline-start' />
-                {t('Request validation')}
-              </TabsTrigger>
-            )}
-            {!props.userScope && (
-              <TabsTrigger value='templates'>
-                {t('Built-in templates')}
-              </TabsTrigger>
-            )}
-          </TabsList>
-          <span className='text-muted-foreground text-xs'>
-            {props.userScope
-              ? props.models[0]
-              : t('Exact model overrides take precedence over pattern rules.')}
-          </span>
+      {props.paramOverrideConfigured && !props.policyScope && (
+        <div className='flex shrink-0 items-center gap-1.5 border-b bg-amber-500/5 px-3 py-1.5 text-xs'>
+          <CircleAlert className='size-4 shrink-0 text-amber-600' />
+          {t('Request body overrides run before the final capability check.')}
         </div>
+      )}
 
-        {props.paramOverrideConfigured && (
-          <Alert className='mx-4 mt-4'>
-            <CircleAlert aria-hidden='true' />
-            <AlertTitle>{t('Parameter Override')}</AlertTitle>
-            <AlertDescription>
-              {t(
-                'Parameter override runs first; model parameter capabilities then validate the final upstream request.'
+      <TabsContent value='templates' className='min-h-0 overflow-hidden'>
+        <ParameterCapabilityTemplatePanel
+          legacyChannel={legacyChannel}
+          models={props.models}
+          channelType={props.channelType}
+          pluginKeys={props.pluginKeys}
+          config={config}
+          onApply={(nextConfig) => {
+            setConfig(nextConfig)
+            setSelectedPath('')
+            setParameterSearch('')
+            setSelection({ type: 'default' })
+            setActiveTab('capabilities')
+          }}
+        />
+      </TabsContent>
+      <TabsContent value='capabilities' className='min-h-0 overflow-hidden'>
+        <div className='flex h-full min-h-0 flex-col'>
+          {props.userScope && !showScopes && (
+            <div className='text-muted-foreground shrink-0 truncate border-b px-3 py-1.5 text-xs'>
+              {defaultLabel} · {props.models[0]}
+            </div>
+          )}
+          {showScopes && (
+            <div className='flex shrink-0 items-center gap-1 overflow-x-auto border-b px-3 py-2'>
+              <Button
+                type='button'
+                size='sm'
+                variant={selection.type === 'default' ? 'secondary' : 'ghost'}
+                aria-pressed={selection.type === 'default'}
+                onClick={() => {
+                  setSelection({ type: 'default' })
+                  setSelectedPath('')
+                  setParameterSearch('')
+                }}
+              >
+                {defaultLabel}
+              </Button>
+              {!!rules.length && (
+                <Combobox
+                  className='h-8 w-48 shrink-0'
+                  aria-label={t('Model rules')}
+                  placeholder={t('Model rules')}
+                  options={rules.map((rule, i) => ({
+                    value: String(i),
+                    label: `${rule.name || rule.selector.value || t('Untitled rule')} · ${formatNumber(Object.keys(rule.parameters).length)}`,
+                  }))}
+                  value={
+                    selection.type === 'rule' ? String(selection.index) : null
+                  }
+                  onValueChange={(value) => {
+                    if (value === null) return
+                    setSelection({ type: 'rule', index: Number(value) })
+                    setSelectedPath('')
+                    setParameterSearch('')
+                  }}
+                />
               )}
-            </AlertDescription>
-          </Alert>
-        )}
-
-        <TabsContent value='templates' className='min-h-0 overflow-hidden'>
-          <ParameterCapabilityTemplatePanel
-            models={props.models}
-            channelType={props.channelType}
-            pluginKeys={props.pluginKeys}
-            config={config}
-            onApply={(nextConfig) => {
-              setConfig(nextConfig)
-              setSelection({ type: 'default' })
-              setActiveTab('capabilities')
-            }}
-          />
-        </TabsContent>
-        <TabsContent value='capabilities' className='min-h-0 overflow-hidden'>
-          <div
-            className={cn(
-              'grid h-full min-h-0',
-              showScopes && 'grid-cols-[260px_minmax(0,1fr)]'
-            )}
-          >
-            {showScopes && (
-              <ScopeSidebar
-                defaultLabel={defaultLabel}
-                rules={rules}
-                selection={selection}
-                onSelect={setSelection}
-                onAddRule={addRule}
-              />
-            )}
-
-            <div className='flex min-h-0 min-w-0 flex-col'>
-              <div className='flex flex-col gap-3 border-b px-5 py-4'>
-                {selection.type === 'default' ? (
-                  <div>
-                    <h3 className='font-medium'>{defaultLabel}</h3>
-                    {!props.userScope && (
-                      <p className='text-muted-foreground text-sm'>
-                        {props.modelScope
-                          ? description
-                          : t(
-                              'These constraints apply to every model unless a matching rule overrides them.'
-                            )}
-                      </p>
-                    )}
-                  </div>
-                ) : (
-                  <RuleEditorHeader
-                    rule={selectedRule}
-                    models={props.models}
-                    onChange={updateSelectedRule}
-                    onDelete={deleteSelectedRule}
-                  />
+              <Button
+                type='button'
+                variant='ghost'
+                size='sm'
+                onClick={() => addRule('pattern')}
+              >
+                <Plus />
+                {t('Pattern')}
+              </Button>
+              <Button
+                type='button'
+                variant='ghost'
+                size='sm'
+                onClick={() => addRule('exact')}
+              >
+                <Plus />
+                {t('Model')}
+              </Button>
+              <span
+                className='text-muted-foreground ml-auto hidden truncate text-xs lg:block'
+                title={t(
+                  'Exact model overrides take precedence over pattern rules.'
                 )}
+              >
+                {t('Effective preview for')} {previewModel} ·{' '}
+                {t('{{count}} effective parameter(s)', {
+                  count: Object.keys(resolved).length,
+                })}
+              </span>
+            </div>
+          )}
+          {selection.type === 'rule' && (
+            <div className='shrink-0 border-b p-2'>
+              <RuleEditorHeader
+                rule={selectedRule}
+                models={props.models}
+                onChange={updateSelectedRule}
+                onDelete={deleteSelectedRule}
+              />
+            </div>
+          )}
+          {errors.length > 0 && (
+            <Alert
+              variant='destructive'
+              className='max-h-24 shrink-0 overflow-auto rounded-none'
+            >
+              <CircleAlert />
+              <AlertTitle>{t('Configuration needs attention')}</AlertTitle>
+              <AlertDescription>
+                {errors.map((error) => {
+                  const baseKey = `${error.code}:${error.scope}:${error.path}`
+                  const occurrence = (errorKeyCounts.get(baseKey) || 0) + 1
+                  errorKeyCounts.set(baseKey, occurrence)
+                  return (
+                    <div key={`${baseKey}:${occurrence}`}>
+                      <CapabilityConfigErrorMessage error={error} />
+                    </div>
+                  )
+                })}
+              </AlertDescription>
+            </Alert>
+          )}
 
-                <div className='flex items-center gap-3 text-xs'>
-                  <span className='text-muted-foreground'>
-                    {t('Effective preview for')}
-                  </span>
-                  <Badge variant='outline'>{previewModel}</Badge>
-                  <span className='text-muted-foreground'>
-                    {t('{{count}} effective parameter(s)', {
-                      count: Object.keys(resolved).length,
-                    })}
-                  </span>
-                </div>
-              </div>
-
-              {errors.length > 0 && (
-                <Alert variant='destructive' className='m-4 mb-0'>
-                  <CircleAlert />
-                  <AlertTitle>{t('Configuration needs attention')}</AlertTitle>
-                  <AlertDescription>
-                    {errors.map((error) => {
-                      const baseKey = `${error.code}:${error.scope}:${error.path}`
-                      const occurrence = (errorKeyCounts.get(baseKey) || 0) + 1
-                      errorKeyCounts.set(baseKey, occurrence)
-                      return (
-                        <div key={`${baseKey}:${occurrence}`}>
-                          <CapabilityConfigErrorMessage error={error} />
-                        </div>
-                      )
-                    })}
-                  </AlertDescription>
-                </Alert>
-              )}
-
-              <div className='flex items-center gap-3 px-5 py-4'>
-                <InputGroup className='max-w-md'>
+          <div className='grid min-h-0 flex-1 grid-rows-[40%_1fr] lg:grid-cols-[56%_44%] lg:grid-rows-1'>
+            <div className='flex min-h-0 min-w-0 flex-col border-r border-b lg:border-b-0'>
+              <div className='flex shrink-0 items-center gap-2 border-b px-3 py-2.5'>
+                <InputGroup className='h-8 min-w-0 flex-1'>
                   <InputGroupAddon>
-                    <Search aria-hidden='true' />
+                    <Search />
                   </InputGroupAddon>
                   <InputGroupInput
                     value={parameterSearch}
@@ -548,199 +611,231 @@ function ParameterCapabilityEditorSession(
                     aria-label={t('Search parameters')}
                   />
                 </InputGroup>
-                <div className='ml-auto flex items-center gap-2'>
-                  <Input
-                    value={customParameter}
-                    onChange={(event) => setCustomParameter(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
-                        event.preventDefault()
-                        addCustomParameter()
-                      }
-                    }}
-                    placeholder={t('Custom parameter path')}
-                    aria-label={t('Custom parameter path')}
-                    className='w-52'
-                  />
-                  <Button
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    onClick={addCustomParameter}
-                    disabled={!customParameter.trim()}
-                  >
-                    <Plus data-icon='inline-start' />
-                    {t('Add')}
-                  </Button>
-                </div>
+                <Input
+                  className='h-8 w-[38%] rounded-md text-xs'
+                  aria-label={t('Custom parameter path')}
+                  placeholder={t('Custom parameter path')}
+                  value={customParameter}
+                  onChange={(event) => setCustomParameter(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      addCustomParameter()
+                    }
+                  }}
+                />
+                <Button
+                  type='button'
+                  onClick={addCustomParameter}
+                  disabled={
+                    !customParameter.trim() ||
+                    Object.hasOwn(selectedParameters, customParameter.trim())
+                  }
+                >
+                  <Plus />
+                  {t('Add')}
+                </Button>
               </div>
-
-              <ScrollArea className='min-h-0 flex-1 px-5 pb-5'>
-                <div className='flex flex-col gap-3'>
-                  {visibleParameters.map((path) => (
-                    <ParameterCapabilityRow
-                      defaultSource={defaultLabel}
-                      userScope={props.userScope}
-                      key={path}
-                      path={path}
-                      configured={selectedParameters[path]}
-                      effective={resolved[path]}
-                      onChange={(capability) =>
-                        updateCapability(path, capability)
-                      }
+              <ParameterTable
+                label={
+                  props.modelScope || props.userScope
+                    ? t('Model capabilities')
+                    : t('Channel capabilities')
+                }
+                columns={columns}
+              >
+                {visibleParameters.map((item) => {
+                  const configured = selectedParameters[item]
+                  const effective = resolved[item]?.capability
+                  const value = configured ?? effective
+                  const action = ACTION_OPTIONS.find(
+                    (option) =>
+                      option.value === (value?.on_violation ?? 'reject')
+                  )
+                  let support = t('Inherit')
+                  if (props.userScope && !isMediaCapabilityPath(item)) {
+                    support = t('Not set')
+                  }
+                  if (value?.supported !== undefined) {
+                    support = value.supported
+                      ? t('Supported')
+                      : t('Unsupported')
+                  }
+                  const showLimits =
+                    value &&
+                    (value.media ||
+                      value.transform ||
+                      value.min !== undefined ||
+                      value.max !== undefined ||
+                      value.required ||
+                      value.non_empty ||
+                      value.allowed_values?.length)
+                  return (
+                    <TableRow
+                      key={item}
+                      aria-selected={item === path}
+                      onClick={() => setSelectedPath(item)}
+                      className={cn(!configured && 'text-muted-foreground')}
+                    >
+                      <TableCell title={item}>
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          className='h-7 w-full justify-start rounded-md px-0 text-left'
+                          aria-pressed={item === path}
+                          onClick={() => setSelectedPath(item)}
+                        >
+                          <span className='truncate font-mono!'>
+                            {capabilityLabel(item, t)}
+                          </span>
+                        </Button>
+                      </TableCell>
+                      <TableCell title={support}>
+                        <span
+                          className={cn(
+                            'rounded px-1.5 py-1',
+                            value?.supported === true &&
+                              'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+                            value?.supported === false &&
+                              'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                          )}
+                        >
+                          {support}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        {showLimits && value ? (
+                          <CapabilitySummary capability={value} />
+                        ) : (
+                          '—'
+                        )}
+                      </TableCell>
+                      {!props.policyScope && (
+                        <TableCell>
+                          {value && action ? t(action.label) : '—'}
+                        </TableCell>
+                      )}
+                      {showSelection && (
+                        <TableCell>
+                          {value?.participate_in_selection ||
+                          (props.policyScope === 'channel' &&
+                            isMediaCapabilityPath(item) &&
+                            value?.supported !== undefined) ? (
+                            <Check
+                              className='text-primary size-4'
+                              aria-label={t('Enabled')}
+                            />
+                          ) : (
+                            '—'
+                          )}
+                        </TableCell>
+                      )}
+                    </TableRow>
+                  )
+                })}
+                {!visibleParameters.length && (
+                  <TableRow>
+                    <TableCell colSpan={columns.length}>
+                      {t('No results found')}
+                    </TableCell>
+                  </TableRow>
+                )}
+              </ParameterTable>
+            </div>
+            <div
+              className='bg-muted/15 min-h-0 min-w-0 space-y-3 overflow-auto p-4'
+              key={path}
+            >
+              {path && (
+                <>
+                  <ParameterCapabilityRow
+                    defaultSource={defaultLabel}
+                    legacyChannel={legacyChannel}
+                    userScope={props.userScope}
+                    policyScope={props.policyScope}
+                    path={path}
+                    configured={selectedParameters[path]}
+                    effective={resolved[path]}
+                    onChange={(value) => {
+                      setSelectedPath(path)
+                      updateCapability(path, value)
+                    }}
+                  />
+                  {previewCapability && (
+                    <ParameterPreview
+                      value={JSON.stringify(
+                        { [path]: previewCapability },
+                        null,
+                        2
+                      )}
                     />
-                  ))}
-                </div>
-              </ScrollArea>
+                  )}
+                </>
+              )}
             </div>
           </div>
-        </TabsContent>
-
-        <TabsContent
-          value='json'
-          className='flex min-h-0 flex-col overflow-auto p-5'
-        >
-          <JsonCodeEditor
-            value={jsonDraft}
-            onChange={setJsonDraft}
-            placeholder={PARAMETER_CAPABILITY_JSON_PLACEHOLDER}
-            className='flex min-h-40 flex-1 flex-col'
-            heightClassName='min-h-0 flex-1'
-            aria-invalid={
-              Boolean(jsonErrorMessage) || jsonConfigErrors.length > 0
-            }
-            ariaLabel={
-              props.userScope
-                ? t('User parameter capabilities')
-                : t('Model Parameter Capabilities JSON')
-            }
-          />
-          <p className='text-muted-foreground mt-2 text-xs'>
-            {t('Edit JSON text directly. Format will be validated on save.')}
-          </p>
-          {jsonErrorMessage && (
-            <p className='text-destructive mt-2 text-sm'>{jsonErrorMessage}</p>
-          )}
-          {jsonParseResult.success && jsonConfigErrors.length > 0 && (
-            <Alert variant='destructive' className='mt-3'>
-              <CircleAlert aria-hidden='true' />
-              <AlertTitle>
-                {t('{{count}} configuration error(s)', {
-                  count: jsonConfigErrors.length,
-                })}
-              </AlertTitle>
-              <AlertDescription>
-                <ul className='list-disc space-y-1 pl-4'>
-                  {jsonConfigErrors.map((error) => {
-                    const baseKey = `${error.code}:${error.scope}:${error.path}`
-                    const occurrence =
-                      (jsonErrorKeyCounts.get(baseKey) || 0) + 1
-                    jsonErrorKeyCounts.set(baseKey, occurrence)
-                    return (
-                      <li key={`${baseKey}:${occurrence}`}>
-                        <CapabilityConfigErrorMessage error={error} />
-                      </li>
-                    )
-                  })}
-                </ul>
-              </AlertDescription>
-            </Alert>
-          )}
-        </TabsContent>
-
-        <TabsContent value='validation' className='min-h-0 overflow-hidden'>
-          <CapabilityValidationPanel config={config} models={props.models} />
-        </TabsContent>
-      </Tabs>
-    </Dialog>
-  )
-}
-
-function ScopeSidebar(props: {
-  defaultLabel: string
-  rules: ModelParameterCapabilityRule[]
-  selection: ScopeSelection
-  onSelect: (selection: ScopeSelection) => void
-  onAddRule: (type: 'pattern' | 'exact') => void
-}) {
-  const { t } = useTranslation()
-  const ruleKeyCounts = new Map<string, number>()
-  return (
-    <aside className='bg-muted/20 flex min-h-0 flex-col border-r'>
-      <div className='flex flex-col gap-2 border-b p-3'>
-        <Button
-          type='button'
-          variant={props.selection.type === 'default' ? 'secondary' : 'ghost'}
-          className='justify-start'
-          onClick={() => props.onSelect({ type: 'default' })}
-        >
-          <Settings2 data-icon='inline-start' />
-          {props.defaultLabel}
-        </Button>
-      </div>
-      <ScrollArea className='min-h-0 flex-1 p-3'>
-        <div className='flex flex-col gap-2'>
-          <div className='flex items-center justify-between px-2'>
-            <span className='text-muted-foreground text-xs font-medium'>
-              {t('Model rules')}
-            </span>
-            <Badge variant='secondary'>{props.rules.length}</Badge>
-          </div>
-          {props.rules.map((rule, index) => {
-            const baseKey = `${rule.selector.type}:${rule.selector.value}:${rule.name || 'unnamed'}`
-            const occurrence = (ruleKeyCounts.get(baseKey) || 0) + 1
-            ruleKeyCounts.set(baseKey, occurrence)
-            return (
-              <Button
-                key={`${baseKey}:${occurrence}`}
-                type='button'
-                variant={
-                  props.selection.type === 'rule' &&
-                  props.selection.index === index
-                    ? 'secondary'
-                    : 'ghost'
-                }
-                className='h-auto min-h-9 justify-start py-2 text-left'
-                onClick={() => props.onSelect({ type: 'rule', index })}
-              >
-                <div className='min-w-0 flex-1'>
-                  <div className='truncate text-sm'>
-                    {rule.name || rule.selector.value || t('Untitled rule')}
-                  </div>
-                  <div className='text-muted-foreground truncate text-xs'>
-                    {rule.selector.type === 'exact'
-                      ? t('Exact model')
-                      : t('Model pattern')}{' '}
-                    · {Object.keys(rule.parameters || {}).length}
-                  </div>
-                </div>
-              </Button>
-            )
-          })}
         </div>
-      </ScrollArea>
-      <Separator />
-      <div className='grid grid-cols-2 gap-2 p-3'>
-        <Button
-          type='button'
-          variant='outline'
-          size='sm'
-          onClick={() => props.onAddRule('pattern')}
-        >
-          <Plus data-icon='inline-start' />
-          {t('Pattern')}
-        </Button>
-        <Button
-          type='button'
-          variant='outline'
-          size='sm'
-          onClick={() => props.onAddRule('exact')}
-        >
-          <Plus data-icon='inline-start' />
-          {t('Model')}
-        </Button>
-      </div>
-    </aside>
+      </TabsContent>
+
+      <TabsContent
+        value='json'
+        className='flex min-h-0 flex-col overflow-auto p-5'
+      >
+        <JsonCodeEditor
+          value={jsonDraft}
+          onChange={setJsonDraft}
+          placeholder={
+            props.policyScope
+              ? '{"defaults": {"$request.image_input": {"supported": true}, "$request.video_input": {"supported": false}}}'
+              : PARAMETER_CAPABILITY_JSON_PLACEHOLDER
+          }
+          className='flex min-h-40 flex-1 flex-col'
+          heightClassName='min-h-0 flex-1'
+          aria-invalid={
+            Boolean(jsonErrorMessage) || jsonConfigErrors.length > 0
+          }
+          ariaLabel={
+            props.userScope
+              ? t('User parameter capabilities')
+              : t('Model Parameter Capabilities JSON')
+          }
+        />
+        <p className='text-muted-foreground mt-2 text-xs'>
+          {t('Edit JSON text directly. Format will be validated on save.')}
+        </p>
+        {jsonErrorMessage && (
+          <p className='text-destructive mt-2 text-sm'>{jsonErrorMessage}</p>
+        )}
+        {jsonParseResult.success && jsonConfigErrors.length > 0 && (
+          <Alert variant='destructive' className='mt-3'>
+            <CircleAlert aria-hidden='true' />
+            <AlertTitle>
+              {t('{{count}} configuration error(s)', {
+                count: jsonConfigErrors.length,
+              })}
+            </AlertTitle>
+            <AlertDescription>
+              <ul className='list-disc space-y-1 pl-4'>
+                {jsonConfigErrors.map((error) => {
+                  const baseKey = `${error.code}:${error.scope}:${error.path}`
+                  const occurrence = (jsonErrorKeyCounts.get(baseKey) || 0) + 1
+                  jsonErrorKeyCounts.set(baseKey, occurrence)
+                  return (
+                    <li key={`${baseKey}:${occurrence}`}>
+                      <CapabilityConfigErrorMessage error={error} />
+                    </li>
+                  )
+                })}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        )}
+      </TabsContent>
+
+      <TabsContent value='validation' className='min-h-0 overflow-hidden'>
+        <CapabilityValidationPanel config={config} models={props.models} />
+      </TabsContent>
+    </ParameterEditor>
   )
 }
 
@@ -758,7 +853,7 @@ function RuleEditorHeader(props: {
   ]
   return (
     <FieldGroup className='gap-3'>
-      <div className='grid grid-cols-[minmax(0,1fr)_150px_minmax(220px,1fr)_auto] items-end gap-3'>
+      <div className='grid grid-cols-2 items-end gap-2 sm:grid-cols-[1fr_155px_1fr_auto]'>
         <Field>
           <FieldLabel htmlFor='capability-rule-name'>
             {t('Rule name')}
@@ -861,23 +956,44 @@ function RuleEditorHeader(props: {
   )
 }
 
+function newCapability(
+  path: string,
+  scope?: ParameterPolicyScope
+): ParameterCapability {
+  const capability: ParameterCapability = scope
+    ? {}
+    : { on_violation: 'reject' }
+  if (
+    path === REQUEST_BODY_SIZE_CAPABILITY &&
+    (!scope || scope === 'channel')
+  ) {
+    capability.participate_in_selection = true
+  }
+  return capability
+}
+
 function ParameterCapabilityRow(props: {
   defaultSource: string
+  legacyChannel: boolean
   userScope?: boolean
+  policyScope?: ParameterPolicyScope
   path: string
   configured?: ParameterCapability
   effective?: { capability: ParameterCapability; source: string }
   onChange: (capability: ParameterCapability | null) => void
 }) {
   const { t } = useTranslation()
-  const capability = props.configured
+  const capability = props.configured ?? {}
+  const media =
+    hasMediaCapability(props.path, props.effective?.capability) ||
+    hasMediaCapability(props.path, props.configured)
   const defaultSource = props.defaultSource
   const isRequestBodySize = props.path === REQUEST_BODY_SIZE_CAPABILITY
-  if (!capability) {
+  if (!props.configured && !media) {
     return (
       <div className='flex items-center gap-3 rounded-lg border px-4 py-3'>
         <div className='min-w-0 flex-1'>
-          <div className='font-mono text-sm'>{props.path}</div>
+          <div className='font-mono text-sm wrap-anywhere'>{props.path}</div>
           <div className='text-muted-foreground text-xs'>
             {props.effective
               ? t('Inherited from {{source}}', {
@@ -897,11 +1013,7 @@ function ParameterCapabilityRow(props: {
           variant='outline'
           size='sm'
           onClick={() =>
-            props.onChange(
-              isRequestBodySize
-                ? { on_violation: 'reject', participate_in_selection: true }
-                : { on_violation: 'reject' }
-            )
+            props.onChange(newCapability(props.path, props.policyScope))
           }
         >
           {t('Override')}
@@ -914,11 +1026,93 @@ function ParameterCapabilityRow(props: {
   if (capability.supported !== undefined) {
     supportValue = capability.supported ? 'supported' : 'unsupported'
   }
-  const unset = props.userScope ? t('Not set') : t('Inherit')
+  const unset = props.userScope && !media ? t('Not set') : t('Inherit')
   const supportItems = SUPPORT_OPTIONS.map((option) => ({
     value: option.value,
     label: option.value === 'inherit' ? unset : t(option.label),
   }))
+  const supportField = (
+    <Field className={props.policyScope ? 'col-span-2' : undefined}>
+      <FieldLabel htmlFor={`${props.path}-support`}>
+        {t('Support status')}
+      </FieldLabel>
+      <Select
+        items={supportItems}
+        value={supportValue}
+        onValueChange={(value) => {
+          if (!value) return
+          const supported =
+            value === 'inherit' ? undefined : value === 'supported'
+          if (!media) {
+            props.onChange({ ...capability, supported })
+            return
+          }
+          if (props.policyScope) {
+            props.onChange(supported === undefined ? null : { supported })
+            return
+          }
+          // V1 still needs its selection flag. Preserve existing flags and
+          // conversions verbatim when editing the support status.
+          const next = { ...capability, supported }
+          if (supported === undefined) {
+            delete next.supported
+            if (
+              !Object.keys(next).length ||
+              (props.legacyChannel &&
+                next.participate_in_selection === true &&
+                Object.keys(next).length === 1)
+            ) {
+              props.onChange(null)
+              return
+            }
+          } else if (props.legacyChannel && !props.configured) {
+            next.participate_in_selection = true
+          }
+          props.onChange(next)
+        }}
+      >
+        <SelectTrigger id={`${props.path}-support`} className='w-full'>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent alignItemWithTrigger={false}>
+          <SelectGroup>
+            {supportItems.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </Field>
+  )
+  if (media) {
+    return (
+      <FieldGroup className='gap-3'>
+        <FieldTitle>{capabilityLabel(props.path, t)}</FieldTitle>
+        {supportField}
+        {props.effective && !props.configured && (
+          <FieldDescription>
+            {t('Inherited from {{source}}', {
+              source:
+                props.effective.source === 'Channel default'
+                  ? defaultSource
+                  : props.effective.source,
+            })}
+          </FieldDescription>
+        )}
+        <FieldDescription>
+          {props.policyScope
+            ? t(
+                'Configure image and video conversions in channel parameter overrides.'
+              )
+            : t(
+                'V1 media settings are preserved. Migrate to parameter policy V2 to configure conversions in channel overrides.'
+              )}
+        </FieldDescription>
+      </FieldGroup>
+    )
+  }
   const actionItems = ACTION_OPTIONS.map((option) => ({
     value: option.value,
     label: t(option.label),
@@ -935,32 +1129,8 @@ function ParameterCapabilityRow(props: {
   const transformItems = [
     { value: 'inherit', label: unset },
     { value: 'none', label: t('No conversion') },
-    { value: 'image_url_to_base64', label: t('Image URL to Base64') },
-    ...Object.entries(IMAGE_TRANSFORMS).map(([value, format]) => ({
-      value,
-      label: t('Convert image to {{format}}', { format }),
-    })),
     { value: 'audio_url_to_base64', label: t('Audio URL to Base64') },
-    { value: 'video_url_to_base64', label: t('Video URL to Base64') },
   ]
-  const imageConversion = isImageTransform(
-    capability.transform ?? props.effective?.capability.transform
-  )
-  const effectiveFormats = capability.transform
-    ? capability.accepted_formats
-    : props.effective?.capability.accepted_formats
-  let conversionHelp = t(
-    'Downloads HTTP(S) media locally before validation. Requires body pass-through off. URL fields use data URLs; input_audio uses MP3/WAV Base64.'
-  )
-  if (imageConversion) {
-    conversionHelp = effectiveFormats?.length
-      ? t(
-          'The server checks image URLs and Base64 data. Conversion uses only the first animation frame. Disable request body pass-through.'
-        )
-      : t(
-          'Converts image URLs and Base64 images on the server. Only the first animation frame is used. Disable request body pass-through.'
-        )
-  }
   let selectionValue = 'inherit'
   if (capability.participate_in_selection !== undefined) {
     selectionValue = capability.participate_in_selection
@@ -968,10 +1138,12 @@ function ParameterCapabilityRow(props: {
       : 'disabled'
   }
   return (
-    <div className='flex flex-col gap-4 rounded-lg border p-4'>
+    <div className='flex min-w-0 flex-col gap-3'>
       <div className='flex items-center gap-3'>
         <div className='min-w-0 flex-1'>
-          <div className='font-mono text-sm font-medium'>{props.path}</div>
+          <div className='font-mono text-sm font-medium wrap-anywhere'>
+            {props.path}
+          </div>
           <div className='text-muted-foreground text-xs'>
             {props.effective
               ? t('Effective source: {{source}}', {
@@ -993,49 +1165,43 @@ function ParameterCapabilityRow(props: {
           <Trash2 aria-hidden='true' />
         </Button>
       </div>
-      <FieldGroup className='grid grid-cols-2 gap-3 lg:grid-cols-3'>
-        {!isRequestBodySize && (
-          <Field className='col-span-2 lg:col-span-3'>
-            <FieldLabel htmlFor={`${props.path}-transform`}>
-              {t('Input conversion')}
+      <FieldGroup className='grid grid-cols-2 gap-2.5 [&_[data-slot=field-description]]:text-xs [&_[data-slot=field-label]]:text-xs [&_[data-slot=field]]:min-w-0 [&_[data-slot=field]]:gap-1 [&_button]:rounded-md [&_input]:rounded-md'>
+        {!isRequestBodySize && supportField}
+        {!props.policyScope && (
+          <Field className={isRequestBodySize ? 'col-span-2' : undefined}>
+            <FieldLabel htmlFor={`${props.path}-action`}>
+              {t('On violation')}
             </FieldLabel>
             <Select
-              items={transformItems}
-              value={capability.transform ?? 'inherit'}
+              items={actionItems}
+              value={capability.on_violation || 'reject'}
               onValueChange={(value) =>
                 props.onChange({
                   ...capability,
-                  transform:
-                    value === 'inherit'
-                      ? undefined
-                      : (value as ParameterCapability['transform']),
-                  accepted_formats: isImageTransform(value)
-                    ? capability.accepted_formats
-                    : undefined,
+                  on_violation: (value ||
+                    'reject') as ParameterCapabilityAction,
                 })
               }
             >
-              <SelectTrigger id={`${props.path}-transform`} className='w-full'>
+              <SelectTrigger id={`${props.path}-action`} className='w-full'>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent alignItemWithTrigger={false}>
                 <SelectGroup>
-                  {transformItems.map((item) => (
+                  {actionItems.map((item) => (
                     <SelectItem
                       key={item.value}
                       value={item.value}
                       disabled={
-                        (isImageTransform(item.value) &&
-                          Boolean(
-                            capability.media ??
-                            props.effective?.capability.media
-                          )) ||
                         (isBillingSensitiveParameter(
                           props.path,
                           props.userScope
-                        ) &&
-                          item.value !== 'inherit' &&
-                          item.value !== 'none')
+                        ) ||
+                          !!capability.media ||
+                          isRequestBodySize ||
+                          capability.required === true ||
+                          capability.non_empty === true) &&
+                        item.value !== 'reject'
                       }
                     >
                       {item.label}
@@ -1044,116 +1210,8 @@ function ParameterCapabilityRow(props: {
                 </SelectGroup>
               </SelectContent>
             </Select>
-            <FieldDescription>{conversionHelp}</FieldDescription>
           </Field>
         )}
-        {isImageTransform(capability.transform) && (
-          <Field className='col-span-2 lg:col-span-3'>
-            <FieldLabel htmlFor={`${props.path}-accepted-formats`}>
-              {t('Accepted image formats')}
-            </FieldLabel>
-            <MultiSelect
-              id={`${props.path}-accepted-formats`}
-              options={IMAGE_FORMAT_OPTIONS}
-              selected={capability.accepted_formats ?? []}
-              placeholder={t('Accepted image formats')}
-              onChange={(formats) =>
-                props.onChange({
-                  ...capability,
-                  accepted_formats: formats.length ? formats : undefined,
-                })
-              }
-            />
-            <FieldDescription>
-              {t(
-                'Keep selected formats unchanged, including animations. Convert other images to {{format}}. Leave empty to convert all images.',
-                { format: IMAGE_TRANSFORMS[capability.transform] }
-              )}
-            </FieldDescription>
-          </Field>
-        )}
-        {!isRequestBodySize && (
-          <Field>
-            <FieldLabel htmlFor={`${props.path}-support`}>
-              {t('Support status')}
-            </FieldLabel>
-            <Select
-              items={supportItems}
-              value={supportValue}
-              onValueChange={(value) => {
-                props.onChange({
-                  ...capability,
-                  supported:
-                    value === 'inherit' ? undefined : value === 'supported',
-                })
-              }}
-            >
-              <SelectTrigger id={`${props.path}-support`} className='w-full'>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent alignItemWithTrigger={false}>
-                <SelectGroup>
-                  {supportItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </Field>
-        )}
-        {!isRequestBodySize &&
-          (['required', 'non_empty'] as const).map((key) => {
-            let value = 'inherit'
-            if (capability[key] !== undefined) {
-              value = capability[key] ? 'enabled' : 'disabled'
-            }
-            return (
-              <Field key={key}>
-                <FieldLabel htmlFor={`${props.path}-${key}`}>
-                  {key === 'required'
-                    ? t('Required parameter')
-                    : t('Non-empty value')}
-                </FieldLabel>
-                <Select
-                  items={presenceItems}
-                  value={value}
-                  onValueChange={(next) =>
-                    props.onChange({
-                      ...capability,
-                      [key]:
-                        next === 'inherit' ? undefined : next === 'enabled',
-                      on_violation:
-                        next === 'enabled' ? 'reject' : capability.on_violation,
-                    })
-                  }
-                >
-                  <SelectTrigger id={`${props.path}-${key}`} className='w-full'>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent alignItemWithTrigger={false}>
-                    <SelectGroup>
-                      {presenceItems.map((item) => (
-                        <SelectItem key={item.value} value={item.value}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <FieldDescription>
-                  {key === 'required'
-                    ? t(
-                        'For wildcard paths, required fields are checked within existing parent objects.'
-                      )
-                    : t(
-                        'Rejects null, blank strings, empty objects, and empty arrays. Zero and false are valid.'
-                      )}
-                </FieldDescription>
-              </Field>
-            )
-          })}
         <Field>
           <FieldLabel htmlFor={`${props.path}-min`}>{t('Minimum')}</FieldLabel>
           <Input
@@ -1194,6 +1252,61 @@ function ParameterCapabilityRow(props: {
             className='[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none'
           />
         </Field>
+        {!isRequestBodySize &&
+          (['required', 'non_empty'] as const).map((key) => {
+            let value = 'inherit'
+            if (capability[key] !== undefined) {
+              value = capability[key] ? 'enabled' : 'disabled'
+            }
+            return (
+              <Field key={key}>
+                <FieldLabel htmlFor={`${props.path}-${key}`}>
+                  {key === 'required'
+                    ? t('Required parameter')
+                    : t('Non-empty value')}
+                </FieldLabel>
+                <Select
+                  items={presenceItems}
+                  value={value}
+                  onValueChange={(next) =>
+                    props.onChange({
+                      ...capability,
+                      [key]:
+                        next === 'inherit' ? undefined : next === 'enabled',
+                      on_violation:
+                        next === 'enabled' && !props.policyScope
+                          ? 'reject'
+                          : capability.on_violation,
+                    })
+                  }
+                >
+                  <SelectTrigger id={`${props.path}-${key}`} className='w-full'>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent alignItemWithTrigger={false}>
+                    <SelectGroup>
+                      {presenceItems.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                {capability[key] && (
+                  <FieldDescription>
+                    {key === 'required'
+                      ? t(
+                          'For wildcard paths, required fields are checked within existing parent objects.'
+                        )
+                      : t(
+                          'Rejects null, blank strings, empty objects, and empty arrays. Zero and false are valid.'
+                        )}
+                  </FieldDescription>
+                )}
+              </Field>
+            )
+          })}
         {!isRequestBodySize && (
           <Field>
             <FieldLabel htmlFor={`${props.path}-allowed`}>
@@ -1215,107 +1328,125 @@ function ParameterCapabilityRow(props: {
             />
           </Field>
         )}
-        <Field>
-          <FieldLabel htmlFor={`${props.path}-action`}>
-            {t('On violation')}
-          </FieldLabel>
-          <Select
-            items={actionItems}
-            value={capability.on_violation || 'reject'}
-            onValueChange={(value) =>
-              props.onChange({
-                ...capability,
-                on_violation: (value || 'reject') as ParameterCapabilityAction,
-              })
-            }
-          >
-            <SelectTrigger id={`${props.path}-action`} className='w-full'>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
-              <SelectGroup>
-                {actionItems.map((item) => (
-                  <SelectItem
-                    key={item.value}
-                    value={item.value}
-                    disabled={
-                      (isBillingSensitiveParameter(
-                        props.path,
-                        props.userScope
-                      ) ||
-                        !!capability.media ||
-                        isRequestBodySize ||
-                        capability.required === true ||
-                        capability.non_empty === true) &&
-                      item.value !== 'reject'
-                    }
-                  >
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field>
-          <FieldLabel htmlFor={`${props.path}-selection`}>
-            {t('Channel selection')}
-          </FieldLabel>
-          <Select
-            items={selectionItems}
-            value={selectionValue}
-            onValueChange={(value) =>
-              props.onChange({
-                ...capability,
-                participate_in_selection:
-                  value === 'inherit' ? undefined : value === 'enabled',
-              })
-            }
-          >
-            <SelectTrigger id={`${props.path}-selection`} className='w-full'>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
-              <SelectGroup>
-                {selectionItems.map((item) => (
-                  <SelectItem key={item.value} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          {isRequestBodySize && props.userScope && (
-            <FieldDescription>
-              {t(
-                'Request body size limits apply only when channel selection is enabled.'
-              )}
-            </FieldDescription>
-          )}
-        </Field>
-      </FieldGroup>
-      {isVideoMediaParameterPath(props.path) &&
-        (capability.media || !imageConversion) && (
-          <VideoMediaCapabilityFields
-            path={props.path}
-            userScope={props.userScope}
-            value={capability.media}
-            effective={props.effective?.capability.media}
-            onChange={(media) =>
-              props.onChange({
-                ...capability,
-                media,
-                participate_in_selection:
-                  capability.participate_in_selection ?? true,
-              })
-            }
-          />
+        {(!props.policyScope || props.policyScope === 'channel') && (
+          <Field>
+            <FieldLabel htmlFor={`${props.path}-selection`}>
+              {t('Channel selection')}
+            </FieldLabel>
+            <Select
+              items={selectionItems}
+              value={selectionValue}
+              onValueChange={(value) =>
+                props.onChange({
+                  ...capability,
+                  participate_in_selection:
+                    value === 'inherit' ? undefined : value === 'enabled',
+                })
+              }
+            >
+              <SelectTrigger id={`${props.path}-selection`} className='w-full'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {selectionItems.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            {isRequestBodySize && props.userScope && (
+              <FieldDescription>
+                {t(
+                  'Request body size limits apply only when channel selection is enabled.'
+                )}
+              </FieldDescription>
+            )}
+          </Field>
         )}
+        {props.policyScope === 'channel' &&
+          !isRequestBodySize &&
+          !capability.media && (
+            <Field>
+              <FieldLabel htmlFor={`${props.path}-selection-path`}>
+                {t('Selection path')}
+              </FieldLabel>
+              <Input
+                id={`${props.path}-selection-path`}
+                value={capability.selection_path ?? ''}
+                placeholder={props.path}
+                onChange={(event) =>
+                  props.onChange({
+                    ...capability,
+                    selection_path: event.target.value || undefined,
+                  })
+                }
+              />
+            </Field>
+          )}
+        {!isRequestBodySize && !props.policyScope && (
+          <Field className='col-span-2'>
+            <FieldLabel htmlFor={`${props.path}-transform`}>
+              {t('Input conversion')}
+            </FieldLabel>
+            <Select
+              items={transformItems}
+              value={capability.transform ?? 'inherit'}
+              onValueChange={(value) =>
+                props.onChange({
+                  ...capability,
+                  transform:
+                    value === 'inherit'
+                      ? undefined
+                      : (value as ParameterCapability['transform']),
+                  accepted_formats: undefined,
+                })
+              }
+            >
+              <SelectTrigger id={`${props.path}-transform`} className='w-full'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {transformItems.map((item) => (
+                    <SelectItem
+                      key={item.value}
+                      value={item.value}
+                      disabled={
+                        isBillingSensitiveParameter(
+                          props.path,
+                          props.userScope
+                        ) &&
+                        item.value !== 'inherit' &&
+                        item.value !== 'none'
+                      }
+                    >
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            {capability.transform === 'audio_url_to_base64' && (
+              <FieldDescription>
+                {t(
+                  'Downloads HTTP(S) media locally before validation. Requires body pass-through off. URL fields use data URLs; input_audio uses MP3/WAV Base64.'
+                )}
+              </FieldDescription>
+            )}
+          </Field>
+        )}
+      </FieldGroup>
     </div>
   )
 }
 
-function CapabilitySummary(props: { capability: ParameterCapability }) {
+export function CapabilitySummary(props: {
+  capability: ParameterCapability
+  constraintsOnly?: boolean
+}) {
   const { t } = useTranslation()
   if (props.capability.media) {
     return <Badge variant='outline'>{t('Video delivery')}</Badge>
@@ -1329,7 +1460,7 @@ function CapabilitySummary(props: { capability: ParameterCapability }) {
       </Badge>
     )
   }
-  if (props.capability.supported === false) {
+  if (!props.constraintsOnly && props.capability.supported === false) {
     return <Badge variant='outline'>{t('Unsupported')}</Badge>
   }
   if (props.capability.required || props.capability.non_empty) {
@@ -1360,7 +1491,11 @@ function CapabilitySummary(props: { capability: ParameterCapability }) {
       </Badge>
     )
   }
-  return <Badge variant='outline'>{t('Configured')}</Badge>
+  return props.constraintsOnly ? (
+    '—'
+  ) : (
+    <Badge variant='outline'>{t('Configured')}</Badge>
+  )
 }
 
 export function CapabilityValidationPanel(props: {
@@ -1431,7 +1566,7 @@ export function CapabilityValidationPanel(props: {
   }
 
   return (
-    <div className='grid h-full min-h-0 grid-cols-2'>
+    <div className='grid h-full min-h-0 grid-rows-2 md:grid-cols-2 md:grid-rows-1'>
       <div className='flex min-h-0 flex-col gap-4 overflow-auto border-r p-5'>
         <div>
           <h3 className='font-medium'>{t('Test a request')}</h3>
@@ -1667,6 +1802,11 @@ function CapabilityConfigErrorMessage(props: {
 }) {
   const { t } = useTranslation()
   switch (props.error.code) {
+    case 'invalid_policy_scope':
+      return t(
+        'The rule for {{path}} contains fields unavailable in this policy scope.',
+        { path: props.error.path }
+      )
     case 'selector_required':
       return t('{{scope}}: model selector is required', {
         scope: props.error.scope,

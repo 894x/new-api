@@ -32,6 +32,56 @@ import { doubao } from './doubao-templates'
 const templates: ParameterCapabilityTemplate[] = doubao.templates
 
 describe('Seedance capability templates', () => {
+  it('applies only media support from a template and preserves pre-existing V1 delivery settings', () => {
+    const template: ParameterCapabilityTemplate = {
+      name: 'Legacy preset',
+      model: 'example',
+      parameters: {
+        image_url: {
+          supported: false,
+          transform: 'image_url_to_base64',
+          required: true,
+        },
+        video_url: { media: { kind: 'video' } },
+        audio_url: { transform: 'audio_url_to_base64' },
+        temperature: { max: 0.5 },
+      },
+    }
+    const config = applyParameterCapabilityTemplate(
+      {},
+      template,
+      template.model,
+      false
+    )
+    expect(config.rules?.[0].parameters).toEqual({
+      image_url: { supported: false, participate_in_selection: true },
+      audio_url: { transform: 'audio_url_to_base64' },
+      temperature: { max: 0.5 },
+    })
+    const existing = {
+      supported: true,
+      transform: 'image_to_png' as const,
+      participate_in_selection: false,
+    }
+    const updated = applyParameterCapabilityTemplate(
+      {
+        rules: [
+          {
+            selector: { type: 'exact', value: template.model },
+            parameters: { image_url: existing },
+          },
+        ],
+      },
+      template,
+      template.model,
+      true
+    )
+    expect(updated.rules?.[0].parameters.image_url).toEqual({
+      ...existing,
+      supported: false,
+    })
+  })
+
   it('prioritizes the bound plugin, native channel and matching model without hiding compatible alternatives', () => {
     const native = {
       name: 'Native',

@@ -22,17 +22,22 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Dialog } from '@/components/dialog'
 import {
+  Braces,
   ChevronDown,
   ChevronUp,
   Copy,
+  GitBranch,
+  Pencil,
+  ArrowRight,
   GripVertical,
+  Layers,
   Plus,
   Search,
   Trash2,
@@ -48,7 +53,11 @@ import {
 import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { ScrollArea } from '@/components/ui/scroll-area'
+import {
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+} from '@/components/ui/popover'
 import {
   Select,
   SelectContent,
@@ -58,10 +67,31 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { TableCell, TableRow } from '@/components/ui/table'
+import { TabsContent } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { RESPONSE_BODY_MODES } from '../../lib/channel-form'
+import {
+  isMigratedVideoDelivery,
+  policyActionOptions,
+  policyModeAvailable,
+  policyModes,
+  validatePolicyOverride,
+  type PolicyActionOptions,
+} from '../../lib/policy-overrides'
+import type { ParameterPolicyScope } from '../../types'
+import {
+  ParameterEditor,
+  ParameterTable,
+  ParameterPreview,
+  type ParameterField,
+  type ParameterNavigation,
+} from './parameter-editor'
+import { PolicyActionFields } from './policy-action-fields'
+import { VideoDeliveryPreview } from './video-media-capability-fields'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -78,6 +108,8 @@ type ParamOverrideCondition = {
 }
 
 type ParamOverrideOperation = {
+  migratedDelivery?: Record<string, unknown>
+  policyOptions: PolicyActionOptions
   id: string
   description: string
   path: string
@@ -92,7 +124,9 @@ type ParamOverrideOperation = {
 }
 
 export type ParamOverrideEditorDialogProps = {
+  navigation?: ParameterNavigation
   responseBody?: boolean
+  policyScope?: ParameterPolicyScope
   open: boolean
   value: string
   onOpenChange: (open: boolean) => void
@@ -104,6 +138,9 @@ export type ParamOverrideEditorDialogProps = {
 // ---------------------------------------------------------------------------
 
 const OPERATION_MODE_OPTIONS = [
+  { label: 'Clamp to range', value: 'clamp' },
+  { label: 'Drop invalid values', value: 'drop_invalid' },
+  { label: 'Convert media', value: 'convert_media' },
   { label: 'Set Field', value: 'set' },
   { label: 'Delete Field', value: 'delete' },
   { label: 'Append to End', value: 'append' },
@@ -172,6 +209,9 @@ const MODE_META: Record<
   }
 > = {
   delete: { path: true },
+  clamp: { path: true },
+  drop_invalid: { path: true },
+  convert_media: { path: true },
   set: { path: true, value: true, keepOrigin: true },
   append: { path: true, value: true, keepOrigin: true },
   prepend: { path: true, value: true, keepOrigin: true },
@@ -479,7 +519,9 @@ const nextLocalId = () => `po_${Date.now()}_${localIdSeed++}`
 
 const toValueText = (value: unknown): string => {
   if (value === undefined) return ''
-  if (typeof value === 'string') return value
+  if (typeof value === 'string' && parseLooseValue(value) === value) {
+    return value
+  }
   try {
     return JSON.stringify(value)
   } catch {
@@ -522,7 +564,10 @@ const normalizeCondition = (
   mode: CONDITION_MODE_VALUES.has(condition.mode as string)
     ? (condition.mode as string)
     : 'full',
-  value_text: toValueText(condition.value),
+  value_text:
+    condition.mode === 'regex' && typeof condition.value === 'string'
+      ? condition.value
+      : toValueText(condition.value),
   value_path:
     typeof condition.value_path === 'string' ? condition.value_path : '',
   invert: condition.invert === true,
@@ -536,6 +581,8 @@ const normalizeOperation = (
   operation: Record<string, unknown> = {}
 ): ParamOverrideOperation => ({
   id: nextLocalId(),
+  migratedDelivery: isMigratedVideoDelivery(operation) ? operation : undefined,
+  policyOptions: policyActionOptions(operation),
   description:
     typeof operation.description === 'string' ? operation.description : '',
   path: typeof operation.path === 'string' ? operation.path : '',
@@ -600,12 +647,49 @@ const isOperationBlank = (operation: ParamOverrideOperation): boolean => {
   )
 }
 
+function operationLabel(mode: string, scope?: ParameterPolicyScope): string {
+  if (scope && scope !== 'channel' && mode === 'convert_media') {
+    return 'Convert audio'
+  }
+  if (scope && mode === 'copy_from_header') {
+    return 'Copy request header to field'
+  }
+  return OPERATION_MODE_LABEL_MAP[mode] || mode
+}
+
+export function OperationBadge(props: {
+  mode: string
+  label?: string
+  scope?: ParameterPolicyScope
+}) {
+  const { t } = useTranslation()
+  const label = props.label ?? t(operationLabel(props.mode, props.scope))
+  let Tag = Pencil
+  if (props.mode.startsWith('delete') || props.mode === 'remove') Tag = Trash2
+  if (props.mode.startsWith('copy') || props.mode === 'from_body') Tag = Copy
+  if (props.mode.startsWith('move') || props.mode === 'pass') Tag = ArrowRight
+  if (props.mode === 'json') Tag = Braces
+  if (props.mode === 'append' || props.mode === 'prepend') Tag = Plus
+  return (
+    <span
+      className={cn(
+        'inline-flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 align-middle',
+        getModeTagTailwind(props.mode)
+      )}
+      title={label}
+    >
+      <Tag className='size-3.5 shrink-0' />
+      <span className='truncate'>{label}</span>
+    </span>
+  )
+}
+
 const getOperationSummary = (
   operation: ParamOverrideOperation,
-  index: number
+  index: number,
+  modeLabel: string
 ): string => {
   const mode = operation.mode || 'set'
-  const modeLabel = OPERATION_MODE_LABEL_MAP[mode] || mode
   if (mode === 'sync_fields') {
     const from = operation.from.trim()
     const to = operation.to.trim()
@@ -618,7 +702,20 @@ const getOperationSummary = (
 }
 
 const getModeTagTailwind = (mode: string): string => {
-  if (mode.includes('header')) {
+  if (mode.startsWith('delete') || mode === 'remove') {
+    return 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+  }
+  if (mode === 'set') return 'bg-blue-500/10 text-blue-700 dark:text-blue-300'
+  if (mode === 'append' || mode === 'prepend') {
+    return 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+  }
+  if (mode === 'move') {
+    return 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+  }
+  if (mode === 'copy' || mode === 'from_body') {
+    return 'bg-purple-500/10 text-purple-700 dark:text-purple-300'
+  }
+  if (mode.includes('header') || mode === 'pass') {
     return 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/20'
   }
   if (mode.includes('replace') || mode.includes('trim')) {
@@ -642,7 +739,16 @@ const getModePathLabel = (mode: string): string => {
   return 'Target Field Path'
 }
 
-const getModePathPlaceholder = (mode: string): string => {
+const getModePathPlaceholder = (
+  mode: string,
+  scope?: ParameterPolicyScope
+): string => {
+  if (scope && mode === 'set_header') return 'X-Feature'
+  if (scope && mode === 'convert_media') {
+    return scope === 'channel'
+      ? 'messages.*.content.*.image_url'
+      : 'messages.*.content.*.input_audio'
+  }
   if (mode === 'set_header') return 'Authorization'
   if (mode === 'delete_header') return 'X-Debug-Mode'
   if (mode === 'prune_objects') return 'messages'
@@ -650,6 +756,7 @@ const getModePathPlaceholder = (mode: string): string => {
 }
 
 const getModeFromLabel = (mode: string): string => {
+  if (mode === 'copy_from_header') return 'Source Header'
   if (mode === 'replace') return 'Match Text'
   if (mode === 'regex_replace') return 'Regex Pattern'
   if (mode === 'copy_header' || mode === 'move_header') return 'Source Header'
@@ -696,7 +803,12 @@ const getModeValueLabel = (mode: string): string => {
   return 'Value (supports JSON or plain text)'
 }
 
-const getModeValuePlaceholder = (mode: string): string => {
+const getModeValuePlaceholder = (
+  mode: string,
+  scope?: ParameterPolicyScope
+): string => {
+  if (scope && mode === 'set_header') return 'enabled'
+  if (scope && mode === 'pass_headers') return 'User-Agent, X-Request-Id'
   if (mode === 'set_header') return 'Bearer sk-xxx'
   if (mode === 'pass_headers') return 'Authorization, X-Request-Id'
   if (
@@ -1060,7 +1172,10 @@ type EditorState = {
 
 // Keep mixed literal fields and shorthand conditions in the JSON editor.
 // Converting them to visual rows would silently drop parts of the rule.
-function canEditAsRows(parsed: Record<string, unknown>): boolean {
+function canEditAsRows(
+  parsed: Record<string, unknown>,
+  policyScope?: ParameterPolicyScope
+): boolean {
   return (
     Object.keys(parsed).length === 1 &&
     Array.isArray(parsed.operations) &&
@@ -1068,6 +1183,58 @@ function canEditAsRows(parsed: Record<string, unknown>): boolean {
       if (!op || typeof op !== 'object' || !('mode' in op)) return false
       if (typeof op.mode !== 'string' || !OPERATION_MODE_VALUES.has(op.mode)) {
         return false
+      }
+      if (policyModes.has(op.mode) && !policyScope) return false
+      if (policyScope) {
+        if (!policyModeAvailable(op.mode, policyScope)) return false
+        if (isMigratedVideoDelivery(op)) return policyScope === 'channel'
+        const row = op as Record<string, unknown>
+        if (row.target !== undefined && typeof row.target !== 'string') {
+          return false
+        }
+        for (const field of [row.accepted_formats, row.allowed_values]) {
+          if (
+            field !== undefined &&
+            (!Array.isArray(field) ||
+              !field.every((item) => typeof item === 'string'))
+          ) {
+            return false
+          }
+        }
+        if (
+          typeof row.value === 'string' &&
+          parseLooseValue(row.value) !== row.value
+        ) {
+          return false
+        }
+        // Keep unknown options and numeric-looking strings in raw JSON.
+        const allowed = new Set([
+          'mode',
+          'description',
+          'path',
+          'from',
+          'to',
+          'value',
+          'keep_origin',
+          'conditions',
+          'logic',
+          ...Object.keys(policyActionOptions(row)),
+        ])
+        if (!Object.keys(row).every((key) => allowed.has(key))) {
+          return false
+        }
+        if (
+          Array.isArray(row.conditions) &&
+          row.conditions.some(
+            (condition) =>
+              condition &&
+              typeof condition.value === 'string' &&
+              condition.mode !== 'regex' &&
+              parseLooseValue(condition.value) !== condition.value
+          )
+        ) {
+          return false
+        }
       }
       if (!('conditions' in op)) return true
       return (
@@ -1080,7 +1247,10 @@ function canEditAsRows(parsed: Record<string, unknown>): boolean {
   )
 }
 
-const parseInitialState = (rawValue: string): EditorState => {
+const parseInitialState = (
+  rawValue: string,
+  policyScope?: ParameterPolicyScope
+): EditorState => {
   const text = typeof rawValue === 'string' ? rawValue : ''
   const trimmed = text.trim()
   if (!trimmed) {
@@ -1106,13 +1276,21 @@ const parseInitialState = (rawValue: string): EditorState => {
   }
 
   const parsed = JSON.parse(trimmed) as Record<string, unknown>
+  if (
+    parsed &&
+    typeof parsed === 'object' &&
+    !Array.isArray(parsed) &&
+    Object.keys(parsed).length === 0
+  ) {
+    return parseInitialState('', policyScope)
+  }
   const pretty = JSON.stringify(parsed, null, 2)
 
   if (
     parsed &&
     typeof parsed === 'object' &&
     !Array.isArray(parsed) &&
-    canEditAsRows(parsed)
+    canEditAsRows(parsed, policyScope)
   ) {
     return {
       editMode: 'visual',
@@ -1150,6 +1328,42 @@ const parseInitialState = (rawValue: string): EditorState => {
   }
 }
 
+function buildOperationPayload(operation: ParamOverrideOperation) {
+  // Migrated delivery rules may include shorthand predicates and explicit
+  // false values. Keep their wire form intact while other rows are edited.
+  if (operation.migratedDelivery) return operation.migratedDelivery
+  const mode = operation.mode || 'set'
+  const meta = MODE_META[mode] || MODE_META.set
+  const descriptionValue = String(operation.description || '').trim()
+  const pathValue = operation.path.trim()
+  const fromValue = operation.from.trim()
+  const toValue = operation.to.trim()
+  const payload: Record<string, unknown> = { mode }
+  if (policyModes.has(mode)) {
+    Object.assign(payload, operation.policyOptions)
+  }
+  if (descriptionValue) payload.description = descriptionValue
+  if (meta.path) payload.path = pathValue
+  if (meta.pathOptional && pathValue) payload.path = pathValue
+  if (meta.value) payload.value = parseLooseValue(operation.value_text)
+  if (meta.keepOrigin && operation.keep_origin) payload.keep_origin = true
+  if (meta.from) payload.from = fromValue
+  if (!meta.to && operation.to.trim()) payload.to = toValue
+  if (meta.to) payload.to = toValue
+  if (meta.pathAlias) {
+    if (!payload.from && pathValue) payload.from = pathValue
+    if (!payload.to && pathValue) payload.to = pathValue
+  }
+  const conditions = operation.conditions
+    .map(buildConditionPayload)
+    .filter(Boolean)
+  if (conditions.length > 0) {
+    payload.conditions = conditions
+    payload.logic = operation.logic === 'AND' ? 'AND' : 'OR'
+  }
+  return payload
+}
+
 // Build operations JSON
 
 const buildOperationsJson = (
@@ -1165,35 +1379,7 @@ const buildOperationsJson = (
     if (message) throw new Error(message)
   }
 
-  const payloadOps = filteredOps.map((operation) => {
-    const mode = operation.mode || 'set'
-    const meta = MODE_META[mode] || MODE_META.set
-    const descriptionValue = String(operation.description || '').trim()
-    const pathValue = operation.path.trim()
-    const fromValue = operation.from.trim()
-    const toValue = operation.to.trim()
-    const payload: Record<string, unknown> = { mode }
-    if (descriptionValue) payload.description = descriptionValue
-    if (meta.path) payload.path = pathValue
-    if (meta.pathOptional && pathValue) payload.path = pathValue
-    if (meta.value) payload.value = parseLooseValue(operation.value_text)
-    if (meta.keepOrigin && operation.keep_origin) payload.keep_origin = true
-    if (meta.from) payload.from = fromValue
-    if (!meta.to && operation.to.trim()) payload.to = toValue
-    if (meta.to) payload.to = toValue
-    if (meta.pathAlias) {
-      if (!payload.from && pathValue) payload.from = pathValue
-      if (!payload.to && pathValue) payload.to = pathValue
-    }
-    const conditions = operation.conditions
-      .map(buildConditionPayload)
-      .filter(Boolean)
-    if (conditions.length > 0) {
-      payload.conditions = conditions
-      payload.logic = operation.logic === 'AND' ? 'AND' : 'OR'
-    }
-    return payload
-  })
+  const payloadOps = filteredOps.map(buildOperationPayload)
 
   return JSON.stringify({ operations: payloadOps }, null, 2)
 }
@@ -1217,6 +1403,7 @@ export function ParamOverrideEditorDialog(
   ])
   const [jsonText, setJsonText] = useState('')
   const [jsonError, setJsonError] = useState('')
+  const [modeFilter, setModeFilter] = useState('all')
   const [operationSearch, setOperationSearch] = useState('')
   const [selectedOperationId, setSelectedOperationId] = useState('')
   const [expandedConditions, setExpandedConditions] = useState<
@@ -1227,21 +1414,29 @@ export function ParamOverrideEditorDialog(
   const [dragOverPosition, setDragOverPosition] = useState<'before' | 'after'>(
     'before'
   )
+  const [templateOpen, setTemplateOpen] = useState(false)
   const [templatePresetKey, setTemplatePresetKey] =
     useState('operations_default')
 
+  const initialOperations = useRef(operations)
   // Initialize state when dialog opens
   useEffect(() => {
     if (!props.open) return
-    const state = parseInitialState(props.value)
+    const state = parseInitialState(props.value, props.policyScope)
     setEditMode(state.editMode)
     setVisualMode(state.visualMode)
     setLegacyValue(state.legacyValue)
+    initialOperations.current = state.operations
     setOperations(state.operations)
     setJsonText(state.jsonText)
     setJsonError(state.jsonError)
     setOperationSearch('')
-    setSelectedOperationId(state.operations[0]?.id || '')
+    setModeFilter('all')
+    const pick = props.navigation?.initialSelection
+    const index = pick && 'index' in pick ? pick.index : 0
+    setSelectedOperationId(
+      state.operations[index]?.id ?? state.operations[0]?.id ?? ''
+    )
     setExpandedConditions({})
     setDraggedOperationId('')
     setDragOverOperationId('')
@@ -1251,18 +1446,12 @@ export function ParamOverrideEditorDialog(
     } else {
       setTemplatePresetKey('operations_default')
     }
-  }, [props.open, props.value])
-
-  // Keep selectedOperationId valid
-  useEffect(() => {
-    if (operations.length === 0) {
-      setSelectedOperationId('')
-      return
-    }
-    if (!operations.some((o) => o.id === selectedOperationId)) {
-      setSelectedOperationId(operations[0].id)
-    }
-  }, [operations, selectedOperationId])
+  }, [
+    props.open,
+    props.value,
+    props.policyScope,
+    props.navigation?.initialSelection,
+  ])
 
   const templates = props.responseBody
     ? RESPONSE_TEMPLATES
@@ -1283,33 +1472,33 @@ export function ParamOverrideEditorDialog(
 
   const filteredOperations = useMemo(() => {
     const keyword = operationSearch.trim().toLowerCase()
-    if (!keyword) return operations
-    return operations.filter((op) => {
-      const searchableText = [
-        op.description,
-        op.mode,
-        op.path,
-        op.from,
-        op.to,
-        op.value_text,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase()
-      return searchableText.includes(keyword)
-    })
-  }, [operationSearch, operations])
+    return operations
+      .map((operation, index) => ({ operation, index }))
+      .filter(({ operation: op }) => {
+        if (modeFilter !== 'all' && op.mode !== modeFilter) return false
+        if (!keyword) return true
+        const searchableText = [
+          t(operationLabel(op.mode, props.policyScope)),
+          op.description,
+          op.mode,
+          op.path,
+          op.from,
+          op.to,
+          op.value_text,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+        return searchableText.includes(keyword)
+      })
+  }, [operationSearch, operations, modeFilter, props.policyScope, t])
 
-  const selectedOperation = useMemo(
-    () => operations.find((o) => o.id === selectedOperationId),
-    [operations, selectedOperationId]
-  )
-
-  const selectedOperationIndex = useMemo(
-    () => operations.findIndex((o) => o.id === selectedOperationId),
-    [operations, selectedOperationId]
-  )
-
+  const selection =
+    filteredOperations.find(
+      (row) => row.operation.id === selectedOperationId
+    ) ?? filteredOperations[0]
+  const selectedOperation = selection?.operation
+  const selectedOperationIndex = selection?.index ?? -1
   const returnErrorDraft = useMemo(() => {
     if (!selectedOperation || selectedOperation.mode !== 'return_error') {
       return null
@@ -1319,27 +1508,23 @@ export function ParamOverrideEditorDialog(
 
   const pruneObjectsDraft = selectedOperation?.prune_draft ?? null
 
-  const topOperationModes = useMemo(() => {
-    const counts: Record<string, number> = {}
-    for (const op of operations) {
-      const mode = op.mode || 'set'
-      counts[mode] = (counts[mode] || 0) + 1
-    }
-    return Object.entries(counts)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 4)
-  }, [operations])
-
   // ---------------------------------------------------------------------------
   // Operations
   // ---------------------------------------------------------------------------
 
   const updateOperation = useCallback(
     (operationId: string, patch: Partial<ParamOverrideOperation>) => {
+      // Editing a matched field can otherwise replace the active row mid-keystroke.
+      setSelectedOperationId(operationId)
+      setOperationSearch('')
+      if (patch.mode) setModeFilter('all')
       setOperations((prev) =>
         prev.map((op) => {
           if (op.id !== operationId) return op
           const next = { ...op, ...patch }
+          if (next.mode !== op.mode) {
+            next.policyOptions = patch.policyOptions ?? {}
+          }
           if (next.mode !== op.mode || patch.value_text !== undefined) {
             next.prune_draft =
               next.mode === 'prune_objects'
@@ -1354,46 +1539,32 @@ export function ParamOverrideEditorDialog(
   )
 
   const addOperation = useCallback(() => {
+    setOperationSearch('')
+    setModeFilter('all')
     const created = createDefaultOperation()
     setOperations((prev) => [...prev, created])
     setSelectedOperationId(created.id)
   }, [])
 
-  const duplicateOperation = useCallback((operationId: string) => {
-    let insertedId = ''
-    setOperations((prev) => {
-      const idx = prev.findIndex((o) => o.id === operationId)
-      if (idx < 0) return prev
-      const source = prev[idx]
-      const cloned = normalizeOperation({
-        description: source.description,
-        path: source.path,
-        mode: source.mode,
-        value: parseLooseValue(source.value_text),
-        keep_origin: source.keep_origin,
-        from: source.from,
-        to: source.to,
-        logic: source.logic,
-        conditions: source.conditions.map(buildConditionPayload),
-      })
-      if (source.prune_draft) {
-        cloned.prune_draft = {
-          ...source.prune_draft,
-          rules: source.prune_draft.rules.map((rule) => ({
-            ...rule,
-            id: nextLocalId(),
-          })),
-        }
-      }
-      insertedId = cloned.id
-      const next = [...prev]
-      next.splice(idx + 1, 0, cloned)
-      return next
-    })
-    if (insertedId) setSelectedOperationId(insertedId)
-  }, [])
+  const duplicateOperation = useCallback(
+    (operationId: string) => {
+      const index = operations.findIndex((op) => op.id === operationId)
+      if (index < 0) return
+      const copy = structuredClone(operations[index])
+      copy.id = nextLocalId()
+      for (const condition of copy.conditions) condition.id = nextLocalId()
+      for (const rule of copy.prune_draft?.rules ?? []) rule.id = nextLocalId()
+      const next = [...operations]
+      next.splice(index + 1, 0, copy)
+      setOperations(next)
+      setSelectedOperationId(copy.id)
+    },
+    [operations]
+  )
 
   const removeOperation = useCallback((operationId: string) => {
+    setOperationSearch('')
+    setModeFilter('all')
     setOperations((prev) => {
       if (prev.length <= 1) return [createDefaultOperation()]
       return prev.filter((o) => o.id !== operationId)
@@ -1410,7 +1581,6 @@ export function ParamOverrideEditorDialog(
           : op
       )
     )
-    setExpandedConditions((prev) => ({ ...prev, [created.id]: true }))
   }, [])
 
   const updateCondition = useCallback(
@@ -1622,59 +1792,29 @@ export function ParamOverrideEditorDialog(
 
   const switchToVisualMode = useCallback(() => {
     if (editMode === 'visual') return
-    const trimmed = jsonText.trim()
-    if (!trimmed) {
-      const fallback = createDefaultOperation()
-      setVisualMode('operations')
-      setOperations([fallback])
-      setSelectedOperationId(fallback.id)
-      setLegacyValue('')
-      setJsonError('')
-      setEditMode('visual')
+    const state = parseInitialState(jsonText, props.policyScope)
+    if (state.editMode === 'json') {
+      toast.error(t('Parameter override must be a valid JSON object'))
       return
     }
-    if (!verifyJSON(trimmed)) {
-      toast.error(t('Parameter override must be valid JSON format'))
-      return
-    }
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      !Array.isArray(parsed) &&
-      canEditAsRows(parsed)
-    ) {
-      const nextOps =
-        (parsed.operations as Record<string, unknown>[]).length > 0
-          ? (parsed.operations as Record<string, unknown>[]).map(
-              normalizeOperation
-            )
-          : [createDefaultOperation()]
-      setVisualMode('operations')
-      setOperations(nextOps)
-      setSelectedOperationId(nextOps[0]?.id || '')
-      setLegacyValue('')
-      setJsonError('')
-      setEditMode('visual')
-      setTemplatePresetKey('operations_default')
-      return
-    }
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const fallback = createDefaultOperation()
-      setVisualMode('legacy')
-      setLegacyValue(JSON.stringify(parsed, null, 2))
-      setOperations([fallback])
-      setSelectedOperationId(fallback.id)
-      setJsonError('')
-      setEditMode('visual')
-      setTemplatePresetKey('legacy_default')
-      return
-    }
-    toast.error(t('Parameter override must be a valid JSON object'))
-  }, [editMode, jsonText, t])
+    setOperationSearch('')
+    setModeFilter('all')
+    setVisualMode(state.visualMode)
+    setOperations(state.operations)
+    setSelectedOperationId(state.operations[0]?.id || '')
+    setLegacyValue(state.legacyValue)
+    setJsonError('')
+    setEditMode('visual')
+    setTemplatePresetKey(
+      state.visualMode === 'legacy' ? 'legacy_default' : 'operations_default'
+    )
+  }, [editMode, jsonText, t, props.policyScope])
 
   const fillTemplate = useCallback(
     (mode: 'fill' | 'append') => {
+      setTemplateOpen(false)
+      setModeFilter('all')
+      setOperationSearch('')
       const preset =
         templates[templatePresetKey] || templates.operations_default
       const payload = preset.payload as Record<string, unknown>
@@ -1743,6 +1883,8 @@ export function ParamOverrideEditorDialog(
   )
 
   const resetEditorState = useCallback(() => {
+    setOperationSearch('')
+    setModeFilter('all')
     const fallback = createDefaultOperation()
     setVisualMode('operations')
     setLegacyValue('')
@@ -1779,26 +1921,49 @@ export function ParamOverrideEditorDialog(
   }, [buildVisualJson, editMode, t])
 
   // Save
-  const handleSave = useCallback(() => {
-    try {
-      let result = ''
-      if (editMode === 'json') {
-        const trimmed = jsonText.trim()
-        if (trimmed) {
-          if (!verifyJSON(trimmed)) {
-            throw new Error(t('Parameter override must be valid JSON format'))
+  const handleSave = useCallback(
+    (next?: ParameterField) => {
+      try {
+        let result = ''
+        if (editMode === 'json') {
+          const trimmed = jsonText.trim()
+          if (trimmed) {
+            if (!verifyJSON(trimmed)) {
+              throw new Error(t('Parameter override must be valid JSON format'))
+            }
+            result = JSON.stringify(JSON.parse(trimmed), null, 2)
           }
-          result = JSON.stringify(JSON.parse(trimmed), null, 2)
+        } else {
+          result = buildVisualJson()
         }
-      } else {
-        result = buildVisualJson()
+        if (props.policyScope) {
+          const error = validatePolicyOverride(
+            JSON.parse(result || '{}'),
+            props.policyScope,
+            t
+          )
+          if (error) throw new Error(error)
+        }
+        if (
+          props.navigation &&
+          editMode === 'visual' &&
+          visualMode === 'operations' &&
+          operations === initialOperations.current
+        ) {
+          result = props.value
+        }
+        if (next && props.navigation) {
+          props.navigation.onSwitch(next, result)
+          return
+        }
+        props.onSave(result)
+        if (!props.navigation) props.onOpenChange(false)
+      } catch (error) {
+        toast.error((error as Error).message)
       }
-      props.onSave(result)
-      props.onOpenChange(false)
-    } catch (error) {
-      toast.error((error as Error).message)
-    }
-  }, [buildVisualJson, editMode, jsonText, props, t])
+    },
+    [buildVisualJson, editMode, jsonText, props, t, operations, visualMode]
+  )
 
   // Expand/collapse all conditions
   const expandAllConditions = useCallback(() => {
@@ -1820,9 +1985,73 @@ export function ParamOverrideEditorDialog(
   // ---------------------------------------------------------------------------
 
   return (
-    <Dialog
+    <ParameterEditor
       open={props.open}
       onOpenChange={props.onOpenChange}
+      navigation={props.navigation}
+      heading={
+        props.responseBody
+          ? t('Response Body Override')
+          : t('Request Body Override')
+      }
+      onSubmit={handleSave}
+      mode={editMode}
+      onModeChange={(mode) => {
+        if (mode === 'json') switchToJsonMode()
+        else switchToVisualMode()
+      }}
+      tools={
+        !props.policyScope && (
+          <Popover open={templateOpen} onOpenChange={setTemplateOpen}>
+            <PopoverTrigger
+              render={
+                <Button
+                  type='button'
+                  size='sm'
+                  className='ml-auto'
+                  variant='outline'
+                />
+              }
+            >
+              <Layers />
+              {t('Template')}
+              <ChevronDown />
+            </PopoverTrigger>
+            <PopoverContent align='end' className='max-w-[calc(100vw-2rem)]'>
+              <Combobox
+                options={templatePresetOptions.map((o) => ({
+                  value: o.value,
+                  label: t(o.label),
+                }))}
+                value={templatePresetKey}
+                onValueChange={(v) =>
+                  setTemplatePresetKey(v || 'operations_default')
+                }
+                aria-label={t('Template')}
+                className='h-8 w-full'
+              />
+              <div className='flex flex-wrap items-center justify-end gap-2'>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  onClick={() => fillTemplate('fill')}
+                >
+                  {t('Fill Template')}
+                </Button>
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='sm'
+                  onClick={() => fillTemplate('append')}
+                >
+                  {t('Append Template')}
+                </Button>
+              </div>
+            </PopoverContent>
+          </Popover>
+        )
+      }
       title={
         props.responseBody
           ? t('Response Body Override')
@@ -1837,343 +2066,291 @@ export function ParamOverrideEditorDialog(
               'Create request parameter override rules with a visual editor or raw JSON.'
             )
       }
-      contentClassName='flex max-h-[min(90dvh,var(--dialog-available-height))] flex-col gap-0 p-0 sm:max-w-5xl'
-      headerClassName='border-b px-6 py-4'
-      footerClassName='border-t px-6 py-4'
-      contentHeight='min(72vh, 720px)'
-      bodyClassName='space-y-4'
-      footer={
-        <>
-          <Button
-            type='button'
-            variant='outline'
-            onClick={() => props.onOpenChange(false)}
+      status={
+        visualValidationError || jsonError ? (
+          <span
+            className='text-destructive'
+            title={visualValidationError || jsonError}
           >
-            {t('Cancel')}
-          </Button>
-          <Button type='button' onClick={handleSave}>
-            {t('Save')}
-          </Button>
-        </>
+            {visualValidationError || jsonError}
+          </span>
+        ) : undefined
+      }
+      actions={
+        <Button
+          type='button'
+          variant='ghost'
+          size='sm'
+          onClick={resetEditorState}
+        >
+          {t('Reset')}
+        </Button>
       }
     >
-      {/* Toolbar */}
-      <div className='bg-muted/30 border-b px-4 py-3'>
-        <div className='flex flex-wrap items-center gap-2'>
-          <span className='text-muted-foreground text-xs font-medium'>
-            {t('Mode')}
-          </span>
-          <Button
-            type='button'
-            variant={editMode === 'visual' ? 'default' : 'outline'}
-            size='sm'
-            onClick={switchToVisualMode}
-          >
-            {t('Visual')}
-          </Button>
-          <Button
-            type='button'
-            variant={editMode === 'json' ? 'default' : 'outline'}
-            size='sm'
-            onClick={switchToJsonMode}
-          >
-            {t('JSON Text')}
-          </Button>
-
-          <div className='bg-border mx-1 h-5 w-px' />
-
-          <span className='text-muted-foreground text-xs font-medium'>
-            {t('Template')}
-          </span>
-          <Combobox
-            options={templatePresetOptions.map((o) => ({
-              value: o.value,
-              label: t(o.label),
-            }))}
-            value={templatePresetKey}
-            onValueChange={(v) =>
-              setTemplatePresetKey(v || 'operations_default')
-            }
-            className='h-8 w-[220px]'
-          />
-          <Button
-            type='button'
-            variant='outline'
-            size='sm'
-            onClick={() => fillTemplate('fill')}
-          >
-            {t('Fill Template')}
-          </Button>
-          <Button
-            type='button'
-            variant='ghost'
-            size='sm'
-            onClick={() => fillTemplate('append')}
-          >
-            {t('Append Template')}
-          </Button>
-          <Button
-            type='button'
-            variant='ghost'
-            size='sm'
-            onClick={resetEditorState}
-          >
-            {t('Reset')}
-          </Button>
-        </div>
-      </div>
-      {/* Content */}
-      <div className='min-h-0 flex-1 overflow-hidden'>
-        {editMode === 'visual' &&
-          (visualMode === 'legacy' ? (
-            <div className='p-4'>
-              <p className='text-muted-foreground mb-2 text-sm'>
-                {t('Legacy Format (JSON Object)')}
-              </p>
-              <JsonCodeEditor
-                value={legacyValue}
-                onChange={setLegacyValue}
-                placeholder={JSON.stringify(
-                  templates.legacy_default.payload,
-                  null,
-                  2
-                )}
-                heightClassName='h-72 min-h-72 max-h-72'
-                ariaLabel={t('Legacy Format (JSON Object)')}
-              />
-              <p className='text-muted-foreground mt-2 text-xs'>
-                {t(
-                  'Edit JSON object directly. Suitable for simple parameter overrides.'
-                )}
-              </p>
-            </div>
-          ) : (
-            <div className='flex h-full'>
-              {/* Left sidebar */}
-              <div className='flex w-[280px] flex-shrink-0 flex-col border-r'>
-                <div className='flex items-center justify-between border-b px-3 py-2'>
-                  <div className='flex items-center gap-2'>
-                    <span className='text-sm font-medium'>{t('Rules')}</span>
-                    <Badge variant='secondary'>
-                      {operationCount}/{operations.length}
-                    </Badge>
-                  </div>
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    size='sm'
-                    onClick={addOperation}
-                  >
-                    <Plus className='h-4 w-4' />
-                  </Button>
-                </div>
-
-                {topOperationModes.length > 0 && (
-                  <div className='flex flex-wrap gap-1 border-b px-3 py-2'>
-                    {topOperationModes.map(([mode, count]) => (
-                      <span
-                        key={`mode_stat_${mode}`}
-                        className={cn(
-                          'inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium',
-                          getModeTagTailwind(mode)
-                        )}
-                      >
-                        {t(OPERATION_MODE_LABEL_MAP[mode] || mode)} · {count}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                <div className='px-3 py-2'>
-                  <div className='relative'>
-                    <Search className='text-muted-foreground absolute top-2.5 left-2.5 h-3.5 w-3.5' />
-                    <Input
-                      value={operationSearch}
-                      onChange={(e) => setOperationSearch(e.target.value)}
-                      placeholder={t('Search rules...')}
-                      className='h-8 pl-8 text-xs'
-                    />
-                  </div>
-                </div>
-
-                <ScrollArea className='flex-1'>
-                  <div className='flex flex-col gap-1 px-3 pb-3'>
-                    {filteredOperations.length === 0 ? (
-                      <p className='text-muted-foreground py-4 text-center text-xs'>
-                        {t('No matching rules')}
-                      </p>
-                    ) : (
-                      filteredOperations.map((operation) => {
-                        const index = operations.findIndex(
-                          (o) => o.id === operation.id
-                        )
-                        const isActive = operation.id === selectedOperationId
-                        const isDragging = operation.id === draggedOperationId
-                        const isDropTarget =
-                          operation.id === dragOverOperationId &&
-                          draggedOperationId !== '' &&
-                          draggedOperationId !== operation.id
-                        return (
-                          <div
-                            key={operation.id}
-                            role='button'
-                            tabIndex={0}
-                            draggable={operations.length > 1}
-                            onClick={() => setSelectedOperationId(operation.id)}
-                            onDragStart={(e) =>
-                              handleDragStart(e, operation.id)
-                            }
-                            onDragOver={(e) => handleDragOver(e, operation.id)}
-                            onDrop={(e) => handleDrop(e, operation.id)}
-                            onDragEnd={resetDragState}
-                            onKeyDown={(e: KeyboardEvent) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault()
-                                setSelectedOperationId(operation.id)
-                              }
-                            }}
-                            className={cn(
-                              'cursor-pointer rounded-lg border p-2.5 transition-colors',
-                              isActive
-                                ? 'border-primary bg-primary/5'
-                                : 'hover:bg-muted/50',
-                              isDragging && 'opacity-50',
-                              isDropTarget &&
-                                dragOverPosition === 'before' &&
-                                'border-t-primary border-t-2',
-                              isDropTarget &&
-                                dragOverPosition === 'after' &&
-                                'border-b-primary border-b-2'
-                            )}
-                          >
-                            <div className='flex items-start gap-2'>
-                              <GripVertical
-                                className={cn(
-                                  'text-muted-foreground mt-0.5 h-3.5 w-3.5 flex-shrink-0',
-                                  operations.length > 1
-                                    ? 'cursor-grab'
-                                    : 'cursor-default'
-                                )}
-                              />
-                              <div className='min-w-0 flex-1'>
-                                <div className='flex items-center justify-between gap-1'>
-                                  <span className='text-xs font-semibold'>
-                                    #{index + 1}
-                                  </span>
-                                  <Badge
-                                    variant='outline'
-                                    className='text-[10px]'
-                                  >
-                                    {operation.conditions.length}
-                                  </Badge>
-                                </div>
-                                <p className='text-muted-foreground mt-0.5 line-clamp-1 text-[11px]'>
-                                  {getOperationSummary(operation, index)}
-                                </p>
-                                {operation.description.trim() && (
-                                  <p className='text-muted-foreground mt-0.5 line-clamp-2 text-[10px]'>
-                                    {operation.description}
-                                  </p>
-                                )}
-                                <span
-                                  className={cn(
-                                    'mt-1 inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium',
-                                    getModeTagTailwind(operation.mode || 'set')
-                                  )}
-                                >
-                                  {t(
-                                    OPERATION_MODE_LABEL_MAP[
-                                      operation.mode || 'set'
-                                    ] ||
-                                      operation.mode ||
-                                      'set'
-                                  )}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        )
-                      })
-                    )}
-                  </div>
-                </ScrollArea>
-              </div>
-
-              {/* Right panel - Rule editor */}
-              <div className='flex min-w-0 flex-1 flex-col overflow-y-auto'>
-                {selectedOperation ? (
-                  <RuleEditor
-                    responseBody={props.responseBody}
-                    operation={selectedOperation}
-                    operationIndex={selectedOperationIndex}
-                    operations={operations}
-                    returnErrorDraft={returnErrorDraft}
-                    pruneObjectsDraft={pruneObjectsDraft}
-                    expandedConditions={expandedConditions}
-                    setExpandedConditions={setExpandedConditions}
-                    updateOperation={updateOperation}
-                    duplicateOperation={duplicateOperation}
-                    removeOperation={removeOperation}
-                    addCondition={addCondition}
-                    updateCondition={updateCondition}
-                    removeCondition={removeCondition}
-                    updateReturnErrorDraft={updateReturnErrorDraft}
-                    updatePruneObjectsDraft={updatePruneObjectsDraft}
-                    addPruneRule={addPruneRule}
-                    updatePruneRule={updatePruneRule}
-                    removePruneRule={removePruneRule}
-                    expandAllConditions={expandAllConditions}
-                    collapseAllConditions={collapseAllConditions}
-                  />
-                ) : (
-                  <div className='flex flex-1 items-center justify-center'>
-                    <p className='text-muted-foreground text-sm'>
-                      {t('Select a rule to edit.')}
-                    </p>
-                  </div>
-                )}
-
-                {visualValidationError && (
-                  <div className='border-t px-4 py-2'>
-                    <p className='text-destructive text-xs'>
-                      {visualValidationError}
-                    </p>
-                  </div>
-                )}
-              </div>
-            </div>
-          ))}
-        {/* JSON mode */}
-        {editMode !== 'visual' && (
-          <div className='p-4'>
-            <div className='mb-2 flex items-center gap-2'>
-              <span className='text-muted-foreground text-xs'>
-                {t('Advanced text editing')}
-              </span>
-            </div>
+      <TabsContent value='visual' className='min-h-0 overflow-hidden'>
+        {visualMode === 'legacy' ? (
+          <div className='h-full overflow-auto p-4'>
+            <p className='text-muted-foreground mb-2 text-sm'>
+              {t('Legacy Format (JSON Object)')}
+            </p>
             <JsonCodeEditor
-              value={jsonText}
-              onChange={handleJsonChange}
+              value={legacyValue}
+              onChange={setLegacyValue}
               placeholder={JSON.stringify(
-                templates.operations_default.payload,
+                templates.legacy_default.payload,
                 null,
                 2
               )}
-              heightClassName='h-[420px] min-h-[420px] max-h-[420px]'
-              aria-invalid={Boolean(jsonError)}
-              ariaLabel={t('Advanced text editing')}
+              heightClassName='h-[max(12rem,50dvh)]'
+              ariaLabel={t('Legacy Format (JSON Object)')}
             />
             <p className='text-muted-foreground mt-2 text-xs'>
-              {t('Edit JSON text directly. Format will be validated on save.')}
+              {t(
+                'Edit JSON object directly. Suitable for simple parameter overrides.'
+              )}
             </p>
-            {jsonError && (
-              <p className='text-destructive mt-1 text-xs'>{jsonError}</p>
-            )}
+          </div>
+        ) : (
+          <div className='grid h-full min-h-0 grid-rows-[40%_1fr] lg:grid-cols-[56%_44%] lg:grid-rows-1'>
+            <div className='flex min-h-0 min-w-0 flex-col border-r border-b lg:border-b-0'>
+              <div className='flex shrink-0 items-center gap-2 border-b px-3 py-2.5'>
+                <div className='relative min-w-0 flex-1'>
+                  <Search className='text-muted-foreground absolute top-2 left-2 size-4' />
+                  <Input
+                    value={operationSearch}
+                    onChange={(e) => setOperationSearch(e.target.value)}
+                    placeholder={t('Search rules...')}
+                    aria-label={t('Search rules...')}
+                    className='h-8 rounded-md pl-8 text-xs'
+                  />
+                </div>
+                <Combobox
+                  className='h-8 w-[30%] text-xs'
+                  aria-label={t('Operation')}
+                  value={modeFilter}
+                  onValueChange={(v) => setModeFilter(v || 'all')}
+                  options={[
+                    { value: 'all', label: t('All operations') },
+                    ...Array.from(
+                      new Set(operations.map((op) => op.mode)),
+                      (mode) => ({
+                        value: mode,
+                        label: t(operationLabel(mode, props.policyScope)),
+                      })
+                    ),
+                  ]}
+                />
+                <Button type='button' onClick={addOperation}>
+                  <Plus />
+                  {t('Add rule')}
+                </Button>
+              </div>
+              <ParameterTable
+                label={t('Rules')}
+                columns={[
+                  [t('Order'), 'w-[10%]'],
+                  [t('Operation Type'), 'w-[23%]'],
+                  [t('Target Field Path'), 'w-[32%]'],
+                  [t('Value / Source'), 'w-[25%]'],
+                  [t('Conditions'), 'w-[10%]'],
+                ]}
+              >
+                {filteredOperations.map(({ operation, index }) => {
+                  const meta = MODE_META[operation.mode] || MODE_META.set
+                  const path =
+                    meta.path || meta.pathOptional
+                      ? operation.path
+                      : operation.to
+                  const label = t(
+                    operationLabel(operation.mode, props.policyScope)
+                  )
+                  const value = meta.value
+                    ? JSON.stringify(parseLooseValue(operation.value_text))
+                    : (operation.policyOptions.target ?? operation.from)
+                  const isDropTarget =
+                    dragOverOperationId === operation.id &&
+                    draggedOperationId !== operation.id
+                  return (
+                    <TableRow
+                      key={operation.id}
+                      tabIndex={0}
+                      aria-selected={operation.id === selectedOperation?.id}
+                      draggable={operations.length > 1}
+                      title={
+                        operation.description ||
+                        getOperationSummary(operation, index, label)
+                      }
+                      onClick={() => setSelectedOperationId(operation.id)}
+                      onDragStart={(e) => handleDragStart(e, operation.id)}
+                      onDragOver={(e) => handleDragOver(e, operation.id)}
+                      onDrop={(e) => handleDrop(e, operation.id)}
+                      onDragEnd={resetDragState}
+                      onKeyDown={(e: KeyboardEvent) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          setSelectedOperationId(operation.id)
+                        }
+                        if (
+                          e.altKey &&
+                          (e.key === 'ArrowUp' || e.key === 'ArrowDown')
+                        ) {
+                          e.preventDefault()
+                          const up = e.key === 'ArrowUp'
+                          const other = operations[index + (up ? -1 : 1)]
+                          if (other) {
+                            setOperations(
+                              reorderOperations(
+                                operations,
+                                operation.id,
+                                other.id,
+                                up ? 'before' : 'after'
+                              )
+                            )
+                          }
+                        }
+                      }}
+                      className={cn(
+                        'focus-visible:-outline-offset-2',
+                        operation.id === draggedOperationId && 'opacity-50',
+                        isDropTarget &&
+                          dragOverPosition === 'before' &&
+                          '[&>td]:border-t-2 [&>td]:border-t-primary',
+                        isDropTarget &&
+                          dragOverPosition === 'after' &&
+                          '[&>td]:border-b-2 [&>td]:border-b-primary'
+                      )}
+                    >
+                      <TableCell className='text-muted-foreground'>
+                        <span className='flex items-center gap-1'>
+                          <GripVertical className='size-4 cursor-grab' />
+                          {formatNumber(index + 1)}
+                        </span>
+                      </TableCell>
+                      <TableCell title={label}>
+                        <OperationBadge mode={operation.mode} label={label} />
+                      </TableCell>
+                      <TableCell className='font-mono' title={path}>
+                        {path || '—'}
+                      </TableCell>
+                      <TableCell
+                        className={cn(
+                          'font-mono',
+                          meta.value
+                            ? 'text-amber-700 dark:text-amber-300'
+                            : 'text-muted-foreground'
+                        )}
+                        title={value}
+                      >
+                        {value || '—'}
+                      </TableCell>
+                      <TableCell className='text-muted-foreground'>
+                        {operation.conditions.length ? (
+                          <span className='flex items-center gap-1'>
+                            <GitBranch className='size-3.5' />
+                            {formatNumber(operation.conditions.length)}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+                {!filteredOperations.length && (
+                  <TableRow>
+                    <TableCell
+                      colSpan={5}
+                      className='text-muted-foreground text-center'
+                    >
+                      {t('No matching rules')}
+                    </TableCell>
+                  </TableRow>
+                )}
+              </ParameterTable>
+              <div className='text-muted-foreground hidden shrink-0 items-center gap-2 border-t px-3 py-2 text-xs sm:flex'>
+                <GripVertical className='size-4' />
+                {t('Drag to reorder')} · Alt + ↑ / ↓{' '}
+                <span className='ml-auto'>
+                  {t('Rules')} {formatNumber(operationCount)}/
+                  {formatNumber(operations.length)}
+                </span>
+              </div>
+            </div>
+
+            {/* Right panel - Rule editor */}
+            <div className='bg-muted/15 flex min-h-0 min-w-0 flex-col overflow-y-auto'>
+              {selectedOperation ? (
+                <RuleEditor
+                  key={selectedOperation.id}
+                  responseBody={props.responseBody}
+                  policyScope={props.policyScope}
+                  operation={selectedOperation}
+                  operationIndex={selectedOperationIndex}
+                  operations={operations}
+                  returnErrorDraft={returnErrorDraft}
+                  pruneObjectsDraft={pruneObjectsDraft}
+                  expandedConditions={expandedConditions}
+                  setExpandedConditions={setExpandedConditions}
+                  updateOperation={updateOperation}
+                  duplicateOperation={duplicateOperation}
+                  removeOperation={removeOperation}
+                  addCondition={addCondition}
+                  updateCondition={updateCondition}
+                  removeCondition={removeCondition}
+                  updateReturnErrorDraft={updateReturnErrorDraft}
+                  updatePruneObjectsDraft={updatePruneObjectsDraft}
+                  addPruneRule={addPruneRule}
+                  updatePruneRule={updatePruneRule}
+                  removePruneRule={removePruneRule}
+                  expandAllConditions={expandAllConditions}
+                  collapseAllConditions={collapseAllConditions}
+                />
+              ) : (
+                <div className='flex flex-1 items-center justify-center'>
+                  <p className='text-muted-foreground text-sm'>
+                    {t('Select a rule to edit.')}
+                  </p>
+                </div>
+              )}
+
+              {visualValidationError && (
+                <div className='border-t px-4 py-2'>
+                  <p className='text-destructive text-xs'>
+                    {visualValidationError}
+                  </p>
+                </div>
+              )}
+            </div>
           </div>
         )}
-      </div>
-      {/* Footer */}
-    </Dialog>
+      </TabsContent>
+      <TabsContent value='json' className='flex min-h-0 flex-col p-3'>
+        <div className='mb-2 flex items-center gap-2'>
+          <span className='text-muted-foreground text-xs'>
+            {t('Advanced text editing')}
+          </span>
+        </div>
+        <JsonCodeEditor
+          value={jsonText}
+          onChange={handleJsonChange}
+          placeholder={JSON.stringify(
+            templates.operations_default.payload,
+            null,
+            2
+          )}
+          className='flex min-h-0 flex-1 flex-col'
+          heightClassName='min-h-0 flex-1'
+          aria-invalid={Boolean(jsonError)}
+          ariaLabel={t('Advanced text editing')}
+        />
+        <p className='text-muted-foreground mt-2 text-xs'>
+          {t('Edit JSON text directly. Format will be validated on save.')}
+        </p>
+        {jsonError && (
+          <p className='text-destructive mt-1 text-xs'>{jsonError}</p>
+        )}
+      </TabsContent>
+    </ParameterEditor>
   )
 }
 
@@ -2183,6 +2360,7 @@ export function ParamOverrideEditorDialog(
 
 type RuleEditorProps = {
   responseBody?: boolean
+  policyScope?: ParameterPolicyScope
   operation: ParamOverrideOperation
   operationIndex: number
   operations: ParamOverrideOperation[]
@@ -2229,6 +2407,9 @@ type RuleEditorProps = {
 function RuleEditor(ruleEditorProps: RuleEditorProps) {
   const { t } = useTranslation()
   const operation = ruleEditorProps.operation
+  if (operation.migratedDelivery) {
+    return <VideoDeliveryPreview operation={operation.migratedDelivery} />
+  }
   const mode = operation.mode || 'set'
   const returnErrorDraft =
     mode === 'return_error' ? ruleEditorProps.returnErrorDraft : null
@@ -2242,346 +2423,394 @@ function RuleEditor(ruleEditorProps: RuleEditorProps) {
     mode === 'sync_fields' ? parseSyncTargetSpec(operation.to) : null
 
   return (
-    <ScrollArea className='flex-1'>
-      <div className='space-y-4 p-4'>
-        {/* Header */}
-        <div className='flex items-center justify-between'>
-          <div className='flex items-center gap-2'>
-            <Badge variant='outline'>
-              #{ruleEditorProps.operationIndex + 1}
-            </Badge>
-            <span className='text-muted-foreground line-clamp-1 text-xs'>
-              {getOperationSummary(operation, ruleEditorProps.operationIndex)}
-            </span>
-          </div>
-          <div className='flex items-center gap-1'>
-            <Button
-              type='button'
-              variant='ghost'
-              size='sm'
-              onClick={() => ruleEditorProps.duplicateOperation(operation.id)}
-            >
-              <Copy className='mr-1 h-3.5 w-3.5' />
-              {t('Duplicate')}
-            </Button>
-            <Button
-              type='button'
-              variant='ghost'
-              size='sm'
-              className='text-destructive hover:text-destructive'
-              onClick={() => ruleEditorProps.removeOperation(operation.id)}
-            >
-              <Trash2 className='mr-1 h-3.5 w-3.5' />
-              {t('Delete')}
-            </Button>
-          </div>
+    <div className='min-w-0 space-y-3 p-4 pt-0 [&_input]:rounded-md [&_textarea]:rounded-md'>
+      {/* Header */}
+      <div className='flex min-h-[53px] items-center justify-between border-b'>
+        <div className='flex min-w-0 items-center gap-2'>
+          <span className='shrink-0 text-sm font-medium'>{t('Edit rule')}</span>
+          <Badge variant='secondary'>
+            #{ruleEditorProps.operationIndex + 1}
+          </Badge>
         </div>
+        <div className='flex shrink-0 items-center gap-1'>
+          <Button
+            type='button'
+            variant='ghost'
+            size='icon-sm'
+            aria-label={t('Duplicate')}
+            title={t('Duplicate')}
+            onClick={() => ruleEditorProps.duplicateOperation(operation.id)}
+          >
+            <Copy />
+          </Button>
+          <Button
+            type='button'
+            variant='ghost'
+            size='icon-sm'
+            aria-label={t('Delete')}
+            title={t('Delete')}
+            className='hover:text-destructive'
+            onClick={() => ruleEditorProps.removeOperation(operation.id)}
+          >
+            <Trash2 />
+          </Button>
+        </div>
+      </div>
 
-        {/* Operation type + path */}
-        <div className='grid gap-3 sm:grid-cols-2'>
+      {/* Operation type + path */}
+      <div className='grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3'>
+        <div className='space-y-1.5'>
+          <label className='text-xs font-medium'>{t('Operation Type')}</label>
+          <Combobox
+            aria-label={t('Operation Type')}
+            options={OPERATION_MODE_OPTIONS.filter((o) =>
+              ruleEditorProps.responseBody
+                ? RESPONSE_BODY_MODES.has(o.value)
+                : policyModeAvailable(o.value, ruleEditorProps.policyScope)
+            ).map((o) => ({
+              value: o.value,
+              label: t(operationLabel(o.value, ruleEditorProps.policyScope)),
+            }))}
+            value={mode}
+            onValueChange={(nextMode) =>
+              nextMode !== null &&
+              ruleEditorProps.updateOperation(operation.id, {
+                mode: nextMode,
+                ...(nextMode === 'convert_media' &&
+                  ruleEditorProps.policyScope !== 'channel' && {
+                    policyOptions: { kind: 'audio', target: 'base64' },
+                  }),
+              })
+            }
+            className='h-8'
+          />
+        </div>
+        {(meta.path || meta.pathOptional) && (
           <div className='space-y-1.5'>
-            <label className='text-xs font-medium'>{t('Operation Type')}</label>
-            <Combobox
-              options={OPERATION_MODE_OPTIONS.filter((o) =>
-                ruleEditorProps.responseBody
-                  ? RESPONSE_BODY_MODES.has(o.value)
-                  : o.value !== 'copy_from_header'
-              ).map((o) => ({
-                value: o.value,
-                label: t(o.label),
-              }))}
-              value={mode}
-              onValueChange={(nextMode) =>
-                nextMode !== null &&
+            <label className='text-xs font-medium'>
+              {t(getModePathLabel(mode))}
+            </label>
+            <Input
+              aria-label={t(getModePathLabel(mode))}
+              value={operation.path}
+              onChange={(e) =>
                 ruleEditorProps.updateOperation(operation.id, {
-                  mode: nextMode,
+                  path: e.target.value,
                 })
               }
-              className='h-9'
+              placeholder={
+                ruleEditorProps.responseBody
+                  ? 'model'
+                  : getModePathPlaceholder(mode, ruleEditorProps.policyScope)
+              }
+              className='h-8'
             />
           </div>
-          {(meta.path || meta.pathOptional) && (
+        )}
+      </div>
+
+      {/* Mode description */}
+      {ruleEditorProps.policyScope && policyModes.has(mode) && (
+        <PolicyActionFields
+          mode={mode}
+          channel={ruleEditorProps.policyScope === 'channel'}
+          value={operation.policyOptions}
+          onChange={(policyOptions) =>
+            ruleEditorProps.updateOperation(operation.id, { policyOptions })
+          }
+        />
+      )}
+      {mode !== 'set' && mode !== 'delete' && MODE_DESCRIPTIONS[mode] && (
+        <p className='text-muted-foreground text-xs'>
+          {t(MODE_DESCRIPTIONS[mode])}
+        </p>
+      )}
+
+      {/* Value section */}
+      {meta.value && (
+        <>
+          {returnErrorDraft && (
+            <ReturnErrorEditor
+              operationId={operation.id}
+              draft={returnErrorDraft}
+              updateDraft={ruleEditorProps.updateReturnErrorDraft}
+            />
+          )}
+          {pruneObjectsDraft && (
+            <PruneObjectsEditor
+              operationId={operation.id}
+              draft={pruneObjectsDraft}
+              updateDraft={ruleEditorProps.updatePruneObjectsDraft}
+              addRule={ruleEditorProps.addPruneRule}
+              updateRule={ruleEditorProps.updatePruneRule}
+              removeRule={ruleEditorProps.removePruneRule}
+            />
+          )}
+          {!returnErrorDraft && !pruneObjectsDraft && (
             <div className='space-y-1.5'>
-              <label className='text-xs font-medium'>
-                {t(getModePathLabel(mode))}
-              </label>
-              <Input
-                value={operation.path}
+              <div className='flex items-center justify-between'>
+                <label className='text-xs font-medium'>
+                  {t(getModeValueLabel(mode))}
+                </label>
+                {operation.value_text.trim().startsWith('{') && (
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='sm'
+                    className='text-muted-foreground h-auto px-1.5 py-0.5 text-xs'
+                    onClick={() => {
+                      try {
+                        const parsed = JSON.parse(operation.value_text)
+                        ruleEditorProps.updateOperation(operation.id, {
+                          value_text: JSON.stringify(parsed, null, 2),
+                        })
+                      } catch {
+                        /* not valid JSON */
+                      }
+                    }}
+                  >
+                    {t('Format')}
+                  </Button>
+                )}
+              </div>
+              <Textarea
+                value={operation.value_text}
                 onChange={(e) =>
                   ruleEditorProps.updateOperation(operation.id, {
-                    path: e.target.value,
+                    value_text: e.target.value,
+                  })
+                }
+                placeholder={getModeValuePlaceholder(
+                  mode,
+                  ruleEditorProps.policyScope
+                )}
+                aria-label={t(getModeValueLabel(mode))}
+                rows={1}
+                className='max-h-[200px] min-h-9 resize-y overflow-y-auto font-mono text-xs'
+              />
+            </div>
+          )}
+        </>
+      )}
+
+      {/* keep_origin */}
+      {meta.keepOrigin && (
+        <div className='flex items-center justify-between gap-2'>
+          <p className='text-muted-foreground text-xs'>
+            {t('Keep original value (skip if target exists)')}
+          </p>
+          <Switch
+            aria-label={t('Keep original value (skip if target exists)')}
+            checked={operation.keep_origin}
+            onCheckedChange={(checked) =>
+              ruleEditorProps.updateOperation(operation.id, {
+                keep_origin: checked,
+              })
+            }
+          />
+        </div>
+      )}
+
+      {/* sync_fields */}
+      {mode === 'sync_fields' && syncFromTarget && syncToTarget && (
+        <SyncFieldsEditor
+          bodyOnly={!!ruleEditorProps.policyScope}
+          operationId={operation.id}
+          syncFromTarget={syncFromTarget}
+          syncToTarget={syncToTarget}
+          updateOperation={ruleEditorProps.updateOperation}
+        />
+      )}
+      {(meta.from || meta.to !== undefined) && mode !== 'sync_fields' && (
+        <div className='grid gap-3 sm:grid-cols-2'>
+          {(meta.from || meta.to === false) && (
+            <div className='space-y-1.5'>
+              <label className='text-xs font-medium'>
+                {mode === 'copy_from_header' && ruleEditorProps.responseBody
+                  ? t('Source Response Header')
+                  : t(getModeFromLabel(mode))}
+              </label>
+              <Input
+                value={operation.from}
+                onChange={(e) =>
+                  ruleEditorProps.updateOperation(operation.id, {
+                    from: e.target.value,
                   })
                 }
                 placeholder={
-                  ruleEditorProps.responseBody
-                    ? 'model'
-                    : getModePathPlaceholder(mode)
+                  ruleEditorProps.policyScope && mode.includes('header')
+                    ? 'X-Request-Id'
+                    : getModeFromPlaceholder(mode)
                 }
-                className='h-9'
+                className='h-8'
               />
             </div>
           )}
-        </div>
-
-        {/* Mode description */}
-        {MODE_DESCRIPTIONS[mode] && (
-          <p className='text-muted-foreground text-xs'>
-            {t(MODE_DESCRIPTIONS[mode])}
-          </p>
-        )}
-
-        {/* Description */}
-        <div className='space-y-1.5'>
-          <div className='flex items-center justify-between'>
-            <label className='text-xs font-medium'>
-              {t('Rule Description (optional)')}
-            </label>
-            <span className='text-muted-foreground text-[10px]'>
-              {operation.description.length}/180
-            </span>
-          </div>
-          <Input
-            value={operation.description}
-            onChange={(e) =>
-              ruleEditorProps.updateOperation(operation.id, {
-                description: e.target.value,
-              })
-            }
-            placeholder={t(
-              'e.g. Clean tool parameters to avoid upstream validation errors'
-            )}
-            maxLength={180}
-            className='h-9'
-          />
-        </div>
-
-        {/* Value section */}
-        {meta.value && (
-          <>
-            {returnErrorDraft && (
-              <ReturnErrorEditor
-                operationId={operation.id}
-                draft={returnErrorDraft}
-                updateDraft={ruleEditorProps.updateReturnErrorDraft}
-              />
-            )}
-            {pruneObjectsDraft && (
-              <PruneObjectsEditor
-                operationId={operation.id}
-                draft={pruneObjectsDraft}
-                updateDraft={ruleEditorProps.updatePruneObjectsDraft}
-                addRule={ruleEditorProps.addPruneRule}
-                updateRule={ruleEditorProps.updatePruneRule}
-                removeRule={ruleEditorProps.removePruneRule}
-              />
-            )}
-            {!returnErrorDraft && !pruneObjectsDraft && (
-              <div className='space-y-1.5'>
-                <div className='flex items-center justify-between'>
-                  <label className='text-xs font-medium'>
-                    {t(getModeValueLabel(mode))}
-                  </label>
-                  {operation.value_text.trim().startsWith('{') && (
-                    <Button
-                      type='button'
-                      variant='ghost'
-                      size='sm'
-                      className='text-muted-foreground h-auto px-1.5 py-0.5 text-xs'
-                      onClick={() => {
-                        try {
-                          const parsed = JSON.parse(operation.value_text)
-                          ruleEditorProps.updateOperation(operation.id, {
-                            value_text: JSON.stringify(parsed, null, 2),
-                          })
-                        } catch {
-                          /* not valid JSON */
-                        }
-                      }}
-                    >
-                      {t('Format')}
-                    </Button>
-                  )}
-                </div>
-                <Textarea
-                  value={operation.value_text}
-                  onChange={(e) =>
-                    ruleEditorProps.updateOperation(operation.id, {
-                      value_text: e.target.value,
-                    })
-                  }
-                  placeholder={getModeValuePlaceholder(mode)}
-                  rows={3}
-                  className='max-h-[200px] resize-y overflow-y-auto font-mono text-xs'
-                />
-              </div>
-            )}
-          </>
-        )}
-
-        {/* keep_origin */}
-        {meta.keepOrigin && (
-          <div className='flex items-center justify-between rounded-lg border px-3 py-2'>
-            <p className='text-sm font-medium'>
-              {t('Keep original value (skip if target exists)')}
-            </p>
-            <Switch
-              checked={operation.keep_origin}
-              onCheckedChange={(checked) =>
-                ruleEditorProps.updateOperation(operation.id, {
-                  keep_origin: checked,
-                })
-              }
-            />
-          </div>
-        )}
-
-        {/* sync_fields */}
-        {mode === 'sync_fields' && syncFromTarget && syncToTarget && (
-          <SyncFieldsEditor
-            operationId={operation.id}
-            syncFromTarget={syncFromTarget}
-            syncToTarget={syncToTarget}
-            updateOperation={ruleEditorProps.updateOperation}
-          />
-        )}
-        {(meta.from || meta.to !== undefined) && mode !== 'sync_fields' && (
-          <div className='grid gap-3 sm:grid-cols-2'>
-            {(meta.from || meta.to === false) && (
-              <div className='space-y-1.5'>
-                <label className='text-xs font-medium'>
-                  {mode === 'copy_from_header'
-                    ? t('Source Response Header')
-                    : t(getModeFromLabel(mode))}
-                </label>
-                <Input
-                  value={operation.from}
-                  onChange={(e) =>
-                    ruleEditorProps.updateOperation(operation.id, {
-                      from: e.target.value,
-                    })
-                  }
-                  placeholder={getModeFromPlaceholder(mode)}
-                  className='h-9'
-                />
-              </div>
-            )}
-            {(meta.to || meta.to === false) && (
-              <div className='space-y-1.5'>
-                <label className='text-xs font-medium'>
-                  {t(getModeToLabel(mode))}
-                </label>
-                <Input
-                  value={operation.to}
-                  onChange={(e) =>
-                    ruleEditorProps.updateOperation(operation.id, {
-                      to: e.target.value,
-                    })
-                  }
-                  placeholder={getModeToPlaceholder(mode)}
-                  className='h-9'
-                />
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Conditions */}
-        <div className='rounded-lg border p-3'>
-          <div className='mb-2 flex items-center justify-between'>
-            <div className='flex items-center gap-2'>
-              <span className='text-sm font-medium'>{t('Conditions')}</span>
-              <Select
-                items={[
-                  { value: 'OR', label: t('Match Any (OR)') },
-                  { value: 'AND', label: t('Match All (AND)') },
-                ]}
-                value={operation.logic || 'OR'}
-                onValueChange={(v) =>
-                  v !== null &&
+          {(meta.to || meta.to === false) && (
+            <div className='space-y-1.5'>
+              <label className='text-xs font-medium'>
+                {t(getModeToLabel(mode))}
+              </label>
+              <Input
+                value={operation.to}
+                onChange={(e) =>
                   ruleEditorProps.updateOperation(operation.id, {
-                    logic: v,
+                    to: e.target.value,
                   })
                 }
-              >
-                <SelectTrigger className='h-7 w-[120px] text-xs'>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent alignItemWithTrigger={false}>
-                  <SelectGroup>
-                    <SelectItem value='OR'>{t('Match Any (OR)')}</SelectItem>
-                    <SelectItem value='AND'>{t('Match All (AND)')}</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className='flex items-center gap-1'>
-              {conditions.length > 0 && (
-                <>
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    size='sm'
-                    className='h-7 text-xs'
-                    onClick={ruleEditorProps.expandAllConditions}
-                  >
-                    <ChevronDown className='mr-1 h-3 w-3' />
-                    {t('Expand All')}
-                  </Button>
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    size='sm'
-                    className='h-7 text-xs'
-                    onClick={ruleEditorProps.collapseAllConditions}
-                  >
-                    <ChevronUp className='mr-1 h-3 w-3' />
-                    {t('Collapse All')}
-                  </Button>
-                </>
-              )}
-              <Button
-                type='button'
-                variant='outline'
-                size='sm'
-                className='h-7 text-xs'
-                onClick={() => ruleEditorProps.addCondition(operation.id)}
-              >
-                <Plus className='mr-1 h-3 w-3' />
-                {t('Add Condition')}
-              </Button>
-            </div>
-          </div>
-
-          {conditions.length === 0 ? (
-            <p className='text-muted-foreground text-xs'>
-              {t('When no conditions are set, the operation always executes.')}
-            </p>
-          ) : (
-            <div className='space-y-2'>
-              {conditions.map((condition, conditionIndex) => (
-                <ConditionEditor
-                  key={condition.id}
-                  condition={condition}
-                  conditionIndex={conditionIndex}
-                  operationId={operation.id}
-                  expanded={
-                    ruleEditorProps.expandedConditions[condition.id] ?? false
-                  }
-                  onExpandedChange={(expanded) =>
-                    ruleEditorProps.setExpandedConditions((prev) => ({
-                      ...prev,
-                      [condition.id]: expanded,
-                    }))
-                  }
-                  updateCondition={ruleEditorProps.updateCondition}
-                  removeCondition={ruleEditorProps.removeCondition}
-                />
-              ))}
+                placeholder={
+                  ruleEditorProps.policyScope && mode.includes('header')
+                    ? 'X-Feature'
+                    : getModeToPlaceholder(mode)
+                }
+                className='h-8'
+              />
             </div>
           )}
         </div>
+      )}
+
+      {/* Description */}
+      <div className='space-y-1.5'>
+        <div className='flex items-center justify-between'>
+          <label className='text-xs font-medium'>
+            {t('Rule Description (optional)')}
+          </label>
+          <span className='text-muted-foreground text-[10px]'>
+            {operation.description.length}/180
+          </span>
+        </div>
+        <Input
+          aria-label={t('Rule Description (optional)')}
+          value={operation.description}
+          onChange={(e) =>
+            ruleEditorProps.updateOperation(operation.id, {
+              description: e.target.value,
+            })
+          }
+          placeholder={t(
+            'e.g. Clean tool parameters to avoid upstream validation errors'
+          )}
+          maxLength={180}
+          className='h-8'
+        />
       </div>
-    </ScrollArea>
+
+      {/* Conditions */}
+      {ruleEditorProps.policyScope && (
+        <p className='text-muted-foreground text-xs break-words'>
+          {t('Condition variables')} ·{' '}
+          <code>
+            model, original_model, user_id, user_group, token_group,
+            using_group, request_path, request_headers
+          </code>
+          {ruleEditorProps.policyScope === 'channel' && (
+            <code>
+              , upstream_model, channel_id, channel_type, retry.index, is_retry,
+              last_error.code
+            </code>
+          )}
+        </p>
+      )}
+      <div className='border-t pt-3'>
+        <div className='mb-2 flex flex-wrap items-center justify-between gap-1'>
+          <div className='flex items-center gap-2'>
+            <span className='text-sm font-medium'>{t('Conditions')}</span>
+            <Select
+              items={[
+                { value: 'OR', label: t('Match Any (OR)') },
+                { value: 'AND', label: t('Match All (AND)') },
+              ]}
+              value={operation.logic || 'OR'}
+              onValueChange={(v) =>
+                v !== null &&
+                ruleEditorProps.updateOperation(operation.id, {
+                  logic: v,
+                })
+              }
+            >
+              <SelectTrigger className='h-8 w-[120px] text-xs'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  <SelectItem value='OR'>{t('Match Any (OR)')}</SelectItem>
+                  <SelectItem value='AND'>{t('Match All (AND)')}</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className='flex items-center gap-1'>
+            {conditions.length > 0 && (
+              <>
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='icon-sm'
+                  aria-label={t('Expand All')}
+                  title={t('Expand All')}
+                  className='h-7 text-xs'
+                  onClick={ruleEditorProps.expandAllConditions}
+                >
+                  <ChevronDown className='mr-1 h-3 w-3' />
+                </Button>
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='icon-sm'
+                  aria-label={t('Collapse All')}
+                  title={t('Collapse All')}
+                  className='h-7 text-xs'
+                  onClick={ruleEditorProps.collapseAllConditions}
+                >
+                  <ChevronUp className='mr-1 h-3 w-3' />
+                </Button>
+              </>
+            )}
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              className='h-7 text-xs'
+              onClick={() => ruleEditorProps.addCondition(operation.id)}
+            >
+              <Plus className='mr-1 h-3 w-3' />
+              {t('Add Condition')}
+            </Button>
+          </div>
+        </div>
+
+        {conditions.length === 0 ? (
+          <p className='text-muted-foreground text-xs'>
+            {t('When no conditions are set, the operation always executes.')}
+          </p>
+        ) : (
+          <div className='space-y-2'>
+            {conditions.map((condition) => (
+              <ConditionEditor
+                key={condition.id}
+                condition={condition}
+                operationId={operation.id}
+                expanded={
+                  ruleEditorProps.expandedConditions[condition.id] ?? false
+                }
+                onExpandedChange={(expanded) =>
+                  ruleEditorProps.setExpandedConditions((prev) => ({
+                    ...prev,
+                    [condition.id]: expanded,
+                  }))
+                }
+                updateCondition={ruleEditorProps.updateCondition}
+                removeCondition={ruleEditorProps.removeCondition}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+      <ParameterPreview
+        value={JSON.stringify(buildOperationPayload(operation), null, 2)}
+      />
+    </div>
   )
 }
 
@@ -2591,7 +2820,6 @@ function RuleEditor(ruleEditorProps: RuleEditorProps) {
 
 type ConditionEditorProps = {
   condition: ParamOverrideCondition
-  conditionIndex: number
   operationId: string
   expanded: boolean
   onExpandedChange: (expanded: boolean) => void
@@ -2606,162 +2834,119 @@ type ConditionEditorProps = {
 function ConditionEditor(conditionEditorProps: ConditionEditorProps) {
   const { t } = useTranslation()
   const condition = conditionEditorProps.condition
+  const patch = (changes: Partial<ParamOverrideCondition>) =>
+    conditionEditorProps.updateCondition(
+      conditionEditorProps.operationId,
+      condition.id,
+      changes
+    )
 
   return (
     <Collapsible
       open={conditionEditorProps.expanded}
       onOpenChange={conditionEditorProps.onExpandedChange}
     >
-      <div className='rounded-md border'>
-        <CollapsibleTrigger className='hover:bg-muted/50 flex w-full items-center justify-between px-3 py-2'>
-          <div className='flex items-center gap-2'>
-            <Badge variant='outline' className='text-[10px]'>
-              C{conditionEditorProps.conditionIndex + 1}
-            </Badge>
-            <span className='text-muted-foreground text-xs'>
-              {condition.path || t('Path not set')}
-            </span>
-          </div>
+      <div className='grid min-w-0 grid-cols-[1fr_1fr_1fr_auto_auto] items-center gap-1.5'>
+        <Input
+          aria-label={t('Field Path')}
+          value={condition.path}
+          onChange={(event) => patch({ path: event.target.value })}
+          placeholder='model'
+          className='h-8 min-w-0 px-2 font-mono text-xs'
+        />
+        <Combobox
+          aria-label={t('Match Mode')}
+          options={CONDITION_MODE_OPTIONS.map((item) => ({
+            value: item.value,
+            label: t(item.label),
+          }))}
+          value={condition.mode}
+          onValueChange={(mode) => {
+            if (mode) patch({ mode })
+          }}
+          className='h-8 text-xs'
+        />
+        <Input
+          aria-label={t('Match Value')}
+          value={condition.value_text}
+          disabled={!!condition.value_path.trim()}
+          onChange={(event) => patch({ value_text: event.target.value })}
+          placeholder={
+            condition.value_path ||
+            (condition.mode === 'regex' ? '^gpt-' : 'gpt')
+          }
+          className='h-8 min-w-0 px-2 font-mono text-xs'
+        />
+        <CollapsibleTrigger
+          aria-label={t('Condition Settings')}
+          title={t('Condition Settings')}
+          className={cn(
+            'hover:bg-muted flex size-6 items-center justify-center rounded',
+            (condition.invert ||
+              condition.pass_missing_key ||
+              condition.value_path) &&
+              'bg-primary/15 text-primary'
+          )}
+        >
           {conditionEditorProps.expanded ? (
-            <ChevronUp className='text-muted-foreground h-3.5 w-3.5' />
+            <ChevronUp className='size-4' />
           ) : (
-            <ChevronDown className='text-muted-foreground h-3.5 w-3.5' />
+            <ChevronDown className='size-4' />
           )}
         </CollapsibleTrigger>
-        <CollapsibleContent>
-          <div className='space-y-3 border-t px-3 py-3'>
-            <div className='flex items-center justify-between'>
-              <span className='text-muted-foreground text-xs'>
-                {t('Condition Settings')}
-              </span>
-              <Button
-                type='button'
-                variant='ghost'
-                size='sm'
-                className='text-destructive hover:text-destructive h-7 text-xs'
-                onClick={() =>
-                  conditionEditorProps.removeCondition(
-                    conditionEditorProps.operationId,
-                    condition.id
-                  )
-                }
-              >
-                <Trash2 className='mr-1 h-3 w-3' />
-                {t('Delete Condition')}
-              </Button>
-            </div>
-            <div className='grid gap-2 sm:grid-cols-3'>
-              <div className='space-y-1'>
-                <label className='text-[10px] font-medium'>
-                  {t('Field Path')}
-                </label>
-                <Input
-                  value={condition.path}
-                  onChange={(e) =>
-                    conditionEditorProps.updateCondition(
-                      conditionEditorProps.operationId,
-                      condition.id,
-                      { path: e.target.value }
-                    )
-                  }
-                  placeholder='model'
-                  className='h-8 text-xs'
-                />
-              </div>
-              <div className='space-y-1'>
-                <label className='text-[10px] font-medium'>
-                  {t('Match Mode')}
-                </label>
-                <Combobox
-                  aria-label={t('Match Mode')}
-                  options={CONDITION_MODE_OPTIONS.map((o) => ({
-                    value: o.value,
-                    label: t(o.label),
-                  }))}
-                  value={condition.mode}
-                  onValueChange={(v) =>
-                    v !== null &&
-                    conditionEditorProps.updateCondition(
-                      conditionEditorProps.operationId,
-                      condition.id,
-                      { mode: v }
-                    )
-                  }
-                  className='h-8 text-xs'
-                />
-              </div>
-              <div className='space-y-1'>
-                <label className='text-[10px] font-medium'>
-                  {t('Match Value')}
-                </label>
-                <Input
-                  aria-label={t('Match Value')}
-                  value={condition.value_text}
-                  disabled={Boolean(condition.value_path.trim())}
-                  onChange={(e) =>
-                    conditionEditorProps.updateCondition(
-                      conditionEditorProps.operationId,
-                      condition.id,
-                      { value_text: e.target.value }
-                    )
-                  }
-                  placeholder={condition.mode === 'regex' ? '^gpt-' : 'gpt'}
-                  className='h-8 text-xs'
-                />
-              </div>
-              <div className='space-y-1'>
-                <label
-                  htmlFor={`${condition.id}-value-path`}
-                  className='text-[10px] font-medium'
-                >
-                  {t('Match Value Path (optional)')}
-                </label>
-                <Input
-                  id={`${condition.id}-value-path`}
-                  value={condition.value_path}
-                  onChange={(e) =>
-                    conditionEditorProps.updateCondition(
-                      conditionEditorProps.operationId,
-                      condition.id,
-                      { value_path: e.target.value }
-                    )
-                  }
-                  placeholder='tool_choice.allowed_tools.tools.#.function.name'
-                  className='h-8 text-xs'
-                />
-              </div>
-            </div>
-            <div className='flex flex-wrap gap-4'>
-              <label className='flex items-center gap-2 text-xs'>
-                <Switch
-                  checked={condition.invert}
-                  onCheckedChange={(checked) =>
-                    conditionEditorProps.updateCondition(
-                      conditionEditorProps.operationId,
-                      condition.id,
-                      { invert: checked }
-                    )
-                  }
-                />
-                {t('Invert match')}
-              </label>
-              <label className='flex items-center gap-2 text-xs'>
-                <Switch
-                  checked={condition.pass_missing_key}
-                  onCheckedChange={(checked) =>
-                    conditionEditorProps.updateCondition(
-                      conditionEditorProps.operationId,
-                      condition.id,
-                      { pass_missing_key: checked }
-                    )
-                  }
-                />
-                {t('Pass when key is missing')}
-              </label>
-            </div>
-          </div>
-        </CollapsibleContent>
+        <Button
+          type='button'
+          variant='ghost'
+          size='icon-xs'
+          aria-label={t('Delete Condition')}
+          title={t('Delete Condition')}
+          onClick={() =>
+            conditionEditorProps.removeCondition(
+              conditionEditorProps.operationId,
+              condition.id
+            )
+          }
+        >
+          <Trash2 />
+        </Button>
       </div>
+      <CollapsibleContent>
+        <div className='bg-muted/30 mt-1 space-y-2 rounded-md border p-2'>
+          <div className='space-y-1'>
+            <label
+              htmlFor={`${condition.id}-value-path`}
+              className='text-[10px] font-medium'
+            >
+              {t('Match Value Path (optional)')}
+            </label>
+            <Input
+              id={`${condition.id}-value-path`}
+              value={condition.value_path}
+              onChange={(e) => patch({ value_path: e.target.value })}
+              placeholder='tool_choice.allowed_tools.tools.#.function.name'
+              className='h-8 text-xs'
+            />
+          </div>
+          <div className='flex flex-wrap gap-4'>
+            <label className='flex items-center gap-2 text-xs'>
+              <Switch
+                checked={condition.invert}
+                onCheckedChange={(checked) => patch({ invert: checked })}
+              />
+              {t('Invert match')}
+            </label>
+            <label className='flex items-center gap-2 text-xs'>
+              <Switch
+                checked={condition.pass_missing_key}
+                onCheckedChange={(checked) =>
+                  patch({ pass_missing_key: checked })
+                }
+              />
+              {t('Pass when key is missing')}
+            </label>
+          </div>
+        </div>
+      </CollapsibleContent>
     </Collapsible>
   )
 }
@@ -3195,7 +3380,7 @@ function PruneObjectsEditor(pruneObjectsEditorProps: PruneObjectsEditorProps) {
                             )
                           }
                           placeholder='type'
-                          className='h-7 text-xs'
+                          className='h-8 text-xs'
                         />
                       </div>
                       <div className='space-y-0.5'>
@@ -3217,7 +3402,7 @@ function PruneObjectsEditor(pruneObjectsEditorProps: PruneObjectsEditorProps) {
                               { mode: v }
                             )
                           }
-                          className='h-7 text-xs'
+                          className='h-8 text-xs'
                         />
                       </div>
                       <div className='space-y-0.5'>
@@ -3236,7 +3421,7 @@ function PruneObjectsEditor(pruneObjectsEditorProps: PruneObjectsEditorProps) {
                             )
                           }
                           placeholder='redacted_thinking'
-                          className='h-7 text-xs'
+                          className='h-8 text-xs'
                         />
                       </div>
                       <div className='space-y-0.5'>
@@ -3257,7 +3442,7 @@ function PruneObjectsEditor(pruneObjectsEditorProps: PruneObjectsEditorProps) {
                             )
                           }
                           placeholder='tool_choice.allowed_tools.tools.#.function.name'
-                          className='h-7 text-xs'
+                          className='h-8 text-xs'
                         />
                       </div>
                     </div>
@@ -3305,6 +3490,7 @@ function PruneObjectsEditor(pruneObjectsEditorProps: PruneObjectsEditorProps) {
 // ---------------------------------------------------------------------------
 
 type SyncFieldsEditorProps = {
+  bodyOnly?: boolean
   operationId: string
   syncFromTarget: { type: string; key: string }
   syncToTarget: { type: string; key: string }
@@ -3316,6 +3502,9 @@ type SyncFieldsEditorProps = {
 
 function SyncFieldsEditor(syncFieldsEditorProps: SyncFieldsEditorProps) {
   const { t } = useTranslation()
+  const targetTypes = SYNC_TARGET_TYPE_OPTIONS.filter(
+    (option) => !syncFieldsEditorProps.bodyOnly || option.value === 'json'
+  )
   return (
     <div className='space-y-3'>
       <label className='text-xs font-medium'>{t('Sync Endpoints')}</label>
@@ -3326,7 +3515,7 @@ function SyncFieldsEditor(syncFieldsEditorProps: SyncFieldsEditorProps) {
           </label>
           <div className='flex gap-2'>
             <Select
-              items={SYNC_TARGET_TYPE_OPTIONS.map((o) => ({
+              items={targetTypes.map((o) => ({
                 value: o.value,
                 label: t(o.label),
               }))}
@@ -3349,7 +3538,7 @@ function SyncFieldsEditor(syncFieldsEditorProps: SyncFieldsEditorProps) {
               </SelectTrigger>
               <SelectContent alignItemWithTrigger={false}>
                 <SelectGroup>
-                  {SYNC_TARGET_TYPE_OPTIONS.map((o) => (
+                  {targetTypes.map((o) => (
                     <SelectItem key={o.value} value={o.value}>
                       {t(o.label)}
                     </SelectItem>
@@ -3381,7 +3570,7 @@ function SyncFieldsEditor(syncFieldsEditorProps: SyncFieldsEditorProps) {
           </label>
           <div className='flex gap-2'>
             <Select
-              items={SYNC_TARGET_TYPE_OPTIONS.map((o) => ({
+              items={targetTypes.map((o) => ({
                 value: o.value,
                 label: t(o.label),
               }))}
@@ -3404,7 +3593,7 @@ function SyncFieldsEditor(syncFieldsEditorProps: SyncFieldsEditorProps) {
               </SelectTrigger>
               <SelectContent alignItemWithTrigger={false}>
                 <SelectGroup>
-                  {SYNC_TARGET_TYPE_OPTIONS.map((o) => (
+                  {targetTypes.map((o) => (
                     <SelectItem key={o.value} value={o.value}>
                       {t(o.label)}
                     </SelectItem>

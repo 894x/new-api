@@ -105,7 +105,7 @@ export function UserRequestPolicyDialog(props: {
           'These rules apply only to {{username}} in the selected API group and model.',
           { username: props.username }
         )}
-        contentClassName='sm:max-w-3xl'
+        contentClassName='sm:max-w-5xl'
         bodyClassName='space-y-4'
       >
         {query.isPending && <LoadingState />}

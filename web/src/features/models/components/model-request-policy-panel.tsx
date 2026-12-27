@@ -28,14 +28,13 @@ import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Field, FieldGroup, FieldTitle } from '@/components/ui/field'
 import { Form } from '@/components/ui/form'
-import { ParamOverrideEditorDialog } from '@/features/channels/components/dialogs/param-override-editor-dialog'
-import { ParameterCapabilityEditorDialog } from '@/features/channels/components/dialogs/parameter-capability-editor-dialog'
-import { RequestHeaderOverrideSettings } from '@/features/channels/components/request-header-override-settings'
-import { ResponseOverrideSettings } from '@/features/channels/components/response-override-settings'
+import type { ParameterField } from '@/features/channels/components/dialogs/parameter-editor'
 import { channelFormSchema } from '@/features/channels/lib/channel-form'
-import { UserCapabilityPreviewDialog } from '@/features/users/components/user-capability-preview'
+import {
+  parseParameterCapabilityConfigStrict,
+  validateParameterCapabilityConfig,
+} from '@/features/channels/lib/parameter-capabilities'
 import {
   createServerError,
   getServerErrorMessage,
@@ -48,6 +47,7 @@ import {
   type ModelRequestPolicy,
 } from '../api'
 import { modelsQueryKeys } from '../lib/query-keys'
+import { ParameterSettings } from './parameter-settings'
 
 export function ModelRequestPolicyPanel(props: {
   modelName: string
@@ -90,15 +90,39 @@ export function ModelRequestPolicyPanel(props: {
   )
 }
 
-const policySchema = z.object({
-  parameter_capabilities: channelFormSchema.shape.parameter_capabilities,
-  param_override: channelFormSchema.shape.param_override,
-  header_override: channelFormSchema.shape.header_override,
-  response_header_override: channelFormSchema.shape.response_header_override,
-  response_body_override: channelFormSchema.shape.response_body_override,
-})
-
-type PolicyValues = z.infer<typeof policySchema>
+function policySchema(userScope: boolean) {
+  return z.object({
+    parameter_capabilities:
+      channelFormSchema.shape.parameter_capabilities.superRefine(
+        (text, ctx) => {
+          const parsed = parseParameterCapabilityConfigStrict(text ?? '')
+          if (!parsed.success) {
+            if (parsed.error === 'invalid_schema') {
+              ctx.addIssue({
+                code: 'custom',
+                message:
+                  'Parameter capability JSON does not match the expected structure.',
+              })
+            }
+            return
+          }
+          if (
+            validateParameterCapabilityConfig(parsed.config, userScope).length
+          ) {
+            ctx.addIssue({
+              code: 'custom',
+              message: 'Fix parameter capability errors before saving.',
+            })
+          }
+        }
+      ),
+    param_override: channelFormSchema.shape.param_override,
+    header_override: channelFormSchema.shape.header_override,
+    response_header_override: channelFormSchema.shape.response_header_override,
+    response_body_override: channelFormSchema.shape.response_body_override,
+  })
+}
+type PolicyValues = z.infer<ReturnType<typeof policySchema>>
 
 export function RequestPolicyEditor(props: {
   policy: ModelRequestPolicy
@@ -111,7 +135,7 @@ export function RequestPolicyEditor(props: {
 }) {
   const { t } = useTranslation()
   const form = useForm<PolicyValues>({
-    resolver: zodResolver(policySchema),
+    resolver: zodResolver(policySchema(!!props.userScope)),
     defaultValues: {
       parameter_capabilities: JSON.stringify(
         props.policy.parameter_capabilities ?? {},
@@ -131,12 +155,12 @@ export function RequestPolicyEditor(props: {
         JSON.stringify(props.policy.response_body_override, null, 2) ?? '',
     },
   })
-  const capabilities = form.watch('parameter_capabilities') || '{}'
-  const overrides = form.watch('param_override') || '{}'
-  const [editor, setEditor] = useState<
-    'capabilities' | 'overrides' | 'preview' | null
-  >(null)
-  const dirty = form.formState.isDirty
+  const [draftDirty, setDraftDirty] = useState(false)
+  const [releaseView, setReleaseView] = useState<'base' | 'body' | 'static'>(
+    'base'
+  )
+  const [invalidField, setInvalidField] = useState<ParameterField>()
+  const dirty = form.formState.isDirty || draftDirty
   const onDirtyChange = props.onDirtyChange
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
 
@@ -147,11 +171,12 @@ export function RequestPolicyEditor(props: {
         throw new Error(t('No permission to perform this action'))
       }
       await props.onSave({
+        ...(props.policy.policy_version === 1 && { policy_version: 1 }),
         model: props.modelName,
         parameter_capabilities: JSON.parse(
-          values.parameter_capabilities || '{}'
+          values.parameter_capabilities?.trim() || '{}'
         ),
-        param_override: JSON.parse(values.param_override || '{}'),
+        param_override: JSON.parse(values.param_override?.trim() || '{}'),
         header_override: JSON.parse(values.header_override?.trim() || '{}'),
         response_header_override: JSON.parse(
           values.response_header_override?.trim() || '{}'
@@ -180,73 +205,18 @@ export function RequestPolicyEditor(props: {
         className={
           props.userScope
             ? 'flex min-w-0 flex-col gap-4'
-            : 'flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4'
+            : 'flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-4 pb-4 [&>*]:shrink-0'
         }
       >
-        <Alert>
-          <AlertDescription>
-            {!props.userScope &&
-              t(
-                'Rules match the public model name. Channel capabilities take precedence over model defaults.'
-              )}{' '}
-            {t(
-              'For each parameter path or header name, user rules replace channel rules, and channel rules replace model defaults. Operations in the selected layer keep their order.'
-            )}
-          </AlertDescription>
-        </Alert>
-        <FieldGroup>
-          <Field>
-            <FieldTitle>{t('Parameter capabilities')}</FieldTitle>
-            {props.userScope && (
-              <p className='text-muted-foreground text-sm'>
-                {t(
-                  'A user rule replaces the entire rule for that parameter. Other parameters keep their model and channel settings.'
-                )}
-              </p>
-            )}
-            <div className='flex flex-wrap gap-2'>
-              <Button
-                type='button'
-                variant='outline'
-                className='flex-1'
-                onClick={() => setEditor('capabilities')}
-                disabled={disabled}
-              >
-                {t('Configure capabilities')}
-              </Button>
-              {props.userScope && (
-                <Button
-                  type='button'
-                  variant='outline'
-                  className='flex-1'
-                  disabled={save.isPending}
-                  onClick={() => setEditor('preview')}
-                >
-                  {t('Preview effective capabilities')}
-                </Button>
-              )}
-            </div>
-            <pre className='max-h-48 overflow-auto rounded-md border p-3 text-xs break-all whitespace-pre-wrap'>
-              {capabilities}
-            </pre>
-          </Field>
-          <Field>
-            <FieldTitle>{t('Parameter Override')}</FieldTitle>
-            <Button
-              type='button'
-              variant='outline'
-              onClick={() => setEditor('overrides')}
-              disabled={disabled}
-            >
-              {t('Configure parameter overrides')}
-            </Button>
-            <pre className='max-h-48 overflow-auto rounded-md border p-3 text-xs break-all whitespace-pre-wrap'>
-              {overrides}
-            </pre>
-          </Field>
-          <RequestHeaderOverrideSettings disabled={disabled} />
-          <ResponseOverrideSettings disabled={disabled} />
-        </FieldGroup>
+        <ParameterSettings
+          modelName={props.modelName}
+          userScope={props.userScope}
+          readOnly={props.readOnly}
+          disabled={save.isPending}
+          invalidField={invalidField}
+          onDraftChange={setDraftDirty}
+          onReleaseView={setReleaseView}
+        />
         {save.isError && (
           <Alert variant='destructive'>
             <AlertDescription>
@@ -254,80 +224,46 @@ export function RequestPolicyEditor(props: {
             </AlertDescription>
           </Alert>
         )}
-        <div className='flex flex-wrap justify-end gap-2'>
-          <Button
-            type='button'
-            variant='outline'
-            disabled={disabled}
-            onClick={() => {
-              form.setValue('parameter_capabilities', '{}', {
-                shouldDirty: true,
-              })
-              form.setValue('param_override', '{}', { shouldDirty: true })
-              form.setValue('header_override', '', { shouldDirty: true })
-              form.setValue('response_header_override', '', {
-                shouldDirty: true,
-              })
-              form.setValue('response_body_override', '', { shouldDirty: true })
-              form.clearErrors()
-            }}
-          >
-            {t('Clear all')}
-          </Button>
-          <Button
-            type='button'
-            disabled={!dirty || disabled}
-            onClick={() =>
-              void form.handleSubmit((values) => save.mutate(values))()
-            }
-          >
-            {save.isPending ? t('Saving...') : t('Save')}
-          </Button>
-        </div>
-        {props.userScope && editor === 'preview' && (
-          <UserCapabilityPreviewDialog
-            userId={props.userScope.userId}
-            group={props.userScope.group}
-            model={props.modelName}
-            capabilities={JSON.parse(capabilities)}
-            onClose={() => setEditor(null)}
-          />
-        )}
-        {editor === 'capabilities' && (
-          <ParameterCapabilityEditorDialog
-            modelScope
-            userScope={!!props.userScope}
-            open
-            value={capabilities}
-            models={[props.modelName]}
-            paramOverrideConfigured={
-              Object.keys(JSON.parse(overrides)).length > 0
-            }
-            onOpenChange={(open) => {
-              if (!open) setEditor(null)
-            }}
-            onSave={(value) => {
-              form.setValue('parameter_capabilities', value || '{}', {
-                shouldDirty: true,
-              })
-              setEditor(null)
-            }}
-          />
-        )}
-        {editor === 'overrides' && (
-          <ParamOverrideEditorDialog
-            open
-            value={overrides}
-            onOpenChange={(open) => {
-              if (!open) setEditor(null)
-            }}
-            onSave={(value) => {
-              form.setValue('param_override', value || '{}', {
-                shouldDirty: true,
-              })
-              setEditor(null)
-            }}
-          />
+        {!draftDirty && (releaseView !== 'body' || dirty) && (
+          <div className='flex flex-wrap justify-end gap-2'>
+            {releaseView === 'base' && (
+              <Button
+                type='button'
+                variant='outline'
+                disabled={disabled}
+                onClick={() => {
+                  form.setValue('parameter_capabilities', '{}', {
+                    shouldDirty: true,
+                  })
+                  form.setValue('param_override', '{}', { shouldDirty: true })
+                  form.setValue('header_override', '', { shouldDirty: true })
+                  form.setValue('response_header_override', '', {
+                    shouldDirty: true,
+                  })
+                  form.setValue('response_body_override', '', {
+                    shouldDirty: true,
+                  })
+                  form.clearErrors()
+                }}
+              >
+                {t('Clear all')}
+              </Button>
+            )}
+            <Button
+              type='button'
+              disabled={!dirty || disabled}
+              onClick={() => {
+                setInvalidField(undefined)
+                void form.handleSubmit(
+                  (values) => save.mutate(values),
+                  (errors) =>
+                    setInvalidField(Object.keys(errors)[0] as ParameterField)
+                )()
+              }}
+            >
+              {save.isPending ? t('Saving...') : t('Save')}
+            </Button>
+          </div>
         )}
       </div>
     </Form>

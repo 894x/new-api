@@ -2936,9 +2936,13 @@ test('header passthrough quick option confirms before writing the wildcard rule 
   expect(headers).toBeChecked()
 
   await user.click(screen.getByRole('tab', { name: /Request & Response/ }))
-  const editor = screen.getByLabelText(
-    'Request Header Override'
-  ) as HTMLTextAreaElement
+  await user.click(
+    screen.getByRole('button', { name: 'Request Header Override' })
+  )
+  await user.click(screen.getByRole('button', { name: 'JSON Editor' }))
+  const editor = screen.getByRole('textbox', {
+    name: 'Request Header Override',
+  }) as HTMLTextAreaElement
   expect(JSON.parse(editor.value)).toEqual({ '*': true })
 
   await user.click(screen.getByRole('tab', { name: /Connection & Models/ }))
@@ -2962,14 +2966,70 @@ test('header passthrough quick option confirms before writing the wildcard rule 
   expect(JSON.parse(payload.header_override)).toEqual({ '*': true })
 })
 
+test('channel capabilities come first and staged header passthrough requires confirmation before switching', async () => {
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Request & Response/ }))
+  await user.click(screen.getByRole('button', { name: 'Visual edit' }))
+  const nav = within(
+    await screen.findByRole('group', { name: 'Request and response overrides' })
+  )
+  expect(nav.getAllByRole('button')[0]).toHaveAccessibleName(
+    'Channel capabilities'
+  )
+  await user.click(nav.getByRole('button', { name: 'Request Header Override' }))
+  const editor = within(
+    await screen.findByRole('dialog', { name: 'Request Header Override' })
+  )
+  await user.click(editor.getByRole('tab', { name: 'JSON Editor' }))
+  fireEvent.input(
+    editor.getByRole('textbox', { name: 'Request Header Override' }),
+    { target: { value: '{"*":true}' } }
+  )
+  await user.click(
+    editor.getByRole('button', { name: 'Response Body Override' })
+  )
+  const confirm = await screen.findByRole('alertdialog', {
+    name: 'Enable request header passthrough?',
+  })
+  await user.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+  await waitFor(() =>
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  )
+  expect(
+    editor.getByRole('textbox', { name: 'Request Header Override' })
+  ).toHaveValue('{"*":true}')
+  await user.click(editor.getByRole('button', { name: 'Save' }))
+  await user.click(
+    await screen.findByRole('button', { name: 'Enable passthrough' })
+  )
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('dialog', { name: 'Request Header Override' })
+    ).not.toBeInTheDocument()
+  )
+  await user.click(
+    screen.getByRole('button', { name: 'Request Header Override' })
+  )
+  await user.click(screen.getByRole('button', { name: 'JSON Editor' }))
+  expect(
+    screen.getByRole('textbox', { name: 'Request Header Override' })
+  ).toHaveValue('{"*":true}')
+})
+
 test('the header override passthrough template button confirms before filling the wildcard rule', async () => {
   const user = userEvent.setup()
   render(<ConfigurationHarness currentRow={editingChannel} />)
   await screen.findByDisplayValue('Existing channel')
   await user.click(screen.getByRole('tab', { name: /Request & Response/ }))
-  const editor = screen.getByLabelText(
-    'Request Header Override'
-  ) as HTMLTextAreaElement
+  await user.click(
+    screen.getByRole('button', { name: 'Request Header Override' })
+  )
+  await user.click(screen.getByRole('button', { name: 'JSON Editor' }))
+  const editor = screen.getByRole('textbox', {
+    name: 'Request Header Override',
+  }) as HTMLTextAreaElement
   expect(editor.value).toBe('')
 
   await user.click(screen.getByRole('button', { name: 'Passthrough Template' }))
@@ -3145,4 +3205,92 @@ test('AWS interface selection is disabled without sensitive channel write permis
   expect(
     await screen.findByRole('combobox', { name: 'AWS API' })
   ).toBeDisabled()
+})
+
+test('the channel request tab stages model-scoped V2 changes outside the channel form', async () => {
+  const user = userEvent.setup()
+  const get = vi.mocked(api.get)
+  const previous = get.getMockImplementation()
+  if (!previous) throw new Error('Missing channel fixture')
+  const model = { model: 'custom-model', policy_version: 2 }
+  const channels = {
+    '42': {
+      upstream_model: 'custom-model',
+      policy_version: 2,
+      parameter_capabilities: {
+        defaults: {
+          temperature: {
+            max: 1.7,
+            participate_in_selection: true,
+            selection_path: 'settings.temp',
+          },
+        },
+      },
+    },
+  }
+  const draft = {
+    user_id: 0,
+    source_digest: 'snapshot',
+    media_mode: 'support_only',
+    users: {},
+    model,
+    channels,
+  }
+  const report = {
+    risk: 'green',
+    sources: {
+      ...draft,
+      active_revision: 'live',
+      groups: { '42': ['default'] },
+    },
+    draft,
+    active: { ...draft, revision: 'live' },
+  }
+  get.mockImplementation(async (url, config) => {
+    if (url === '/api/models/parameter-policy/migration') {
+      return { data: { success: true, data: report } }
+    }
+    return previous(url, config)
+  })
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Request & Response/ }))
+  expect(await screen.findByText('V2')).toBeVisible()
+  expect(get).toHaveBeenCalledWith('/api/models/parameter-policy/migration', {
+    params: { model: 'custom-model', user_id: 0 },
+  })
+  expect(
+    screen.getByRole('table', { name: 'Channel capabilities' })
+  ).toHaveTextContent('1.7')
+  await user.click(screen.getByRole('row', { name: /temperature/ }))
+  const editor = within(
+    await screen.findByRole('dialog', { name: 'Model Parameter Capabilities' })
+  )
+  expect(editor.getByRole('textbox', { name: 'Selection path' })).toHaveValue(
+    'settings.temp'
+  )
+  fireEvent.change(editor.getByRole('spinbutton', { name: 'Maximum' }), {
+    target: { value: '1.25' },
+  })
+  await user.click(editor.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: 'Update Channel' })
+    ).toBeDisabled()
+  )
+  expect(
+    screen.getByRole('table', { name: 'Channel capabilities' })
+  ).toHaveTextContent('1.25')
+  await user.click(screen.getByRole('button', { name: 'Discard changes' }))
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Discard changes',
+    })
+  )
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Update Channel' })).toBeEnabled()
+  )
+  expect(
+    screen.getByRole('table', { name: 'Channel capabilities' })
+  ).toHaveTextContent('1.7')
 })

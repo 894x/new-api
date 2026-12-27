@@ -206,6 +206,8 @@ export const IMAGE_TRANSFORMS = {
   image_to_heif: 'HEIF',
 } as const
 
+export type ParameterPolicyScope = 'model' | 'user' | 'channel'
+
 export interface ParameterCapability {
   media?: VideoMediaCapability
   accepted_formats?: string[]
@@ -223,6 +225,7 @@ export interface ParameterCapability {
   allowed_values?: string[]
   on_violation?: ParameterCapabilityAction
   participate_in_selection?: boolean
+  selection_path?: string
 }
 
 export interface VideoMediaCapability {

@@ -999,23 +999,30 @@ describe('User group quick configuration', () => {
         name: 'Request and response overrides',
       })
     )
-    await dialog.findByRole('textbox', { name: 'Response Header Override' })
+    await operator.click(
+      await dialog.findByRole('button', { name: 'Response Header Override' })
+    )
+    await dialog.findByRole('table', { name: 'Response Header Override' })
     await operator.click(dialog.getByRole('combobox', { name: 'API group' }))
     await operator.click(
       await screen.findByRole('option', { name: 'standard' })
     )
-    const header = dialog.getByRole('textbox', {
-      name: 'Response Header Override',
-    })
-    expect(header).toHaveValue('')
-    expect(
-      dialog.getByRole('textbox', { name: 'Request Header Override' })
-    ).toHaveValue('')
-    expect(
-      dialog.getByRole('textbox', { name: 'Response Body Override' })
-    ).toHaveValue('')
+    await operator.click(
+      await dialog.findByRole('button', { name: 'JSON Editor' })
+    )
+    for (const name of [
+      'Request Header Override',
+      'Response Body Override',
+      'Response Header Override',
+    ]) {
+      await operator.click(dialog.getByRole('button', { name }))
+      expect(dialog.getByRole('textbox', { name })).toHaveValue('')
+    }
     expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
-    fireEvent.input(header, { target: { value: '{"X-Tier":"standard"}' } })
+    fireEvent.input(
+      dialog.getByRole('textbox', { name: 'Response Header Override' }),
+      { target: { value: '{"X-Tier":"standard"}' } }
+    )
     await operator.keyboard('{Escape}')
     expect(
       await screen.findByRole('alertdialog', {
@@ -1080,11 +1087,18 @@ describe('User group quick configuration', () => {
       })
     )
     await operator.click(
-      await policy.findByRole('button', { name: 'Configure capabilities' })
+      within(
+        await policy.findByRole('group', { name: 'Model capabilities' })
+      ).getByRole('button', { name: 'Visual edit' })
     )
     const editor = within(
       await screen.findByRole('dialog', { name: 'User parameter capabilities' })
     )
+    expect(
+      within(
+        editor.getByRole('group', { name: 'Request and response overrides' })
+      ).getAllByRole('button')[0]
+    ).toHaveAccessibleName('Model capabilities')
     await operator.click(editor.getByRole('tab', { name: 'JSON Editor' }))
     const json = editor.getByRole('textbox', {
       name: 'User parameter capabilities',
@@ -1187,14 +1201,24 @@ describe('User group quick configuration', () => {
         name: 'Request and response overrides',
       })
     )
+    fireEvent.click(await dialog.findByRole('button', { name: 'JSON Editor' }))
+    fireEvent.click(
+      dialog.getByRole('button', { name: 'Response Header Override' })
+    )
     const header = await dialog.findByRole('textbox', {
       name: 'Response Header Override',
     })
     expect(header).toHaveValue(JSON.stringify({ 'X-Tier': 'vip' }, null, 2))
+    fireEvent.click(dialog.getByRole('button', { name: 'Model capabilities' }))
     expect(
-      dialog.getByRole('button', { name: 'Configure capabilities' })
+      within(
+        dialog.getByRole('group', { name: 'Model capabilities' })
+      ).getByRole('button', { name: 'Visual edit' })
     ).toBeEnabled()
     fireEvent.click(dialog.getByRole('button', { name: 'Clear all' }))
+    fireEvent.click(
+      dialog.getByRole('button', { name: 'Request Header Override' })
+    )
     expect(
       dialog.getByRole('textbox', { name: 'Request Header Override' })
     ).toHaveValue('')
@@ -1202,7 +1226,12 @@ describe('User group quick configuration', () => {
     expect(dialog.getByRole('combobox', { name: 'Model' })).toBeDisabled()
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
     expect(await dialog.findByText('Save rejected')).toBeVisible()
-    expect(header).toHaveValue('')
+    fireEvent.click(
+      dialog.getByRole('button', { name: 'Response Header Override' })
+    )
+    expect(
+      dialog.getByRole('textbox', { name: 'Response Header Override' })
+    ).toHaveValue('')
     expect(api.put).toHaveBeenCalledWith('/api/user/42/request-policy', {
       model: 'model-x',
       routing_group: 'vip',
@@ -1232,27 +1261,42 @@ describe('User group quick configuration', () => {
         name: 'Request and response overrides',
       })
     )
+    fireEvent.click(await dialog.findByRole('button', { name: 'JSON Editor' }))
+    fireEvent.click(
+      dialog.getByRole('button', { name: 'Response Body Override' })
+    )
     expect(
       await dialog.findByRole('textbox', { name: 'Response Body Override' })
     ).toBeDisabled()
+    fireEvent.click(
+      dialog.getByRole('button', { name: 'Request Header Override' })
+    )
     const requestHeaders = dialog.getByRole('textbox', {
       name: 'Request Header Override',
     })
     expect(requestHeaders).toBeDisabled()
-    expect(
-      dialog.getByRole('button', { name: 'Configure capabilities' })
-    ).toBeDisabled()
-    expect(
-      dialog.getByRole('button', { name: 'Preview effective capabilities' })
-    ).toBeEnabled()
     expect(requestHeaders).toHaveValue(
       JSON.stringify({ 'X-User': 'selected' }, null, 2)
     )
     expect(
       dialog.getByRole('button', { name: 'Passthrough Template' })
     ).toBeDisabled()
+    fireEvent.click(dialog.getByRole('button', { name: 'Model capabilities' }))
     expect(
-      dialog.getByRole('button', { name: 'Configure parameter overrides' })
+      within(
+        dialog.getByRole('group', { name: 'Model capabilities' })
+      ).getByRole('button', { name: 'Visual edit' })
+    ).toBeDisabled()
+    expect(
+      dialog.getByRole('button', { name: 'Preview effective capabilities' })
+    ).toBeEnabled()
+    fireEvent.click(
+      dialog.getByRole('button', { name: 'Request Body Override' })
+    )
+    expect(
+      within(
+        dialog.getByRole('group', { name: 'Request Body Override' })
+      ).getByRole('button', { name: 'Visual edit' })
     ).toBeDisabled()
     expect(dialog.getByRole('button', { name: 'Clear all' })).toBeDisabled()
     expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()

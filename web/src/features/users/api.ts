@@ -53,6 +53,8 @@ export type UserRequestPolicy = ModelRequestPolicy & {
 type CapabilityMap = Record<string, ParameterCapability>
 
 export type UserCapabilityPreview = {
+  policy_version?: number
+  public_parameter_capabilities?: CapabilityMap | null
   model: CapabilityMap | null
   user: CapabilityMap | null
   channels: Array<{

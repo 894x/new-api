@@ -21,7 +21,10 @@ import type {
   ParameterCapabilityTemplate,
   ParameterCapabilityTemplateSource,
 } from '../types'
-import { resolveParameterCapabilities } from './parameter-capabilities'
+import {
+  hasMediaCapability,
+  resolveParameterCapabilities,
+} from './parameter-capabilities'
 
 export type TemplateContext = {
   models: string[]
@@ -65,18 +68,12 @@ export function applyParameterCapabilityTemplate(
   config: ParameterCapabilityConfig,
   template: ParameterCapabilityTemplate,
   model: string,
-  replace: boolean
+  replace: boolean,
+  legacyChannel = true
 ): ParameterCapabilityConfig {
   const parameters = { ...template.parameters }
   const targetModel = model.trim()
   const effective = resolveParameterCapabilities(config, targetModel)
-  if (!replace) {
-    for (const path of Object.keys(parameters)) {
-      if (Object.hasOwn(effective, path)) {
-        parameters[path] = { ...effective[path].capability }
-      }
-    }
-  }
   const rules = [...(config.rules || [])]
   let index = -1
   for (let candidate = rules.length - 1; candidate >= 0; candidate--) {
@@ -84,6 +81,29 @@ export function applyParameterCapabilityTemplate(
     if (selector.type === 'exact' && selector.value === targetModel) {
       index = candidate
       break
+    }
+  }
+  for (const [path, parameter] of Object.entries(parameters)) {
+    if (hasMediaCapability(path, parameter)) {
+      // Never copy a template's legacy conversion settings into a new rule.
+      // An explicit replacement changes only support, retaining local settings.
+      if (
+        parameter.supported === undefined ||
+        (!replace && Object.hasOwn(effective, path))
+      ) {
+        delete parameters[path]
+        continue
+      }
+      parameters[path] = {
+        ...rules[index]?.parameters[path],
+        supported: parameter.supported,
+        ...(legacyChannel &&
+          !Object.hasOwn(effective, path) && {
+            participate_in_selection: true,
+          }),
+      }
+    } else if (!replace && Object.hasOwn(effective, path)) {
+      parameters[path] = { ...effective[path].capability }
     }
   }
   const rule = {

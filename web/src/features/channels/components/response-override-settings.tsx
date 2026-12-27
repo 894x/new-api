@@ -20,22 +20,16 @@ import { useState } from 'react'
 import { useFormContext } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
-import { Code, Wand2 } from '@/components/icons'
-import { JsonCodeEditor } from '@/components/json-code-editor'
-import { Button } from '@/components/ui/button'
-import {
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from '@/components/ui/form'
-
 import type { ChannelFormValues } from '../lib/channel-form'
 import { ParamOverrideEditorDialog } from './dialogs/param-override-editor-dialog'
+import { ParameterJsonField } from './parameter-json-field'
 
-export function ResponseOverrideSettings(props: { disabled?: boolean }) {
+export function ResponseOverrideSettings(props: {
+  disabled?: boolean
+  onEdit?: (
+    field: 'response_body_override' | 'response_header_override'
+  ) => void
+}) {
   const { t } = useTranslation()
   const form =
     useFormContext<
@@ -75,83 +69,35 @@ export function ResponseOverrideSettings(props: { disabled?: boolean }) {
 
   return (
     <>
-      {fields.map((setting) => (
-        <FormField
-          key={setting.name}
-          control={form.control}
-          name={setting.name}
-          render={({ field }) => (
-            <FormItem className='space-y-3 border-t pt-4'>
-              <div className='flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between'>
-                <div className='space-y-1'>
-                  <FormLabel>{setting.label}</FormLabel>
-                  <FormDescription>{setting.description}</FormDescription>
-                </div>
-                <div className='flex shrink-0 flex-wrap gap-2'>
-                  {setting.name === 'response_body_override' && (
-                    <Button
-                      type='button'
-                      variant='outline'
-                      size='sm'
-                      disabled={props.disabled}
-                      onClick={() => setEditing(true)}
-                    >
-                      <Wand2 className='mr-2 h-4 w-4' />
-                      {t('Visual edit')}
-                    </Button>
-                  )}
-                  <Button
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    disabled={props.disabled}
-                    onClick={() =>
-                      field.onChange(JSON.stringify(setting.template, null, 2))
-                    }
-                  >
-                    <Code className='mr-2 h-4 w-4' />
-                    {t('Fill Template')}
-                  </Button>
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    size='sm'
-                    disabled={props.disabled}
-                    onClick={() => field.onChange('')}
-                  >
-                    {t('Clear')}
-                  </Button>
-                </div>
-              </div>
-              <FormControl>
-                <JsonCodeEditor
-                  value={field.value || ''}
-                  onChange={field.onChange}
-                  name={field.name}
-                  onBlur={field.onBlur}
-                  textareaRef={field.ref}
-                  disabled={props.disabled}
-                  ariaLabel={setting.label}
-                  placeholder={JSON.stringify(setting.template, null, 2)}
-                  heightClassName='h-40 min-h-40 max-h-40'
-                />
-              </FormControl>
-              <FormMessage />
-              {setting.name === 'response_body_override' &&
-                editing &&
-                !props.disabled && (
-                  <ParamOverrideEditorDialog
-                    responseBody
-                    open={editing}
-                    value={field.value || ''}
-                    onOpenChange={setEditing}
-                    onSave={field.onChange}
-                  />
-                )}
-            </FormItem>
-          )}
+      {fields.map((setting) => {
+        let onEdit: (() => void) | undefined
+        if (props.onEdit) onEdit = () => props.onEdit?.(setting.name)
+        else if (setting.name === 'response_body_override') {
+          onEdit = () => setEditing(true)
+        }
+        return (
+          <ParameterJsonField
+            key={setting.name}
+            {...setting}
+            onEdit={onEdit}
+            disabled={props.disabled}
+          />
+        )
+      })}
+      {editing && !props.disabled && (
+        <ParamOverrideEditorDialog
+          responseBody
+          open
+          value={form.getValues('response_body_override') ?? ''}
+          onOpenChange={setEditing}
+          onSave={(value) =>
+            form.setValue('response_body_override', value, {
+              shouldDirty: true,
+              shouldValidate: true,
+            })
+          }
         />
-      ))}
+      )}
     </>
   )
 }
