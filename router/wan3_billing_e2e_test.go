@@ -185,7 +185,7 @@ func testWan3ChannelBillingLifecycle(t *testing.T, historical bool, prefix strin
 	if alias {
 		invalid := []struct{ body, message string }{
 			{`{"model":"customer-wan","input":{"prompt":"reject"},"parameters":{"duration":31}}`, "between 2 and 30"},
-			{`{"model":"customer-legacy","input":{"prompt":"reject"},"parameters":{"duration":-1}}`, "smart duration) is only supported by wan3.0 models"},
+			{`{"model":"customer-legacy","input":{"prompt":"reject"},"parameters":{"duration":-1}}`, "smart duration) is only supported by wan3.0 and happywan models"},
 		}
 		if prefix != "" {
 			invalid = append(invalid, []struct{ body, message string }{
