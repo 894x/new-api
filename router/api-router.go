@@ -489,6 +489,12 @@ func SetApiRouter(router *gin.Engine) {
 			vendorRoute.DELETE("/:id", controller.DeleteVendorMeta)
 		}
 
+		parameterPolicy := apiRouter.Group("/models/parameter-policy", middleware.RootAuth(), middleware.DisableCache())
+		parameterPolicy.GET("/migration", controller.InspectParameterPolicy)
+		parameterPolicy.POST("/simulate", controller.SimulateParameterPolicy)
+		parameterPolicy.POST("/publish", controller.PublishParameterPolicy)
+		parameterPolicy.POST("/rollback", controller.RollbackParameterPolicy)
+
 		modelsRoute := apiRouter.Group("/models")
 		modelsRoute.Use(middleware.AdminAuth())
 		{

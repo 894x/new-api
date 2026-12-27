@@ -304,6 +304,47 @@ func middlewareBearerRequest(router *gin.Engine, path, token string) *httptest.R
 	return response
 }
 
+func TestParameterPolicyRequiresRootSession(t *testing.T) {
+	setupDashboardAuthMiddlewareTest(t)
+	const legacy = "policy-test-legacy"
+	root := createMiddlewarePATUser(t, "policy-root", legacy)
+	admin := createMiddlewarePATUser(t, "policy-admin", "unused-policy-legacy")
+	require.NoError(t, model.DB.Model(root).Update("role", common.RoleRootUser).Error)
+	require.NoError(t, model.DB.Model(admin).Update("role", common.RoleAdminUser).Error)
+	scoped, _ := createMiddlewareScopedToken(t, root.Id, 0, "model:write", "model:read")
+	session, err := service.CreateLoginSession(root.Id, "password", "127.0.0.1", "policy-test")
+	require.NoError(t, err)
+	other, err := service.CreateLoginSession(admin.Id, "password", "127.0.0.1", "policy-test")
+	require.NoError(t, err)
+	router := gin.New()
+	for _, action := range []string{"migration", "simulate", "publish", "rollback"} {
+		method := http.MethodPost
+		if action == "migration" {
+			method = http.MethodGet
+		}
+		path := "/api/models/parameter-policy/" + action
+		router.Handle(method, path, RootAuth(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+		for _, tc := range []struct {
+			name, token string
+			status      int
+		}{
+			{"session", session.AccessToken, 204}, {"admin", other.AccessToken, 403}, {"legacy", legacy, 403}, {"scoped", scoped, 403},
+			{"missing", "", 401}, {"expired", issueExpiredDashboardAccessToken(t, service.AuthIdentity{UserID: root.Id, SessionID: "expired-policy"}), 401},
+		} {
+			req := httptest.NewRequest(method, path, nil)
+			if tc.token != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.token)
+			}
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			assert.Equal(t, tc.status, rec.Code, action, tc.name)
+			if tc.token != "" {
+				assert.NotContains(t, rec.Body.String(), tc.token)
+			}
+		}
+	}
+}
+
 func TestModelGroupPricesAccessTokenScopes(t *testing.T) {
 	setupDashboardAuthMiddlewareTest(t)
 	root := createMiddlewarePATUser(t, "price-root", "unused-root-legacy")

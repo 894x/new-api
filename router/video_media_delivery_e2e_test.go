@@ -44,7 +44,17 @@ func TestVideoMediaDeliveryE2E(t *testing.T) {
 			messages, messagesToChat                       bool
 			responses, messagesToResponses                 bool
 			requireVideoURL                                bool
+			supportOnly, denyFirst, denyPublic             bool
 		}{
+			{name: "support only prioritizes selected conversion over native delivery", supportOnly: true, input: "url", output: "base64", channels: []channelSpec{{0, 64}, {64, 0}}, status: 200, heads: 1, gets: 1},
+			{name: "support only never inspects an unselected URL", supportOnly: true, input: "url", output: "url", channels: []channelSpec{{}, {0, 64}}, status: 200},
+			{name: "support only excludes unsupported before a download", supportOnly: true, denyFirst: true, input: "url", output: "url", channels: []channelSpec{{0, 64}, {}}, wantChannel: 1, status: 200},
+			{name: "support only blocks at public admission without fetching", supportOnly: true, denyPublic: true, input: "url", channels: []channelSpec{{0, 64}}, status: 400},
+			{name: "support only shares converted downloads after retry", supportOnly: true, input: "url", output: "base64", channels: []channelSpec{{0, 64}, {0, 64}}, wantChannel: 1, status: 200, heads: 1, gets: 1, retry: true},
+			{name: "support only preserves upload size fallback", supportOnly: true, input: "base64", output: "url", channels: []channelSpec{{64, 8}}, status: 200, files: 1},
+			{name: "support only reselects before sending an oversized video", supportOnly: true, input: "url", output: "url", channels: []channelSpec{{0, 8}, {}}, wantChannel: 1, status: 200, heads: 1},
+			{name: "support only verifies a size-limited URL before dispatch", supportOnly: true, input: "url", output: "url", channels: []channelSpec{{64, 0}, {}}, wantChannel: 1, status: 200, heads: 1, gets: 1, unknownSize: true},
+			{name: "support only preserves Messages to Responses media", supportOnly: true, messages: true, messagesToResponses: true, input: "url", output: "base64", channels: []channelSpec{{0, 64}}, status: 200, heads: 1, gets: 1},
 			{name: "URL direct beats higher priority conversion", input: "url", output: "url", channels: []channelSpec{{0, 64}, {64, 0}}, wantChannel: 1, status: 200, heads: 1},
 			{name: "Base64 direct beats higher priority upload", input: "base64", output: "base64", channels: []channelSpec{{64, 0}, {0, 64}}, wantChannel: 1, status: 200},
 			{name: "URL to Base64 downloads identical videos once", input: "url", output: "base64", channels: []channelSpec{{0, 64}}, status: 200, heads: 1, gets: 1},
@@ -143,6 +153,7 @@ func TestVideoMediaDeliveryE2E(t *testing.T) {
 				require.NoError(t, model.DB.Create(&user).Error)
 				require.NoError(t, model.DB.Create(&model.Token{UserId: user.Id, Key: "parametercapabilitye2ekey", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true}).Error)
 				hits := make(chan int, 4)
+				var firstID int
 				for index, spec := range tc.channels {
 					upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						hits <- index
@@ -222,9 +233,42 @@ func TestVideoMediaDeliveryE2E(t *testing.T) {
 					if tc.requireVideoURL {
 						capabilities["messages.*.content.*.video_url.url"] = dto.ParameterCapability{Required: common.GetPointer(true), NonEmpty: common.GetPointer(true), ParticipateInSelection: common.GetPointer(true)}
 					}
-					channel.SetOtherSettings(dto.ChannelOtherSettings{ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: capabilities}})
+					if spec.urlLimit > 0 || spec.base64Limit > 0 {
+						channel.SetOtherSettings(dto.ChannelOtherSettings{ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: capabilities}})
+					}
 					require.NoError(t, model.DB.Create(channel).Error)
 					require.NoError(t, channel.AddAbilities(nil))
+					if index == 0 {
+						firstID = channel.Id
+					}
+				}
+				if tc.supportOnly {
+					require.NoError(t, model.DB.AutoMigrate(&model.Option{}))
+					require.NoError(t, model.MigrateGrossProfit(model.DB))
+					sources, err := model.InspectParameterPolicySources("kimi-k3", user.Id)
+					require.NoError(t, err)
+					report, err := service.AnalyzeParameterPolicyMigration(sources)
+					require.NoError(t, err)
+					require.Equal(t, "yellow", report.Risk, report.Findings)
+					require.True(t, report.Draft.SupportOnlyMedia())
+					noVideo := &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+						dto.ParameterCapabilityVideoInput: {Supported: new(false)},
+					}}
+					if tc.denyPublic {
+						report.Draft.Model.ParameterCapabilities = noVideo
+					}
+					if tc.denyFirst {
+						ch := report.Draft.Channels[firstID]
+						ch.ParameterCapabilities = noVideo
+						report.Draft.Channels[firstID] = ch
+					}
+					require.NoError(t, service.ValidateParameterPolicyDraft(sources, &report.Draft))
+					release, err := model.PublishParameterPolicy(report.Draft, "")
+					require.NoError(t, err)
+					t.Cleanup(func() {
+						_, err := model.RollbackParameterPolicy("kimi-k3", user.Id, release.Revision)
+						require.NoError(t, err)
+					})
 				}
 				model.InitChannelCache()
 				engine := gin.New()

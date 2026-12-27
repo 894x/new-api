@@ -156,6 +156,17 @@ func PreviewUserParameterCapabilities(c *gin.Context) {
 		}
 	}
 	user := policy.ResolvedCapabilities()
+	release := model.GetParameterPolicyRelease(policy.Model, userID)
+	reply := gin.H{"model": model.GetModelRequestPolicy(policy.Model).ResolvedCapabilities(), "user": user}
+	if release != nil {
+		reply["policy_version"] = 2
+		if release.SupportOnlyMedia() {
+			reply["media_mode"] = release.MediaMode
+		}
+		reply["model"] = release.Model.ParameterCapabilities.Resolve(policy.Model)
+		reply["user"] = release.UserPolicy(userID, policy.RoutingGroup, policy.Model).ResolvedCapabilities()
+		reply["public_parameter_capabilities"] = release.PublicPolicy(userID, policy.RoutingGroup, policy.Model).ResolvedCapabilities()
+	}
 	previews := make([]gin.H, 0, len(channels))
 	for i := range channels {
 		channel := &channels[i]
@@ -171,9 +182,20 @@ func PreviewUserParameterCapabilities(c *gin.Context) {
 		}
 		item["pass_through"] = model_setting.GetGlobalSettings().PassThroughRequestEnabled || transport.PassThroughBodyEnabled
 		upstream = hostreasoning.BaseModelName(upstream)
+		if release != nil {
+			p, ok := release.Channels[channel.Id]
+			if !ok || hostreasoning.BaseModelName(p.UpstreamModel) != upstream {
+				item["invalid"] = true
+				continue
+			}
+			item["channel"] = p.ParameterCapabilities.Resolve(upstream)
+			item["pass_through"] = p.NormalizedPassThrough || transport.PassThroughBodyEnabled || model_setting.GetGlobalSettings().PassThroughRequestEnabled
+			continue
+		}
 		item["channel"] = settings.ParameterCapabilities.Resolve(upstream)
 		effective := model.EffectiveParameterCapabilities(policy.Model, upstream, settings.ParameterCapabilities, user)
 		item["effective"] = effective.Resolve(upstream)
 	}
-	common.ApiSuccess(c, gin.H{"model": model.GetModelRequestPolicy(policy.Model).ResolvedCapabilities(), "user": user, "channels": previews})
+	reply["channels"] = previews
+	common.ApiSuccess(c, reply)
 }

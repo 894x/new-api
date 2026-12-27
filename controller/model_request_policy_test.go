@@ -23,6 +23,122 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestParameterPolicyManagementDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			const name = "public-simulation"
+			channel := &model.Channel{Name: "test", Models: name, Group: "default", Key: "never-export", Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled}
+			channel.SetOtherSettings(dto.ChannelOtherSettings{ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+				"temperature": {Max: new(1.0), OnViolation: "clamp"},
+			}}})
+			require.NoError(t, db.Create(channel).Error)
+			require.NoError(t, channel.AddAbilities(nil))
+			// A safe automatic proposal does not authorize an arbitrary
+			// hand-written replacement, even via the API without the UI.
+			source, err := model.InspectParameterPolicySources(name, 0)
+			require.NoError(t, err)
+			automatic, err := service.AnalyzeParameterPolicyMigration(source)
+			require.NoError(t, err)
+			require.Equal(t, "green", automatic.Risk)
+			edited := automatic.Draft
+			edited.Model.ParamOverride = map[string]any{"temperature": 0.3}
+			unreviewed := gin.H{"draft": edited, "expected_revision": "", "backup_verified": true, "nodes_ready": true}
+			attempt := modelManagementRequest(t, PublishParameterPolicy, http.MethodPost, "/", unreviewed, nil)
+			assert.Equal(t, 400, attempt.Code)
+			require.Nil(t, model.GetParameterPolicyRelease(name, 0))
+			require.NoError(t, model.SaveModelRequestPolicy(model.ModelRequestPolicy{Model: name, ParamOverride: map[string]any{"temperature": 1.5}}))
+			var report struct {
+				Data service.ParameterPolicyMigration
+			}
+			rec := modelManagementRequest(t, InspectParameterPolicy, http.MethodGet, "/api/models/parameter-policy/migration?model="+name, nil, &report)
+			require.Equal(t, 200, rec.Code, rec.Body.String())
+			assert.NotContains(t, rec.Body.String(), "never-export")
+			require.Equal(t, "yellow", report.Data.Risk)
+			require.Nil(t, model.GetParameterPolicyRelease(name, 0))
+			input := service.ParameterPolicySimulation{Draft: report.Data.Draft, RequestPath: "/v1/chat/completions", Group: "auto", Body: common.RawMessage(`{"model":"public-simulation","temperature":0.5,"messages":[{"role":"user","content":"private input"}]}`)}
+			var preview struct {
+				Data struct {
+					Groups []service.ParameterPolicyGroupResult
+				}
+			}
+			rec = modelManagementRequest(t, SimulateParameterPolicy, http.MethodPost, "/", input, &preview)
+			require.Equal(t, 200, rec.Code, rec.Body.String())
+			assert.NotContains(t, rec.Body.String(), "private input")
+			require.Len(t, preview.Data.Groups, 1)
+			group := preview.Data.Groups[0]
+			require.True(t, group.Admitted)
+			assert.Equal(t, 1.5, group.Normalized["temperature"])
+			require.Len(t, group.Channels, 1)
+			assert.True(t, group.Channels[0].Eligible)
+			assert.Equal(t, 1.0, group.Channels[0].Final["temperature"])
+			assert.Equal(t, 1.0, group.Channels[0].LegacyFinal["temperature"])
+			var count int64
+			require.NoError(t, db.Model(&model.Option{}).Count(&count).Error)
+			assert.EqualValues(t, 1, count, "preview must not create any release")
+			publish := gin.H{"draft": input.Draft, "expected_revision": ""}
+			rec = modelManagementRequest(t, PublishParameterPolicy, http.MethodPost, "/", publish, nil)
+			assert.Equal(t, 400, rec.Code)
+			publish["backup_verified"], publish["nodes_ready"] = true, true
+			rec = modelManagementRequest(t, PublishParameterPolicy, http.MethodPost, "/", publish, nil)
+			assert.Equal(t, 400, rec.Code)
+			require.Nil(t, model.GetParameterPolicyRelease(name, 0))
+			publish["reviewed"] = true
+			require.True(t, input.Draft.SupportOnlyMedia())
+			for _, mode := range []string{"", "future"} {
+				stale := input.Draft
+				stale.MediaMode = mode
+				publish["draft"] = stale
+				rec = modelManagementRequest(t, PublishParameterPolicy, http.MethodPost, "/", publish, nil)
+				assert.Equal(t, 400, rec.Code, "a client cannot republish an old media schema")
+			}
+			invalid := input.Draft
+			invalid.Model.ParameterCapabilities = &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+				dto.ParameterCapabilityImageInput: {Supported: new(true), ParticipateInSelection: new(false)},
+			}}
+			publish["draft"] = invalid
+			rec = modelManagementRequest(t, PublishParameterPolicy, http.MethodPost, "/", publish, nil)
+			require.Equal(t, 400, rec.Code, rec.Body.String())
+			require.Nil(t, model.GetParameterPolicyRelease(name, 0))
+
+			ch := input.Draft.Channels[channel.Id]
+			ch.ParameterCapabilities.Defaults[dto.ParameterCapabilityVideoInput] = dto.ParameterCapability{Supported: new(false)}
+			ch.ParamOverride["operations"] = append(ch.ParamOverride["operations"].([]any),
+				map[string]any{"mode": "convert_media", "kind": "image", "path": "messages.*.content.*.image_url", "target": "image/jpeg"})
+			input.Draft.Channels[channel.Id] = ch
+			publish["draft"] = input.Draft
+			rec = modelManagementRequest(t, PublishParameterPolicy, http.MethodPost, "/", publish, nil)
+			require.Equal(t, 200, rec.Code, rec.Body.String())
+			active := model.GetParameterPolicyRelease(name, 0)
+			require.NotNil(t, active)
+			matrix, err := model.ListModelChannelCapabilities(name)
+			require.NoError(t, err)
+			require.Equal(t, 2, matrix.PolicyVersion)
+			assert.Equal(t, model.ParameterMediaSupportOnly, matrix.MediaMode)
+			require.Len(t, matrix.Channels, 1)
+			require.Len(t, matrix.Channels[0].ParameterOverrideOperations, 2)
+			assert.Equal(t, "clamp", matrix.Channels[0].ParameterOverrideOperations[0].Mode)
+			assert.Equal(t, "image", matrix.Channels[0].ParameterOverrideOperations[1].Kind)
+			assert.Equal(t, "image/jpeg", matrix.Channels[0].ParameterOverrideOperations[1].Target)
+			assert.Equal(t, new(false), matrix.Channels[0].ParameterCapabilities[dto.ParameterCapabilityVideoInput].Supported)
+			current, err := model.InspectParameterPolicySources(name, 0)
+			require.NoError(t, err)
+			reopened, err := service.AnalyzeParameterPolicyMigration(current)
+			require.NoError(t, err)
+			assert.Equal(t, *active, reopened.Draft, "reopening must preserve hand-edited overrides and support flags")
+			rec = modelManagementRequest(t, RollbackParameterPolicy, http.MethodPost, "/", gin.H{"model": name, "expected_revision": "stale"}, nil)
+			assert.Equal(t, 409, rec.Code)
+			rec = modelManagementRequest(t, RollbackParameterPolicy, http.MethodPost, "/", gin.H{"model": name, "expected_revision": active.Revision}, nil)
+			require.Equal(t, 200, rec.Code, rec.Body.String())
+			assert.Nil(t, model.GetParameterPolicyRelease(name, 0))
+			assert.Equal(t, 1.5, model.GetModelRequestPolicy(name).ParamOverride["temperature"])
+		})
+	}
+}
+
 func TestModelRequestPolicyDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
 		t.Run(dialect.kind, func(t *testing.T) {
