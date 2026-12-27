@@ -14,7 +14,11 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -22,6 +26,122 @@ import (
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
 )
+
+func TestSegmentedBodyReplaysWithoutMutatingRetryInput(t *testing.T) {
+	for _, disk := range []bool{false, true} {
+		t.Run(fmt.Sprintf("disk=%t", disk), func(t *testing.T) {
+			previous := common.GetDiskCacheConfig()
+			t.Cleanup(func() { common.SetDiskCacheConfig(previous) })
+			common.SetDiskCacheConfig(common.DiskCacheConfig{Enabled: disk, ThresholdMB: 0, MaxSizeMB: 32, Path: t.TempDir()})
+			const img = `"data:image/png;base64,AA\/AA"`
+			const vid = `"data:video/mp4;base64,QUJD"`
+			const raw = `{"image":` + img + `,"video":` + vid + `,"n":0,"flag":false}`
+			storage, err := common.CreateBodyStorage([]byte(raw))
+			require.NoError(t, err)
+			defer storage.Close()
+			require.Equal(t, disk, storage.IsDisk())
+			image := int64(strings.Index(raw, img))
+			video := int64(strings.Index(raw, vid))
+			// A caller may reuse its plan slice when trying another channel.
+			parts := []relaycommon.OutboundBodyPart{
+				{Text: `{"channel":"A","text":"中文","parts":[`},
+				{Start: video, End: video + int64(len(vid))},
+				{Text: `,{"url":`},
+				{Start: image, End: image + int64(len(img))},
+				{Text: `},`},
+				{Start: video, End: video + int64(len(vid))},
+				{Text: `],`},
+				{Start: int64(strings.Index(raw, `"n":`)), End: int64(len(raw))},
+			}
+			body, closer, err := relaycommon.NewSegmentedOutboundBody(storage, parts)
+			require.NoError(t, err)
+			parts[0].Text = `{"channel":"B","text":"中文","parts":[`
+			second, closeSecond, err := relaycommon.NewSegmentedOutboundBody(storage, parts)
+			require.NoError(t, err)
+			want := `{"channel":"A","text":"中文","parts":[` + vid + `,{"url":` + img + `},` + vid + `],"n":0,"flag":false}`
+			req, err := http.NewRequest(http.MethodPost, "http://example.invalid", body)
+			require.NoError(t, err)
+			ApplyUpstreamBodyMetadata(req, body)
+			require.NotNil(t, req.GetBody)
+			assert.EqualValues(t, len(want), req.ContentLength)
+			first := make([]byte, 12)
+			_, err = io.ReadFull(req.Body, first)
+			require.NoError(t, err)
+			replay, err := req.GetBody()
+			require.NoError(t, err)
+			data, err := io.ReadAll(replay)
+			require.NoError(t, err)
+			require.NoError(t, replay.Close())
+			assert.Equal(t, want, string(data))
+			rest, err := io.ReadAll(req.Body)
+			require.NoError(t, err)
+			require.NoError(t, req.Body.Close())
+			assert.Equal(t, want, string(append(first, rest...)))
+			require.NoError(t, closer.Close())
+			forwarded, err := io.ReadAll(second)
+			require.NoError(t, err)
+			require.NoError(t, closeSecond.Close())
+			assert.Equal(t, strings.Replace(want, `"A"`, `"B"`, 1), string(forwarded))
+			original, err := storage.Bytes()
+			require.NoError(t, err)
+			assert.Equal(t, raw, string(original))
+			require.NoError(t, storage.Close())
+			_, err = req.GetBody()
+			require.ErrorIs(t, err, common.ErrStorageClosed)
+		})
+	}
+}
+
+func TestSegmentedBodyRejectsInvalidRangesBeforeDispatch(t *testing.T) {
+	storage, err := common.CreateBodyStorage([]byte("abcd"))
+	require.NoError(t, err)
+	defer storage.Close()
+	for _, bad := range []relaycommon.OutboundBodyPart{
+		{Start: -1, End: 1}, {Start: 2, End: 1}, {Start: 1, End: 5}, {Start: 1, End: 2, Text: "ambiguous"},
+	} {
+		body, closer, err := relaycommon.NewSegmentedOutboundBody(storage, []relaycommon.OutboundBodyPart{bad})
+		require.Error(t, err)
+		assert.Nil(t, body)
+		assert.Nil(t, closer)
+	}
+}
+
+func TestSegmentedBodySurvivesHTTP307(t *testing.T) {
+	original := []byte(`{"image":"data:image/png;base64,AAAA"}`)
+	storage, err := common.CreateBodyStorage(original)
+	require.NoError(t, err)
+	defer storage.Close()
+	parts := []relaycommon.OutboundBodyPart{{Text: `{"image":{"url":`}, {Start: 9, End: int64(len(original) - 1)}, {Text: "}}"}}
+	body, closer, err := relaycommon.NewSegmentedOutboundBody(storage, parts)
+	require.NoError(t, err)
+	defer closer.Close()
+	const expected = `{"image":{"url":"data:image/png;base64,AAAA"}}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		if err != nil || r.Method != http.MethodPost || r.ContentLength != int64(len(expected)) || string(data) != expected {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if r.URL.Path == "/first" {
+			w.Header().Set("Location", "/second")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return
+		}
+		_, _ = w.Write(data)
+	}))
+	defer server.Close()
+	req, err := http.NewRequest(http.MethodPost, server.URL+"/first", body)
+	require.NoError(t, err)
+	ApplyUpstreamBodyMetadata(req, body)
+	response, err := server.Client().Do(req)
+	require.NoError(t, err)
+	defer response.Body.Close()
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Equal(t, "/second", response.Request.URL.Path)
+	data, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	assert.Equal(t, expected, string(data))
+}
 
 func TestApplyUpstreamBodyMetadataSetsReplayableMetadata(t *testing.T) {
 	t.Parallel()
@@ -607,4 +727,140 @@ func TestUpstreamGetBody_HTTP2CannotRetryWithoutGetBody(t *testing.T) {
 	assert.Equal(t, 1, srv.streamCount)
 	require.Len(t, srv.attemptBodies, 1)
 	assert.Equal(t, payload, srv.attemptBodies[0])
+}
+
+func TestSharedChatMediaDecodesCompleteRequestAndPreservesReplay(t *testing.T) {
+	payload := strings.Repeat("QUJD", 32<<10)
+	body := `{"model":"chat","stream":false,"temperature":0,"messages":[{"role":"user","content":[{"type":"text","text":"data:image/png;base64, user text <>&"},{"type":"image_url","image_url":"data:image/png;base64,` + payload + `"},{"type":"video_url","video_url":{"url":"data:video/mp4;base64,` + payload + `","detail":"low"}},{"type":"input_audio","input_audio":{"data":"` + payload + `","format":"wav"}},{"type":"file","file":{"file_data":"data:application/pdf;base64,` + payload + `"}}]}]}`
+	var want dto.GeneralOpenAIRequest
+	require.NoError(t, common.Unmarshal([]byte(body), &want))
+	for _, disk := range []bool{false, true} {
+		t.Run(fmt.Sprintf("disk=%t", disk), func(t *testing.T) {
+			previous := common.GetDiskCacheConfig()
+			t.Cleanup(func() { common.SetDiskCacheConfig(previous) })
+			common.SetDiskCacheConfig(common.DiskCacheConfig{Enabled: disk, ThresholdMB: 0, MaxSizeMB: 32, Path: t.TempDir()})
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+			c.Request.Header.Set("Content-Type", "application/json; charset=utf-8")
+			storage, err := common.GetBodyStorage(c)
+			require.NoError(t, err)
+			defer storage.Close()
+			data, err := storage.Bytes()
+			require.NoError(t, err)
+			relaycommon.NewChatMedia(c, data).Bind(c, storage)
+			for range 2 {
+				req, ok := relaycommon.DecodeSharedChatRequest(c)
+				require.True(t, ok)
+				assert.Equal(t, &want, req)
+				replay, err := io.ReadAll(c.Request.Body)
+				require.NoError(t, err)
+				assert.Equal(t, body, string(replay))
+				req.Messages[0].Content.([]any)[1].(map[string]any)["image_url"] = "replaced in one attempt"
+			}
+			// An equal-length replacement must never resolve to the previous group's bytes.
+			next, err := common.CreateBodyStorage([]byte(strings.Replace(body, "QUJD", "QUJE", 1)))
+			require.NoError(t, err)
+			defer next.Close()
+			c.Set(common.KeyBodyStorage, next)
+			_, ok := relaycommon.DecodeSharedChatRequest(c)
+			assert.False(t, ok)
+			if !disk {
+				relaycommon.NewChatMedia(c, data).Bind(c, next)
+				_, ok = relaycommon.DecodeSharedChatRequest(c)
+				assert.False(t, ok, "a different memory buffer of equal length is not the indexed body")
+			}
+		})
+	}
+}
+
+func TestSharedChatOutboundMatchesFullJSONAcrossChannelAttempts(t *testing.T) {
+	payload := strings.Repeat("YWJj", 32<<10)
+	const prefix = "data:image/png;base64,"
+	raw := `{"model":"chat","temperature":0,"stream":false,"service_tier":"auto","messages":[{"role":"user","content":[{"type":"text","text":"data:image/png;base64,"},{"type":"image_url","image_url":"` + prefix + payload + `"},{"type":"video_url","video_url":{"url":"data:video/mp4;base64,` + payload + `","detail":"low"}},{"type":"input_audio","input_audio":{"data":"` + payload + `","format":"wav"}},{"type":"file","file":{"file_data":"data:application/pdf;base64,` + payload + `"}}]}]}`
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(raw))
+	c.Request.Header.Set("Content-Type", gin.MIMEJSON)
+	storage, err := common.GetBodyStorage(c)
+	require.NoError(t, err)
+	defer storage.Close()
+	data, err := storage.Bytes()
+	require.NoError(t, err)
+	relaycommon.NewChatMedia(c, data).Bind(c, storage)
+	req, ok := relaycommon.DecodeSharedChatRequest(c)
+	require.True(t, ok)
+	full, err := common.Marshal(req)
+	require.NoError(t, err)
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeOpenAI, ApiType: constant.APITypeOpenAI}, RelayMode: relayconstant.RelayModeChatCompletions, RelayFormat: types.RelayFormatOpenAI}
+	for _, v2 := range []bool{false, true} {
+		if v2 {
+			info.ChannelOtherSettings.PolicyVersion = 2
+		}
+		for _, letter := range []string{"A", "B"} {
+			const from = "messages.*.content.*.image_url"
+			info.ParamOverride = map[string]any{"operations": []any{
+				map[string]any{"mode": "append", "path": "messages.0.content.0.text", "value": letter},
+				map[string]any{"mode": "move", "from": from, "to": from + ".url", "conditions": []any{map[string]any{"path": from, "mode": "prefix", "value": "data:"}}},
+			}}
+			want, err := relaycommon.RemoveDisabledFields(bytes.Clone(full), info.ChannelOtherSettings, false)
+			require.NoError(t, err)
+			want, err = relaycommon.ApplyRequestPoliciesWithRelayInfo(want, info)
+			require.NoError(t, err)
+			encoded, build, err := relaycommon.MarshalChatRequest(c, info, req)
+			require.NoError(t, err)
+			require.NotContains(t, string(encoded), payload)
+			encoded, err = relaycommon.RemoveDisabledFields(encoded, info.ChannelOtherSettings, false)
+			require.NoError(t, err)
+			encoded, err = relaycommon.ApplyRequestPoliciesWithRelayInfo(encoded, info)
+			require.NoError(t, err)
+			body, closer, err := build(encoded)
+			require.NoError(t, err)
+			got, err := io.ReadAll(body)
+			require.NoError(t, err)
+			require.NoError(t, closer.Close())
+			assert.EqualValues(t, len(want), body.Size())
+			assert.Equal(t, want, got)
+			assert.Contains(t, string(got), prefix+letter+`"`)
+			assert.Contains(t, string(got), `"image_url":{"url":"`+prefix)
+		}
+	}
+	// A condition that can observe the payload must receive the whole value.
+	info.ParamOverride = map[string]any{"operations": []any{map[string]any{"mode": "return_error", "value": "blocked", "conditions": []any{map[string]any{"path": "messages.0.content.1.image_url", "mode": "suffix", "value": "YWJj"}}}}}
+	data, _, err = relaycommon.MarshalChatRequest(c, info, req)
+	require.NoError(t, err)
+	assert.Equal(t, full, data)
+	_, err = relaycommon.ApplyRequestPoliciesWithRelayInfo(data, info)
+	require.Error(t, err)
+	info.ParamOverride = nil
+	req.Messages[0].Content.([]any)[1].(map[string]any)["image_url"] = "https://example.invalid/converted"
+	data, _, err = relaycommon.MarshalChatRequest(c, info, req)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "https://example.invalid/converted")
+	assert.NotContains(t, string(data), prefix+payload)
+}
+
+func TestChatMediaValidationPreservesAmbiguousAndInvalidInputs(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	c.Request.Header.Set("Content-Type", gin.MIMEJSON)
+	const start = `{"model":"chat","max_tokens":0,"messages":[{"role":"user","content":[{"type":"image_url","image_url":"data:image/png;base64,`
+	const end = `"}]}]}`
+	payload := strings.Repeat("QUJD", 20<<10)
+	body := []byte(start + payload + end)
+	media := relaycommon.NewChatMedia(c, body)
+	require.NotNil(t, media)
+	assert.Contains(t, string(media.ValidationJSON(body)), `"max_tokens":0`)
+	// A similarly shaped body may have different protected fields.
+	other := bytes.Replace(body, []byte(`"max_tokens":0`), []byte(`"max_tokens":9`), 1)
+	assert.True(t, bytes.Equal(other, media.ValidationJSON(other)))
+	for _, bad := range []string{
+		strings.Replace(start, `"model"`, `"mo\u0064el":"duplicate","model"`, 1) + payload + end,
+		strings.Replace(start, "messages", "Messages", 1) + payload + end,
+		start + payload + "\x01" + end,
+		start + payload + `\/` + end,
+		start + payload + `<script>` + end,
+		start + payload + string([]byte{0xff}) + end,
+		start + payload + end + `{}`,
+	} {
+		assert.Nil(t, relaycommon.NewChatMedia(c, []byte(bad)))
+	}
 }

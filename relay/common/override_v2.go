@@ -306,7 +306,8 @@ func (action *policyAction) apply(doc *ojson.Doc, op ParamOperation, path string
 }
 
 // ApplyParamOverrideV2 commits header changes only after every operation
-// succeeds. The caller retains its original, immutable bytes on any failure.
+// succeeds. The input is read-only, including on failure. An unchanged result
+// may alias it.
 func ApplyParamOverrideV2(data []byte, override map[string]any, info *RelayInfo, channel bool, transformer relayparam.MediaTransformer) ([]byte, error) {
 	if info != nil {
 		info.ParamOverrideAudit = nil

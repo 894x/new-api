@@ -12,6 +12,7 @@ func BodyStorageCleanup() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		defer func() {
 			// 请求结束后清理存储
+			service.CleanupSelectionBody(c)
 			common.CleanupBodyStorage(c)
 
 			// 清理文件缓存（URL 下载的文件等）

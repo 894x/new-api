@@ -59,6 +59,11 @@ func ValidatePolicyRequest(c *gin.Context) error {
 			break
 		}
 	}
+	// Chat media slots contain only checked JSON strings. The structural
+	// validators below still see every key, type and quantity.
+	if !task {
+		fields = relaycommon.ChatMediaFor(c).ValidationJSON(fields)
+	}
 	if err := validatePolicyQuantities(gjson.ParseBytes(fields), true, task, autoDuration); err != nil {
 		return err
 	}

@@ -6,6 +6,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayparam"
 	"github.com/gin-gonic/gin"
@@ -93,23 +94,35 @@ func (p *RetryParam) checkChannelParameters(group string, channel *model.Channel
 	return nil
 }
 
+const selectionParameterCheckerKey = "selection_parameter_checker"
+
+// CleanupSelectionBody releases borrowed request data before Gin pools the
+// context. Individual channels must retain these views until retries finish.
+func CleanupSelectionBody(c *gin.Context) {
+	relaycommon.ClearChatMedia(c)
+	for _, key := range []string{string(constant.ContextKeySelectionRequestBody), selectionParameterCheckerKey} {
+		if _, ok := c.Get(key); ok {
+			c.Set(key, nil)
+		}
+	}
+}
+
 // Each middleware/controller RetryParam for this request shares the original
 // immutable selection body. Replacing that body or size creates a fresh checker.
 func (p *RetryParam) parameterCapabilityChecker() *relayparam.SelectionCapabilityChecker {
-	const key = "selection_parameter_checker"
 	size := p.RequestBodySize
 	if size == nil && len(p.RequestBody) > 0 {
 		inferred := int64(len(p.RequestBody))
 		size = &inferred
 	}
 	if p.Ctx != nil {
-		if checker, ok := common.GetContextKeyType[*relayparam.SelectionCapabilityChecker](p.Ctx, key); ok && checker.Matches(p.RequestBody, size) {
+		if checker, ok := common.GetContextKeyType[*relayparam.SelectionCapabilityChecker](p.Ctx, selectionParameterCheckerKey); ok && checker.Matches(p.RequestBody, size) {
 			return checker
 		}
 	}
 	checker := relayparam.NewSelectionCapabilityChecker(p.RequestBody, size)
 	if p.Ctx != nil {
-		p.Ctx.Set(key, checker)
+		p.Ctx.Set(selectionParameterCheckerKey, checker)
 	}
 	return checker
 }

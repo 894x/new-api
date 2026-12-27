@@ -31,6 +31,7 @@ type ParameterPolicyRequest struct {
 	OriginalSize int64
 
 	original              common.BodyStorage
+	originalMedia         *relaycommon.ChatMedia
 	originalFields        []byte
 	contentType           string
 	nativeFormat          string
@@ -60,6 +61,7 @@ type GroupRequestSnapshot struct {
 	SelectionBody          []byte
 	DynamicRoutingEligible bool
 	body                   common.BodyStorage
+	media                  *relaycommon.ChatMedia
 	contentType            string
 	video                  *videoRequest
 	rejection              error
@@ -101,7 +103,8 @@ func startParameterPolicy(c *gin.Context, release *model.ParameterPolicyRelease,
 			return nil, err
 		}
 	}
-	if err := relayparam.ValidatePolicyJSON(fields); err != nil {
+	media := relaycommon.ChatMediaFor(c)
+	if err := relayparam.ValidatePolicyJSON(media.ValidationJSON(fields)); err != nil {
 		return nil, err
 	}
 	common.SetContextKey(c, constant.ContextKeySelectionRequestBody, fields)
@@ -116,7 +119,7 @@ func startParameterPolicy(c *gin.Context, release *model.ParameterPolicyRelease,
 		UserID:       common.GetContextKeyInt(c, constant.ContextKeyUserId),
 		userGroup:    common.GetContextKeyString(c, constant.ContextKeyUserGroup),
 		tokenGroup:   common.GetContextKeyString(c, constant.ContextKeyTokenGroup),
-		OriginalSize: size, original: storage, originalFields: fields,
+		OriginalSize: size, original: storage, originalFields: fields, originalMedia: media,
 		contentType: c.GetHeader("Content-Type"), path: c.Request.URL.Path, nativeFormat: nativeFormat,
 		headers: make(map[string]string), validate: validate,
 		groups: make(map[string]*GroupRequestSnapshot), excluded: make(map[string]map[int]bool),
@@ -210,12 +213,13 @@ func (p *ParameterPolicyRequest) Group(c *gin.Context, group string) (*GroupRequ
 			}
 			view := *cached
 			view.SelectionBody = data
+			view.media = relaycommon.NewChatMedia(c, data)
 			p.lastView = &view
 			return &view, nil
 		}
 		return cached, cached.rejection
 	}
-	snapshot := &GroupRequestSnapshot{Group: group, body: p.original, contentType: p.contentType, SelectionBody: p.originalFields}
+	snapshot := &GroupRequestSnapshot{Group: group, body: p.original, media: p.originalMedia, contentType: p.contentType, SelectionBody: p.originalFields}
 	p.groups[group] = snapshot
 	policy := p.Release.PublicPolicy(p.UserID, group, p.PublicModel)
 	info := &relaycommon.RelayInfo{
@@ -263,8 +267,9 @@ func (p *ParameterPolicyRequest) Group(c *gin.Context, group string) (*GroupRequ
 			return snapshot, snapshot.rejection
 		}
 		snapshot.rewritesBody = relaycommon.HasBodyOverrideV2(policy.ParamOverride)
-		// Retain the raw buffer even when an operation can work in place.
-		result, err := relaycommon.ApplyParamOverrideV2(bytes.Clone(p.originalFields), policy.ParamOverride, info, false, transformer)
+		// ApplyParamOverrideV2 reads the original and materializes any edits
+		// in its own document. Each group must start from the same input.
+		result, err := relaycommon.ApplyParamOverrideV2(p.originalFields, policy.ParamOverride, info, false, transformer)
 		if err != nil {
 			snapshot.rejection = ErrParameterPolicyConfiguration
 			if _, guard := relaycommon.AsParamOverrideReturnError(err); guard {
@@ -293,6 +298,7 @@ func (p *ParameterPolicyRequest) Group(c *gin.Context, group string) (*GroupRequ
 	if snapshot.body != p.original && snapshot.body.IsDisk() && p.nativeFormat == "" && strings.HasPrefix(snapshot.contentType, gin.MIMEJSON) {
 		stored := *snapshot
 		stored.SelectionBody = nil
+		stored.media = nil
 		p.groups[group] = &stored
 		p.lastView = snapshot
 	}
@@ -308,11 +314,14 @@ func (s *GroupRequestSnapshot) normalize(c *gin.Context, p *ParameterPolicyReque
 	if int64(len(data)) > maxBytes {
 		return common.ErrRequestBodyTooLarge
 	}
-	if err := relayparam.ValidatePolicyJSON(data); err != nil {
+	s.media = relaycommon.NewChatMedia(c, data)
+	fields := s.media.ValidationJSON(data)
+	originalFields := p.originalMedia.ValidationJSON(p.originalFields)
+	if err := relayparam.ValidatePolicyJSON(fields); err != nil {
 		return err
 	}
 	for _, path := range []string{"model", "group", "user_id", "user_group", "token_group", "using_group", "request_path"} {
-		if gjson.GetBytes(data, path).Raw != gjson.GetBytes(p.originalFields, path).Raw {
+		if gjson.GetBytes(fields, path).Raw != gjson.GetBytes(originalFields, path).Raw {
 			return ErrParameterPolicyConfiguration
 		}
 	}
@@ -395,6 +404,7 @@ func (s *GroupRequestSnapshot) bindBody(c *gin.Context) (io.ReadCloser, error) {
 		c.Set("_original_multipart_ct", s.contentType)
 	}
 	common.SetContextKey(c, constant.ContextKeySelectionRequestBody, s.SelectionBody)
+	s.media.Bind(c, s.body)
 	common.SetContextKey(c, constant.ContextKeyDynamicRoutingEligible, s.DynamicRoutingEligible)
 	return r, nil
 }

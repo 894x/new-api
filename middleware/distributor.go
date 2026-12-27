@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -440,14 +441,16 @@ func getModelFromJSONBody(c *gin.Context) (*ModelRequest, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !ojson.ValidBytes(requestBody) {
+	media := relaycommon.NewChatMedia(c, requestBody)
+	if media == nil && !ojson.ValidBytes(requestBody) {
 		return nil, errors.New("invalid JSON request body")
 	}
-	if countTopLevelJSONKey(requestBody, "model") > 1 {
+	fields := media.ValidationJSON(requestBody)
+	if countTopLevelJSONKey(fields, "model") > 1 {
 		return nil, errors.New("model must be provided once")
 	}
 
-	values := ojson.GetManyBytes(requestBody, "model", "group", "stream")
+	values := ojson.GetManyBytes(fields, "model", "group", "stream")
 	model, err := getJSONStringValue(values[0], "model")
 	if err != nil {
 		return nil, err
@@ -461,6 +464,7 @@ func getModelFromJSONBody(c *gin.Context) (*ModelRequest, error) {
 		return nil, seekErr
 	}
 	c.Request.Body = io.NopCloser(storage)
+	media.Bind(c, storage)
 
 	return &ModelRequest{
 		Model:           model,

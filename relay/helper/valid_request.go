@@ -11,6 +11,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -336,10 +337,12 @@ func GetAndValidateClaudeRequest(c *gin.Context) (textRequest *dto.ClaudeRequest
 }
 
 func GetAndValidateTextRequest(c *gin.Context, relayMode int) (*dto.GeneralOpenAIRequest, error) {
-	textRequest := &dto.GeneralOpenAIRequest{}
-	err := common.UnmarshalBodyReusable(c, textRequest)
-	if err != nil {
-		return nil, err
+	textRequest, shared := relaycommon.DecodeSharedChatRequest(c)
+	if !shared {
+		textRequest = &dto.GeneralOpenAIRequest{}
+		if err := common.UnmarshalBodyReusable(c, textRequest); err != nil {
+			return nil, err
+		}
 	}
 
 	if relayMode == relayconstant.RelayModeModerations && textRequest.Model == "" {
