@@ -3,18 +3,474 @@ package common
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
+	"strings"
 	"testing"
 
 	common2 "github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/relaykit/relayparam"
 	"github.com/QuantumNous/new-api/relaykit/types"
 
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/model_setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPolicyV2ClampsAndDropsOnlyPresentInvalidParameters(t *testing.T) {
+	var override map[string]any
+	require.NoError(t, common2.UnmarshalJsonStr(`{
+		"operations": [
+			{"mode":"clamp","path":"groups.*.values.*","min":0,"max":1,
+			 "conditions":[{"path":"groups.*.enabled","mode":"full","value":true}]},
+			{"mode":"drop_invalid","path":"groups.*.choices.*","allowed_values":["A","B"]},
+			{"mode":"drop_invalid","path":"groups.*.weight","min":0,"max":1},
+			{"mode":"drop_invalid","path":"groups.*.unsupported","supported":false},
+			{"mode":"set","path":"groups.*.enabled","value":true,"keep_origin":true},
+			{"mode":"clamp","path":"missing","max":1}
+		]
+	}`, &override))
+	const input = `{"groups":[
+		{"enabled":true,"values":[-1,0,0.5,2],"choices":["X","A","X","X","B","X"],"weight":0,"unsupported":false},
+		{"enabled":false,"values":[2],"choices":[],"weight":"bad"},
+		{"weight":null},
+		{"weight":4}
+	]}`
+	body := []byte(input)
+	result, err := ApplyParamOverrideV2(body, override, nil, true, nil)
+	require.NoError(t, err)
+	assert.Equal(t, input, string(body))
+	assert.JSONEq(t, `{"groups":[
+		{"enabled":true,"values":[0,0,0.5,1],"choices":["A","B"],"weight":0},
+		{"enabled":false,"values":[2],"choices":[]},
+		{"enabled":true},
+		{"enabled":true}
+	]}`, string(result))
+
+	for _, field := range []string{`null`, `"0"`, `false`, `{}`, `[]`} {
+		_, err = ApplyParamOverrideV2([]byte(`{"missing":`+field+`}`), override, nil, true, nil)
+		require.ErrorContains(t, err, "finite number")
+	}
+	_, err = ApplyParamOverride(body, override, nil)
+	require.Error(t, err, "V1 request execution must not opt in")
+	_, err = CompileResponseOverride(dto.ChannelSettings{ResponseBodyOverride: override})
+	require.Error(t, err, "V2 request modes must not change response semantics")
+}
+
+func TestPolicyV2UsesRelayContextAndPreservesTargetOwnership(t *testing.T) {
+	var model, user, channel map[string]any
+	require.NoError(t, common2.UnmarshalJsonStr(`{"operations":[
+		{"mode":"clamp","path":"temperature","max":0.1},
+		{"mode":"set","path":"style","value":"model"},
+		{"mode":"set","path":"inherited","value":1},
+		{"mode":"set","path":"temperature","value":0.4}
+	]}`, &model))
+	require.NoError(t, common2.UnmarshalJsonStr(`{"operations":[
+		{"mode":"clamp","path":"temperature","max":0.6,"logic":"and",
+		 "conditions":{"user_id":7,"model":"public","original_model":"public","using_group":"vip","request_headers.accept":"application/json"}},
+		{"mode":"drop_invalid","path":"style","allowed_values":["ok"],"conditions":{"using_group":"other"}},
+		{"mode":"copy_from_header","path":"trace","from":"X-Request-Id"},
+		{"mode":"set","path":"attempt","value":true,"conditions":{"request_headers.user-agent":"spoof"}}
+	]}`, &user))
+	require.NoError(t, common2.UnmarshalJsonStr(`{"operations":[
+		{"mode":"set","path":"seen","value":true,"logic":"AND",
+		 "conditions":{"user_id":7,"model":"vendor","channel_id":9,"original_model":"public","upstream_model":"vendor","retry.index":1}},
+		{"mode":"append","path":"messages","value":"do not log this prompt"}
+	]}`, &channel))
+	public, _ := MergeOverrideLayers(OverrideLayer{Body: model}, OverrideLayer{Body: user})
+	info := &RelayInfo{
+		OriginModelName: "alias", PublicModelName: "public", UserId: 7, UsingGroup: "vip", RetryIndex: 1,
+		ChannelMeta:    &ChannelMeta{UpstreamModelName: "vendor", ChannelId: 9},
+		RequestHeaders: map[string]string{"Accept": "application/json", "X-Request-Id": "request-42"},
+	}
+	input := []byte(`{"temperature":1.7,"model":"bogus","user_id":8,"using_group":"other","request_headers":{"user-agent":"spoof"},"messages":[]}`)
+	result, err := ApplyParamOverrideV2(input, public, info, false, nil)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"temperature":0.6,"inherited":1,"model":"bogus","user_id":8,"using_group":"other","request_headers":{"user-agent":"spoof"},"messages":[],"trace":"request-42"}`, string(result))
+	assert.False(t, info.UseRuntimeHeadersOverride)
+	result, err = ApplyParamOverrideV2(result, channel, info, true, nil)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"temperature":0.6,"inherited":1,"model":"bogus","user_id":8,"using_group":"other","request_headers":{"user-agent":"spoof"},"messages":["do not log this prompt"],"trace":"request-42","seen":true}`, string(result))
+	assert.Contains(t, info.ParamOverrideAudit, "append messages")
+	assert.NotContains(t, fmt.Sprint(info.ParamOverrideAudit), "do not log")
+}
+
+func TestPolicyV2RejectsUnexecutableAndUnsafeRulesBeforeApplyingAnyOperation(t *testing.T) {
+	for _, tc := range []struct {
+		operation string
+		channel   bool
+	}{
+		{`{"mode":"clamp","path":"temperature","min":1,"max":0}`, true},
+		{`{"mode":"clamp","path":"temperature","max":"1"}`, false},
+		{`{"mode":"clamp","path":"temperature","use_capability_bounds":true}`, true},
+		{`{"mode":"drop_invalid","path":"temperature"}`, true},
+		{`{"mode":"drop_invalid","path":"temperature","supported":true}`, true},
+		{`{"mode":"drop_invalid","path":"temperature","allowed_values":[1]}`, false},
+		{`{"mode":"move","from":"model","to":"saved"}`, false},
+		{`{"mode":"copy","from":"x","to":"user_group"}`, false},
+		{`{"mode":"copy","from":"items.*","to":"top_k"}`, true},
+		{`{"mode":"set","path":"*","value":"x"}`, false},
+		{`{"mode":"set","path":"token_group","value":"x"}`, false},
+		{`{"mode":"set","path":"request_path","value":"x"}`, false},
+		{`{"mode":"set","path":"tags","value":true,"conditions":{"upstream_model":"other"}}`, false},
+		{`{"mode":"set","path":"tags","value":true,"conditions":{"retry.index":1}}`, false},
+		{`{"mode":"delete","path":"messages.*","conditions":[{"path":"messages.*.text","mode":"full","value_path":"last_error.code"}]}`, false},
+		{`{"mode":"prune_objects","path":"contents","value":{"where":{"channel_id":7}}}`, false},
+		{`{"mode":"copy_from_header","from":"authorization","path":"trace"}`, true},
+		{`{"mode":"set_header","path":"X-Trace","value":"x"}`, false},
+		{`{"mode":"set_header","path":"X-Trace","value":"{client_header:Authorization}"}`, true},
+		{`{"mode":"pass_headers","value":["accept","X-Goog-Api-Key"]}`, true},
+		{`{"mode":"sync_fields","from":"header:authorization","to":"body:trace"}`, true},
+		{`{"mode":"sync_fields","from":"x","to":"y"}`, false},
+		{`{"mode":"delete","path":"x","conditions":{"request_headers.cookie":"token"}}`, true},
+		{`{"mode":"delete","path":"x","conditions":[{"path":"x","mode":"regex","value":"("}]}`, false},
+		{`{"mode":"convert_media","path":"metadata.seconds","target":"base64","kind":"audio"}`, false},
+		{`{"mode":"convert_media","path":"messages.*.content.*.image_url","target":"invalid"}`, true},
+		{`{"mode":"delete","path":"generationConfig.maxOutputTokens"}`, true},
+	} {
+		var override map[string]any
+		require.NoError(t, common2.UnmarshalJsonStr(`{"operations":[`+tc.operation+`]}`, &override))
+		assert.Error(t, ValidateParamOverrideV2(override, tc.channel), tc.operation)
+	}
+	assert.Error(t, ValidateParamOverrideV2(map[string]any{"model": "b"}, false))
+	assert.Error(t, ValidateParamOverrideV2(map[string]any{"seconds": 2}, true))
+}
+
+func TestPolicyV2PassesBuiltInAffinityMetadataOnlyToTheIntendedHeaders(t *testing.T) {
+	want := map[string]string{"codex cli trace": "session_id", "claude cli trace": "x-stainless-runtime"}
+	for _, rule := range operation_setting.GetChannelAffinitySetting().Rules {
+		header, ok := want[rule.Name]
+		if !ok {
+			continue
+		}
+		info := &RelayInfo{RequestHeaders: map[string]string{header: "client-metadata", "Authorization": "private", "Cookie": "secret"}}
+		require.NoError(t, ValidateParamOverrideV2(rule.ParamOverrideTemplate, true))
+		out, err := ApplyParamOverrideV2([]byte(`{}`), rule.ParamOverrideTemplate, info, true, nil)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{}`, string(out))
+		assert.Equal(t, map[string]any{header: "client-metadata"}, GetEffectiveHeaderOverride(info))
+		assert.NotContains(t, fmt.Sprint(info.ParamOverrideAudit), "client-metadata")
+		delete(want, rule.Name)
+	}
+	require.Empty(t, want)
+	for _, name := range []string{"Session_id", "X-Codex-Turn-State", "X-Codex-Turn-Metadata"} {
+		assert.Error(t, ValidateParamOverrideV2(map[string]any{"operations": []any{
+			map[string]any{"mode": "copy_from_header", "from": name, "path": "metadata"},
+		}}, true))
+	}
+}
+
+func TestPolicyV2CommitsDynamicHeadersOnlyAfterSuccessfulRewrite(t *testing.T) {
+	info := &RelayInfo{ChannelMeta: &ChannelMeta{HeadersOverride: map[string]any{"x-static": "ok"}}}
+	headers := map[string]any{"operations": []any{
+		map[string]any{"mode": "set_header", "path": "X-Feature", "value": "enabled"},
+		map[string]any{"mode": "return_error", "value": "no", "conditions": map[string]any{"blocked": true}},
+	}}
+	assert.False(t, HasBodyOverrideV2(headers))
+	assert.True(t, HasBodyOverrideV2(map[string]any{"operations": []any{map[string]any{"mode": "copy_from_header"}}}))
+	_, err := ApplyParamOverrideV2([]byte(`{"blocked":true}`), headers, info, true, nil)
+	require.ErrorContains(t, err, "no")
+	assert.Equal(t, map[string]any{"x-static": "ok"}, GetEffectiveHeaderOverride(info))
+	require.False(t, info.UseRuntimeHeadersOverride)
+	_, err = ApplyParamOverrideV2([]byte(`{}`), headers, info, true, nil)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"x-static": "ok", "x-feature": "enabled"}, GetEffectiveHeaderOverride(info))
+	assert.Equal(t, map[string]any{"x-static": "ok"}, info.HeadersOverride)
+}
+
+func TestPolicyV2MediaUsesMappedSelectorAndPreservesSource(t *testing.T) {
+	var override map[string]any
+	require.NoError(t, common2.UnmarshalJsonStr(`{"operations":[
+		{"mode":"convert_media","path":"messages.*.content.*.image_url.url","target":"base64","conditions":{"upstream_model":"vendor"}},
+		{"mode":"convert_media","path":"image_url","target":"image/jpeg","accepted_formats":["image/png"]}
+	]}`, &override))
+	require.True(t, HasMediaOverrideV2(override))
+	info := &RelayInfo{ChannelMeta: &ChannelMeta{UpstreamModelName: "vendor"}}
+	const input = `{"messages":[{"content":[{"image_url":{"url":"https://images.test/1","detail":"high"}},{"image_url":{"url":"data:image/png;base64,YQ=="}}]}],"image_url":"data:image/png;base64,Yg=="}`
+	body := []byte(input)
+	var calls []string
+	transform := func(source, kind string, accepted ...string) (string, error) {
+		calls = append(calls, kind)
+		if kind == "image/jpeg" {
+			assert.Equal(t, []string{"image/png"}, accepted)
+			return source, nil
+		}
+		assert.Equal(t, "https://images.test/1", source)
+		return "data:image/png;base64,YQ==", nil
+	}
+	out, err := ApplyParamOverrideV2(body, override, info, true, transform)
+	require.NoError(t, err)
+	assert.Equal(t, input, string(body))
+	assert.JSONEq(t, `{"messages":[{"content":[{"image_url":{"url":"data:image/png;base64,YQ==","detail":"high"}},{"image_url":{"url":"data:image/png;base64,YQ=="}}]}],"image_url":"data:image/png;base64,Yg=="}`, string(out))
+	assert.Equal(t, []string{"image", "image/jpeg"}, calls)
+	assert.Equal(t, []string{"convert_media messages"}, info.ParamOverrideAudit)
+}
+
+type policyTestVideo struct {
+	conversions int
+	encoded     string
+}
+
+func (p *policyTestVideo) Inspect(source string) (relayparam.MediaInfo, error) {
+	if strings.HasPrefix(source, "data:") {
+		return relayparam.Base64VideoInfo(source)
+	}
+	if source == "https://media.test/unknown" {
+		return relayparam.MediaInfo{Format: "url", Bytes: -1}, nil
+	}
+	return relayparam.MediaInfo{Format: "url", Bytes: 1, Exact: true}, nil
+}
+
+func (p *policyTestVideo) Convert(source, target string, limit int64) (string, error) {
+	if source == "data:video/mp4;base64,YWJj" && target == "url" && limit == 8 {
+		p.conversions++
+		return "https://media.test/video", nil
+	}
+	if source != "https://media.test/video" || target != "base64" || limit != 8 && limit != 0 {
+		return "", fmt.Errorf("wrong media plan")
+	}
+	p.conversions++
+	if p.encoded != "" {
+		return p.encoded, nil
+	}
+	return "data:video/mp4;base64,YQ==", nil
+}
+
+func TestPolicyV2PreservesBothDirectionsOfMigratedMediaRule(t *testing.T) {
+	const path = "messages.*.content.*.video_url"
+	config := &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+		path: {Media: &dto.MediaCapability{Formats: map[string]dto.MediaFormatCapability{
+			"url":    {Supported: new(true), MaxMediaBytes: new(int64(8))},
+			"base64": {Supported: new(true), MaxMediaBytes: new(int64(2))},
+		}}},
+	}}
+	ops := map[string]any{"operations": []any{
+		map[string]any{"mode": "convert_media", "path": path, "target": "base64"},
+		map[string]any{"mode": "convert_media", "path": path, "target": "url"},
+	}}
+	video := &policyTestVideo{}
+	info := &RelayInfo{MediaProcessor: video, ChannelMeta: &ChannelMeta{UpstreamModelName: "vendor",
+		ChannelOtherSettings: dto.ChannelOtherSettings{ParameterCapabilities: config}}}
+	out, err := ApplyParamOverrideV2([]byte(`{"messages":[{"content":[{"video_url":"data:video/mp4;base64,YWJj"}]}]}`), ops, info, true, nil)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"messages":[{"content":[{"video_url":"https://media.test/video"}]}]}`, string(out))
+	assert.Equal(t, 1, video.conversions)
+
+	// Historical V2 only coalesces unconditional adjacent directions. A
+	// migrated model selector used to make the first operation reject the
+	// oversized Base64 source before the second could upload it.
+	selector := []any{map[string]any{"path": "upstream_model", "mode": "full", "value": "vendor"}}
+	for _, raw := range ops["operations"].([]any) {
+		raw.(map[string]any)["conditions"] = selector
+	}
+	input := []byte(`{"model":"alias","messages":[{"content":[{"video_url":{"url":"data:video/mp4;base64,YWJj","fps":2}},{"video_url":"data:video/mp4;base64,YQ=="},{"video_url":"https://media.test/video"}]}]}`)
+	_, err = ApplyParamOverrideV2(input, ops, info, true, nil)
+	require.Error(t, err)
+	require.Equal(t, 1, video.conversions)
+
+	delivery := &dto.MediaCapability{Kind: "video", Formats: config.Defaults[path].Media.Formats,
+		Conversions: dto.MediaConversions{URLToBase64: new(true), Base64ToURL: new(true)}}
+	info.ChannelMeta = &ChannelMeta{UpstreamModelName: "deployment", ParameterPolicyUpstream: "vendor",
+		ParameterMediaSupportOnly: true, ChannelOtherSettings: dto.ChannelOtherSettings{PolicyVersion: 2},
+		ParamOverride: map[string]any{"operations": []any{
+			map[string]any{"mode": "convert_media", "kind": "video", "path": path, "target": "auto", "delivery": delivery, "conditions": selector},
+		}}}
+	require.NoError(t, ValidateSupportOnlyOverrideV2(info.ParamOverride, true))
+	out, err = ApplyRequestPoliciesWithRelayInfo(input, info)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"model":"alias","messages":[{"content":[{"video_url":{"url":"https://media.test/video","fps":2}},{"video_url":"data:video/mp4;base64,YQ=="},{"video_url":"https://media.test/video"}]}]}`, string(out))
+	assert.Equal(t, 2, video.conversions, "only the oversized source needs conversion")
+	require.NoError(t, info.CheckRebuiltRequestV2(out))
+	require.Error(t, info.CheckRebuiltRequestV2(input), "a rebuilt payload must still satisfy delivery limits")
+	assert.Equal(t, 2, video.conversions, "wire validation must never replay a conversion")
+
+	info.ParameterPolicyUpstream = "other"
+	info.MediaProcessor = nil
+	info.ParameterPolicyFailure = false
+	out, err = ApplyRequestPoliciesWithRelayInfo(input, info)
+	require.NoError(t, err, "a non-matching model must not inspect or convert video")
+	assert.Equal(t, input, out)
+}
+
+func TestSupportOnlyVideoDeliveryChecksAuthorizedDirectionsAndFinalSize(t *testing.T) {
+	var override map[string]any
+	require.NoError(t, common2.UnmarshalJsonStr(`{"operations":[
+		{"mode":"convert_media","kind":"video","path":"content.*.video_url","target":"auto",
+		 "conditions":{"model":"vendor"},"delivery":{"kind":"video","formats":{"base64":{"supported":true,"max_media_bytes":8}}}}
+	]}`, &override))
+	video := &policyTestVideo{}
+	info := &RelayInfo{MediaProcessor: video, ChannelMeta: &ChannelMeta{
+		UpstreamModelName: "vendor", ParameterMediaSupportOnly: true, ParamOverride: override,
+		ChannelOtherSettings: dto.ChannelOtherSettings{PolicyVersion: 2},
+	}}
+	input := []byte(`{"content":[{"video_url":"https://media.test/video"}]}`)
+	native := []byte(`{"content":[{"video_url":"data:video/mp4;base64,YQ=="}]}`)
+	info.MediaProcessor = nil
+	out, err := ApplyRequestPoliciesWithRelayInfo(native, info)
+	require.NoError(t, err)
+	assert.Equal(t, native, out)
+	info.MediaProcessor = video
+	_, err = ApplyRequestPoliciesWithRelayInfo(input, info)
+	require.Error(t, err, "a check-only rule cannot implicitly enable URL embedding")
+	require.Zero(t, video.conversions)
+	info.ParameterPolicyFailure = false
+	delivery := override["operations"].([]any)[0].(map[string]any)["delivery"].(map[string]any)
+	delivery["conversions"] = map[string]any{"url_to_base64": true}
+	out, err = ApplyRequestPoliciesWithRelayInfo(input, info)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(native), string(out))
+	require.Equal(t, 1, video.conversions)
+	require.Error(t, info.CheckRebuiltRequestV2(input), "wire validation must reject an unconverted URL")
+	require.Error(t, info.CheckRebuiltRequestV2([]byte(`{"content":[{"video_url":"data:video/mp4;base64,MTIzNDU2Nzg5"}]}`)))
+	assert.Equal(t, 1, video.conversions)
+
+	info.ParameterPolicyFailure = false
+	video.encoded = "data:video/mp4;base64,MTIzNDU2Nzg5"
+	_, err = ApplyRequestPoliciesWithRelayInfo(input, info)
+	require.Error(t, err, "the actual converted bytes can exceed the declared source size")
+	assert.Equal(t, "channel_validation", info.ParameterPolicyStage)
+	assert.Equal(t, 2, video.conversions)
+
+	delete(delivery, "conversions")
+	delivery["formats"] = map[string]any{"url": map[string]any{"supported": true, "max_media_bytes": 8}}
+	info.ParameterPolicyFailure = false
+	_, err = ApplyRequestPoliciesWithRelayInfo([]byte(`{"content":[{"video_url":"https://media.test/unknown"}]}`), info)
+	require.Error(t, err, "a URL with an unknown size cannot pass a hard limit")
+	assert.Equal(t, "channel_validation", info.ParameterPolicyStage)
+	info.ParameterPolicyFailure = false
+	require.Error(t, info.CheckFixedRequestBody(input, "application/json"))
+	assert.Equal(t, "channel_fixed", info.ParameterPolicyStage)
+}
+
+func TestSupportOnlyOverrideValidatesMediaScopeAndDeliveryContract(t *testing.T) {
+	for _, tc := range []struct {
+		path, kind, target string
+		public             bool
+	}{
+		{"image_url", "", "base64", false},
+		{"image_url", "image", "image/jpeg", false},
+		{"content.*.video_url", "", "url", false},
+		{"vendor.media", "video", "base64", false},
+		{"content.*.video_url", "audio", "base64", false},
+		{"content.*.input_audio", "", "base64", true},
+		{"vendor.sound", "audio", "base64", true},
+	} {
+		op := map[string]any{"mode": "convert_media", "path": tc.path, "target": tc.target}
+		if tc.kind != "" {
+			op["kind"] = tc.kind
+		}
+		override := map[string]any{"operations": []any{op}}
+		require.NoError(t, ValidateParamOverrideV2(override, false), "legacy V2 must keep loading")
+		require.NoError(t, ValidateSupportOnlyOverrideV2(override, true))
+		assert.Equal(t, tc.public, ValidateSupportOnlyOverrideV2(override, false) == nil, "%v", op)
+	}
+
+	const path = "content.*.video_url"
+	operation := map[string]any{
+		"mode": "convert_media", "path": path, "kind": "video", "target": "auto",
+		"delivery": map[string]any{"formats": map[string]any{"url": map[string]any{"supported": true}}},
+	}
+	override := map[string]any{"operations": []any{operation}}
+	require.NoError(t, ValidateSupportOnlyOverrideV2(override, true))
+	require.Error(t, ValidateSupportOnlyOverrideV2(override, false))
+	require.Error(t, ValidateParamOverrideV2(override, true), "unmarked legacy V2 cannot enforce a delivery's final wire check")
+	for _, invalid := range []string{
+		`{"kind":"image"}`, `{"kind":""}`, `{"mode":"set","value":1}`, `{"target":"base64"}`,
+		`{"path":"video.payload"}`, `{"path":"content.*.image_url"}`, `{"path":"content.0.video_url"}`,
+		`{"accepted_formats":["image/jpeg"]}`, `{"conditions":{"temperature":0}}`,
+		`{"delivery":null}`, `{"delivery":{"kind":"image","formats":{"url":{"supported":true}}}}`,
+		`{"delivery":{"formats":{"url":{"supported":false}}}}`,
+		`{"delivery":{"formats":{"url":{"supported":true,"max_media_bytes":0}}}}`,
+		`{"delivery":{"formats":{"url":{"supported":true,"max_media_bytes":null}}}}`,
+		`{"delivery":{"formats":{"url":{"supported":true,"max_bytes":8}}}}`,
+		`{"delivery":{"formats":{"url":{"supported":true}},"conversions":{"url_to_base64":true}}}`,
+		`{"delivery":{"formats":{"url":{"supported":true}},"conversions":{"base64_to_url":"yes"}}}`,
+		`{"delivery":{"formats":{"url":{"supported":true}},"conversions":{"base64_to_ur1":true}}}`,
+	} {
+		op := maps.Clone(operation)
+		require.NoError(t, common2.UnmarshalJsonStr(invalid, &op))
+		assert.Error(t, ValidateSupportOnlyOverrideV2(map[string]any{"operations": []any{op}}, true), invalid)
+	}
+	for _, next := range []map[string]any{
+		{"mode": "convert_media", "path": path + ".url", "target": "base64"},
+		{"mode": "set", "path": "content.0.video_url.url", "value": "url"},
+		{"mode": "move", "from": "content", "to": "body"},
+		{"mode": "sync_fields", "from": "body:content", "to": "other"},
+	} {
+		assert.Error(t, ValidateSupportOnlyOverrideV2(map[string]any{"operations": []any{operation, next}}, true))
+	}
+	first, second := maps.Clone(operation), maps.Clone(operation)
+	first["conditions"] = map[string]any{"model": "vendor-a"}
+	second["conditions"] = map[string]any{"upstream_model": "vendor-b"}
+	require.NoError(t, ValidateSupportOnlyOverrideV2(map[string]any{"operations": []any{
+		map[string]any{"mode": "set", "path": "content", "value": []any{}}, first, second,
+		map[string]any{"mode": "clamp", "path": "temperature", "max": 1},
+	}}, true))
+}
+
+func TestPolicyV2RetainsLegacyVideoEmbeddingOnCustomPaths(t *testing.T) {
+	override := map[string]any{"operations": []any{
+		map[string]any{"mode": "convert_media", "path": "vendor.media", "kind": "video", "target": "base64"},
+	}}
+	out, err := ApplyParamOverrideV2([]byte(`{"vendor":{"media":"https://media.test/video"}}`), override, nil, true, func(source, kind string, _ ...string) (string, error) {
+		assert.Equal(t, "video", kind)
+		assert.Equal(t, "https://media.test/video", source)
+		return "data:video/mp4;base64,YWJj", nil
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"vendor":{"media":"data:video/mp4;base64,YWJj"}}`, string(out))
+
+	video := &policyTestVideo{}
+	info := &RelayInfo{MediaProcessor: video, ChannelMeta: &ChannelMeta{
+		ParameterMediaSupportOnly: true, ChannelOtherSettings: dto.ChannelOtherSettings{PolicyVersion: 2},
+		ParamOverride: map[string]any{"operations": []any{
+			map[string]any{"mode": "convert_media", "path": "content.*.video_url", "kind": "video", "target": "base64"},
+		}},
+	}}
+	out, err = ApplyRequestPoliciesWithRelayInfo([]byte(`{"content":[{"video_url":"https://media.test/video"},{"video_url":"data:video/mp4;base64,YWJj"}]}`), info)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"content":[{"video_url":"data:video/mp4;base64,YQ=="},{"video_url":"data:video/mp4;base64,YWJj"}]}`, string(out))
+	assert.Equal(t, 1, video.conversions, "an explicit target must embed URLs and leave existing Base64 untouched")
+}
+
+func TestPolicyV2VideoPlanningUsesExplicitConversionWithoutMutatingCapability(t *testing.T) {
+	const path = "messages.*.content.*.video_url"
+	var override map[string]any
+	require.NoError(t, common2.UnmarshalJsonStr(`{"operations":[
+		{"mode":"convert_media","path":"vendor.media","kind":"video","target":"base64"},
+		{"mode":"convert_media","path":"messages.*.content.*.video_url","target":"base64","conditions":{"model":"vendor"}},
+		{"mode":"convert_media","path":"messages.*.content.*.video_url","target":"url","conditions":[{"path":"upstream_model","mode":"prefix","value":"other"}]}
+	]}`, &override))
+	matches, err := MatchVideoOverrideV2(override, "vendor")
+	require.NoError(t, err)
+	assert.Equal(t, map[int]bool{1: true, 2: false}, matches, "migration must retain unrelated vendor transforms and distinguish unmatched selectors")
+	config := &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+		path: {ParticipateInSelection: new(true), Media: &dto.MediaCapability{Formats: map[string]dto.MediaFormatCapability{
+			"url": {Supported: new(false)}, "base64": {Supported: new(true), MaxMediaBytes: new(int64(8))},
+		}}},
+	}}
+	data := []byte(`{"messages":[{"content":[{"video_url":{"url":"https://media.test/video","fps":2}}]}]}`)
+	processor := &policyTestVideo{}
+	selected, err := MediaDeliveryConfigV2(config, "vendor", override)
+	require.NoError(t, err)
+	_, tier, err := relayparam.PlanMediaDelivery(data, selected, "vendor", processor, true)
+	require.NoError(t, err)
+	assert.Equal(t, 1, tier)
+	other, err := MediaDeliveryConfigV2(config, "other", override)
+	require.NoError(t, err)
+	_, _, err = relayparam.PlanMediaDelivery(data, other, "other", processor, true)
+	require.Error(t, err)
+	assert.Zero(t, processor.conversions)
+	info := &RelayInfo{MediaProcessor: processor, ChannelMeta: &ChannelMeta{UpstreamModelName: "vendor", ChannelOtherSettings: dto.ChannelOtherSettings{ParameterCapabilities: config}}}
+	out, err := ApplyParamOverrideV2(data, override, info, true, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, processor.conversions)
+	assert.JSONEq(t, `{"messages":[{"content":[{"video_url":{"url":"data:video/mp4;base64,YQ==","fps":2}}]}]}`, string(out))
+	assert.Nil(t, config.Defaults[path].Media.Conversions.URLToBase64)
+}
 
 func TestOverrideLayersReplaceWholeTargetsBeforeConditions(t *testing.T) {
 	var model, channel, user map[string]any

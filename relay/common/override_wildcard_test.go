@@ -200,6 +200,10 @@ func TestParamOverrideWildcardMediaAndAllowedToolsConfig(t *testing.T) {
 	input := []byte(`{"model":"kimi-k3","tools":[{"type":"function","function":{"name":"weather"}},{"type":"function","function":{"name":"search"}}],"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"required","tools":[{"type":"function","function":{"name":"weather"}}]}},"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]},{"role":"user","content":[{"type":"video_url","video_url":"https://video"},{"type":"image_url","image_url":"data:image/png;base64,eA=="},{"type":"image_url","image_url":{"url":"https://image","detail":"high"}}]}]}`)
 	out, err := ApplyParamOverride(input, config, map[string]interface{}{"request_path": "/v1/chat/completions"})
 	require.NoError(t, err)
+	info := &RelayInfo{OriginModelName: "kimi-k3", RequestURLPath: "/v1/chat/completions"}
+	v2, err := ApplyParamOverrideV2(input, config, info, false, nil)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(out), string(v2))
 	assert.JSONEq(t, `{"model":"kimi-k3","tools":[{"type":"function","function":{"name":"weather"}}],"tool_choice":"required","messages":[{"role":"user","content":[{"type":"text","text":"hi"}]},{"role":"user","content":[{"type":"video_url","video_url":{"url":"https://video"}},{"type":"image_url","image_url":{"url":"data:image/png;base64,eA=="}},{"type":"image_url","image_url":{"url":"https://image","detail":"high"}}]}]}`, string(out))
 	// A retry or a second application must not wrap existing URL objects again.
 	again, err := ApplyParamOverride(out, config, map[string]interface{}{"request_path": "/v1/chat/completions"})

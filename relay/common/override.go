@@ -47,6 +47,8 @@ var paramOverrideSensitivePathPrefixes = []string{
 
 type paramOverrideAuditRecorder struct {
 	lines []string
+	// V2 records operation names and public parameter paths, never values.
+	redact bool
 }
 
 type ConditionOperation struct {
@@ -59,6 +61,9 @@ type ConditionOperation struct {
 
 	// Reuse the compiled pattern across prune candidates in the same request.
 	regex *regexp.Regexp
+	// V2 reserves policy variables for the relay, even when the submitted
+	// JSON contains a property with the same name.
+	scoped bool
 }
 
 type ParamOperation struct {
@@ -70,6 +75,7 @@ type ParamOperation struct {
 	To         string               `json:"to,omitempty"`
 	Conditions []ConditionOperation `json:"conditions,omitempty"` // 条件列表
 	Logic      string               `json:"logic,omitempty"`      // AND, OR (默认OR)
+	action     *policyAction
 }
 
 type ParamOverrideReturnError struct {
@@ -254,7 +260,12 @@ func (r *paramOverrideAuditRecorder) recordOperation(mode, path, from, to string
 	if r == nil {
 		return
 	}
-	line := buildParamOverrideAuditLine(mode, path, from, to, value)
+	var line string
+	if r.redact {
+		line = policyAuditOperation(mode, path, to)
+	} else {
+		line = buildParamOverrideAuditLine(mode, path, from, to, value)
+	}
 	if line == "" {
 		return
 	}
@@ -498,6 +509,14 @@ func tryParseOperations(paramOverride map[string]any) ([]ParamOperation, bool) {
 		return nil, false
 	}
 
+	opMaps, ok := overrideOperationMaps(opsValue)
+	if !ok {
+		return nil, false
+	}
+	return parseParamOperations(opMaps)
+}
+
+func overrideOperationMaps(opsValue any) ([]map[string]any, bool) {
 	var opMaps []map[string]any
 	switch ops := opsValue.(type) {
 	case []any:
@@ -514,7 +533,10 @@ func tryParseOperations(paramOverride map[string]any) ([]ParamOperation, bool) {
 	default:
 		return nil, false
 	}
+	return opMaps, true
+}
 
+func parseParamOperations(opMaps []map[string]any) ([]ParamOperation, bool) {
 	operations := make([]ParamOperation, 0, len(opMaps))
 	for _, opMap := range opMaps {
 		operation := ParamOperation{}
@@ -590,7 +612,12 @@ func checkConditionsWithLookup(lookup func(string) gjson.Result, contextJSON str
 
 func checkSingleCondition(lookup func(string) gjson.Result, contextJSON string, condition *ConditionOperation) (bool, error) {
 	if condition.ValuePath != "" {
-		value := lookup(condition.ValuePath)
+		var value gjson.Result
+		if condition.scoped && policyContextPath(condition.ValuePath) {
+			value = gjson.Get(contextJSON, condition.ValuePath)
+		} else {
+			value = lookup(condition.ValuePath)
+		}
 		if !value.Exists() {
 			return false, fmt.Errorf("condition value_path %s does not exist", condition.ValuePath)
 		}
@@ -599,9 +626,14 @@ func checkSingleCondition(lookup func(string) gjson.Result, contextJSON string, 
 		resolved.regex = nil
 		condition = &resolved
 	}
-	value := lookup(condition.Path)
-	if !value.Exists() && contextJSON != "" {
+	var value gjson.Result
+	if condition.scoped && policyContextPath(condition.Path) {
 		value = gjson.Get(contextJSON, condition.Path)
+	} else {
+		value = lookup(condition.Path)
+		if !condition.scoped && !value.Exists() && contextJSON != "" {
+			value = gjson.Get(contextJSON, condition.Path)
+		}
 	}
 	if !value.Exists() {
 		if condition.PassMissingKey {
@@ -898,6 +930,13 @@ func applyOperations(jsonData []byte, operations []ParamOperation, conditionCont
 		}
 		// 处理路径中的负数索引
 		opPath := processNegativeIndex(result, op.Path)
+		if op.action != nil {
+			result, err = op.action.apply(result, op, opPath, context, auditRecorder)
+			if err != nil {
+				return nil, fmt.Errorf("operation %s failed: %w", op.Mode, err)
+			}
+			continue
+		}
 		var opPaths []string
 		if isPathBasedOperation(op.Mode) {
 			opPaths, err = resolveOperationPaths(result, opPath)
@@ -1954,6 +1993,10 @@ func parsePruneObjectsOptions(value any) (pruneObjectsOptions, error) {
 	}
 
 	switch raw := value.(type) {
+	case pruneObjectsOptions:
+		// Operand resolution mutates the local conditions for one match.
+		raw.conditions = slices.Clone(raw.conditions)
+		return raw, nil
 	case nil:
 		return opts, fmt.Errorf("prune_objects value is required")
 	case string:

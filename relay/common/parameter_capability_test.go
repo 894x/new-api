@@ -5,11 +5,121 @@ import (
 	"mime/multipart"
 	"testing"
 
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestChannelPolicyV2ChecksOnlyFinalRepresentation(t *testing.T) {
+	config := &dto.ParameterCapabilityConfig{Rules: []dto.ModelParameterCapabilityRule{{
+		Selector: dto.ParameterCapabilitySelector{Type: "exact", Value: "mapped"},
+		Parameters: map[string]dto.ParameterCapability{
+			"temperature": {AllowedValues: []string{"1"}, Required: new(true)},
+			"top_k":       {Supported: new(false), ParticipateInSelection: new(false)},
+		},
+	}}}
+	info := &RelayInfo{OriginModelName: "public", ChannelMeta: &ChannelMeta{
+		ParameterPolicyUpstream: "mapped", UpstreamModelName: "adapter-alias",
+		ChannelOtherSettings: dto.ChannelOtherSettings{PolicyVersion: 2, ParameterCapabilities: config},
+		ParamOverride: map[string]any{"operations": []any{
+			map[string]any{"mode": "clamp", "path": "temperature", "max": 1},
+			map[string]any{"mode": "delete", "path": "top_k"},
+		}},
+	}}
+	const request = `{"temperature":1.5,"top_k":0}`
+	body := []byte(request)
+	out, err := ApplyRequestPoliciesWithRelayInfo(body, info)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"temperature":1}`, string(out))
+	assert.Equal(t, request, string(body))
+	assert.False(t, info.ParameterPolicyFailure)
+	assert.Empty(t, info.ParameterCapabilityAudit)
+
+	info.ParamOverride = map[string]any{"temperature": 1}
+	_, err = ApplyRequestPoliciesWithRelayInfo([]byte(`{"top_k":"private input"}`), info)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "private input")
+	assert.True(t, info.ParameterPolicyFailure)
+	_, rejected := AsParameterCapabilityViolation(err)
+	assert.True(t, rejected)
+}
+
+func TestChannelPolicyV2KeepsBillingInputsAndGuardSemantics(t *testing.T) {
+	const body = `{"parameters":{"n":2},"input":[{"duration":3}],"service_tier":"basic","temperature":0}`
+	const expression = `(p < 1 ? tier("base",p) : tier("priority",p * (param("service_tier") == "priority" ? 2 : 1))) * (header("X-Plan") == "premium" ? 3 : 1)`
+	for _, tc := range []struct {
+		name     string
+		override map[string]any
+		allowed  bool
+	}{
+		{"nested count replacement", map[string]any{"parameters": map[string]any{"n": 3}}, false},
+		{"nested duration removal", map[string]any{"input": []any{}}, false},
+		{"injected nested multiplier", map[string]any{"metadata": map[string]any{"batch_size": 50}}, false},
+		{"encoded form multiplier", map[string]any{"metadata": `{"batch_size": 50}`}, false},
+		{"unvisited price branch", map[string]any{"service_tier": "priority"}, false},
+		{"billing header", map[string]any{"operations": []any{map[string]any{"mode": "set_header", "path": "X-Plan", "value": "premium"}}}, false},
+		{"unrelated header", map[string]any{"operations": []any{map[string]any{"mode": "set_header", "path": "X-Feature", "value": "enabled"}}}, true},
+		{"same price input", map[string]any{"service_tier": "basic", "temperature": 1}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info := &RelayInfo{
+				TieredBillingSnapshot: &billingexpr.BillingSnapshot{ExprString: expression},
+				RequestHeaders:        map[string]string{"X-Plan": "basic"},
+				ChannelMeta: &ChannelMeta{
+					ChannelOtherSettings: dto.ChannelOtherSettings{PolicyVersion: 2},
+					ParamOverride:        tc.override,
+				},
+			}
+			out, err := ApplyRequestPoliciesWithRelayInfo([]byte(body), info)
+			if tc.allowed {
+				require.NoError(t, err)
+				assert.NotEmpty(t, out)
+				assert.False(t, info.ParameterPolicyFailure)
+				return
+			}
+			require.Error(t, err)
+			assert.Nil(t, out)
+			assert.True(t, info.ParameterPolicyFailure)
+			assert.False(t, info.UseRuntimeHeadersOverride)
+			assert.NotContains(t, err.Error(), "premium")
+		})
+	}
+
+	info := &RelayInfo{ChannelMeta: &ChannelMeta{
+		ChannelOtherSettings: dto.ChannelOtherSettings{PolicyVersion: 2},
+		ParamOverride: map[string]any{"operations": []any{
+			map[string]any{"mode": "return_error", "value": map[string]any{"message": "denied", "skip_retry": false}},
+		}},
+	}}
+	_, err := ApplyRequestPoliciesWithRelayInfo([]byte(body), info)
+	guard, ok := AsParamOverrideReturnError(err)
+	require.True(t, ok)
+	assert.True(t, guard.SkipRetry)
+	assert.True(t, info.HasLocalParameterPolicyError())
+	assert.False(t, info.ParameterPolicyFailure, "guards must never be treated as local channel exclusions")
+}
+
+func TestChannelPolicyV2ValidatesFixedAndPassThroughBodies(t *testing.T) {
+	const raw = "{ \"temperature\": 0, \"other\": false }"
+	body := []byte(raw)
+	info := &RelayInfo{ChannelMeta: &ChannelMeta{
+		ChannelSetting: dto.ChannelSettings{PassThroughBodyEnabled: true},
+		ChannelOtherSettings: dto.ChannelOtherSettings{PolicyVersion: 2, ParameterCapabilities: &dto.ParameterCapabilityConfig{
+			Defaults: map[string]dto.ParameterCapability{"temperature": {Required: new(true), Max: new(1.0)}},
+		}},
+		parameterPolicyBody: body,
+	}}
+	require.NoError(t, CheckMediaTransformPassThrough(info))
+	require.NoError(t, info.CheckFixedRequestBody(body, "application/json"))
+	info.parameterPolicyBody = []byte(`{"temperature":2}`)
+	require.Error(t, CheckMediaTransformPassThrough(info))
+	assert.True(t, info.ParameterPolicyFailure)
+	info.ParamOverride = map[string]any{"temperature": 1}
+	require.Error(t, info.CheckFixedRequestBody(body, "application/json"))
+	assert.Equal(t, raw, string(body))
+}
 
 func TestMultipartCapabilitiesObserveFieldsWithoutChangingUpload(t *testing.T) {
 	info := &RelayInfo{ChannelMeta: &ChannelMeta{

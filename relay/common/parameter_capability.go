@@ -7,6 +7,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -68,6 +69,25 @@ func MultipartCapabilityParameters(body io.Reader, contentType string) ([]byte, 
 // CheckFixedRequestBody validates signed or multipart payloads that cannot be
 // edited without rebuilding boundaries or changing a plugin's signature.
 func (info *RelayInfo) CheckFixedRequestBody(body []byte, contentType string) error {
+	if info.UsesParameterPolicyV2() {
+		var err error
+		mediaType, _, _ := mime.ParseMediaType(contentType)
+		switch mediaType {
+		case "multipart/form-data":
+			body, err = MultipartCapabilityParameters(bytes.NewReader(body), contentType)
+		case "application/x-www-form-urlencoded":
+			var fields url.Values
+			fields, err = url.ParseQuery(string(body))
+			if err == nil {
+				body, err = FormCapabilityParameters(fields)
+			}
+		}
+		if err != nil {
+			return info.ChannelParameterPolicyFailure("channel_fixed", errors.New("invalid fixed form body"))
+		}
+		_, err = info.applyChannelPolicyV2(body, true, nil)
+		return err
+	}
 	if !info.HasChannelMeta() || !info.HasUserParameterCapabilities {
 		return nil
 	}
@@ -103,7 +123,30 @@ func ApplyParameterCapabilitiesWithRelayInfo(jsonData []byte, info *RelayInfo) (
 		return jsonData, nil
 	}
 	info.ParameterCapabilityAudit = nil
-	if info.ChannelMeta == nil || info.ChannelOtherSettings.ParameterCapabilities == nil {
+	if info.ChannelMeta == nil {
+		return jsonData, nil
+	}
+	config := info.ChannelOtherSettings.ParameterCapabilities
+	if config == nil && !info.ParameterMediaSupportOnly {
+		return jsonData, nil
+	}
+	if info.UsesParameterPolicyV2() {
+		var err error
+		if info.ParameterMediaSupportOnly {
+			err = relayparam.CheckSupportOnlyCapabilitiesV2(jsonData, nil, config, info.ParameterPolicyModelName())
+			if err == nil {
+				err = info.CheckMediaDeliveryOverridesV2(jsonData)
+			}
+		} else {
+			err = relayparam.CheckCapabilitiesV2WithMedia(jsonData, nil, config, info.ParameterPolicyModelName(), info.MediaProcessor)
+		}
+		if err != nil {
+			return nil, info.ChannelParameterPolicyFailure("channel_validation", err)
+		}
+		if info.parameterPolicyObserver != nil && info.ParameterPolicyStage != "channel_validation" {
+			info.ParameterPolicyStage = "channel_validation"
+			info.parameterPolicyObserver.ObserveChannelPolicy(info.ChannelId, info.UsingGroup, "channel_validation", "pass", "", nil)
+		}
 		return jsonData, nil
 	}
 	model := info.UpstreamModelName
@@ -155,6 +198,21 @@ func (info *RelayInfo) checkUnmodifiedParameters(data []byte) *relayparam.Capabi
 // ApplyRequestPoliciesWithRelayInfo applies administrator request rewrites
 // first, then validates the final upstream body against model capabilities.
 func ApplyRequestPoliciesWithRelayInfo(jsonData []byte, info *RelayInfo, transformers ...relayparam.MediaTransformer) ([]byte, error) {
+	if info.UsesParameterPolicyV2() {
+		var transformer relayparam.MediaTransformer
+		if len(transformers) > 0 {
+			transformer = transformers[0]
+		}
+		// Some protocol-specific handlers always convert before arriving
+		// here. A fixed-body request must never silently send that conversion.
+		if model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled {
+			if len(info.parameterPolicyBody) == 0 {
+				return nil, info.ChannelParameterPolicyFailure("channel_fixed", errors.New("passthrough body is unavailable"))
+			}
+			return info.applyChannelPolicyV2(info.parameterPolicyBody, true, nil)
+		}
+		return info.applyChannelPolicyV2(jsonData, false, transformer)
+	}
 	if info != nil {
 		info.ParameterCapabilityAudit = nil
 	}
@@ -174,6 +232,9 @@ func ApplyRequestPoliciesWithRelayInfo(jsonData []byte, info *RelayInfo, transfo
 // ApplyFinalRequestCapabilities also handles protocols where the original
 // request is rewritten before conversion. Never replay override operations.
 func ApplyFinalRequestCapabilities(result []byte, info *RelayInfo, transformers ...relayparam.MediaTransformer) ([]byte, error) {
+	if info.UsesParameterPolicyV2() {
+		return ApplyParameterCapabilitiesWithRelayInfo(result, info)
+	}
 	var err error
 	var changes []relayparam.CapabilityChange
 	if info != nil && info.ChannelMeta != nil {
@@ -214,6 +275,10 @@ func CheckMediaTransformPassThrough(info *RelayInfo) error {
 	if !model_setting.GetGlobalSettings().PassThroughRequestEnabled && !info.ChannelSetting.PassThroughBodyEnabled {
 		return nil
 	}
+	if info.UsesParameterPolicyV2() {
+		_, err := info.applyChannelPolicyV2(info.parameterPolicyBody, true, nil)
+		return err
+	}
 	if info.passThroughViolation != nil {
 		return info.passThroughViolation
 	}
@@ -232,11 +297,20 @@ func (info *RelayInfo) HasMediaTransforms() bool {
 	if info == nil || info.ChannelMeta == nil {
 		return false
 	}
+	if info.UsesParameterPolicyV2() {
+		return HasMediaOverrideV2(info.ParamOverride)
+	}
 	model := info.UpstreamModelName
 	if model == "" {
 		model = info.OriginModelName
 	}
 	return info.ChannelOtherSettings.ParameterCapabilities.HasMediaTransforms(model)
+}
+
+// V2 permits public rewrites before channel selection. The local channel
+// alone cannot tell whether the outgoing body contains private input.
+func (info *RelayInfo) ShouldLogRequestBody() bool {
+	return common.DebugEnabled && !info.UsesParameterPolicyV2() && !info.HasMediaTransforms()
 }
 
 func AsParameterCapabilityViolation(err error) (*relayparam.CapabilityViolationError, bool) {

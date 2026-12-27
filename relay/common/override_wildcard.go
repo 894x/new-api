@@ -61,7 +61,7 @@ func expandWildcardOperation(data []byte, contextJSON string, op ParamOperation)
 	transfer := op.Mode == "move" || op.Mode == "copy"
 	if transfer {
 		anchor = op.From
-	} else if isPathBasedOperation(op.Mode) {
+	} else if isPathBasedOperation(op.Mode) || (op.action != nil && op.Mode != "convert_media") {
 		anchor = op.Path
 	}
 	if !relayparam.HasJSONPathWildcard(anchor) {
@@ -151,7 +151,7 @@ func expandWildcardOperation(data []byte, contextJSON string, op ParamOperation)
 			return nil, true, err
 		}
 	}
-	if op.Mode == "delete" || op.Mode == "move" {
+	if op.Mode == "delete" || op.Mode == "move" || op.Mode == "drop_invalid" {
 		// Resolver visits arrays in index order. Delete from the end so original
 		// indices remain valid, including nested arrays and filtered matches.
 		slices.Reverse(matches)

@@ -12,6 +12,9 @@ const (
 	ContextKeyRequestStartTime          ContextKey = "request_start_time"
 	ContextKeySelectionRequestBody      ContextKey = "selection_request_body"
 	ContextKeySelectionBodySize         ContextKey = "selection_request_body_size"
+	ContextKeyParameterPolicyUpstream   ContextKey = "parameter_policy_upstream"
+	ContextKeyParameterMediaSupportOnly ContextKey = "parameter_media_support_only"
+	ContextKeyNativeParameterBody       ContextKey = "native_parameter_body"
 	ContextKeyUserParameterCapabilities ContextKey = "user_parameter_capabilities"
 	ContextKeyResponseId                ContextKey = "response_id"
 

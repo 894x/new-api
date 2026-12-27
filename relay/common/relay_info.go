@@ -75,12 +75,24 @@ type ChannelMeta struct {
 	ParamOverride                map[string]any
 	HeadersOverride              map[string]any
 	HasUserParameterCapabilities bool
-	passThroughViolation         *relayparam.CapabilityViolationError
-	ChannelSetting               dto.ChannelSettings
-	ChannelOtherSettings         dto.ChannelOtherSettings
-	UpstreamModelName            string
-	IsModelMapped                bool
-	SupportStreamOptions         bool // 是否支持流式选项
+	// Set only by a failed V2 channel policy before dispatch. A return_error
+	// guard is an explicit rejection, not a reason to select another channel.
+	ParameterPolicyFailure    bool
+	ParameterPolicyGuard      *ParamOverrideReturnError `json:"-"`
+	ParameterPolicyStage      string
+	ParameterPolicyUpstream   string
+	ParameterMediaSupportOnly bool
+	// A protocol that still builds an envelope must check the actual wire
+	// payload once it is complete, before signing or dispatch.
+	DeferParameterValidation bool
+	parameterPolicyObserver  ParameterPolicyObserver
+	parameterPolicyBody      []byte
+	passThroughViolation     *relayparam.CapabilityViolationError
+	ChannelSetting           dto.ChannelSettings
+	ChannelOtherSettings     dto.ChannelOtherSettings
+	UpstreamModelName        string
+	IsModelMapped            bool
+	SupportStreamOptions     bool // 是否支持流式选项
 }
 
 type TokenCountMeta struct {
@@ -500,7 +512,20 @@ func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
 	}
 
 	info.ChannelMeta = channelMeta
-	if channelMeta.HasUserParameterCapabilities && (model_setting.GetGlobalSettings().PassThroughRequestEnabled || channelMeta.ChannelSetting.PassThroughBodyEnabled) {
+	if info.UsesParameterPolicyV2() {
+		info.ParameterPolicyUpstream = common.GetContextKeyString(c, constant.ContextKeyParameterPolicyUpstream)
+		info.ParameterMediaSupportOnly = common.GetContextKeyBool(c, constant.ContextKeyParameterMediaSupportOnly)
+		if observer, ok := c.Get(ParameterPolicyObserverKey); ok {
+			info.parameterPolicyObserver, _ = observer.(ParameterPolicyObserver)
+		}
+		info.ParamOverrideAudit = nil
+		info.ParameterCapabilityAudit = nil
+		if model_setting.GetGlobalSettings().PassThroughRequestEnabled || channelMeta.ChannelSetting.PassThroughBodyEnabled {
+			// The selected group's observations include form fields and file
+			// presence, never file contents. The wire body stays in BodyStorage.
+			info.parameterPolicyBody, _ = common.GetContextKeyType[[]byte](c, constant.ContextKeySelectionRequestBody)
+		}
+	} else if channelMeta.HasUserParameterCapabilities && (model_setting.GetGlobalSettings().PassThroughRequestEnabled || channelMeta.ChannelSetting.PassThroughBodyEnabled) {
 		// A raw body cannot be clamped or edited without breaking passthrough.
 		// Check all effective constraints, including final-only rules, as rejects.
 		data, _ := common.GetContextKeyType[[]byte](c, constant.ContextKeySelectionRequestBody)
@@ -1083,6 +1108,25 @@ func (info *RelayInfo) GetUpstreamModelName() string {
 
 func (info *RelayInfo) HasChannelMeta() bool { return info != nil && info.ChannelMeta != nil }
 
+func (info *RelayInfo) UsesParameterPolicyV2() bool {
+	return info.HasChannelMeta() && info.ChannelOtherSettings.PolicyVersion == 2
+}
+
+// ParameterPolicyModelName keeps the same selector identity for eligibility,
+// channel operations and final checks, even when a converter changes its DTO.
+func (info *RelayInfo) ParameterPolicyModelName() string {
+	if !info.HasChannelMeta() {
+		return ""
+	}
+	if info.ParameterPolicyUpstream != "" {
+		return info.ParameterPolicyUpstream
+	}
+	if info.UpstreamModelName != "" {
+		return info.UpstreamModelName
+	}
+	return info.OriginModelName
+}
+
 func (info *RelayInfo) GetChannelID() int {
 	if info == nil || info.ChannelMeta == nil {
 		return 0
@@ -1303,6 +1347,11 @@ func (info *RelayInfo) MarkAttemptUpstreamStarted() {
 	if !info.UpstreamRequestStarted {
 		info.UpstreamRequestStarted = true
 		info.upstreamAttempts++
+		if info.UsesParameterPolicyV2() && info.parameterPolicyObserver != nil {
+			// The send marker is idempotent per attempt. Report after releasing
+			// attemptMu, independently of dynamic-routing instrumentation.
+			defer info.parameterPolicyObserver.ObserveChannelPolicy(info.ChannelId, info.UsingGroup, "dispatch", "send", "", nil)
+		}
 	}
 	if !info.currentAttempt.enabled || info.currentAttempt.reachedUpstream {
 		info.attemptMu.Unlock()

@@ -163,7 +163,7 @@ func (owners overrideOwners) operation(layer int, value any) (any, bool) {
 		}
 		return value, owners.claim(layer, first, second)
 	default:
-		if isPathBasedOperation(mode) || mode == "copy_from_header" {
+		if isPathBasedOperation(mode) || isPolicyPathOperation(mode) {
 			return value, owners.claim(layer, syncTarget{"json", path})
 		}
 		// Request guards (return_error) have no write target. Preserve them
