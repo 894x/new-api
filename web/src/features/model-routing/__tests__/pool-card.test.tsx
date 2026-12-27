@@ -426,6 +426,62 @@ test.each([
   }
 )
 
+test('a resolution-only service pool shows its channel history without a parent channel list', async () => {
+  const pool = {
+    ...fixture(),
+    model: 'custom-alias',
+    video_only: true,
+    service_type_id: 7,
+    video_resolutions: ['720p'],
+  }
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/channel/routing-pool') {
+      return {
+        data: {
+          success: true,
+          data: { pool: null, candidates: pool.candidates },
+        },
+      }
+    }
+    return {
+      data: {
+        success: true,
+        data: {
+          start: 1800000000,
+          truncated: true,
+          channels: [
+            {
+              channel_id: 1,
+              active: 0,
+              buckets: { 4: { successes: 0, failures: 2 } },
+            },
+          ],
+        },
+      },
+    }
+  })
+  mountCard({ ...pool, channels: [], candidates: [] })
+  expect(
+    await screen.findByRole('button', {
+      name: '24-hour channel history for Alpha',
+    })
+  ).toBeVisible()
+  expect(screen.getByText('Partial monitoring history')).toBeVisible()
+  expect(screen.getByText('0%')).toBeVisible()
+  expect(screen.queryByText('Beta')).not.toBeInTheDocument()
+  expect(get).toHaveBeenCalledWith(
+    '/api/channel/video-routing-pools',
+    expect.objectContaining({
+      params: {
+        model: pool.model,
+        routing_group: 'standard',
+        service_type_id: 7,
+        history: true,
+      },
+    })
+  )
+})
+
 test('compact priority controls stay in one row and channel weights use a narrow input', () => {
   mountCard()
   const up = screen.getByRole('button', { name: 'Move Priority 100 up' })

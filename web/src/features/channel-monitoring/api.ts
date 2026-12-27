@@ -51,6 +51,7 @@ export type MonitorBucket = {
   } | null
 }
 export type ChannelMonitorSummary = {
+  video?: { active: number; average_seconds?: number }
   channel_id: number
   enabled: boolean
   registered: boolean

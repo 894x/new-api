@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -72,6 +73,18 @@ func GetVideoRoutingPools(c *gin.Context) {
 	scope, err := videoPoolScope(c)
 	if err != nil {
 		videoPoolError(c, err)
+		return
+	}
+	if c.Query("history") == "true" {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+		defer cancel()
+		history, err := model.ReadVideoPoolHistory(ctx, scope, c.Query("resolution"), time.Now())
+		if err != nil {
+			videoPoolError(c, err)
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		common.ApiSuccess(c, history)
 		return
 	}
 	resolution := c.DefaultQuery("resolution", "720p")

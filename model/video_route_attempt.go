@@ -1,8 +1,10 @@
 package model
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -64,8 +66,8 @@ func unfinishedVideoTask(tx *gorm.DB) *gorm.DB {
 // An interrupted HTTP submission has no durable task. Bound its lease without
 // dropping real, long-running tasks. Check their actual state so a missed
 // observation can never block capacity after completion or task deletion.
-func activeVideoAttempts(tx *gorm.DB, key string, now int64) *gorm.DB {
-	return tx.Model(&VideoRouteAttempt{}).Where("pool_key = ? AND finished_ms = 0", key).
+func activeVideoAttempts(tx *gorm.DB, now int64) *gorm.DB {
+	return tx.Model(&VideoRouteAttempt{}).Where("finished_ms = 0").
 		Where("(task_row_id = 0 AND started_ms > ?) OR EXISTS (?)", now-time.Hour.Milliseconds(), unfinishedVideoTask(tx))
 }
 
@@ -84,7 +86,7 @@ func ReserveVideoAttempt(attempt *VideoRouteAttempt, pool *VideoRoutingPool) err
 			return err
 		}
 		var count int64
-		if err := activeVideoAttempts(tx, attempt.PoolKey, attempt.StartedMS).Count(&count).Error; err != nil {
+		if err := activeVideoAttempts(tx, attempt.StartedMS).Where("pool_key = ?", attempt.PoolKey).Count(&count).Error; err != nil {
 			return err
 		}
 		if count > int64(pool.MaxConcurrent) {
@@ -196,6 +198,82 @@ type VideoChannelMetrics struct {
 
 const VideoWindowLimit = 5000
 
+type VideoHistoryBucket struct {
+	Successes int `json:"successes"`
+	Failures  int `json:"failures"`
+}
+
+type VideoChannelHistory struct {
+	ChannelID      int                          `json:"channel_id"`
+	Active         int                          `json:"active"`
+	AverageSeconds *float64                     `json:"average_seconds,omitempty"`
+	Buckets        map[int64]VideoHistoryBucket `json:"buckets" gorm:"-"`
+}
+
+type VideoPoolHistory struct {
+	Start     int64                 `json:"start"`
+	Truncated bool                  `json:"truncated"`
+	Channels  []VideoChannelHistory `json:"channels"`
+}
+
+// Video routing records belong to a pool owner, not to the channel globally.
+// Group by completion time across its resolutions. Pending jobs never affect reliability.
+func ReadVideoPoolHistory(ctx context.Context, scope VideoPoolScope, resolution string, now time.Time) (VideoPoolHistory, error) {
+	if !scope.Valid() || resolution != "" && !ValidVideoResolution(resolution) {
+		return VideoPoolHistory{}, ErrInvalidRoutingPool
+	}
+	tiers := VideoResolutions()
+	if resolution != "" {
+		tiers = []string{resolution}
+	}
+	keys := make([]string, len(tiers))
+	for i, tier := range tiers {
+		keys[i] = scope.MetricKey(tier)
+	}
+	start := (now.Unix()/channelWindowSeconds - 95) * channelWindowSeconds
+	db := DB.WithContext(ctx)
+	var active []VideoChannelHistory
+	if err := activeVideoAttempts(db, now.UnixMilli()).Where("pool_key IN ?", keys).
+		Select("channel_id, COUNT(*) AS active").Group("channel_id").Scan(&active).Error; err != nil {
+		return VideoPoolHistory{}, err
+	}
+	var rows []VideoRouteAttempt
+	if err := db.Select("channel_id", "started_ms", "accepted_ms", "finished_ms", "success").
+		Where("pool_key IN ? AND finished_ms BETWEEN ? AND ?", keys, start*1000, now.UnixMilli()).
+		Order("finished_ms DESC, id DESC").Limit(VideoWindowLimit + 1).Find(&rows).Error; err != nil {
+		return VideoPoolHistory{}, err
+	}
+	history := VideoPoolHistory{Start: start, Truncated: len(rows) > VideoWindowLimit}
+	rows = rows[:min(len(rows), VideoWindowLimit)]
+	metrics := make(map[int]*VideoChannelMetrics)
+	for _, row := range active {
+		metrics[row.ChannelID] = &VideoChannelMetrics{ChannelID: row.ChannelID, Active: row.Active}
+	}
+	aggregateMediaMetrics(metrics, rows, nil)
+	history.Channels = make([]VideoChannelHistory, 0, len(metrics))
+	buckets := make(map[int]map[int64]VideoHistoryBucket, len(metrics))
+	for _, id := range slices.Sorted(maps.Keys(metrics)) {
+		m := metrics[id]
+		channel := VideoChannelHistory{ChannelID: id, Active: m.Active, Buckets: make(map[int64]VideoHistoryBucket)}
+		if m.TimedSuccesses > 0 {
+			channel.AverageSeconds = &m.AverageSeconds
+		}
+		buckets[id] = channel.Buckets
+		history.Channels = append(history.Channels, channel)
+	}
+	for _, row := range rows {
+		slot := (row.FinishedMS/1000 - start) / channelWindowSeconds
+		bucket := buckets[row.ChannelID][slot]
+		if row.Success {
+			bucket.Successes++
+		} else {
+			bucket.Failures++
+		}
+		buckets[row.ChannelID][slot] = bucket
+	}
+	return history, nil
+}
+
 // Newest first, bounded even on busy routes. Each completed job has the same
 // weight regardless of its duration. Unknown lengths still affect reliability.
 func VideoMetrics(key string, now int64, pool *VideoRoutingPool) (map[int]*VideoChannelMetrics, int, error) {
@@ -204,7 +282,7 @@ func VideoMetrics(key string, now int64, pool *VideoRoutingPool) (map[int]*Video
 		ChannelID int
 		Active    int
 	}
-	if err := activeVideoAttempts(DB, key, now).Select("channel_id, COUNT(*) AS active").Group("channel_id").Scan(&active).Error; err != nil {
+	if err := activeVideoAttempts(DB, now).Where("pool_key = ?", key).Select("channel_id, COUNT(*) AS active").Group("channel_id").Scan(&active).Error; err != nil {
 		return nil, 0, err
 	}
 	total := 0

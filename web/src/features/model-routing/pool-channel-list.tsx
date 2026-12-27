@@ -48,6 +48,7 @@ import {
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { isVideoGenerationModel } from '@/lib/video-model'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import {
@@ -58,6 +59,7 @@ import {
 import type { EarlyChunkPool } from './early-chunk'
 import { EarlyChunkModeSelect } from './early-chunk-settings'
 import { detachPoolChannel } from './priority-groups'
+import { useVideoHistory, type VideoScope } from './video-pool-api'
 
 export interface PoolChannelDraft extends Omit<
   PoolChannel,
@@ -90,6 +92,9 @@ function PriorityDropZone(props: {
 
 export function PoolChannelList(props: {
   model?: string
+  videoScope?: VideoScope
+  videoResolutions?: string[]
+  resolution?: string
   channels: PoolChannelDraft[]
   candidates: PoolCandidate[]
   disabled: boolean
@@ -122,10 +127,21 @@ export function PoolChannelList(props: {
     trigger?.focus()
     pendingFocus.current = null
   }, [editingPriority])
-  const monitoring = useChannelMonitoring(
-    props.model,
+  const scope = props.videoScope
+  const video =
+    scope &&
+    (props.resolution ||
+      props.videoResolutions?.length ||
+      isVideoGenerationModel(scope.model))
+  const channelHistory = useChannelMonitoring(
+    video ? undefined : props.model,
     props.channels.map((channel) => channel.channel_id)
   )
+  const videoHistory = useVideoHistory(
+    video && props.channels.length ? scope : undefined,
+    props.resolution
+  )
+  const monitoring = video ? videoHistory : channelHistory
   const observations = new Map(
     monitoring.data?.map((entry) => [entry.channel_id, entry])
   )
@@ -262,9 +278,11 @@ export function PoolChannelList(props: {
                         const observation = monitoring.isError
                           ? undefined
                           : observations.get(entry.channel_id)
-                        const hasHistory = observation?.buckets.some(
-                          (bucket) => bucket.count > 0
-                        )
+                        const hasHistory =
+                          !!observation?.video ||
+                          observation?.buckets.some(
+                            (bucket) => bucket.count > 0
+                          )
                         const invalidRetries =
                           !retryTimesOverrideSchema.safeParse(
                             entry.retry_times_override
