@@ -25,6 +25,9 @@ const (
 type TaskPendingSubmission struct {
 	Body               json.RawMessage `json:"body,omitempty"`
 	MediaPolicy        json.RawMessage `json:"media_policy,omitempty"`
+	PolicyVersion      int             `json:"policy_version,omitempty"`
+	PolicyRevision     string          `json:"policy_revision,omitempty"`
+	BodyStage          string          `json:"body_stage,omitempty"`
 	ConvertBase64Media *bool           `json:"convert_base64_media,omitempty"`
 	BaseURL            string          `json:"base_url"`
 	Proxy              string          `json:"proxy,omitempty"`

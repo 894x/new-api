@@ -21,6 +21,7 @@ import (
 	pluginadaptor "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -31,8 +32,9 @@ import (
 )
 
 type videoPluginE2EState struct {
-	mu       sync.Mutex
-	requests []string
+	mu        sync.Mutex
+	requests  []string
+	durations []any
 }
 
 type videoPluginE2EFixture struct {
@@ -86,6 +88,7 @@ func setupVideoPluginE2E(t *testing.T) *videoPluginE2EFixture {
 		}
 		f.state.mu.Lock()
 		f.state.requests = append(f.state.requests, source)
+		f.state.durations = append(f.state.durations, payload["duration"])
 		n := len(f.state.requests)
 		f.state.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -257,6 +260,47 @@ func TestLinshuaiOfficialModelRouting(t *testing.T) {
 	checkRoutes(215, primaryModels, primaryMapping)
 	require.True(t, model.UpdateChannelStatus(215, "test-key", common.ChannelStatusManuallyDisabled, "local routing test"))
 	checkRoutes(216, secondaryModels, secondaryMapping)
+}
+
+func TestParameterPolicyV2VideoEntryPoints(t *testing.T) {
+	const name = "doubao-seedance-2-0-260128"
+	f := setupVideoPluginE2E(t)
+	require.NoError(t, model.MigrateGrossProfit(model.DB))
+	src, err := model.InspectParameterPolicySources(name, f.user.Id)
+	require.NoError(t, err)
+	draft := model.ParameterPolicyRelease{SourceDigest: src.SourceDigest, UserID: f.user.Id, Channels: src.Channels,
+		Model: model.ModelRequestPolicy{PolicyVersion: 2, Model: name,
+			ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+				"duration":       {Max: new(5.0), Required: new(true)},
+				"content.*.text": {NonEmpty: new(true)},
+			}},
+			ParamOverride: map[string]any{"duration": 6.0},
+		},
+	}
+	for id, ch := range draft.Channels {
+		ch.PolicyVersion = 2
+		ch.ParameterCapabilities = &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{"duration": {AllowedValues: []string{"6"}, Required: new(true), ParticipateInSelection: new(true)}}}
+		draft.Channels[id] = ch
+	}
+	active, err := model.PublishParameterPolicy(draft, "")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := model.RollbackParameterPolicy(name, f.user.Id, active.Revision)
+		require.NoError(t, err)
+	})
+	for _, path := range []string{"/doubao/api/v3/contents/generations/tasks", "/api/v3/contents/generations/tasks", "/v1/videos"} {
+		t.Run(path, func(t *testing.T) {
+			payload := map[string]any{"model": name, "duration": 4, "resolution": "480p", "content": []any{map[string]any{"type": "text", "text": "Animate image"}}}
+			status, _, body := f.request(t, http.MethodPost, path, "assete2euserkey", payload)
+			require.Equal(t, http.StatusOK, status, string(body))
+			payload["duration"] = 8
+			status, _, body = f.request(t, http.MethodPost, path, "assete2euserkey", payload)
+			require.Equal(t, http.StatusBadRequest, status, string(body))
+		})
+	}
+	f.state.mu.Lock()
+	defer f.state.mu.Unlock()
+	assert.Equal(t, []any{6.0, 6.0, 6.0}, f.state.durations)
 }
 
 func TestDoubaoPluginForwardsDirectMedia(t *testing.T) {

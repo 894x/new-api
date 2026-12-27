@@ -104,6 +104,17 @@ func RelayTaskPluginEndpoint(c *gin.Context, fallback gin.HandlerFunc) {
 func (r *endpointRetry) prepare(c *gin.Context) bool {
 	ch := r.next
 	r.next = nil
+	if policy := service.ParameterPolicy(c); policy != nil {
+		// The destination decoder runs before ordinary channel setup. Bind
+		// its group now so it never validates the previous group's payload.
+		if err := policy.BindSelected(c, r.nextGroup, ch, r.param.ModelName); err != nil {
+			respondPluginProtocolError(c, http.StatusServiceUnavailable, "get_channel_failed", "Channel unavailable")
+			return false
+		}
+		r.param.RequestBody, _ = common.GetContextKeyType[[]byte](c, constant.ContextKeySelectionRequestBody)
+		r.param.RequestBodySize = &policy.OriginalSize
+		r.param.DynamicRoutingEligible = common.GetContextKeyBool(c, constant.ContextKeyDynamicRoutingEligible)
+	}
 	storage, err := common.GetBodyStorage(c)
 	if err != nil {
 		respondPluginProtocolError(c, http.StatusBadRequest, "invalid_request_error", "Invalid request body")
@@ -171,7 +182,8 @@ func (r *endpointRetry) resume(info *relaycommon.RelayInfo) error {
 
 func (r *endpointRetry) selectChannel(c *gin.Context, info *relaycommon.RelayInfo, p *service.RetryParam) (*model.Channel, string, error) {
 	constraints := service.GetChannelConstraints(c)
-	if r == nil || len(p.AttemptedChannelIds) == 0 || len(constraints.Pins) > 0 {
+	localReselection := info.UsesParameterPolicyV2() && info.ParameterPolicyFailure && !info.UpstreamRequestStarted
+	if r == nil || len(p.AttemptedChannelIds) == 0 && !localReselection || len(constraints.Pins) > 0 {
 		return service.CacheGetRandomSatisfiedChannel(p)
 	}
 	if r.client.Err() != nil {

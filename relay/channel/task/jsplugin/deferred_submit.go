@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -14,8 +15,35 @@ import (
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayparam"
 	"github.com/QuantumNous/new-api/service"
+	hostreasoning "github.com/QuantumNous/new-api/setting/reasoning"
 	"github.com/gin-gonic/gin"
 )
+
+func prepareDeferredPolicyV2(data []byte, info *relaycommon.RelayInfo) ([]byte, error) {
+	ops, _, err := relaycommon.SplitDeferredMediaOverridesV2(info.ParamOverride, info.ParameterPolicyModelName(), info.ParameterMediaSupportOnly)
+	if err != nil {
+		return nil, info.ChannelParameterPolicyFailure("channel_override", err)
+	}
+	original := info.ChannelMeta
+	attempt := *original
+	attempt.ParamOverride = ops
+	// The final media representation only exists in the leased background
+	// worker. All scalar and presence checks still precede quota reservation.
+	rules := attempt.ChannelOtherSettings.ParameterCapabilities.Resolve(info.ParameterPolicyModelName())
+	for path, rule := range rules {
+		if rule.Media != nil {
+			rule.Media = nil
+			rules[path] = rule
+		}
+	}
+	attempt.ChannelOtherSettings.ParameterCapabilities = &kitdto.ParameterCapabilityConfig{Defaults: rules}
+	info.ChannelMeta = &attempt
+	result, err := relaycommon.ApplyRequestPoliciesWithRelayInfo(data, info)
+	info.ChannelMeta = original
+	info.ParameterPolicyFailure, info.ParameterPolicyStage = attempt.ParameterPolicyFailure, attempt.ParameterPolicyStage
+	info.ParameterPolicyGuard = attempt.ParameterPolicyGuard
+	return result, err
+}
 
 func (a *TaskAdaptor) PrepareTaskSubmission(c *gin.Context, info *relaycommon.RelayInfo) (*model.TaskPendingSubmission, error) {
 	if a.plugin.Meta.Key != "seedance-sls" {
@@ -43,7 +71,23 @@ func (a *TaskAdaptor) PrepareTaskSubmission(c *gin.Context, info *relaycommon.Re
 	pending := &model.TaskPendingSubmission{Body: body, BaseURL: info.ChannelBaseUrl, Proxy: info.ChannelSetting.Proxy}
 	convertMedia := info.ChannelOtherSettings.SeedanceBase64VideoToURL == nil || *info.ChannelOtherSettings.SeedanceBase64VideoToURL
 	pending.ConvertBase64Media = &convertMedia
-	if info.ChannelOtherSettings.ParameterCapabilities != nil {
+	if info.UsesParameterPolicyV2() {
+		policy := service.ParameterPolicy(c)
+		if policy == nil || policy.Release.Revision == "" || policy.UserID != info.UserId {
+			return nil, service.ErrParameterPolicyConfiguration
+		}
+		channel, ok := policy.Release.Channels[info.ChannelId]
+		supportOnly := policy.Release.SupportOnlyMedia()
+		_, planned, err := relaycommon.SplitDeferredMediaOverridesV2(channel.ParamOverride, info.ParameterPolicyModelName(), supportOnly)
+		if !ok || err != nil {
+			return nil, service.ErrParameterPolicyConfiguration
+		}
+		_, effective, err := relaycommon.SplitDeferredMediaOverridesV2(info.ParamOverride, info.ParameterPolicyModelName(), supportOnly)
+		if err != nil || !reflect.DeepEqual(planned, effective) {
+			return nil, service.ErrParameterPolicyConfiguration
+		}
+		pending.PolicyVersion, pending.PolicyRevision, pending.BodyStage = 2, policy.Release.Revision, "channel_prepared"
+	} else if info.ChannelOtherSettings.ParameterCapabilities != nil {
 		pending.MediaPolicy, err = common.Marshal(info.ChannelOtherSettings.ParameterCapabilities)
 		if err != nil {
 			return nil, err
@@ -59,6 +103,9 @@ func (a *TaskAdaptor) SubmitPendingTask(ctx context.Context, task *model.Task) (
 		return nil, fmt.Errorf("pending submission requires the Seedance SLS plugin")
 	}
 	pending := task.PrivateData.PendingSubmission
+	if pending == nil || pending.Stage == model.TaskSubmissionUpstream {
+		return nil, errors.New("invalid pending submission stage")
+	}
 	leaseID := pending.LeaseID
 	var payload map[string]any
 	if err := common.Unmarshal(pending.Body, &payload); err != nil {
@@ -83,6 +130,54 @@ func (a *TaskAdaptor) SubmitPendingTask(ctx context.Context, task *model.Task) (
 	}
 	if err := service.RejectAssetReferences(payload); err != nil {
 		return nil, err
+	}
+	switch pending.PolicyVersion {
+	case 2:
+		if pending.BodyStage != "channel_prepared" || len(pending.MediaPolicy) != 0 {
+			return nil, service.ErrParameterPolicyConfiguration
+		}
+		release, err := model.GetParameterPolicyRevision(pending.PolicyRevision)
+		if err != nil || release.UserID != 0 && release.UserID != task.UserId ||
+			release.Model.Model != info.OriginModelName && release.Model.Model != hostreasoning.BaseModelName(info.OriginModelName) {
+			return nil, service.ErrParameterPolicyConfiguration
+		}
+		channel, ok := release.Channels[task.ChannelId]
+		if !ok || hostreasoning.BaseModelName(channel.UpstreamModel) != hostreasoning.BaseModelName(info.UpstreamModelName) {
+			return nil, service.ErrParameterPolicyConfiguration
+		}
+		info.ChannelOtherSettings.PolicyVersion = 2
+		info.ParameterMediaSupportOnly = release.SupportOnlyMedia()
+		info.ChannelOtherSettings.ParameterCapabilities = channel.ParameterCapabilities
+		info.ParameterPolicyUpstream = hostreasoning.BaseModelName(channel.UpstreamModel)
+		info.UsingGroup = task.Group
+		if task.PrivateData.BillingContext != nil {
+			info.TieredBillingSnapshot = task.PrivateData.BillingContext.TieredSnapshot
+		}
+		_, media, err := relaycommon.SplitDeferredMediaOverridesV2(channel.ParamOverride, info.ParameterPolicyModelName(), info.ParameterMediaSupportOnly)
+		if err != nil {
+			return nil, service.ErrParameterPolicyConfiguration
+		}
+		// Keep the archived, model-scoped delivery available to the final
+		// wire check after SLS has normalized its media. Never replay the
+		// scalar operations already applied before the receipt was created.
+		info.ParamOverride = media
+		transform := service.NewParameterMediaTransformer(c, info)
+		if len(media) > 0 {
+			data, err := relaycommon.ApplyParamOverrideV2(pending.Body, media, info, true, transform)
+			if err != nil {
+				return nil, service.ErrParameterPolicyConfiguration
+			}
+			payload = nil
+			if err := common.Unmarshal(data, &payload); err != nil {
+				return nil, err
+			}
+		}
+	case 0, 1:
+		if pending.PolicyRevision != "" || pending.BodyStage != "" {
+			return nil, service.ErrParameterPolicyConfiguration
+		}
+	default:
+		return nil, service.ErrParameterPolicyConfiguration
 	}
 	if len(pending.MediaPolicy) > 0 {
 		var policy kitdto.ParameterCapabilityConfig
@@ -129,6 +224,11 @@ func (a *TaskAdaptor) SubmitPendingTask(ctx context.Context, task *model.Task) (
 	body, err := common.Marshal(payload)
 	if err != nil {
 		return nil, err
+	}
+	if pending.PolicyVersion == 2 {
+		if err := info.CheckChannelPolicyResultV2(pending.Body, body); err != nil {
+			return nil, err
+		}
 	}
 	// This barrier precedes the billable POST. A crash or ambiguous transport
 	// outcome after it must never trigger an automatic duplicate submission.

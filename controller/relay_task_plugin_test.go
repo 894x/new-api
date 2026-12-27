@@ -715,10 +715,102 @@ func TestExecuteTaskSubmissionRefundsWhenFinalReserveFails(t *testing.T) {
 	assert.False(t, c.Writer.Written())
 }
 
+func TestParameterPolicyMediaRetryDatabase(t *testing.T) {
+	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Channel{}, &model.Task{}, &model.Option{})
+	previousDB, previousType := model.DB, common.MainDatabaseType()
+	model.DB = db
+	common.SetMainDatabaseType(dialect)
+	t.Cleanup(func() {
+		model.DB = previousDB
+		common.SetMainDatabaseType(previousType)
+	})
+	const name = "policy-video"
+	user := model.User{Username: "media-user", Group: "default"}
+	channel := model.Channel{Key: "private-provider-key", Name: "provider", Status: common.ChannelStatusEnabled}
+	require.NoError(t, db.Create(&user).Error)
+	require.NoError(t, db.Create(&channel).Error)
+	require.NoError(t, db.Create(&model.Ability{Group: "default", Model: name, ChannelId: channel.Id, Enabled: true}).Error)
+	sources, err := model.InspectParameterPolicySources(name, user.Id)
+	require.NoError(t, err)
+	draft := model.ParameterPolicyRelease{
+		SourceDigest: sources.SourceDigest, UserID: user.Id,
+		Model: model.ModelRequestPolicy{PolicyVersion: 2, Model: name,
+			ParameterCapabilities: &kitdto.ParameterCapabilityConfig{Defaults: map[string]kitdto.ParameterCapability{
+				"prompt": {AllowedValues: []string{"start"}},
+			}},
+			ParamOverride: map[string]any{"operations": []any{map[string]any{"mode": "append", "path": "prompt", "value": "!"}}},
+		},
+		Channels: map[int]model.ChannelParameterPolicy{channel.Id: {PolicyVersion: 2, UpstreamModel: name}},
+	}
+	release, err := model.PublishParameterPolicy(draft, "")
+	require.NoError(t, err)
+	const input = `{"model":"policy-video","prompt":"start"}`
+	c := taskSubmissionTestContext()
+	common.SetContextKey(c, constant.ContextKeyUserId, user.Id)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(input))
+	c.Request.Header.Set("Content-Type", gin.MIMEJSON)
+	c.Request.Header.Set("Authorization", "Bearer private-client-key")
+	c.Request.Header.Set("Idempotency-Key", "submit-1")
+	policy, err := service.StartParameterPolicy(c, release, name, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, policy.BindSelected(c, "default", &channel, name))
+	task := &model.Task{
+		TaskID: "policy-task", ChannelId: channel.Id, Group: "default", UserId: user.Id,
+		Properties: model.Properties{OriginModelName: name},
+	}
+	p := &service.RetryParam{Ctx: c, ModelName: name, AttemptIndex: 1, MediaRetry: &model.MediaRetryPolicy{Kind: "video", MaxRetries: 3, OnFailure: true}}
+	p.MarkAttempted(channel.Id)
+	service.AppendUsedChannel(c, channel.Id)
+	task.PrivateData.MediaRetry = mediaRetrySnapshot(c, p, task)
+	require.NotNil(t, task.PrivateData.MediaRetry)
+	require.NoError(t, db.Create(task).Error)
+	policy.Close(c)
+	common.CleanupBodyStorage(c)
+	_, err = model.RollbackParameterPolicy(name, user.Id, release.Revision)
+	require.NoError(t, err)
+	var stored model.Task
+	require.NoError(t, db.First(&stored, task.ID).Error)
+	state := stored.PrivateData.MediaRetry
+	require.NotNil(t, state)
+	assert.Equal(t, 2, state.Attempts(), "same-channel retries still consume budget")
+	assert.Equal(t, "submit-1", state.IdempotencyKey)
+	assert.JSONEq(t, `{"model":"policy-video","prompt":"start!"}`, string(state.Body))
+	encoded, err := common.Marshal(state)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), "private-client-key")
+	assert.NotContains(t, string(encoded), "private-provider-key")
+	replay := taskSubmissionTestContext()
+	common.SetContextKey(replay, constant.ContextKeyUserId, user.Id)
+	replay.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", bytes.NewReader(state.Body))
+	replay.Request.Header.Set("Content-Type", state.ContentType)
+	defer common.CleanupBodyStorage(replay)
+	restored, err := service.RestoreMediaRetryPolicy(replay, &stored)
+	require.NoError(t, err)
+	require.NotNil(t, restored)
+	assert.Equal(t, int64(len(input)), restored.OriginalSize)
+	assert.Equal(t, release.Revision, restored.Release.Revision)
+	group, err := restored.Group(replay, "default")
+	require.NoError(t, err)
+	assert.JSONEq(t, string(state.Body), string(group.SelectionBody))
+	_, err = restored.Group(replay, "other")
+	assert.ErrorIs(t, err, service.ErrParameterPolicyConfiguration)
+	restored.Close(replay)
+	state.PolicyRevision = "missing"
+	_, err = service.RestoreMediaRetryPolicy(replay, &stored)
+	assert.ErrorIs(t, err, service.ErrParameterPolicyConfiguration)
+	state.PolicyVersion = 0
+	_, err = service.RestoreMediaRetryPolicy(replay, &stored)
+	assert.ErrorIs(t, err, service.ErrParameterPolicyConfiguration, "incomplete V2 state never falls back to V1")
+	stored.PrivateData.MediaRetry = &model.TaskMediaRetry{Body: []byte(input)}
+	restored, err = service.RestoreMediaRetryPolicy(replay, &stored)
+	require.NoError(t, err)
+	assert.Nil(t, restored)
+}
+
 // Exercises the real SLS admission, media preparation, background dispatch, public
 // presenters and refund chain on every dialect supported by this fixture.
 func TestSLSDeferredSubmissionDatabase(t *testing.T) {
-	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Channel{}, &model.Task{}, &model.Log{},
+	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Channel{}, &model.Task{}, &model.Log{}, &model.Option{},
 		&model.BillingAdmissionReserveOperation{}, &model.BillingRefundOperation{}, &model.AuditLog{},
 		&model.ChannelModelOverride{}, &model.GrossProfitRollupState{}, &model.GrossProfitEvent{}, &model.GrossProfitBucket{})
 	require.NoError(t, model.MigrateGrossProfit(db))
@@ -805,7 +897,7 @@ func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 	})
 	var pngBytes bytes.Buffer
 	require.NoError(t, png.Encode(&pngBytes, image.NewRGBA(image.Rect(0, 0, 512, 512))))
-	for index, mode := range []string{"disconnect", "download failure", "invalid media", "restart during assets", "unknown submit", "concurrent poll", "disabled channel", "deleted channel", "upstream rejection", "transport failure", "timeout during assets", "timeout during upstream"} {
+	for index, mode := range []string{"policy rollback", "disconnect", "download failure", "invalid media", "restart during assets", "unknown submit", "concurrent poll", "disabled channel", "deleted channel", "upstream rejection", "transport failure", "timeout during assets", "timeout during upstream"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Cleanup(func() { constant.TaskTimeoutMinutes = 0 })
 			var downloads, submissions, queries atomic.Int32
@@ -832,6 +924,9 @@ func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 					if assert.NoError(t, common.DecodeJson(r.Body, &body)) {
 						assert.Equal(t, modelName, body["model"])
 						items := body["content"].([]any)
+						if mode == "policy rollback" {
+							assert.Equal(t, "animate!", items[1].(map[string]any)["text"], "the runner must not repeat the channel append")
+						}
 						source := items[0].(map[string]any)["image_url"].(map[string]any)["url"].(string)
 						const prefix = "http://media.example/v1/seedance-media/"
 						if assert.True(t, strings.HasPrefix(source, prefix), source) {
@@ -897,7 +992,29 @@ func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 			common.SetContextKey(c, constant.ContextKeyChannelKey, ch.Key)
 			common.SetContextKey(c, constant.ContextKeyChannelId, ch.Id)
 			common.SetContextKey(c, constant.ContextKeyChannelType, ch.Type)
-			if mode != "invalid media" {
+			var revision string
+			if mode == "policy rollback" {
+				sources, err := model.InspectParameterPolicySources(modelName, user.Id)
+				require.NoError(t, err)
+				override := map[string]any{"operations": []any{
+					map[string]any{"mode": "append", "path": "content.1.text", "value": "!"},
+					map[string]any{"mode": "convert_media", "path": "content.*.image_url", "kind": "image", "target": "base64"},
+				}}
+				release, err := model.PublishParameterPolicy(model.ParameterPolicyRelease{
+					SourceDigest: sources.SourceDigest, UserID: user.Id,
+					Model:    model.ModelRequestPolicy{PolicyVersion: 2, Model: modelName},
+					Channels: map[int]model.ChannelParameterPolicy{ch.Id: {PolicyVersion: 2, UpstreamModel: modelName, ParamOverride: override}},
+				}, "")
+				require.NoError(t, err)
+				revision = release.Revision
+				c.Request.Header.Set("Content-Type", gin.MIMEJSON)
+				policy, err := service.StartParameterPolicy(c, release, modelName, nil, nil)
+				require.NoError(t, err)
+				defer common.CleanupBodyStorage(c)
+				defer policy.Close(c)
+				common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, kitdto.ChannelOtherSettings{PolicyVersion: 2})
+				common.SetContextKey(c, constant.ContextKeyChannelParamOverride, override)
+			} else if mode != "invalid media" {
 				common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, kitdto.ChannelOtherSettings{
 					ParameterCapabilities: &kitdto.ParameterCapabilityConfig{Defaults: map[string]kitdto.ParameterCapability{
 						"content.*.image_url": {Transform: "image_url_to_base64"},
@@ -917,6 +1034,13 @@ func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 			var stored model.Task
 			require.NoError(t, db.First(&stored, outcome.Task.ID).Error)
 			require.NotNil(t, stored.PrivateData.PendingSubmission)
+			if mode == "policy rollback" {
+				assert.Equal(t, revision, stored.PrivateData.PendingSubmission.PolicyRevision)
+				assert.Contains(t, string(stored.PrivateData.PendingSubmission.Body), "animate!")
+				_, err := model.RollbackParameterPolicy(modelName, user.Id, revision)
+				require.NoError(t, err)
+				assert.Nil(t, model.GetParameterPolicyRelease(modelName, user.Id))
+			}
 			assert.Empty(t, stored.PrivateData.UpstreamTaskID)
 			assert.Equal(t, model.TaskChargeStateCharged, stored.PrivateData.BillingContext.ChargeState)
 			assert.True(t, *stored.BillingReady)

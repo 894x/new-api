@@ -23,34 +23,40 @@ type PolicyDecision struct {
 }
 
 type PolicyEvent struct {
-	Attempt     int                        `json:"attempt"`
-	ChannelID   int                        `json:"channel_id,omitempty"`
-	Group       string                     `json:"group,omitempty"`
-	Rule        string                     `json:"rule,omitempty"`
-	Status      int                        `json:"status,omitempty"`
-	ErrorCode   string                     `json:"error_code,omitempty"`
-	ErrorSource string                     `json:"error_source,omitempty"`
-	ElapsedMS   int64                      `json:"elapsed_ms"`
-	Decision    PolicyDecision             `json:"decision"`
-	Health      string                     `json:"health,omitempty"`
-	EarlyChunk  *ChatEarlyChunkObservation `json:"early_chunk,omitempty"`
+	PolicyVersion int                        `json:"policy_version,omitempty"`
+	Stage         string                     `json:"stage,omitempty"`
+	Parameter     string                     `json:"parameter,omitempty"`
+	Operations    []string                   `json:"operations,omitempty"`
+	Dispatched    *bool                      `json:"dispatched,omitempty"`
+	Attempt       int                        `json:"attempt"`
+	ChannelID     int                        `json:"channel_id,omitempty"`
+	Group         string                     `json:"group,omitempty"`
+	Rule          string                     `json:"rule,omitempty"`
+	Status        int                        `json:"status,omitempty"`
+	ErrorCode     string                     `json:"error_code,omitempty"`
+	ErrorSource   string                     `json:"error_source,omitempty"`
+	ElapsedMS     int64                      `json:"elapsed_ms"`
+	Decision      PolicyDecision             `json:"decision"`
+	Health        string                     `json:"health,omitempty"`
+	EarlyChunk    *ChatEarlyChunkObservation `json:"early_chunk,omitempty"`
 }
 
 // RequestPolicyState records how one request was routed so administrators can
 // read the decision flow in the log details. Channel selection and the retry
 // decision stay in the relay flows; this state only records them.
 type RequestPolicyState struct {
-	FinalLogged       bool
-	StartedAt         time.Time
-	Attempts          int
-	SelectedGroup     string
-	SessionMode       string
-	SessionModeSource string
-	RuleName          string
-	Successful        bool
-	OutcomeRecorded   bool
-	mu                sync.Mutex
-	events            []PolicyEvent
+	FinalLogged         bool
+	StartedAt           time.Time
+	Attempts            int
+	SelectedGroup       string
+	SessionMode         string
+	SessionModeSource   string
+	RuleName            string
+	Successful          bool
+	OutcomeRecorded     bool
+	mu                  sync.Mutex
+	events              []PolicyEvent
+	parameterCandidates map[parameterPolicyCandidate]uint8
 }
 
 func RequestPolicy(c *gin.Context) *RequestPolicyState {
@@ -67,6 +73,12 @@ func RequestPolicy(c *gin.Context) *RequestPolicyState {
 }
 
 func (s *RequestPolicyState) AddEvent(event PolicyEvent) {
+	if event.Decision.Source == parameterPolicyEventSource {
+		event.PolicyVersion = 2
+		if event.Decision.Reason == "channel_parameter_policy" && event.Decision.Action == "exclude" {
+			parameterPolicyMetrics.localReselections.Add(1)
+		}
+	}
 	event.Attempt, event.ElapsedMS = s.Attempts, time.Since(s.StartedAt).Milliseconds()
 	if event.Group == "" {
 		event.Group = s.SelectedGroup

@@ -93,6 +93,9 @@ func (a *Adaptor) newMantleRequest(c *gin.Context, info *relaycommon.RelayInfo, 
 	if err != nil {
 		return nil, fmt.Errorf("marshal AWS Mantle request: %w", err)
 	}
+	if err := checkAWSRequestPolicy(info, body); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create AWS Mantle request: %w", err)

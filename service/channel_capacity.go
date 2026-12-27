@@ -44,7 +44,6 @@ type ChannelCapacityState struct {
 	blocked       map[int]struct{}
 	eligible      map[int]struct{}
 	retryAfter    time.Duration
-	selectedRetry int
 	selectedGroup string
 	PromptTokens  int64
 }
@@ -73,6 +72,9 @@ func ConfigureChannelModelCapacity(param *RetryParam, info *relaycommon.RelayInf
 			groups = GetRequestAutoGroups(param.Ctx, common.GetContextKeyString(param.Ctx, constant.ContextKeyUserGroup))
 		}
 		for _, group := range groups {
+			if policy := ParameterPolicy(param.Ctx); policy != nil && policy.selected != nil && group != policy.selected.Group {
+				continue
+			}
 			filters, err := param.SelectionFilters(group)
 			if err != nil {
 				return false, err
@@ -100,13 +102,14 @@ func ConfigureChannelModelCapacity(param *RetryParam, info *relaycommon.RelayInf
 }
 
 func (p *RetryParam) RecordCapacitySelection(group string, retry int) {
+	p.selectedRetry = retry
 	if p.Capacity == nil {
 		return
 	}
 	// Local validation can fail before the next admission. Its cleanup must
 	// never release the previous dispatched attempt.
 	p.Capacity.reservation = nil
-	p.Capacity.selectedGroup, p.Capacity.selectedRetry = group, retry
+	p.Capacity.selectedGroup = group
 }
 
 // A local denial restores the selected group's cursor, including when normal
@@ -123,21 +126,41 @@ func (p *RetryParam) RetryAfterCapacityDenial() bool {
 		return false
 	}
 	// Capacity denials are local skips, not another upstream failure.
+	if !p.retryAfterLocalDenial(state.selectedGroup) {
+		return false
+	}
+	p.Ctx.Set(ginKeyChannelAffinitySkipRetry, false)
+	p.Ctx.Set(ginKeyChannelAffinityLogInfo, nil)
+	return true
+}
+
+// Local denials consume no dispatch. If this was a retry reserved for
+// the same channel, the preceding dispatch still owes a fallback step,
+// just as when that channel becomes unavailable before selection.
+func (p *RetryParam) retryAfterLocalDenial(selectedGroup string) bool {
+	if p.channelRetry.used > 0 && ParameterPolicy(p.Ctx) != nil {
+		p.advanceRoute()
+		if !p.WithinRetryLimit() {
+			return false
+		}
+		p.ResetRetryNextTry()
+		return true
+	}
+	// A new candidate was never sent. Restore its current cursor even
+	// when auto routing already queued a group switch.
 	p.channelRetry = channelRetry{}
-	p.SetRetry(state.selectedRetry)
+	p.SetRetry(p.selectedRetry)
 	p.ResetRetryNextTry()
 	if p.TokenGroup == "auto" {
 		groups := GetRequestAutoGroups(p.Ctx, common.GetContextKeyString(p.Ctx, constant.ContextKeyUserGroup))
 		for i, group := range groups {
-			if group == state.selectedGroup {
+			if group == selectedGroup {
 				common.SetContextKey(p.Ctx, constant.ContextKeyAutoGroupIndex, i)
 				common.SetContextKey(p.Ctx, constant.ContextKeyAutoGroup, group)
 				break
 			}
 		}
 	}
-	p.Ctx.Set(ginKeyChannelAffinitySkipRetry, false)
-	p.Ctx.Set(ginKeyChannelAffinityLogInfo, nil)
 	return true
 }
 

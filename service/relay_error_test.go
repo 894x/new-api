@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -323,4 +324,76 @@ func TestRequestPolicyEventsReachLogAdminInfo(t *testing.T) {
 	other := model.NewLogOther()
 	AppendRelayLogAdminInfo(untouched, nil, other)
 	assert.NotContains(t, other.Snapshot()["admin_info"], "request_policy", "requests without decisions do not carry an empty record")
+}
+
+func TestParameterPolicyV2ObservationsArePrivateAndCountLogicalDecisions(t *testing.T) {
+	const payload = `{"model":"policy-observation","temperature":0.9,"prompt":"sensitive-prompt"}`
+	release := &model.ParameterPolicyRelease{
+		Revision: "test-revision",
+		Model:    model.ModelRequestPolicy{Model: "policy-observation", PolicyVersion: 2, ParamOverride: map[string]any{"temperature": 1}},
+		Channels: map[int]model.ChannelParameterPolicy{9: {PolicyVersion: 2, UpstreamModel: "upstream"}},
+	}
+	for _, simulation := range []bool{true, false} {
+		before := GetParameterPolicyMetrics()
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(payload))
+		c.Request.Header.Set("Content-Type", gin.MIMEJSON)
+		common.SetContextKey(c, constant.ContextKeyChannelId, 9)
+		common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, kitdto.ChannelOtherSettings{PolicyVersion: 2})
+		common.SetContextKey(c, constant.ContextKeyChannelParamOverride, map[string]any{"private_field": "sensitive-override"})
+		policy, err := startParameterPolicy(c, release, release.Model.Model, []byte(payload), nil, simulation)
+		require.NoError(t, err)
+		snapshot, err := policy.Group(c.Copy(), "default")
+		require.NoError(t, err)
+		again, err := policy.Group(c, "default")
+		require.NoError(t, err)
+		require.Same(t, snapshot, again)
+		if simulation {
+			assert.Nil(t, observeParameterPolicyExclusion(c, "default"))
+			assert.Nil(t, compareParameterPolicySelection(c, "default"))
+			RecordParameterPolicyBillingFailure(c)
+			assert.Equal(t, before, GetParameterPolicyMetrics())
+			policy.Close(c)
+			common.CleanupBodyStorage(c)
+			continue
+		}
+		candidate := &model.Channel{Id: 9}
+		legacy := &kitdto.ParameterCapabilityConfig{Defaults: map[string]kitdto.ParameterCapability{
+			"temperature": {Max: new(0.1), ParticipateInSelection: new(true)},
+		}}
+		for range 2 {
+			compareParameterPolicySelection(c, "default")(candidate, legacy, true)
+			observeParameterPolicyExclusion(c, "default")(12, "sensitive-diagnostic")
+		}
+		info := &relaycommon.RelayInfo{UsingGroup: "default"}
+		info.InitChannelMeta(c)
+		_, err = relaycommon.ApplyRequestPoliciesWithRelayInfo(snapshot.SelectionBody, info)
+		require.NoError(t, err)
+		info.MarkAttemptUpstreamStarted()
+		info.MarkAttemptUpstreamStarted()
+		other := model.NewLogOther()
+		AppendRelayLogAdminInfo(c, info, other)
+		appendParamOverrideInfo(info, other)
+		log := other.Snapshot()
+		assert.NotContains(t, log, "po")
+		admin := log["admin_info"].(map[string]any)
+		assert.Equal(t, 2, admin["parameter_policy_version"])
+		assert.Equal(t, "test-revision", admin["parameter_policy_revision"])
+		data, err := common.Marshal(log)
+		require.NoError(t, err)
+		assert.NotContains(t, string(data), "sensitive-")
+		assert.NotContains(t, string(data), "private_field")
+		assert.Contains(t, string(data), `"stage":"dispatch"`)
+		assert.Contains(t, string(data), `"dispatched":true`)
+		after := GetParameterPolicyMetrics()
+		assert.Equal(t, before.Requests+1, after.Requests)
+		assert.Equal(t, before.PublicEvaluations+1, after.PublicEvaluations)
+		assert.Equal(t, before.PublicRewrites+1, after.PublicRewrites)
+		assert.Equal(t, before.CandidateExclusions+1, after.CandidateExclusions)
+		assert.Equal(t, before.Compared+1, after.Compared)
+		assert.Equal(t, before.Differences+1, after.Differences)
+		assert.Equal(t, before.UpstreamDispatches+1, after.UpstreamDispatches)
+		policy.Close(c)
+		common.CleanupBodyStorage(c)
+	}
 }

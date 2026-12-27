@@ -74,7 +74,9 @@ func applySystemPromptIfNeeded(c *gin.Context, info *relaycommon.RelayInfo, requ
 
 func textRequestViaResponses(c *gin.Context, info *relaycommon.RelayInfo, adaptor channel.Adaptor, request any) (*dto.Usage, *types.NewAPIError) {
 	paramOverrideApplied := false
-	if chatRequest, ok := request.(*dto.GeneralOpenAIRequest); ok {
+	// V2 has already applied the public policy to the original Chat request.
+	// Only the fully converted Responses request may run channel operations.
+	if chatRequest, ok := request.(*dto.GeneralOpenAIRequest); ok && !info.UsesParameterPolicyV2() {
 		chatJSON, err := common.Marshal(chatRequest)
 		if err != nil {
 			return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
@@ -141,7 +143,7 @@ func relayResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo, adaptor 
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 	}
-	if !paramOverrideApplied {
+	if !paramOverrideApplied || info.UsesParameterPolicyV2() {
 		jsonData, err = relaycommon.ApplyRequestPoliciesWithRelayInfo(jsonData, info, service.NewParameterMediaTransformer(c, info))
 	} else if info.HasUserParameterCapabilities {
 		jsonData, err = relaycommon.ApplyFinalRequestCapabilities(jsonData, info, service.NewParameterMediaTransformer(c, info))

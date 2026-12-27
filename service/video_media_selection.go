@@ -6,11 +6,14 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayparam"
+	hostreasoning "github.com/QuantumNous/new-api/setting/reasoning"
 	"github.com/tidwall/gjson"
 )
 
-// Requests with video fields must compare delivery tiers before using affinity.
+// Legacy revisions compare video delivery tiers before using affinity.
 func RequestHasVideoMedia(body []byte) bool {
 	if bytes.Contains(body, []byte(`"video_url"`)) {
 		return true
@@ -33,6 +36,11 @@ func RequestHasVideoMedia(body []byte) bool {
 // Media comparisons run outside the model cache lock. Only Inspect may perform
 // metadata I/O, once per source per request; no candidate triggers conversion.
 func filterVideoMediaChannels(param *RetryParam, group string) (*RetryParam, bool, error) {
+	if policy := ParameterPolicy(param.Ctx); policy != nil && policy.Release.SupportOnlyMedia() {
+		// Presence is checked by the ordinary channel filter. Do not even
+		// inspect a URL or run a conversion plan for an unselected channel.
+		return param, false, nil
+	}
 	if !RequestHasVideoMedia(param.RequestBody) {
 		return param, false, nil
 	}
@@ -57,7 +65,17 @@ func filterVideoMediaChannels(param *RetryParam, group string) (*RetryParam, boo
 		if err != nil {
 			return nil, false, err
 		}
-		capabilities := model.EffectiveParameterCapabilities(param.ModelName, upstreamModel, channel.GetOtherSettings().ParameterCapabilities, filters.UserCapabilities)
+		var capabilities *dto.ParameterCapabilityConfig
+		if filters.ParameterRelease != nil {
+			channelPolicy := filters.ParameterRelease.Channels[candidate.ChannelId]
+			upstreamModel = hostreasoning.BaseModelName(upstreamModel)
+			capabilities, err = relaycommon.MediaDeliveryConfigV2(channelPolicy.ParameterCapabilities, upstreamModel, channelPolicy.ParamOverride)
+			if err != nil {
+				return nil, false, ErrParameterPolicyConfiguration
+			}
+		} else {
+			capabilities = model.EffectiveParameterCapabilities(param.ModelName, upstreamModel, channel.GetOtherSettings().ParameterCapabilities, filters.UserCapabilities)
+		}
 		plans, tier, err := relayparam.PlanMediaDelivery(param.RequestBody, capabilities, upstreamModel, processor, true)
 		if err != nil {
 			configured = true

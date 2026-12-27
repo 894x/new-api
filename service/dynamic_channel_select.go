@@ -92,6 +92,14 @@ func (p *RetryParam) channelRecovering(group string, channelID int) (bool, error
 }
 
 func getSatisfiedChannelForRoute(param *RetryParam, group string, retry int) (*model.Channel, bool, error) {
+	if policy := ParameterPolicy(param.Ctx); policy != nil {
+		s, err := policy.Group(param.Ctx, group)
+		if err != nil {
+			return nil, false, err
+		}
+		param.RequestBody, param.RequestBodySize = s.SelectionBody, &policy.OriginalSize
+		param.DynamicRoutingEligible = s.DynamicRoutingEligible
+	}
 	userRouting, err := param.UserChannelRoutingForGroup(group)
 	if err != nil {
 		return nil, false, err

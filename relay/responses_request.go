@@ -23,7 +23,16 @@ import (
 // passthrough bodies remain owned by the incoming request's BodyStorage.
 // The returned adaptor retains route/conversion state for DoRequest/DoResponse.
 func PrepareResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo, req *dto.OpenAIResponsesRequest) (relaychannel.Adaptor, common.ReplayableBody, io.Closer, *types.NewAPIError) {
+	return prepareResponsesRequest(c, info, req, false)
+}
+
+func prepareResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo, req *dto.OpenAIResponsesRequest, websocket bool) (relaychannel.Adaptor, common.ReplayableBody, io.Closer, *types.NewAPIError) {
 	info.InitChannelMeta(c)
+	if websocket && info.UsesParameterPolicyV2() {
+		// Only the response.create envelope has the definitive stream identity
+		// and field set. The WebSocket sender checks that envelope once.
+		info.DeferParameterValidation = true
+	}
 	if info.RelayMode == relayconstant.RelayModeResponsesCompact &&
 		!common.SupportsResponsesCompact(info.ChannelType, info.ApiType) {
 		return nil, nil, nil, types.NewErrorWithStatusCode(
@@ -44,7 +53,7 @@ func PrepareResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo, req *d
 	if err := helper.ApplyReasoningModelSuffix(c, info, request); err != nil {
 		return nil, nil, nil, newConvertRequestFailedError(c, info, err)
 	}
-	if err := relaycommon.CheckMediaTransformPassThrough(info); err != nil {
+	if err := checkPassThroughPolicy(c, info); err != nil {
 		return nil, nil, nil, newAPIErrorFromRequestPolicy(err)
 	}
 
@@ -54,7 +63,11 @@ func PrepareResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo, req *d
 	}
 	adaptor.Init(info)
 	passThroughEnabled := model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled
-	if passThroughEnabled && !relaychannel.IsChatCompletionsOnly(adaptor) {
+	chatCompletionsOnly := relaychannel.IsChatCompletionsOnly(adaptor)
+	if passThroughEnabled && chatCompletionsOnly && info.UsesParameterPolicyV2() {
+		return nil, nil, nil, incompatiblePassThroughPolicy(info)
+	}
+	if passThroughEnabled && !chatCompletionsOnly {
 		storage, err := common.GetBodyStorage(c)
 		if err != nil {
 			return nil, nil, nil, types.NewError(err, types.ErrorCodeReadRequestBodyFailed, types.ErrOptionWithSkipRetry())
@@ -81,7 +94,7 @@ func PrepareResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo, req *d
 		return nil, nil, nil, newAPIErrorFromRequestPolicy(err)
 	}
 
-	if common.DebugEnabled && !info.HasMediaTransforms() {
+	if info.ShouldLogRequestBody() {
 		logger.LogDebug(c, "requestBody: %s", jsonData)
 	}
 	body, closer, err := relaycommon.NewOutboundJSONBody(jsonData)

@@ -617,6 +617,107 @@ func assertResponsesWSAccounting(t *testing.T, fixture *responsesWSBillingTest, 
 	assert.Equal(t, charged, fixture.user.UsedQuota)
 }
 
+func TestResponsesWebSocketV2ChecksEveryCreateAndPinsOnlyTheConnection(t *testing.T) {
+	previousRetries := common.RetryTimes
+	common.RetryTimes = 0
+	t.Cleanup(func() { common.RetryTimes = previousRetries })
+	received := make(chan map[string]any, 6)
+	fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.001)) * (param("service_tier") == "priority" ? 2 : 1)`, func(ws *websocket.Conn, r *http.Request) {
+		for i := 1; ; i++ {
+			_, payload, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			var event map[string]any
+			if !assert.NoError(t, common.Unmarshal(payload, &event)) {
+				return
+			}
+			received <- event
+			terminal := fmt.Sprintf(`{"type":"response.completed","response":{"id":"v2_%d","status":"completed","usage":{"input_tokens":3,"output_tokens":1,"total_tokens":4}}}`, i)
+			if !assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(terminal))) {
+				return
+			}
+		}
+	})
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}))
+	// The first candidate is incompatible only after conversion. With an
+	// upstream retry budget of zero it still must not consume the actual dial.
+	rejected := &model.Channel{Name: "incompatible", Key: "unused", Status: common.ChannelStatusEnabled,
+		Type: constant.ChannelTypeOpenAI, Group: "default", Models: "ws-billing", BaseURL: fixture.channel.BaseURL}
+	rejected.SetSetting(dto.ChannelSettings{ResponsesWebSocketEnabled: true})
+	require.NoError(t, model.DB.Create(rejected).Error)
+	require.NoError(t, model.DB.Create(&model.Ability{ChannelId: rejected.Id, Model: "ws-billing", Group: "default", Enabled: true, Priority: new(int64(100))}).Error)
+	t.Cleanup(func() {
+		require.NoError(t, model.DB.Where("channel_id = ?", rejected.Id).Delete(&model.Ability{}).Error)
+		require.NoError(t, model.DB.Delete(rejected).Error)
+	})
+	sources, err := model.InspectParameterPolicySources("ws-billing", fixture.user.Id)
+	require.NoError(t, err)
+	release := model.ParameterPolicyRelease{
+		SourceDigest: sources.SourceDigest, UserID: fixture.user.Id,
+		Model: model.ModelRequestPolicy{
+			Model: "ws-billing", PolicyVersion: 2,
+			ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{"temperature": {Max: new(1.5)}}},
+			ParamOverride:         map[string]any{"service_tier": "priority", "operations": []any{map[string]any{"mode": "append", "path": "instructions", "value": "-public"}}},
+		},
+		Channels: map[int]model.ChannelParameterPolicy{
+			rejected.Id: {PolicyVersion: 2, UpstreamModel: "ws-billing", ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{"input": {Supported: new(false)}}}},
+			fixture.channel.Id: {
+				PolicyVersion: 2, UpstreamModel: "gpt-4o",
+				ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+					"service_tier": {AllowedValues: []string{"priority"}, ParticipateInSelection: new(true)},
+					"instructions": {AllowedValues: []string{"base-public-channel"}, Required: new(true)},
+				}},
+				ParamOverride: map[string]any{"operations": []any{map[string]any{"mode": "append", "path": "instructions", "value": "-channel"}}},
+			},
+		},
+	}
+	active, err := model.PublishParameterPolicy(release, sources.ActiveRevision)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if current := model.GetParameterPolicyRelease("ws-billing", fixture.user.Id); current != nil && current.Revision == active.Revision {
+			_, _ = model.RollbackParameterPolicy("ws-billing", fixture.user.Id, current.Revision)
+		}
+	})
+	const valid = `{"type":"response.create","response":{"model":"ws-billing","instructions":"base","input":"hello","service_tier":"default","temperature":0}}`
+	for _, tc := range []struct {
+		body     string
+		rejected bool
+	}{
+		{valid, false},
+		{strings.Replace(valid, `"temperature":0`, `"temperature":2`, 1), true},
+		{strings.Replace(valid, `"temperature":0`, `"temperature":2,"temperature":0`, 1), true},
+		{strings.Replace(valid, `"base"`, `"wrong"`, 1), true},
+		{valid, false},
+	} {
+		require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(tc.body)))
+		event := readResponsesWSTestEvent(t, fixture.client)
+		if tc.rejected {
+			require.Equal(t, "error", event["type"], event)
+			assert.Equal(t, float64(http.StatusBadRequest), event["status"])
+			assert.Empty(t, received)
+			continue
+		}
+		require.Equal(t, "response.completed", event["type"], event)
+		require.Len(t, received, 1)
+		sent := <-received
+		assert.Equal(t, "base-public-channel", sent["instructions"])
+		assert.Equal(t, "priority", sent["service_tier"])
+		assert.Equal(t, "gpt-4o", sent["model"])
+	}
+	_, err = model.RollbackParameterPolicy("ws-billing", fixture.user.Id, active.Revision)
+	require.NoError(t, err)
+	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(valid)))
+	require.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
+	require.Len(t, received, 1)
+	legacy := <-received
+	assert.Equal(t, "base", legacy["instructions"])
+	assert.Equal(t, "default", legacy["service_tier"])
+	fixture.closeAndWait(t)
+	assert.Equal(t, int32(1), fixture.connections.Load())
+	assertResponsesWSAccounting(t, fixture, []int{1000, 1000, 500})
+}
+
 func TestResponsesWebSocketReusesConnectionAndSettlesEachRequest(t *testing.T) {
 	type upstreamRequest struct {
 		Authorization      string

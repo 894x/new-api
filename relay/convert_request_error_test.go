@@ -1,8 +1,10 @@
 package relay
 
 import (
+	"bytes"
 	"errors"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,6 +49,110 @@ func (s *imageReservation) ReserveForAdmission(quota int) error {
 func (*imageReservation) Settle(int) error    { return nil }
 func (*imageReservation) Refund(*gin.Context) {}
 func (*imageReservation) NeedsRefund() bool   { return false }
+
+func TestChannelPolicyV2RejectsIncompatibleProtocolPassthrough(t *testing.T) {
+	for _, protocol := range []string{"responses", "messages", "chat/completions"} {
+		t.Run(protocol, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			const body = `{"model":"test","input":"hi"}`
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/"+protocol, strings.NewReader(body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			t.Cleanup(func() { common.CleanupBodyStorage(c) })
+			common.SetContextKey(c, constant.ContextKeyOriginalModel, "test")
+			common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeXunfeiMaaS)
+			common.SetContextKey(c, constant.ContextKeyChannelSetting, dto.ChannelSettings{PassThroughBodyEnabled: true})
+			common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{PolicyVersion: 2})
+			common.SetContextKey(c, constant.ContextKeySelectionRequestBody, []byte(body))
+			info := &relaycommon.RelayInfo{OriginModelName: "test"}
+			var apiErr *types.NewAPIError
+			switch protocol {
+			case "responses":
+				req := &dto.OpenAIResponsesRequest{Model: "test", Input: []byte(`"hi"`)}
+				info = relaycommon.GenRelayInfoResponses(c, req)
+				_, _, _, apiErr = PrepareResponsesRequest(c, info, req)
+			case "messages":
+				info.Request = &dto.ClaudeRequest{Model: "test"}
+				apiErr = ClaudeHelper(c, info)
+			case "chat/completions":
+				common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeXunfei)
+				info.Request = &dto.GeneralOpenAIRequest{Model: "test"}
+				apiErr = TextHelper(c, info)
+			}
+			require.NotNil(t, apiErr)
+			assert.True(t, info.ParameterPolicyFailure)
+			assert.Equal(t, "channel_fixed", info.ParameterPolicyStage)
+			assert.False(t, info.UpstreamRequestStarted)
+		})
+	}
+}
+
+func TestImageChannelPolicyV2RebuildsMultipartBeforeSubmission(t *testing.T) {
+	service.InitHttpClient()
+	var payload bytes.Buffer
+	writer := multipart.NewWriter(&payload)
+	require.NoError(t, writer.WriteField("model", "gpt-image-1"))
+	require.NoError(t, writer.WriteField("prompt", "edit"))
+	require.NoError(t, writer.WriteField("style", "native"))
+	require.NoError(t, writer.WriteField("tags", "a"))
+	require.NoError(t, writer.WriteField("tags", "b"))
+	file, err := writer.CreateFormFile("image", "test.png")
+	require.NoError(t, err)
+	_, err = file.Write([]byte("opaque file bytes"))
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	received := make(chan bool, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received <- true
+		assert.NotEqual(t, writer.FormDataContentType(), r.Header.Get("Content-Type"))
+		if assert.NoError(t, r.ParseMultipartForm(1<<20)) {
+			assert.Equal(t, "native-v2", r.PostForm.Get("style"))
+			assert.Equal(t, []string{"a", "b"}, r.PostForm["tags"])
+			part, _, err := r.FormFile("image")
+			if assert.NoError(t, err) {
+				data, err := io.ReadAll(part)
+				_ = part.Close()
+				assert.NoError(t, err)
+				assert.Equal(t, "opaque file bytes", string(data))
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, `{"error":{"message":"retry fixture","type":"upstream_error"}}`)
+	}))
+	defer upstream.Close()
+	for _, path := range []string{"style", "image"} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", bytes.NewReader(payload.Bytes()))
+		c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+		t.Cleanup(func() { common.CleanupBodyStorage(c) })
+		common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
+		common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, upstream.URL)
+		common.SetContextKey(c, constant.ContextKeyOriginalModel, "gpt-image-1")
+		common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{PolicyVersion: 2, ParameterCapabilities: &dto.ParameterCapabilityConfig{
+			Defaults: map[string]dto.ParameterCapability{"image": {Required: new(true)}},
+		}})
+		common.SetContextKey(c, constant.ContextKeyChannelParamOverride, map[string]any{"operations": []any{
+			map[string]any{"mode": "append", "path": path, "value": "-v2"},
+		}})
+		req, err := helper.GetAndValidOpenAIImageRequest(c, relayconstant.RelayModeImagesEdits)
+		require.NoError(t, err)
+		info := &relaycommon.RelayInfo{
+			Request: req, OriginModelName: "gpt-image-1", RelayMode: relayconstant.RelayModeImagesEdits,
+			RequestURLPath: c.Request.URL.Path, Billing: &imageReservation{held: 20000, limit: 500000},
+			PriceData: hosttypes.PriceData{UsePrice: true, ModelPrice: 0.04, GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}},
+		}
+		apiErr := ImageHelper(c, info)
+		require.NotNil(t, apiErr)
+		if path == "style" {
+			require.Equal(t, http.StatusBadGateway, apiErr.StatusCode, apiErr.Error())
+			require.Len(t, received, 1)
+			<-received
+		} else {
+			assert.True(t, info.ParameterPolicyFailure)
+			assert.Empty(t, received, "a policy cannot rewrite an uploaded file")
+		}
+	}
+}
 
 func TestImageRequestReservesFinalQuantityBeforeUpstream(t *testing.T) {
 	service.InitHttpClient()

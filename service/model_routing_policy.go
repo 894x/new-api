@@ -6,6 +6,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayparam"
 	"github.com/gin-gonic/gin"
 )
@@ -15,6 +16,10 @@ var ErrGroupModelChannelDenied = errors.New("the user's group does not allow thi
 // SelectionFilters intersects user policy with channel constraints without
 // mutating either source. Each retry resolves the current policy again.
 func (p *RetryParam) SelectionFilters(group string) (model.ChannelSelectionFilters, error) {
+	filters, err := p.parameterFilters(group)
+	if err != nil {
+		return model.ChannelSelectionFilters{}, err
+	}
 	userRouting, err := p.UserChannelRoutingForGroup(group)
 	if err != nil {
 		return model.ChannelSelectionFilters{}, err
@@ -38,14 +43,54 @@ func (p *RetryParam) SelectionFilters(group string) (model.ChannelSelectionFilte
 			poolChannels[entry.ChannelID] = entry
 		}
 	}
+	filters.UserRoutingOverrides, filters.RoutingPoolChannels = userRouting, poolChannels
+	filters.Constraints, filters.AllowedChannelIds = GetChannelConstraints(p.Ctx).Filters, allowed
+	return filters, nil
+}
+
+func (p *RetryParam) parameterFilters(group string) (model.ChannelSelectionFilters, error) {
+	filters := model.ChannelSelectionFilters{RequestPath: p.RequestPath, RequestBody: p.RequestBody, RequestBodySize: p.RequestBodySize}
+	if policy := ParameterPolicy(p.Ctx); policy != nil {
+		s, err := policy.Group(p.Ctx, group)
+		if err != nil {
+			return filters, err
+		}
+		filters.ParameterRelease, filters.PublicBodyOverride = policy.Release, s.rewritesBody
+		filters.RequestBody, filters.RequestBodySize = s.SelectionBody, &policy.OriginalSize
+		filters.LocalExclusions = policy.excluded[group]
+		filters.ObserveExclusion = observeParameterPolicyExclusion(p.Ctx, group)
+		filters.CompareSelection = compareParameterPolicySelection(p.Ctx, group)
+		probe := *p
+		probe.RequestBody, probe.RequestBodySize = filters.RequestBody, filters.RequestBodySize
+		filters.ParameterChecker = probe.parameterCapabilityChecker()
+		return filters, nil
+	}
 	user := model.GetUserRequestPolicy(common.GetContextKeyInt(p.Ctx, constant.ContextKeyUserId), group, p.ModelName)
-	return model.ChannelSelectionFilters{
-		UserRoutingOverrides: userRouting, RoutingPoolChannels: poolChannels,
-		Constraints: GetChannelConstraints(p.Ctx).Filters, RequestPath: p.RequestPath,
-		RequestBody: p.RequestBody, RequestBodySize: p.RequestBodySize,
-		ParameterChecker: p.parameterCapabilityChecker(), UserCapabilities: user.ResolvedCapabilities(),
-		AllowedChannelIds: allowed,
-	}, nil
+	filters.UserCapabilities, filters.ParameterChecker = user.ResolvedCapabilities(), p.parameterCapabilityChecker()
+	return filters, nil
+}
+
+func (p *RetryParam) checkChannelParameters(group string, channel *model.Channel) error {
+	filters, err := p.parameterFilters(group)
+	if err != nil {
+		return err
+	}
+	var other dto.ChannelOtherSettings
+	if filters.ParameterRelease != nil {
+		if channel.OtherSettings != "" && common.UnmarshalJsonStr(channel.OtherSettings, &other) != nil {
+			return ErrParameterPolicyConfiguration
+		}
+	} else {
+		other = channel.GetOtherSettings()
+	}
+	ok, err := filters.SupportsParameters(channel, other.ParameterCapabilities, p.ModelName)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return model.ErrParameterCapabilityUnsupported
+	}
+	return nil
 }
 
 // Each middleware/controller RetryParam for this request shares the original
@@ -92,24 +137,27 @@ func ResolveSelectedChannelGroup(c *gin.Context, channelID int, modelName string
 	selectedGroup := common.GetContextKeyString(c, constant.ContextKeyAutoGroup)
 	param := &RetryParam{Ctx: c, ModelName: modelName}
 	if group != "auto" {
+		if !model.IsChannelEnabledForGroupModel(group, modelName, channelID) {
+			return "", ErrGroupModelChannelDenied
+		}
 		permitted, poolErr := param.ModelRoutingPoolAllows(group, channelID)
 		if poolErr != nil {
 			return "", poolErr
 		}
-		if permitted && model.IsChannelEnabledForGroupModel(group, modelName, channelID) {
+		if permitted {
 			return group, nil
 		}
 		return "", ErrGroupModelChannelDenied
 	}
 	for _, candidate := range GetRequestAutoGroups(c, userGroup) {
-		if selectedGroup != "" && candidate != selectedGroup {
+		if selectedGroup != "" && candidate != selectedGroup || !model.IsChannelEnabledForGroupModel(candidate, modelName, channelID) {
 			continue
 		}
 		permitted, err := param.ModelRoutingPoolAllows(candidate, channelID)
 		if err != nil {
 			return "", err
 		}
-		if permitted && model.IsChannelEnabledForGroupModel(candidate, modelName, channelID) {
+		if permitted {
 			return candidate, nil
 		}
 	}

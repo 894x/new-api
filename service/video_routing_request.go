@@ -18,6 +18,42 @@ import (
 
 const videoRequestKey = "video_routing_request"
 
+// NativeTaskEnvelope exposes routing and billing inputs while keeping the
+// complete provider payload for the native decoder. Rebuild it from the
+// normalized fields on a V2 rewrite so the two representations never diverge.
+func NativeTaskEnvelope(native map[string]any, format string) ([]byte, error) {
+	name, _ := native["model"].(string)
+	envelope := map[string]any{"model": name, "metadata": native}
+	prompt := ""
+	if format == constant.TaskResponseFormatAliVideo {
+		input, _ := native["input"].(map[string]any)
+		prompt, _ = input["prompt"].(string)
+		params, _ := native["parameters"].(map[string]any)
+		if duration, ok := params["duration"]; ok {
+			envelope["duration"] = duration
+		}
+		if size, ok := params["resolution"].(string); ok {
+			envelope["size"] = size
+		}
+	} else {
+		content, _ := native["content"].([]any)
+		for _, part := range content {
+			item, _ := part.(map[string]any)
+			if item["type"] == "text" {
+				prompt, _ = item["text"].(string)
+				if prompt != "" {
+					break
+				}
+			}
+		}
+		if duration, ok := native["duration"]; ok {
+			envelope["duration"] = duration
+		}
+	}
+	envelope["prompt"] = prompt
+	return common.Marshal(envelope)
+}
+
 var ErrConflictingVideoResolution = errors.New("conflicting video resolution parameters")
 
 // The original selection data survives provider-specific decoders and retries.

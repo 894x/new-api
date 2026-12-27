@@ -42,7 +42,7 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		return types.NewError(err, types.ErrorCodeChannelModelMappedError, types.ErrOptionWithSkipRetry())
 	}
 
-	if err := relaycommon.CheckMediaTransformPassThrough(info); err != nil {
+	if err := checkPassThroughPolicy(c, info); err != nil {
 		return newAPIErrorFromRequestPolicy(err)
 	}
 
@@ -88,6 +88,15 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 
 		switch converted := convertedRequest.(type) {
 		case *bytes.Buffer:
+			if info.UsesParameterPolicyV2() && (c.ContentType() == gin.MIMEMultipartPOSTForm || c.ContentType() == gin.MIMEPOSTForm) {
+				form, policyErr := prepareChannelFormV2(c, info, converted)
+				if policyErr != nil {
+					return policyErr
+				}
+				defer form.Close()
+				requestBody = common.NewReplayableBodyReader(form)
+				break
+			}
 			if err := info.CheckFixedRequestBody(converted.Bytes(), c.GetHeader("Content-Type")); err != nil {
 				return newAPIErrorFromRequestPolicy(err)
 			}
@@ -122,7 +131,7 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		if err != nil {
 			return types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		}
-		if common.DebugEnabled && !info.HasMediaTransforms() {
+		if info.ShouldLogRequestBody() {
 			logger.LogDebug(c, "image request body: %s", jsonData)
 		}
 		body, closer, err := relaycommon.NewOutboundJSONBody(jsonData)

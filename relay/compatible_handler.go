@@ -77,7 +77,7 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 		defer helper.ConfigureChatStreamUsage(c, includeUsage, info.UserSetting)()
 	}
 
-	if err := relaycommon.CheckMediaTransformPassThrough(info); err != nil {
+	if err := checkPassThroughPolicy(c, info); err != nil {
 		return newAPIErrorFromRequestPolicy(err)
 	}
 
@@ -109,11 +109,14 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 	var requestBody io.Reader
 
 	if passThroughGlobal || info.ChannelSetting.PassThroughBodyEnabled {
+		if _, needsConversion := adaptor.(relaychannel.FinalOutboundRequestPreparer); needsConversion && info.UsesParameterPolicyV2() {
+			return incompatiblePassThroughPolicy(info)
+		}
 		storage, err := common.GetBodyStorage(c)
 		if err != nil {
 			return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		}
-		if common.DebugEnabled {
+		if common.DebugEnabled && !info.UsesParameterPolicyV2() {
 			if debugBytes, bErr := storage.Bytes(); bErr == nil {
 				logger.LogDebug(c, "requestBody: %s", debugBytes)
 			}
@@ -152,10 +155,8 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 			return newAPIErrorFromRequestPolicy(err)
 		}
 
-		if common.DebugEnabled && !info.HasMediaTransforms() {
-
+		if info.ShouldLogRequestBody() {
 			logger.LogDebug(c, "text request body: %s", jsonData)
-
 		}
 
 		body, closer, err := relaycommon.NewOutboundJSONBody(jsonData)

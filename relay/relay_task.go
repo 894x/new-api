@@ -296,6 +296,11 @@ func ApplyOriginTaskAffinity(c *gin.Context, info *relaycommon.RelayInfo) *dto.T
 // 共享控制器编排负责未落库退款、最终额度预留、落库和结算。
 func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitResult, *dto.TaskError) {
 	info.InitChannelMeta(c)
+	if info.UsesParameterPolicyV2() && info.FundedTaskQuota == nil {
+		// A new group may have a different normalized body and therefore
+		// different billing predicates. A funded replay keeps its frozen probes.
+		info.BillingRequestInput = nil
+	}
 
 	// 1. 确定 platform → 创建适配器 → 验证请求
 	platform := constant.TaskPlatform(c.GetString("platform"))
@@ -343,7 +348,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	}
 	// Capture the client contract before channel policies.
 	// Persist only expression-referenced probes, not this full transient input.
-	if info.BillingRequestInput == nil && (info.IsModelMapped || billing_setting.GetBillingMode(info.OriginModelName) == billing_setting.BillingModeTieredExpr) {
+	if info.BillingRequestInput == nil && (info.IsModelMapped || billing_setting.GetBillingMode(info.OriginModelName) == billing_setting.BillingModeTieredExpr || info.UsesParameterPolicyV2() && info.TieredBillingSnapshot != nil) {
 		input, inputErr := helper.ResolveIncomingBillingExprRequestInput(c, info)
 		if inputErr != nil {
 			return nil, service.TaskErrorWrapperLocal(inputErr, "model_price_error", http.StatusBadRequest)
@@ -434,7 +439,9 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		if reuseTaskExpression {
 			exprStr, exists = frozenBilling.ExprString, true
 			quotaPerUnit = frozenBilling.QuotaPerUnit
-			frozenRequest = frozenBilling.RequestInput
+			if !info.UsesParameterPolicyV2() || info.FundedTaskQuota != nil {
+				frozenRequest = frozenBilling.RequestInput
+			}
 		}
 		provider, supported := adaptor.(channel.TaskUsageFactsProvider)
 		if exists && !hasGroupPrice && !reuseTaskExpression {
@@ -703,16 +710,28 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	}
 	requestBody, err := adaptor.BuildRequestBody(c, info)
 	if err != nil {
+		if info.UsesParameterPolicyV2() && info.ParameterPolicyFailure {
+			if _, incompatible := relaycommon.AsParameterCapabilityViolation(err); incompatible {
+				return nil, service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+			}
+			return nil, service.TaskErrorWrapperLocal(err, "channel_policy_failed", http.StatusInternalServerError)
+		}
 		return nil, service.TaskErrorWrapper(err, "build_request_failed", http.StatusInternalServerError, common.UpstreamAddresses(c)...)
 	}
 
 	// 9. 发送请求
 	resp, err := adaptor.DoRequest(c, info, requestBody)
 	if err != nil {
-		return nil, service.TaskErrorWrapper(err, "do_request_failed", http.StatusInternalServerError, common.UpstreamAddresses(c)...)
+		failure := service.TaskErrorWrapper(err, "do_request_failed", http.StatusInternalServerError, common.UpstreamAddresses(c)...)
+		// A transport error after dispatch is not proof that no task was
+		// accepted. Do not replay the billable POST on another V2 channel.
+		failure.NoRetry = info.UsesParameterPolicyV2() && info.UpstreamRequestStarted
+		return nil, failure
 	}
 	if resp == nil {
-		return nil, service.TaskErrorWrapperLocal(errors.New("upstream returned an empty response"), "fail_to_fetch_task", http.StatusBadGateway)
+		failure := service.TaskErrorWrapperLocal(errors.New("upstream returned an empty response"), "fail_to_fetch_task", http.StatusBadGateway)
+		failure.NoRetry = info.UsesParameterPolicyV2() && info.UpstreamRequestStarted
+		return nil, failure
 	}
 	defer resp.Body.Close()
 	// Any 2xx reaches the plugin parser; preserve provider-specific error
@@ -732,7 +751,9 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		return nil, taskErr
 	}
 	if parsed == nil {
-		return nil, service.TaskErrorWrapperLocal(errors.New("task adaptor returned an empty response"), "plugin_submit_response_invalid", http.StatusBadGateway)
+		failure := service.TaskErrorWrapperLocal(errors.New("task adaptor returned an empty response"), "plugin_submit_response_invalid", http.StatusBadGateway)
+		failure.NoRetry = info.UsesParameterPolicyV2()
+		return nil, failure
 	}
 
 	// 11. 提交后计费调整：让适配器根据上游实际返回调整 OtherRatios

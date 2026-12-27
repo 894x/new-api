@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
 )
@@ -78,14 +79,21 @@ type RetryParam struct {
 	AttemptedChannelIds map[int]struct{}
 	Retry               *int // fallback cursor within the routing group
 	AttemptIndex        int  // includes retries on the same channel
+	selectedRetry       int  // cursor before a prospective auto-group switch
 	resetNextTry        bool
 }
 
-func (p *RetryParam) MarkAttempted(channelID int) {
+// MarkAttempted reports whether this is a new entry. A local denial can
+// undo this attempt but must retain any earlier dispatch to the same channel.
+func (p *RetryParam) MarkAttempted(channelID int) bool {
+	if p.HasAttempted(channelID) {
+		return false
+	}
 	if p.AttemptedChannelIds == nil {
 		p.AttemptedChannelIds = make(map[int]struct{})
 	}
 	p.AttemptedChannelIds[channelID] = struct{}{}
+	return true
 }
 
 func (p *RetryParam) HasAttempted(channelID int) bool {
@@ -215,6 +223,9 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 
 		for i := startGroupIndex; i < len(autoGroups); i++ {
 			autoGroup := autoGroups[i]
+			if policy := ParameterPolicy(param.Ctx); policy != nil && param.AttemptIndex > 0 && !crossGroupRetry && policy.selected != nil && autoGroup != policy.selected.Group {
+				break
+			}
 			// Calculate priorityRetry for current group
 			// 计算当前分组的 priorityRetry
 			priorityRetry := param.GetRetry()
@@ -227,11 +238,15 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 
 			var allAttempted bool
 			channel, allAttempted, err = getSatisfiedChannelForRoute(param, autoGroup, priorityRetry)
-			if err != nil && !errors.Is(err, model.ErrParameterCapabilityUnsupported) {
-				return nil, autoGroup, err
-			}
-			if errors.Is(err, model.ErrParameterCapabilityUnsupported) {
+			switch {
+			case errors.Is(err, ErrGroupModelChannelDenied):
+				if lastSelectionErr == nil {
+					lastSelectionErr = err
+				}
+			case errors.Is(err, model.ErrParameterCapabilityUnsupported):
 				lastSelectionErr = err
+			case err != nil:
+				return nil, autoGroup, err
 			}
 			if channel == nil {
 				if allAttempted && !crossGroupRetry {
@@ -378,6 +393,25 @@ type ChannelSelectError struct {
 	NoAvailableChannel bool
 }
 
+// Routing may consult a video pool before it enumerates candidates. Preserve
+// the policy failure category regardless of which lookup triggered admission.
+func parameterSelectionError(err error) *ChannelSelectError {
+	if errors.Is(err, ErrGroupModelChannelDenied) {
+		return &ChannelSelectError{StatusCode: http.StatusForbidden, Message: "channel_excluded_by_routing_policy"}
+	}
+	if guard, ok := relaycommon.AsParamOverrideReturnError(err); ok {
+		apiErr := relaycommon.NewAPIErrorFromParamOverride(guard)
+		return &ChannelSelectError{StatusCode: apiErr.StatusCode, Code: apiErr.GetErrorCode(), Message: guard.Error()}
+	}
+	if errors.Is(err, ErrParameterPolicyConfiguration) {
+		return &ChannelSelectError{StatusCode: http.StatusInternalServerError, Message: ErrParameterPolicyConfiguration.Error()}
+	}
+	if errors.Is(err, model.ErrParameterCapabilityUnsupported) {
+		return &ChannelSelectError{StatusCode: http.StatusBadRequest, MessageID: i18n.MsgDistributorInvalidRequest, Params: map[string]any{"Error": model.ErrParameterCapabilityUnsupported.Error()}}
+	}
+	return nil
+}
+
 // SelectChannelForRequest resolves the channel for one attempt with the rules
 // shared by the HTTP distributor and the Responses WebSocket relay: a pinned
 // channel wins, then session affinity (first attempt only), then a random
@@ -389,6 +423,14 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 	pin, found, overridden := constraints.ResolvedPin()
 	boundID := common.GetContextKeyInt(c, constant.ContextKeyTokenBoundChannelId)
 	var userRouting map[int]model.UserChannelRoutingOverride
+	if policy := ParameterPolicy(c); policy != nil && !found && retry.TokenGroup != "auto" {
+		s, err := policy.Group(c, retry.TokenGroup)
+		if err != nil {
+			return nil, "", parameterSelectionError(err)
+		}
+		retry.RequestBody, retry.RequestBodySize = s.SelectionBody, &policy.OriginalSize
+		retry.DynamicRoutingEligible = s.DynamicRoutingEligible
+	}
 	if boundID > 0 {
 		if !found || pin.ChannelId != boundID || len(overridden) > 0 {
 			return nil, "", &ChannelSelectError{StatusCode: http.StatusForbidden, Message: "channel_binding_conflict"}
@@ -397,6 +439,9 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 		var err error
 		userRouting, err = retry.UserChannelRoutingForGroup(retry.TokenGroup)
 		if err != nil {
+			if failure := parameterSelectionError(err); failure != nil {
+				return nil, "", failure
+			}
 			return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "user_channel_routing_unavailable"}
 		}
 	}
@@ -427,13 +472,17 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 		}
 		selectedGroup, err := ResolveSelectedChannelGroup(c, channel.Id, modelName)
 		if err != nil {
+			if failure := parameterSelectionError(err); failure != nil {
+				return nil, "", failure
+			}
 			return nil, "", &ChannelSelectError{StatusCode: http.StatusForbidden, Message: "channel_excluded_by_routing_policy"}
 		}
-		user := model.GetUserRequestPolicy(common.GetContextKeyInt(c, constant.ContextKeyUserId), selectedGroup, modelName)
-		parametersSupported, capabilityErr := channel.SupportsSelectionRequestWithChecker(modelName, retry.parameterCapabilityChecker(), user.ResolvedCapabilities())
-		if capabilityErr != nil || !parametersSupported {
-			if capabilityErr == nil {
-				capabilityErr = model.ErrParameterCapabilityUnsupported
+		if capabilityErr := retry.checkChannelParameters(selectedGroup, channel); capabilityErr != nil {
+			if failure := parameterSelectionError(capabilityErr); failure != nil {
+				return nil, "", failure
+			}
+			if ParameterPolicy(c) != nil {
+				return nil, "", &ChannelSelectError{StatusCode: http.StatusBadRequest, Message: model.ErrParameterCapabilityUnsupported.Error()}
 			}
 			return nil, "", &ChannelSelectError{StatusCode: http.StatusBadRequest, MessageID: i18n.MsgDistributorInvalidRequest, Params: map[string]any{"Error": capabilityErr.Error()}}
 		}
@@ -471,70 +520,11 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 		}
 	}
 	if retry.AttemptIndex == 0 && retry.GetRetry() == 0 && !hasUserRouting {
-		preferDynamic := false
-		hasMediaPool := false
-		groups := []string{usingGroup}
-		if usingGroup == "auto" {
-			groups = GetRequestAutoGroups(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
-		}
-		for _, group := range groups {
-			strategy, err := retry.RoutingStrategy(group)
-			if err != nil {
-				return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "model_routing_pool_unavailable"}
-			}
-			if route, err := retry.videoRoute(group); err != nil {
-				return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "model_routing_pool_unavailable"}
-			} else if route != nil && route.Pool != nil {
-				hasMediaPool = true
-			}
-			if retry.isImageRequest() && strategy != nil && strategy.Mode == model.RoutingModeSmart {
-				hasMediaPool = true
-			}
-			if strategy.UsesDynamicRouting() {
-				preferDynamic = true
-			}
-			if strategy == nil && DynamicRoutingEnabled() {
-				preferDynamic = true
-			}
-		}
-		// Strict bindings must not be bypassed by dynamic routing. Best-effort
-		// affinity yields to smart routing and media pools.
-		if preferredChannelID, found := GetPreferredChannelByAffinity(c, modelName, usingGroup); found &&
-			(RequestPolicy(c).SessionMode == "strict" ||
-				(!hasMediaPool && !RequestHasVideoMedia(retry.RequestBody) && (!retry.DynamicRoutingEligible || !preferDynamic))) {
-			affinityUsable := false
-			preferred, err := model.CacheGetChannel(preferredChannelID)
-			affinitySatisfied := false
-			if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled {
-				affinitySatisfied, _ = model.ChannelSatisfiesFilters(preferred, modelName, constraints.Filters)
-			}
-			if affinitySatisfied {
-				selectGroup, err = ResolveSelectedChannelGroup(c, preferred.Id, modelName)
-				affinitySatisfied = err == nil
-			}
-			if affinitySatisfied {
-				user := model.GetUserRequestPolicy(common.GetContextKeyInt(c, constant.ContextKeyUserId), selectGroup, modelName)
-				parametersSupported, capabilityErr := preferred.SupportsSelectionRequestWithChecker(modelName, retry.parameterCapabilityChecker(), user.ResolvedCapabilities())
-				recovering, recoveryErr := retry.channelRecovering(selectGroup, preferred.Id)
-				affinitySatisfied = capabilityErr == nil && parametersSupported && recoveryErr == nil && !recovering
-				if retry.AllowedChannelIds != nil {
-					_, allowed := retry.AllowedChannelIds[preferred.Id]
-					affinitySatisfied = affinitySatisfied && allowed
-				}
-			}
-			if affinitySatisfied {
-				if usingGroup == "auto" {
-					common.SetContextKey(c, constant.ContextKeyAutoGroup, selectGroup)
-				}
-				channel = preferred
-				affinityUsable = true
-				MarkChannelAffinityUsed(c, selectGroup, preferred.Id)
-			}
-			if !affinityUsable && !ShouldKeepChannelAffinityOnChannelDisabled() {
-				ClearCurrentChannelAffinityCache(c)
-			}
-			if !affinityUsable && RequestPolicy(c).SessionMode == "strict" {
-				return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "strict_session_binding_unavailable"}
+		if id, hit := GetPreferredChannelByAffinity(c, modelName, usingGroup); hit {
+			var affinityErr *ChannelSelectError
+			channel, selectGroup, affinityErr = retry.selectAffinityChannel(id, modelName)
+			if affinityErr != nil {
+				return nil, "", affinityErr
 			}
 		}
 	}
@@ -543,6 +533,11 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 		var err error
 		channel, selectGroup, err = CacheGetRandomSatisfiedChannel(retry)
 		if err != nil {
+			if ParameterPolicy(c) != nil {
+				if failure := parameterSelectionError(err); failure != nil {
+					return nil, selectGroup, failure
+				}
+			}
 			if errors.Is(err, model.ErrParameterCapabilityUnsupported) {
 				return nil, selectGroup, &ChannelSelectError{StatusCode: http.StatusBadRequest, MessageID: i18n.MsgDistributorInvalidRequest, Params: map[string]any{"Error": err.Error()}}
 			}
@@ -573,6 +568,107 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 		return nil, selectGroup, &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "user_channel_routing_unavailable"}
 	}
 	return channel, selectGroup, nil
+}
+
+// selectAffinityChannel checks only the actual affinity hit. Probing every
+// auto group would execute public guards for unrelated groups and, on
+// historical revisions, could trigger unnecessary downloads.
+func (p *RetryParam) selectAffinityChannel(id int, modelName string) (*model.Channel, string, *ChannelSelectError) {
+	c := p.Ctx
+	strict := RequestPolicy(c).SessionMode == "strict"
+	preferred, err := model.CacheGetChannel(id)
+	eligible := err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled
+	if eligible {
+		eligible, _ = model.ChannelSatisfiesFilters(preferred, modelName, GetChannelConstraints(c).Filters)
+	}
+	if eligible && p.AllowedChannelIds != nil {
+		_, eligible = p.AllowedChannelIds[id]
+	}
+	var group string
+	if eligible {
+		group, err = ResolveSelectedChannelGroup(c, id, modelName)
+		eligible = err == nil
+	}
+	if eligible {
+		err = p.checkChannelParameters(group, preferred)
+		eligible = err == nil
+	}
+	if err != nil && !errors.Is(err, model.ErrParameterCapabilityUnsupported) && !errors.Is(err, ErrGroupModelChannelDenied) {
+		// An explicit public guard or a broken public configuration cannot
+		// be worked around by trying a different provider.
+		if failure := parameterSelectionError(err); failure != nil {
+			return nil, "", failure
+		}
+	}
+	if eligible && !strict {
+		usePool, err := p.routingOverridesAffinity(group)
+		if err != nil {
+			if failure := parameterSelectionError(err); failure != nil {
+				return nil, "", failure
+			}
+			return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "model_routing_pool_unavailable"}
+		}
+		if usePool {
+			// The affinity entry is valid. Leave it in place for future calls.
+			return nil, "", nil
+		}
+	}
+	if eligible {
+		recovering, err := p.channelRecovering(group, id)
+		eligible = err == nil && !recovering
+	}
+	if !eligible {
+		if !ShouldKeepChannelAffinityOnChannelDisabled() {
+			ClearCurrentChannelAffinityCache(c)
+		}
+		if strict {
+			return nil, "", &ChannelSelectError{StatusCode: http.StatusServiceUnavailable, Message: "strict_session_binding_unavailable"}
+		}
+		return nil, "", nil
+	}
+	if p.TokenGroup == "auto" {
+		common.SetContextKey(c, constant.ContextKeyAutoGroup, group)
+	}
+	MarkChannelAffinityUsed(c, group, id)
+	return preferred, group, nil
+}
+
+// Best-effort affinity yields to smart routing and legacy video delivery ranking.
+// V1 checks all token groups. V2 uses the preferred channel's authorized
+// group and its normalized request, just like ordinary candidate selection.
+func (p *RetryParam) routingOverridesAffinity(group string) (bool, error) {
+	groups := []string{group}
+	body, dynamicEligible := p.RequestBody, p.DynamicRoutingEligible
+	policy := ParameterPolicy(p.Ctx)
+	if policy != nil {
+		snapshot, err := policy.Group(p.Ctx, group)
+		if err != nil {
+			return false, err
+		}
+		body, dynamicEligible = snapshot.SelectionBody, snapshot.DynamicRoutingEligible
+	} else if p.TokenGroup == "auto" {
+		groups = GetRequestAutoGroups(p.Ctx, common.GetContextKeyString(p.Ctx, constant.ContextKeyUserGroup))
+	}
+	if (policy == nil || !policy.Release.SupportOnlyMedia()) && RequestHasVideoMedia(body) {
+		return true, nil
+	}
+	for _, candidate := range groups {
+		strategy, err := p.RoutingStrategy(candidate)
+		if err != nil {
+			return false, err
+		}
+		route, err := p.videoRoute(candidate)
+		if err != nil {
+			return false, err
+		}
+		if route != nil && route.Pool != nil || p.isImageRequest() && strategy != nil && strategy.Mode == model.RoutingModeSmart {
+			return true, nil
+		}
+		if dynamicEligible && (strategy.UsesDynamicRouting() || strategy == nil && DynamicRoutingEnabled()) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Origin-task pins report a fixed code so task polling can tell a retired

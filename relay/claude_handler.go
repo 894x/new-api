@@ -43,7 +43,7 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		return newConvertRequestFailedError(c, info, err)
 	}
 
-	if err := relaycommon.CheckMediaTransformPassThrough(info); err != nil {
+	if err := checkPassThroughPolicy(c, info); err != nil {
 		return newAPIErrorFromRequestPolicy(err)
 	}
 
@@ -94,6 +94,9 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 
 	var requestBody io.Reader
 	passThroughEnabled := model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled
+	if passThroughEnabled && chatCompletionsOnly && info.UsesParameterPolicyV2() {
+		return incompatiblePassThroughPolicy(info)
+	}
 	if passThroughEnabled && !chatCompletionsOnly {
 		storage, err := common.GetBodyStorage(c)
 		if err != nil {
@@ -122,10 +125,8 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 			return newAPIErrorFromRequestPolicy(err)
 		}
 
-		if common.DebugEnabled && !info.HasMediaTransforms() {
-
+		if info.ShouldLogRequestBody() {
 			logger.LogDebug(c, "requestBody: %s", jsonData)
-
 		}
 		body, closer, err := relaycommon.NewOutboundJSONBody(jsonData)
 		if err != nil {

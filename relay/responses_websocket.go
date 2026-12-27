@@ -3,6 +3,7 @@ package relay
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +30,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/relayparam"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	hostreasoning "github.com/QuantumNous/new-api/setting/reasoning"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -123,6 +125,8 @@ type responsesWSSession struct {
 	lockedKeyIndex  int
 	lockedContext   map[appconstant.ContextKey]any
 	lockedRoute     dto.AdvancedCustomRoute
+	lockedHeaders   [sha256.Size]byte
+	lockedPolicyV2  bool
 }
 
 func ResponsesWebSocketHelper(c *gin.Context, client *websocket.Conn, runner ResponsesWSRequestRunner) *types.NewAPIError {
@@ -222,6 +226,7 @@ func (s *responsesWSSession) runRequest(state *responsesWSCallState, message []b
 		s.clientWriteMu.Unlock()
 	}()
 	request := s.request.Clone(s.ctx)
+	rawEvent := message
 	if parseErr == nil {
 		// Middleware, billing and conversion must read the same normalized body,
 		// including clients that nest the model under a response envelope.
@@ -234,7 +239,7 @@ func (s *responsesWSSession) runRequest(state *responsesWSCallState, message []b
 		if parseErr != nil {
 			return newResponsesWSInvalidRequestError(parseErr)
 		}
-		callErr := s.runCall(c, state, create)
+		callErr := s.runCall(c, state, create, rawEvent)
 		upstreamURLs = common.UpstreamAddresses(c)
 		return callErr
 	})
@@ -243,12 +248,20 @@ func (s *responsesWSSession) runRequest(state *responsesWSCallState, message []b
 	}
 }
 
-func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState, create responsesWSCreateRequest) (apiErr *types.NewAPIError) {
+func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState, create responsesWSCreateRequest, rawEvent []byte) (apiErr *types.NewAPIError) {
 	policy := service.RequestPolicy(c)
 	modelName := create.Request.Model
 	started := time.Now()
 	var info *relaycommon.RelayInfo
+	var parameters *service.ParameterPolicyRequest
 	billingPrepared := false
+	// Keep the snapshot attached through settlement and capacity cleanup.
+	// The ordinary request middleware owns this create's original BodyStorage.
+	defer func() {
+		if parameters != nil {
+			parameters.Close(c)
+		}
+	}()
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			apiErr = types.NewError(fmt.Errorf("responses websocket call panic: %v", recovered), types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
@@ -283,12 +296,30 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	common.SetContextKey(c, appconstant.ContextKeySelectionRequestBody, create.Body)
 	bodySize := int64(len(create.Body))
 	common.SetContextKey(c, appconstant.ContextKeySelectionBodySize, bodySize)
+	if release := appmodel.GetParameterPolicyRelease(modelName, common.GetContextKeyInt(c, appconstant.ContextKeyUserId)); release != nil {
+		// The envelope decoder must not collapse duplicate fields before a V2
+		// policy can see them. Each new create pins its own release, even on
+		// a channel previously selected by the same physical connection.
+		if err := relayparam.ValidatePolicyJSON(rawEvent); err != nil {
+			return newResponsesWSInvalidRequestError(err)
+		}
+		var err error
+		parameters, err = service.StartParameterPolicy(c, release, modelName, create.Body, middleware.ValidatePolicyRequest)
+		if err != nil {
+			return newResponsesWSInvalidRequestError(err)
+		}
+	}
 	retry := &service.RetryParam{Ctx: c, TokenGroup: common.GetContextKeyString(c, appconstant.ContextKeyUsingGroup), ModelName: modelName,
 		RequestPath: c.Request.URL.Path, RequestBody: create.Body, RequestBodySize: &bodySize, Retry: common.GetPointer(0)}
 
 	if s.lockedChannelID != 0 {
 		if apiErr = s.restoreConnectionContext(c, modelName); apiErr != nil {
 			return apiErr
+		}
+		if parameters != nil {
+			if apiErr = create.bindPolicyRequest(c, retry); apiErr != nil {
+				return apiErr
+			}
 		}
 		info = relaycommon.GenRelayInfoResponses(c, &create.Request)
 		info.IsStream = true
@@ -305,20 +336,40 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 		if apiErr != nil {
 			return apiErr
 		}
+		if s.lockedPolicyV2 || info.UsesParameterPolicyV2() {
+			headers, err := common.Marshal(relaycommon.GetEffectiveHeaderOverride(info))
+			if err != nil || sha256.Sum256(headers) != s.lockedHeaders {
+				return types.NewErrorWithStatusCode(errors.New("upstream request headers changed; reconnect required"), types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+			}
+		}
+		if parameters != nil {
+			service.AppendUsedChannel(c, s.lockedChannelID)
+		}
 		info.MarkAttemptUpstreamStarted()
 		if err := s.writeTarget(websocket.TextMessage, payload); err != nil {
 			state.closeCode = websocket.CloseInternalServerErr
 			return types.NewError(err, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
 		}
 	} else {
+		var localFailure *types.NewAPIError
 		for ; retry.GetRetry() <= common.RetryTimes; retry.IncreaseRetry() {
 			var channel *appmodel.Channel
 			channel, apiErr = selectResponsesWSChannel(c, retry, apiErr)
 			if apiErr != nil {
+				if localFailure != nil && (apiErr.GetErrorCode() == types.ErrorCodeGetChannelFailed || apiErr.GetErrorCode() == types.ErrorCodeInvalidRequest) {
+					if info.LastError != nil {
+						return info.LastError
+					}
+					return localFailure
+				}
 				return apiErr
 			}
-			service.AppendUsedChannel(c, channel.Id)
-			retry.MarkAttempted(channel.Id)
+			if parameters == nil {
+				service.AppendUsedChannel(c, channel.Id)
+				retry.MarkAttempted(channel.Id)
+			} else if apiErr = create.bindPolicyRequest(c, retry); apiErr != nil {
+				return apiErr
+			}
 			if info == nil {
 				info = relaycommon.GenRelayInfoResponses(c, &create.Request)
 				info.IsStream = true
@@ -331,8 +382,26 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 					return apiErr
 				}
 			} else {
+				previousGroup := info.UsingGroup
 				info.PriceData.GroupRatioInfo = helper.HandleGroupRatio(c, info)
+				if parameters != nil {
+					// The DTO is decoded afresh for every attempt. Only a change
+					// of the selected group can change its billing quantities.
+					info.Request = &create.Request
+					info.UpstreamRequestStarted = false
+					info.ResponsesUsageInfo = relaycommon.GenRelayInfoResponses(c, &create.Request).ResponsesUsageInfo
+					if info.UsingGroup != previousGroup {
+						if apiErr = RepriceNormalizedRequest(c, info); apiErr != nil {
+							service.RecordParameterPolicyBillingFailure(c)
+							return apiErr
+						}
+						if apiErr = prepareResponsesWSAdmission(c, info, retry); apiErr != nil {
+							return apiErr
+						}
+					}
+				}
 				if apiErr = service.PrepareTieredBillingForSelectedGroup(c, info); apiErr != nil {
+					service.RecordParameterPolicyBillingFailure(c)
 					return apiErr
 				}
 			}
@@ -342,10 +411,33 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			var payload []byte
 			payload, apiErr = buildResponsesWSCreatePayload(c, info, create.Request, create.Generate, create.StreamID)
 			if apiErr != nil {
+				if parameters != nil && info.HasLocalParameterPolicyError() {
+					service.ReleaseUndispatchedCapacity(c, info, false)
+					if guard := info.ParameterPolicyGuard; guard != nil {
+						return relaycommon.NewAPIErrorFromParamOverride(guard)
+					}
+					localFailure = apiErr
+					if retry.ExcludeLocalParameterFailure(info) {
+						apiErr = nil
+						continue
+					}
+					if info.LastError != nil {
+						return info.LastError
+					}
+				}
 				return apiErr
+			}
+			localFailure = nil
+			if parameters != nil {
+				service.AppendUsedChannel(c, channel.Id)
+				retry.MarkAttempted(channel.Id)
 			}
 			adaptor := GetAdaptor(info.ApiType)
 			adaptor.Init(info)
+			headers, err := common.Marshal(relaycommon.GetEffectiveHeaderOverride(info))
+			if err != nil {
+				return types.NewError(service.ErrParameterPolicyConfiguration, types.ErrorCodeChannelHeaderOverrideInvalid, types.ErrOptionWithSkipRetry())
+			}
 			target, dialErr := relaychannel.DoWssRequest(adaptor, c, info, nil)
 			if dialErr != nil {
 				service.ReleaseUndispatchedCapacity(c, info, false)
@@ -369,13 +461,14 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 				return types.NewError(err, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
 			}
 			s.lockedModel, s.lockedChannelID, s.lockedGroup = modelName, channel.Id, info.UsingGroup
+			s.lockedHeaders, s.lockedPolicyV2 = sha256.Sum256(headers), info.UsesParameterPolicyV2()
 			s.lockedKey, s.lockedKeyIndex = info.ApiKey, info.ChannelMultiKeyIndex
 			s.lockedRoute, _ = channel.GetOtherSettings().AdvancedCustom.MatchPathForModel(c.Request.URL.Path, modelName)
 			s.lockedContext = make(map[appconstant.ContextKey]any)
 			for _, key := range []appconstant.ContextKey{
 				appconstant.ContextKeyChannelId, appconstant.ContextKeyChannelName, appconstant.ContextKeyChannelType,
-				appconstant.ContextKeyChannelCreateTime, appconstant.ContextKeyChannelSetting, appconstant.ContextKeyChannelOtherSetting,
-				appconstant.ContextKeyChannelParamOverride, appconstant.ContextKeyChannelHeaderOverride, appconstant.ContextKeyChannelOrganization,
+				appconstant.ContextKeyChannelCreateTime, appconstant.ContextKeyChannelSetting,
+				appconstant.ContextKeyChannelHeaderOverride, appconstant.ContextKeyChannelOrganization,
 				appconstant.ContextKeyChannelAutoBan, appconstant.ContextKeyChannelModelMapping, appconstant.ContextKeyChannelStatusCodeMapping,
 				appconstant.ContextKeyChannelIsMultiKey, appconstant.ContextKeyChannelMultiKeyIndex, appconstant.ContextKeyChannelKey, appconstant.ContextKeyChannelBaseUrl,
 				appconstant.ContextKeyUpstreamRequestOrigin,
@@ -629,38 +722,77 @@ func (s *responsesWSSession) restoreConnectionContext(c *gin.Context, model stri
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 	}
 	userPolicy := appmodel.GetUserRequestPolicy(common.GetContextKeyInt(c, appconstant.ContextKeyUserId), group, model)
-	userCapabilities := userPolicy.ResolvedCapabilities()
-	requestBody, _ := common.GetContextKeyType[[]byte](c, appconstant.ContextKeySelectionRequestBody)
-	requestSize := int64(len(requestBody))
-	checker := relayparam.NewSelectionCapabilityChecker(requestBody, &requestSize)
-	if supported, err := channel.SupportsSelectionRequestWithChecker(model, checker, userCapabilities); err != nil || !supported {
-		if err == nil {
-			err = appmodel.ErrParameterCapabilityUnsupported
-		}
-		return newResponsesWSInvalidRequestError(err)
-	}
-	upstream, _, err := channel.ResolveUpstreamModelName(model)
-	if err != nil {
-		return newResponsesWSInvalidRequestError(err)
-	}
+	modelPolicy := appmodel.GetModelRequestPolicy(model)
+	var params, headers map[string]any
+	var userCapabilities map[string]dto.ParameterCapability
+	setting := channel.GetSetting()
 	otherSettings := channel.GetOtherSettings()
-	otherSettings.ParameterCapabilities = appmodel.EffectiveParameterCapabilities(model, upstream, otherSettings.ParameterCapabilities, userCapabilities)
-	params, headers := channel.EffectiveRequestOverrides(appmodel.GetModelRequestPolicy(model), userPolicy)
+	otherSettings.PolicyVersion = 0
+	if parameters := service.ParameterPolicy(c); parameters != nil {
+		if err := parameters.BindSelected(c, group, channel, model); err != nil {
+			var violation *relayparam.CapabilityViolationError
+			if errors.Is(err, appmodel.ErrParameterCapabilityUnsupported) || errors.As(err, &violation) {
+				return newResponsesWSInvalidRequestError(appmodel.ErrParameterCapabilityUnsupported)
+			}
+			return types.NewError(service.ErrParameterPolicyConfiguration, types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
+		}
+		bodyPolicy := parameters.Release.Channels[channel.Id]
+		otherSettings.PolicyVersion = 2
+		otherSettings.ParameterCapabilities = bodyPolicy.ParameterCapabilities
+		setting.PassThroughBodyEnabled = setting.PassThroughBodyEnabled || bodyPolicy.NormalizedPassThrough
+		common.SetContextKey(c, appconstant.ContextKeyParameterPolicyUpstream, hostreasoning.BaseModelName(bodyPolicy.UpstreamModel))
+		common.SetContextKey(c, appconstant.ContextKeyParameterMediaSupportOnly, parameters.Release.SupportOnlyMedia())
+		params, headers = parameters.Release.RequestOverrides(channel, modelPolicy, userPolicy)
+		if merged, ok := service.ApplyChannelAffinityOverrideTemplate(c, params); ok {
+			params = merged
+		}
+	} else {
+		userCapabilities = userPolicy.ResolvedCapabilities()
+		requestBody, _ := common.GetContextKeyType[[]byte](c, appconstant.ContextKeySelectionRequestBody)
+		requestSize := int64(len(requestBody))
+		checker := relayparam.NewSelectionCapabilityChecker(requestBody, &requestSize)
+		if supported, err := channel.SupportsSelectionRequestWithChecker(model, checker, userCapabilities); err != nil || !supported {
+			if err == nil {
+				err = appmodel.ErrParameterCapabilityUnsupported
+			}
+			return newResponsesWSInvalidRequestError(err)
+		}
+		upstream, _, err := channel.ResolveUpstreamModelName(model)
+		if err != nil {
+			return newResponsesWSInvalidRequestError(err)
+		}
+		otherSettings.ParameterCapabilities = appmodel.EffectiveParameterCapabilities(model, upstream, otherSettings.ParameterCapabilities, userCapabilities)
+		params, headers = channel.EffectiveRequestOverrides(modelPolicy, userPolicy)
+	}
 	if !reflect.DeepEqual(headers, s.lockedContext[appconstant.ContextKeyChannelHeaderOverride]) {
 		return types.NewErrorWithStatusCode(errors.New("upstream connection settings changed; reconnect required"), types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 	}
 	for key, value := range s.lockedContext {
 		c.Set(string(key), value)
 	}
-	common.SetContextKey(c, appconstant.ContextKeyChannelSetting, channel.GetSetting())
+	common.SetContextKey(c, appconstant.ContextKeyChannelSetting, setting)
 	common.SetContextKey(c, appconstant.ContextKeyChannelOtherSetting, otherSettings)
 	common.SetContextKey(c, appconstant.ContextKeyUserParameterCapabilities, len(userCapabilities) != 0)
 	common.SetContextKey(c, appconstant.ContextKeyChannelParamOverride, params)
 	common.SetContextKey(c, appconstant.ContextKeyChannelModelMapping, channel.GetModelMapping())
 	common.SetContextKey(c, appconstant.ContextKeyChannelStatusCodeMapping, channel.GetStatusCodeMapping())
 	policy := service.RequestPolicy(c)
-	policy.BeginAttempt(channel, s.lockedGroup)
+	policy.BeginAttempt(channel, group)
 	policy.AddEvent(service.PolicyEvent{ChannelID: channel.Id, Decision: service.PolicyDecision{Action: "select", Reason: "pinned_channel", Source: "channel_constraint"}})
+	return nil
+}
+
+// Bind only the selected snapshot. Keep generate/stream_id in the websocket
+// envelope; those controls never come from an override or a previous attempt.
+func (create *responsesWSCreateRequest) bindPolicyRequest(c *gin.Context, retry *service.RetryParam) *types.NewAPIError {
+	body, _ := common.GetContextKeyType[[]byte](c, appconstant.ContextKeySelectionRequestBody)
+	var req dto.OpenAIResponsesRequest
+	if err := common.Unmarshal(body, &req); err != nil || req.Model != retry.ModelName || helper.ExceedsMaxTokensLimit(req.MaxOutputTokens) {
+		return types.NewError(service.ErrParameterPolicyConfiguration, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+	}
+	req.Stream, req.StreamOptions = nil, nil
+	create.Request, create.Body = req, body
+	retry.RequestBody = body
 	return nil
 }
 
@@ -680,7 +812,11 @@ func prepareResponsesWSAdmission(c *gin.Context, info *relaycommon.RelayInfo, re
 		retry.Capacity.PromptTokens = int64(tokens)
 	}
 	limit := service.ResolveModelRequestTPMLimit(c)
-	allowed, _, err := service.ReserveModelRequestTPM(c, info.UserId, limit, info.GetEstimatePromptTokens())
+	tokens := info.GetEstimatePromptTokens()
+	if parameters := service.ParameterPolicy(c); parameters != nil {
+		tokens = parameters.AdditionalTPM(tokens)
+	}
+	allowed, _, err := service.ReserveModelRequestTPM(c, info.UserId, limit, tokens)
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeModelRequestTPMCheckFailed, types.ErrOptionWithSkipRetry())
 	}
@@ -691,7 +827,7 @@ func prepareResponsesWSAdmission(c *gin.Context, info *relaycommon.RelayInfo, re
 }
 
 func buildResponsesWSCreatePayload(c *gin.Context, info *relaycommon.RelayInfo, req dto.OpenAIResponsesRequest, generate common.RawMessage, streamID string) ([]byte, *types.NewAPIError) {
-	_, body, closer, apiErr := PrepareResponsesRequest(c, info, &req)
+	_, body, closer, apiErr := prepareResponsesRequest(c, info, &req, true)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -706,6 +842,11 @@ func buildResponsesWSCreatePayload(c *gin.Context, info *relaycommon.RelayInfo, 
 	event, err := buildResponsesWSCreateEvent(jsonData, generate, streamID)
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+	}
+	if info.UsesParameterPolicyV2() {
+		if _, err := relaycommon.ApplyFinalRequestCapabilities(event, info); err != nil {
+			return nil, newAPIErrorFromRequestPolicy(err)
+		}
 	}
 	return event, nil
 }

@@ -34,6 +34,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 )
@@ -300,6 +301,16 @@ func (a *TaskAdaptor) ValidateMappedRequest(c *gin.Context, info *relaycommon.Re
 	a.submit = nil
 	a.requestPrepared = false
 	a.modelMappingResolved = true
+	if info.UsesParameterPolicyV2() {
+		// Drivers may have already signed their descriptor or used its
+		// fields for a provider quote. Never edit it implicitly or claim
+		// byte-preserving passthrough across a plugin conversion.
+		if info.ChannelSetting.PassThroughBodyEnabled || model_setting.GetGlobalSettings().PassThroughRequestEnabled ||
+			a.plugin.Meta.Key != "seedance-sls" && relaycommon.HasBodyOverrideV2(info.ParamOverride) {
+			err := info.ChannelParameterPolicyFailure("channel_fixed", errors.New("task descriptor requires a fixed body"))
+			return service.TaskErrorWrapperLocal(err, "channel_policy_failed", http.StatusInternalServerError)
+		}
+	}
 	if value, exists := c.Get(pluginruntime.ContextKeyPinnedRoute); exists {
 		if pinned, ok := value.(pluginruntime.PinnedRoute); ok && pinned.Plugin == a.plugin &&
 			!slices.Contains(a.plugin.Meta.Models, info.OriginModelName) && !slices.Contains(a.plugin.Meta.Models, info.GetUpstreamModelName()) {
@@ -322,19 +333,26 @@ func (a *TaskAdaptor) ValidateMappedRequest(c *gin.Context, info *relaycommon.Re
 		if err != nil {
 			return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
 		}
-		if err := relaycommon.CheckMediaTransformPassThrough(info); err != nil {
-			return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
-		}
-		if len(info.ParamOverride) == 0 {
-			info.ParamOverrideAudit = nil
-		}
-		data, err = relaycommon.ApplyParamOverrideWithRelayInfo(data, info)
-		if err != nil {
-			return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
-		}
-		data, err = relaycommon.ApplyParameterCapabilitiesWithRelayInfo(data, info)
-		if err != nil {
-			return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+		if info.UsesParameterPolicyV2() {
+			data, err = prepareDeferredPolicyV2(data, info)
+			if err != nil {
+				return taskPolicyError(err)
+			}
+		} else {
+			if err := relaycommon.CheckMediaTransformPassThrough(info); err != nil {
+				return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+			}
+			if len(info.ParamOverride) == 0 {
+				info.ParamOverrideAudit = nil
+			}
+			data, err = relaycommon.ApplyParamOverrideWithRelayInfo(data, info)
+			if err != nil {
+				return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+			}
+			data, err = relaycommon.ApplyParameterCapabilitiesWithRelayInfo(data, info)
+			if err != nil {
+				return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+			}
 		}
 		var prepared map[string]any
 		if err := common.Unmarshal(data, &prepared); err != nil {
@@ -350,7 +368,7 @@ func (a *TaskAdaptor) ValidateMappedRequest(c *gin.Context, info *relaycommon.Re
 		// the mapped payload and every billing multiplier before reservation.
 		descriptor.Body = prepared
 		descriptor.BodyText = nil
-	} else if info.HasChannelMeta() && info.HasUserParameterCapabilities {
+	} else if info.HasChannelMeta() && (info.HasUserParameterCapabilities || info.UsesParameterPolicyV2()) {
 		// A plugin can sign its own descriptor or use its fields for a quote.
 		// Reject incompatible values before reservation without rewriting it.
 		var data []byte
@@ -379,10 +397,13 @@ func (a *TaskAdaptor) ValidateMappedRequest(c *gin.Context, info *relaycommon.Re
 		if err != nil {
 			return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
 		}
-		if info.HasMediaTransforms() {
+		if info.HasMediaTransforms() || info.UsesParameterPolicyV2() && info.ChannelOtherSettings.ParameterCapabilities.HasMediaTransforms(info.ParameterPolicyModelName()) {
 			service.NewParameterMediaTransformer(c, info)
 		}
 		if err = info.CheckFixedRequestBody(data, "application/json"); err != nil {
+			if info.UsesParameterPolicyV2() {
+				return taskPolicyError(err)
+			}
 			return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
 		}
 	}
@@ -395,6 +416,18 @@ func (a *TaskAdaptor) ValidateMappedRequest(c *gin.Context, info *relaycommon.Re
 	}
 	a.requestPrepared = true
 	return nil
+}
+
+func taskPolicyError(err error) *dto.TaskError {
+	if guard, ok := relaycommon.AsParamOverrideReturnError(err); ok {
+		taskErr := service.TaskErrorFromAPIError(relaycommon.NewAPIErrorFromParamOverride(guard))
+		taskErr.LocalError, taskErr.NoRetry = true, true
+		return taskErr
+	}
+	if _, ok := relaycommon.AsParameterCapabilityViolation(err); ok {
+		return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+	}
+	return service.TaskErrorWrapperLocal(err, "channel_policy_failed", http.StatusInternalServerError)
 }
 
 func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInfo) map[string]float64 {
@@ -634,6 +667,13 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 	body, err := common.Marshal(inlined)
 	if err != nil {
 		return nil, err
+	}
+	if info.UsesParameterPolicyV2() {
+		// File placeholders and host media preparation can change what was
+		// observed at admission. Recheck the wire body without replaying guards.
+		if _, err := relaycommon.ApplyFinalRequestCapabilities(body, info); err != nil {
+			return nil, err
+		}
 	}
 	return bytes.NewReader(body), nil
 }

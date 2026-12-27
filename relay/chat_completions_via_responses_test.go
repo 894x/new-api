@@ -20,7 +20,56 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
+
+func TestTextRequestViaResponsesV2AppliesChannelPolicyOnceAfterConversion(t *testing.T) {
+	received := make(chan []byte, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		received <- body
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, `{"error":{"message":"retry fixture","type":"upstream_error"}}`)
+	}))
+	defer server.Close()
+	for _, allow := range []bool{true, false} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		c.Request.Header.Set("Content-Type", "application/json")
+		info := &relaycommon.RelayInfo{
+			RelayMode: relayconstant.RelayModeChatCompletions, RelayFormat: relaytypes.RelayFormatOpenAI,
+			OriginModelName: "gpt-4o", RequestConversionChain: []relaytypes.RelayFormat{relaytypes.RelayFormatOpenAI},
+			ChannelMeta: &relaycommon.ChannelMeta{
+				ChannelType: constant.ChannelTypeOpenAI, ChannelBaseUrl: server.URL, UpstreamModelName: "gpt-4o",
+				ChannelOtherSettings: dto.ChannelOtherSettings{PolicyVersion: 2, ParameterCapabilities: &dto.ParameterCapabilityConfig{
+					Defaults: map[string]dto.ParameterCapability{"input": {Supported: &allow}, "messages": {Supported: new(false)}},
+				}},
+				ParamOverride: map[string]any{"operations": []any{
+					map[string]any{"mode": "append", "path": "input", "value": []any{map[string]any{"role": "user", "content": "once"}}},
+				}},
+			},
+		}
+		adaptor := &openaichannel.Adaptor{}
+		adaptor.Init(info)
+		request := &dto.GeneralOpenAIRequest{Model: "gpt-4o", Messages: []dto.Message{{Role: "user", Content: "hello"}}}
+		_, apiErr := textRequestViaResponses(c, info, adaptor, request)
+		require.NotNil(t, apiErr)
+		if !allow {
+			assert.True(t, info.ParameterPolicyFailure)
+			assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+			assert.Empty(t, received, "a rejected conversion cannot be submitted")
+			continue
+		}
+		require.Equal(t, http.StatusBadGateway, apiErr.StatusCode, apiErr.Error())
+		require.Len(t, received, 1)
+		upstream := <-received
+		assert.False(t, gjson.GetBytes(upstream, "messages").Exists())
+		assert.Len(t, gjson.GetBytes(upstream, "input").Array(), 2)
+		assert.Equal(t, "once", gjson.GetBytes(upstream, "input.1.content").String())
+	}
+}
 
 func TestPrepareResponsesRequestRetainsConvertedAdaptor(t *testing.T) {
 	type capturedRequest struct {

@@ -1,8 +1,6 @@
 package middleware
 
 import (
-	"bytes"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -49,39 +47,11 @@ func MiniMaxVideoV2RequestConvert() gin.HandlerFunc {
 			abortWithMiniMaxVideoV2Error(c, http.StatusBadRequest, "bad_request_error", "MiniMax video V2 currently supports model MiniMax-H3")
 			return
 		}
-		prompt := ""
-		if content, ok := nativeRequest["content"].([]any); ok {
-			for _, item := range content {
-				contentItem, ok := item.(map[string]any)
-				if !ok || contentItem["type"] != "text" {
-					continue
-				}
-				prompt, _ = contentItem["text"].(string)
-				if prompt != "" {
-					break
-				}
-			}
-		}
-
-		unifiedRequest := map[string]any{
-			"model":    modelName,
-			"prompt":   prompt,
-			"metadata": nativeRequest,
-		}
-		if duration, ok := nativeRequest["duration"]; ok {
-			unifiedRequest["duration"] = duration
-		}
-
-		body, err := common.Marshal(unifiedRequest)
-		if err != nil {
+		if err := installNativeTaskEnvelope(c, nativeRequest); err != nil {
 			common.CleanupBodyStorage(c)
 			abortWithMiniMaxVideoV2Error(c, http.StatusInternalServerError, "server_error", "Failed to convert request body")
 			return
 		}
-		common.CleanupBodyStorage(c)
-		c.Request.Body = io.NopCloser(bytes.NewReader(body))
-		c.Request.ContentLength = int64(len(body))
-		c.Set(common.KeyRequestBody, body)
 		c.Next()
 	}
 }

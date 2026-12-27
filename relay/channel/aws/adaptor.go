@@ -1,6 +1,7 @@
 package aws
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
@@ -90,6 +91,11 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 }
 
 func (a *Adaptor) Init(info *relaycommon.RelayInfo) {
+	if info.UsesParameterPolicyV2() && (a.ClientMode != ClientModeApiKey || info.ChannelOtherSettings.AwsApiType == dto.AwsApiTypeMantle) {
+		// InvokeModel and Mantle build a different JSON envelope in DoRequest.
+		// Only the final read-only check belongs there. Overrides run once.
+		info.DeferParameterValidation = true
+	}
 }
 
 func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
@@ -177,6 +183,18 @@ func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, request
 		return nil, errors.New("invalid AWS API type")
 	}
 	if a.ClientMode == ClientModeApiKey {
+		// GetRequestURL can select direct HTTP after Init. In that case the
+		// shared handler still expects this adaptor to validate the payload.
+		if info.UsesParameterPolicyV2() && info.DeferParameterValidation {
+			body, err := io.ReadAll(requestBody)
+			if err != nil {
+				return nil, err
+			}
+			if err := checkAWSRequestPolicy(info, body); err != nil {
+				return nil, err
+			}
+			requestBody = bytes.NewReader(body)
+		}
 		return channel.DoApiRequest(a, c, info, requestBody)
 	} else {
 		return doAwsClientRequest(c, info, a, requestBody)

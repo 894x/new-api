@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -17,11 +16,11 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
-	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	hostreasoning "github.com/QuantumNous/new-api/setting/reasoning"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -102,7 +101,17 @@ func Distribute() func(c *gin.Context) {
 		if shouldSelectChannel || (pinned && !bound) {
 			usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 			var selectErr *service.ChannelSelectError
-			if value, exists := c.Get(contextKeyTaskPluginEndpointSelection); exists && usingGroup != "auto" && !pinned && !needsVideoSelection {
+			if shouldSelectChannel && c.Request.Method == http.MethodPost && service.ParameterPolicy(c) == nil {
+				if release := requestParameterRelease(c, modelRequest.Model); release != nil {
+					policy, err := service.StartParameterPolicy(c, release, modelRequest.Model, modelRequest.RequestBody, ValidatePolicyRequest)
+					if err != nil {
+						abortWithOpenAiMessage(c, invalidRequestStatus(err), i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
+						return
+					}
+					defer policy.Close(c)
+				}
+			}
+			if value, exists := c.Get(contextKeyTaskPluginEndpointSelection); exists && service.ParameterPolicy(c) == nil && usingGroup != "auto" && !pinned && !needsVideoSelection {
 				if selected, ok := value.(taskPluginEndpointSelection); ok && selected.Model == modelRequest.Model && selected.Channel != nil && selected.Channel.Status == common.ChannelStatusEnabled {
 					if matches, _ := model.ChannelSatisfiesFilters(selected.Channel, modelRequest.Model, constraints.Filters); matches {
 						channel = selected.Channel
@@ -135,9 +144,23 @@ func Distribute() func(c *gin.Context) {
 			abortWithOpenAiMessage(c, setupErr.StatusCode, setupErr.Error(), setupErr.GetErrorCode())
 			return
 		}
+		if policy := service.ParameterPolicy(c); policy != nil && c.GetString("resolved_task_model") != "" {
+			group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+			if group == "auto" {
+				group = common.GetContextKeyString(c, constant.ContextKeyAutoGroup)
+			}
+			if err := PrepareParameterPolicyTaskAttempt(c, &service.RetryParam{Ctx: c, ModelName: modelRequest.Model}, group, channel); err != nil {
+				abortTaskPluginValidation(c, http.StatusBadRequest, "Invalid task protocol request")
+				return
+			}
+		}
 		c.Next()
 		if !bound && channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest {
-			service.RecordChannelAffinity(c, channel.Id)
+			channelID := channel.Id
+			if service.ParameterPolicy(c) != nil {
+				channelID = common.GetContextKeyInt(c, constant.ContextKeyChannelId)
+			}
+			service.RecordChannelAffinity(c, channelID)
 		}
 	}
 }
@@ -687,7 +710,7 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 	return &modelRequest, shouldSelectChannel, nil
 }
 
-// Only decode form fields when a user policy needs them. The original body
+// Decode form fields for V2 or a V1 user policy. The original body
 // and its measured size (including file parts) stay available for retries.
 func selectionFormParameters(c *gin.Context, modelName string, storage common.BodyStorage) ([]byte, error) {
 	groups := []string{common.GetContextKeyString(c, constant.ContextKeyUsingGroup)}
@@ -695,28 +718,12 @@ func selectionFormParameters(c *gin.Context, modelName string, storage common.Bo
 		groups = service.GetRequestAutoGroups(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
 	}
 	userID := common.GetContextKeyInt(c, constant.ContextKeyUserId)
-	if !slices.ContainsFunc(groups, func(group string) bool {
+	if requestParameterRelease(c, modelName) == nil && !slices.ContainsFunc(groups, func(group string) bool {
 		return len(model.GetUserRequestPolicy(userID, group, modelName).ResolvedCapabilities()) > 0
 	}) {
 		return nil, nil
 	}
-	if c.ContentType() == gin.MIMEMultipartPOSTForm {
-		reader, err := storage.NewReader()
-		if err != nil {
-			return nil, err
-		}
-		defer reader.Close()
-		return relaycommon.MultipartCapabilityParameters(reader, c.GetHeader("Content-Type"))
-	}
-	raw, err := storage.Bytes()
-	if err != nil {
-		return nil, err
-	}
-	fields, err := url.ParseQuery(string(raw))
-	if err != nil {
-		return nil, err
-	}
-	return relaycommon.FormCapabilityParameters(fields)
+	return service.FormPolicyFields(storage, c.GetHeader("Content-Type"))
 }
 
 // TokenModelLimitAllows reports whether a token model-limit map authorizes
@@ -782,12 +789,19 @@ func setupSelectedChannelContext(c *gin.Context, channel *model.Channel, modelNa
 	}
 	publicModel := c.GetString("original_model")
 	var userPolicy *model.ModelRequestPolicy
+	var release *model.ParameterPolicyRelease
 	if enforceRouting {
 		group, err := service.ResolveSelectedChannelGroup(c, channel.Id, publicModel)
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeAccessDenied, types.ErrOptionWithStatusCode(http.StatusForbidden), types.ErrOptionWithSkipRetry())
 		}
 		userPolicy = model.GetUserRequestPolicy(common.GetContextKeyInt(c, constant.ContextKeyUserId), group, publicModel)
+		if policy := service.ParameterPolicy(c); policy != nil {
+			if err := policy.BindSelected(c, group, channel, publicModel); err != nil {
+				return types.NewError(err, types.ErrorCodeGetChannelFailed, types.ErrOptionWithStatusCode(http.StatusServiceUnavailable), types.ErrOptionWithSkipRetry())
+			}
+			release = policy.Release
+		}
 	}
 	modelPolicy := model.GetModelRequestPolicy(publicModel)
 	// Optional provider settings belong to this channel, including after spillover.
@@ -837,9 +851,23 @@ func setupSelectedChannelContext(c *gin.Context, channel *model.Channel, modelNa
 	setting := channel.GetSetting()
 	common.SetContextKey(c, constant.ContextKeyChannelSetting, setting)
 	otherSettings := channel.GetOtherSettings()
+	// Only a complete, pinned release may opt a request into V2. Historical
+	// imports can contain a standalone version marker on a channel.
+	otherSettings.PolicyVersion = 0
 	userCapabilities := userPolicy.ResolvedCapabilities()
 	common.SetContextKey(c, constant.ContextKeyUserParameterCapabilities, len(userCapabilities) != 0)
-	if upstreamModel, _, err := channel.ResolveUpstreamModelName(modelName); err == nil {
+	if release != nil {
+		bodyPolicy := release.Channels[channel.Id]
+		otherSettings.PolicyVersion = 2
+		otherSettings.ParameterCapabilities = bodyPolicy.ParameterCapabilities
+		common.SetContextKey(c, constant.ContextKeyParameterPolicyUpstream, hostreasoning.BaseModelName(bodyPolicy.UpstreamModel))
+		common.SetContextKey(c, constant.ContextKeyParameterMediaSupportOnly, release.SupportOnlyMedia())
+		common.SetContextKey(c, constant.ContextKeyUserParameterCapabilities, false)
+		if bodyPolicy.NormalizedPassThrough {
+			setting.PassThroughBodyEnabled = true
+			common.SetContextKey(c, constant.ContextKeyChannelSetting, setting)
+		}
+	} else if upstreamModel, _, err := channel.ResolveUpstreamModelName(modelName); err == nil {
 		otherSettings.ParameterCapabilities = model.EffectiveParameterCapabilities(publicModel, upstreamModel, otherSettings.ParameterCapabilities, userCapabilities)
 	} else if len(userCapabilities) > 0 {
 		return types.NewError(err, types.ErrorCodeChannelModelMappedError, types.ErrOptionWithSkipRetry())
@@ -856,7 +884,12 @@ func setupSelectedChannelContext(c *gin.Context, channel *model.Channel, modelNa
 		}
 	}
 	logTaskPluginChannelDecision(c, channel, modelName, "channel_selected", "")
-	paramOverride, headerOverride := channel.EffectiveRequestOverrides(modelPolicy, userPolicy)
+	var paramOverride, headerOverride map[string]any
+	if release != nil {
+		paramOverride, headerOverride = release.RequestOverrides(channel, modelPolicy, userPolicy)
+	} else {
+		paramOverride, headerOverride = channel.EffectiveRequestOverrides(modelPolicy, userPolicy)
+	}
 	if mergedParam, applied := service.ApplyChannelAffinityOverrideTemplate(c, paramOverride); applied {
 		paramOverride = mergedParam
 	}
@@ -941,14 +974,5 @@ func extractModelNameFromGeminiPath(path string) string {
 }
 
 func isDynamicRoutingRequestEligible(path string, stream bool) bool {
-	if strings.HasPrefix(path, "/v1beta/models/") || strings.HasPrefix(path, "/v1/models/") {
-		return strings.Contains(path, ":streamGenerateContent")
-	}
-	if !stream || strings.HasPrefix(path, "/v1/responses/compact") {
-		return false
-	}
-	return strings.HasPrefix(path, "/v1/chat/completions") ||
-		strings.HasPrefix(path, "/v1/completions") ||
-		strings.HasPrefix(path, "/v1/messages") ||
-		strings.HasPrefix(path, "/v1/responses")
+	return service.DynamicRoutingRequestEligible(path, stream)
 }

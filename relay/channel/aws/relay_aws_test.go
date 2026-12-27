@@ -179,6 +179,78 @@ func newAwsStreamResponse(request *http.Request, body io.ReadCloser) *http.Respo
 	}
 }
 
+func TestAWSV2ChecksSDKPayloadBeforeDispatch(t *testing.T) {
+	const body = `{"model":"alias","system":"start","messages":[],"max_tokens":128,"metadata":{"private":"input"}}`
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
+			c := newAwsTestContext(httptest.NewRecorder(), t.Context())
+			info := newAwsTestRelayInfo()
+			info.IsStream = stream
+			info.ApiKey = "access-key|secret-key|us-east-1"
+			info.ChannelOtherSettings.PolicyVersion = 2
+			info.ChannelOtherSettings.ParameterCapabilities = &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+				"anthropic_version": {Required: new(true), AllowedValues: []string{"bedrock-2023-05-31"}},
+				"anthropic_beta.0":  {Required: new(true), AllowedValues: []string{"feature"}},
+				"metadata":          {Supported: new(false)},
+				"model":             {Supported: new(false)},
+			}}
+			info.ParamOverride = map[string]any{"operations": []any{
+				map[string]any{"mode": "append", "path": "system", "value": "-end"},
+				map[string]any{"mode": "set_header", "path": "anthropic-beta", "value": "feature"},
+			}}
+			a := &Adaptor{}
+			a.Init(info)
+			data, err := relaycommon.ApplyRequestPoliciesWithRelayInfo([]byte(body), info)
+			require.NoError(t, err)
+			_, err = a.DoRequest(c, info, bytes.NewReader(data))
+			require.NoError(t, err)
+			var wire []byte
+			if stream {
+				require.IsType(t, &bedrockruntime.InvokeModelWithResponseStreamInput{}, a.AwsReq)
+				wire = a.AwsReq.(*bedrockruntime.InvokeModelWithResponseStreamInput).Body
+			} else {
+				require.IsType(t, &bedrockruntime.InvokeModelInput{}, a.AwsReq)
+				wire = a.AwsReq.(*bedrockruntime.InvokeModelInput).Body
+			}
+			assert.JSONEq(t, `{"anthropic_version":"bedrock-2023-05-31","anthropic_beta":["feature"],"system":"start-end","messages":[],"max_tokens":128}`, string(wire))
+			assert.False(t, info.ParameterPolicyFailure)
+		})
+	}
+	for _, tc := range []struct {
+		model    string
+		override map[string]any
+	}{
+		{awsTestModel, nil},
+		{"amazon.nova-lite-v1:0", nil},
+		{awsTestModel, map[string]any{"temperature": "private input"}},
+	} {
+		t.Run(fmt.Sprintf("%s/invalid_override=%t", tc.model, tc.override != nil), func(t *testing.T) {
+			c := newAwsTestContext(httptest.NewRecorder(), t.Context())
+			info := newAwsTestRelayInfo()
+			info.ApiKey = "access-key|secret-key|us-east-1"
+			info.UpstreamModelName = tc.model
+			info.ParamOverride = tc.override
+			info.ChannelOtherSettings.PolicyVersion = 2
+			if tc.override == nil {
+				info.ChannelOtherSettings.ParameterCapabilities = &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+					"model": {Required: new(true)},
+				}}
+			}
+			a := &Adaptor{}
+			a.Init(info)
+			data, err := relaycommon.ApplyRequestPoliciesWithRelayInfo([]byte(body), info)
+			require.NoError(t, err)
+			_, err = a.DoRequest(c, info, bytes.NewReader(data))
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), "private")
+			assert.True(t, info.ParameterPolicyFailure)
+			assert.Equal(t, "channel_validation", info.ParameterPolicyStage)
+			assert.False(t, info.UpstreamRequestStarted)
+			assert.Nil(t, a.AwsReq)
+		})
+	}
+}
+
 func TestDoAwsClientRequest_AppliesRuntimeHeaderOverrideToAnthropicBeta(t *testing.T) {
 	t.Parallel()
 
@@ -909,8 +981,16 @@ func newMantleTestInfo() *relaycommon.RelayInfo {
 }
 
 func TestMantleRequestPreservesNativeFieldsAndSignsFinalPayload(t *testing.T) {
-	for _, key := range []string{"test-api-key|us-east-1", "access-key|secret-key|eu-west-1"} {
-		t.Run(strings.Split(key, "|")[0], func(t *testing.T) {
+	for _, test := range []struct {
+		name, key string
+		v2        bool
+	}{
+		{"test-api-key", "test-api-key|us-east-1", false},
+		{"access-key", "access-key|secret-key|eu-west-1", false},
+		{"V2 signed payload", "access-key|secret-key|eu-west-1", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			key := test.key
 			info := newMantleTestInfo()
 			info.ApiKey = key
 			info.UseRuntimeHeadersOverride = true
@@ -923,6 +1003,18 @@ func TestMantleRequestPreservesNativeFieldsAndSignsFinalPayload(t *testing.T) {
 			c.Request.Header.Set("x-api-key", "client-secret")
 			a := &Adaptor{}
 			body := `{"model":"client-alias","stream":true,"max_tokens":128,"temperature":0,"cache_control":{"type":"ephemeral","ttl":"1h"},"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"future_option":{"enabled":false},"anthropic_version":"bedrock-2023-05-31"}`
+			if test.v2 {
+				info.ChannelSetting.PassThroughBodyEnabled = false
+				info.ChannelOtherSettings.PolicyVersion = 2
+				info.ChannelOtherSettings.ParameterCapabilities = &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+					"model":             {Required: new(true), AllowedValues: []string{"anthropic.claude-opus-4-7"}},
+					"anthropic_version": {Supported: new(false)},
+				}}
+				a.Init(info)
+				data, err := relaycommon.ApplyRequestPoliciesWithRelayInfo([]byte(body), info)
+				require.NoError(t, err)
+				body = string(data)
+			}
 			req, err := a.newMantleRequest(c, info, strings.NewReader(body))
 			require.NoError(t, err)
 			assert.Equal(t, "/anthropic/v1/messages", req.URL.Path)
@@ -967,6 +1059,31 @@ func TestMantleRequestPreservesNativeFieldsAndSignsFinalPayload(t *testing.T) {
 			cancel()
 			assert.ErrorIs(t, req.Context().Err(), context.Canceled)
 		})
+	}
+}
+
+func TestMantleV2RejectsIncompatiblePayloadBeforeSigning(t *testing.T) {
+	for _, fixed := range []bool{false, true} {
+		info := newMantleTestInfo()
+		info.ApiKey = "access-key|secret-key|eu-west-1"
+		info.ChannelSetting.PassThroughBodyEnabled = fixed
+		info.ChannelOtherSettings.PolicyVersion = 2
+		info.ChannelOtherSettings.ParameterCapabilities = &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+			"model": {AllowedValues: []string{"client-alias"}},
+		}}
+		c := newAwsTestContext(httptest.NewRecorder(), t.Context())
+		a := &Adaptor{}
+		a.Init(info)
+		req, err := a.newMantleRequest(c, info, strings.NewReader(`{"model":"client-alias","messages":[]}`))
+		require.Error(t, err)
+		assert.Nil(t, req)
+		assert.True(t, info.ParameterPolicyFailure)
+		if fixed {
+			assert.Equal(t, "channel_fixed", info.ParameterPolicyStage)
+		} else {
+			assert.Equal(t, "channel_validation", info.ParameterPolicyStage)
+		}
+		assert.False(t, info.UpstreamRequestStarted)
 	}
 }
 

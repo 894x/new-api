@@ -245,6 +245,8 @@ func TestRestoreConnectionContextRechecksGroupPolicy(t *testing.T) {
 	require.NoError(t, model.SaveModelRequestPolicy(defaults))
 	channel := &model.Channel{Name: "pinned", Key: "sk-test", Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI, Models: "ws-model", Group: "default"}
 	channel.SetSetting(dto.ChannelSettings{ResponsesWebSocketEnabled: true})
+	// An imported row on its own must never enable V2 for a V1 connection.
+	channel.SetOtherSettings(dto.ChannelOtherSettings{PolicyVersion: 2})
 	require.NoError(t, database.AutoMigrate(&model.Ability{}, &model.ChannelModelOverride{}, &model.ModelRoutingPool{}))
 	require.NoError(t, database.Create(channel).Error)
 	require.NoError(t, channel.AddAbilities(nil))
@@ -663,6 +665,35 @@ func TestResponsesWSShutdownInterruptsBusyWriter(t *testing.T) {
 	require.NoError(t, latePeer.SetReadDeadline(time.Now().Add(time.Second)))
 	_, _, err := latePeer.ReadMessage()
 	assert.True(t, websocket.IsCloseError(err, websocket.CloseNormalClosure), "want a 1000 close frame, got %v", err)
+}
+
+func TestResponsesWSV2ValidatesTheOutboundEnvelope(t *testing.T) {
+	create, _, err := normalizeResponsesWSTestMessage([]byte(`{"type":"response.create","stream_id":"planner","generate":false,"model":"gpt-5.1","input":"hi"}`))
+	require.NoError(t, err)
+	for _, requiredStream := range []string{"planner", "different"} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(string(create.Body)))
+		c.Request.Header.Set("Content-Type", "application/json")
+		common.SetContextKey(c, constant.ContextKeyOriginalModel, create.Request.Model)
+		common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
+		common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{PolicyVersion: 2,
+			ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+				"type":      {Required: new(true), AllowedValues: []string{"response.create"}},
+				"stream_id": {Required: new(true), AllowedValues: []string{requiredStream}},
+			}},
+		})
+		info := relaycommon.GenRelayInfoResponses(c, &create.Request)
+		payload, apiErr := buildResponsesWSCreatePayload(c, info, create.Request, create.Generate, create.StreamID)
+		if requiredStream == "planner" {
+			require.Nil(t, apiErr)
+			assert.JSONEq(t, `{"type":"response.create","stream_id":"planner","generate":false,"model":"gpt-5.1","input":"hi"}`, string(payload))
+			continue
+		}
+		require.NotNil(t, apiErr)
+		assert.Empty(t, payload)
+		assert.True(t, info.ParameterPolicyFailure)
+		assert.False(t, info.UpstreamRequestStarted)
+	}
 }
 
 func TestResponsesWSPassthroughPreservesRawPricingParameters(t *testing.T) {

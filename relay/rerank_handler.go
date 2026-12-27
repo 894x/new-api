@@ -35,7 +35,7 @@ func RerankHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		return types.NewError(err, types.ErrorCodeChannelModelMappedError, types.ErrOptionWithSkipRetry())
 	}
 
-	if err := relaycommon.CheckMediaTransformPassThrough(info); err != nil {
+	if err := checkPassThroughPolicy(c, info); err != nil {
 		return newAPIErrorFromRequestPolicy(err)
 	}
 
@@ -68,10 +68,8 @@ func RerankHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 			return newAPIErrorFromRequestPolicy(err)
 		}
 
-		if common.DebugEnabled && !info.HasMediaTransforms() {
-
+		if info.ShouldLogRequestBody() {
 			logger.LogDebug(c, "Rerank request body: %s", jsonData)
-
 		}
 		body, closer, err := relaycommon.NewOutboundJSONBody(jsonData)
 		if err != nil {

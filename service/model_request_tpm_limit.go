@@ -75,6 +75,14 @@ func ReserveModelRequestTPM(c *gin.Context, userID, limit, estimatedTokens int) 
 		return false, 0, err
 	}
 	if decision.Allowed {
+		if policy := ParameterPolicy(c); policy != nil {
+			if current, ok := common.GetContextKeyType[*channelcapacity.Reservation](c, constant.ContextKeyModelRequestTPMReservation); ok && current != nil {
+				policy.supplementalTPM = append(policy.supplementalTPM, decision.Reservation)
+				policy.reservedTokens += estimatedTokens
+				return true, 0, nil
+			}
+			policy.reservedTokens = estimatedTokens
+		}
 		common.SetContextKey(c, constant.ContextKeyModelRequestTPMReservation, decision.Reservation)
 	}
 	return decision.Allowed, (decision.RetryAfter.Milliseconds() + 999) / 1000, nil
@@ -86,7 +94,20 @@ func SettleModelRequestTPM(c *gin.Context, promptTokens, completionTokens int) e
 	user, _ := common.GetContextKeyType[*channelcapacity.Reservation](c, constant.ContextKeyModelRequestTPMReservation)
 	actual := modelRequestTPMTokenTotal(promptTokens, completionTokens)
 	channelErr := channelReservation(c).Settle(actual, channelCapacityNow())
-	return errors.Join(user.Settle(actual, modelRequestTPMNow()), channelErr)
+	return errors.Join(user.Settle(actual, modelRequestTPMNow()), channelErr, releaseSupplementalTPM(c))
+}
+
+func releaseSupplementalTPM(c *gin.Context) error {
+	p := ParameterPolicy(c)
+	if p == nil {
+		return nil
+	}
+	var err error
+	for _, r := range p.supplementalTPM {
+		err = errors.Join(err, r.Cancel(modelRequestTPMNow()))
+	}
+	p.supplementalTPM = nil
+	return err
 }
 
 func channelReservation(c *gin.Context) *channelcapacity.Reservation {
@@ -107,7 +128,7 @@ func ReleaseUndispatchedCapacity(c *gin.Context, info *relaycommon.RelayInfo, fi
 	}
 	if final && info.UpstreamAttempts() == 0 && !info.UpstreamRequestStarted {
 		user, _ := common.GetContextKeyType[*channelcapacity.Reservation](c, constant.ContextKeyModelRequestTPMReservation)
-		if err := user.Cancel(modelRequestTPMNow()); err != nil {
+		if err := errors.Join(user.Cancel(modelRequestTPMNow()), releaseSupplementalTPM(c)); err != nil {
 			common.SysError("user TPM release failed: " + err.Error())
 		}
 	}

@@ -84,6 +84,15 @@ func (p *RetryParam) videoRoute(group string) (*VideoRoute, error) {
 	if request == nil || group == "" || group == "auto" || common.GetContextKeyInt(p.Ctx, constant.ContextKeyTokenBoundChannelId) > 0 {
 		return nil, nil
 	}
+	if policy := ParameterPolicy(p.Ctx); policy != nil {
+		s, err := policy.Group(p.Ctx, group)
+		if err != nil {
+			return nil, err
+		}
+		if s.video != nil {
+			request = s.video
+		}
+	}
 	userID := common.GetContextKeyInt(p.Ctx, constant.ContextKeyUserId)
 	key := videoRouteKey{group: group, name: p.ModelName, user: userID}
 	if route := request.routes[key]; route != nil {

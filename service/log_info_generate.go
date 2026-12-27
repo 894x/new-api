@@ -116,6 +116,10 @@ func AppendRelayLogAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 	}
 
 	AppendChannelAffinityAdminInfo(ctx, other)
+	if policy := ParameterPolicy(ctx); policy != nil && !policy.simulation {
+		other.SetAdmin("parameter_policy_version", 2)
+		other.SetAdmin("parameter_policy_revision", policy.Release.Revision)
+	}
 	if attempt := ChatEarlyChunk(ctx); attempt != nil {
 		other.SetAdmin("early_chunk", attempt.Snapshot(relayInfo))
 	}
@@ -198,6 +202,10 @@ func AppendResponseModelLogInfo(relayInfo *relaycommon.RelayInfo, other *model.L
 
 func appendParamOverrideInfo(relayInfo *relaycommon.RelayInfo, other *model.LogOther) {
 	if relayInfo == nil || other == nil || len(relayInfo.ParamOverrideAudit) == 0 {
+		return
+	}
+	if relayInfo.UsesParameterPolicyV2() {
+		other.SetAdmin("parameter_overrides", policyAuditOperations(relayInfo.ParamOverrideAudit))
 		return
 	}
 	other.SetPublic("po", relayInfo.ParamOverrideAudit)

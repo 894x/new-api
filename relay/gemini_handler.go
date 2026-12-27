@@ -41,7 +41,7 @@ func GeminiHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		return newConvertRequestFailedError(c, info, err)
 	}
 
-	if err := relaycommon.CheckMediaTransformPassThrough(info); err != nil {
+	if err := checkPassThroughPolicy(c, info); err != nil {
 		return newAPIErrorFromRequestPolicy(err)
 	}
 
@@ -116,10 +116,8 @@ func GeminiHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 			return newAPIErrorFromRequestPolicy(err)
 		}
 
-		if common.DebugEnabled && !info.HasMediaTransforms() {
-
+		if info.ShouldLogRequestBody() {
 			logger.LogDebug(c, "Gemini request body: %s", jsonData)
-
 		}
 
 		body, closer, err := relaycommon.NewOutboundJSONBody(jsonData)
@@ -229,7 +227,7 @@ func GeminiEmbeddingHandler(c *gin.Context, info *relaycommon.RelayInfo) (newAPI
 	if err != nil {
 		return newAPIErrorFromRequestPolicy(err)
 	}
-	if common.DebugEnabled && !info.HasMediaTransforms() {
+	if info.ShouldLogRequestBody() {
 		logger.LogDebug(c, "Gemini embedding request body: %s", jsonData)
 	}
 	body, closer, err := relaycommon.NewOutboundJSONBody(jsonData)

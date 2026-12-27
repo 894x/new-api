@@ -17,11 +17,295 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
+
+func TestParameterPolicyV2ReleaseE2E(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.ChannelModelOverride{}, &model.Log{}, &model.UserSubscription{}, &model.Option{}))
+	require.NoError(t, model.MigrateGrossProfit(model.DB))
+	ratio_setting.InitRatioSettings()
+	originalCache, originalRetry := common.MemoryCacheEnabled, common.RetryTimes
+	common.MemoryCacheEnabled, common.RetryTimes = true, 0
+	t.Cleanup(func() { common.MemoryCacheEnabled, common.RetryTimes = originalCache, originalRetry })
+	const name = "gpt-4o-mini"
+	user := model.User{Username: "release-e2e", Group: "default", Status: common.UserStatusEnabled, Quota: 1_000_000}
+	require.NoError(t, model.DB.Create(&user).Error)
+	require.NoError(t, model.DB.Create(&model.Token{UserId: user.Id, Key: "parametercapabilitye2ekey", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true}).Error)
+	var failFirst atomic.Bool
+	var calls [3]atomic.Int32
+	var received [3]atomic.Value
+	ids := make([]int, len(calls))
+	for i := range calls {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			data, _ := io.ReadAll(r.Body)
+			received[i].Store(string(data))
+			calls[i].Add(1)
+			if i == 0 && failFirst.Load() {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"error":{"message":"busy","type":"upstream_error"}}`)
+				return
+			}
+			writeOpenAIChatE2EResponse(w)
+		}))
+		t.Cleanup(server.Close)
+		ch := &model.Channel{Type: constant.ChannelTypeOpenAI, Name: fmt.Sprintf("release-%d", i), Models: name, Group: "default", Key: "local", Status: common.ChannelStatusEnabled, BaseURL: common.GetPointer(server.URL), Priority: common.GetPointer(int64(100 - i*50)), ParamOverride: common.GetPointer(`{"temperature":0.4}`)}
+		require.NoError(t, model.DB.Create(ch).Error)
+		require.NoError(t, ch.AddAbilities(nil))
+		ids[i] = ch.Id
+	}
+	model.InitChannelCache()
+	engine := gin.New()
+	SetRelayRouter(engine)
+	body := []byte(`{"model":"gpt-4o-mini","temperature":0.7,"messages":[{"role":"user","content":"hi"}]}`)
+	before := serveParameterCapabilityE2ERequest(engine, body)
+	require.Equal(t, 200, before.Code, before.Body.String())
+	require.Equal(t, 0.4, gjson.Get(received[0].Load().(string), "temperature").Float())
+	src, err := model.InspectParameterPolicySources(name, user.Id)
+	require.NoError(t, err)
+	candidate := model.ParameterPolicyRelease{UserID: user.Id, SourceDigest: src.SourceDigest, Model: model.ModelRequestPolicy{
+		PolicyVersion: 2, Model: name,
+		ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+			"temperature": {Max: new(1.5)}, "tools": {Supported: new(false)},
+		}},
+		ParamOverride: map[string]any{"temperature": 1.0, "operations": []any{map[string]any{"mode": "append", "path": "messages.0.content", "value": "!"}}},
+	}, Channels: map[int]model.ChannelParameterPolicy{
+		ids[0]: {PolicyVersion: 2, UpstreamModel: name, ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+			"temperature": {AllowedValues: []string{"1"}, ParticipateInSelection: new(true)},
+		}}},
+		ids[1]: {PolicyVersion: 2, UpstreamModel: name},
+		ids[2]: {PolicyVersion: 2, UpstreamModel: name},
+	}}
+	active, err := model.PublishParameterPolicy(candidate, "")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		for current := model.GetParameterPolicyRelease(name, user.Id); current != nil; current = model.GetParameterPolicyRelease(name, user.Id) {
+			_, err := model.RollbackParameterPolicy(name, user.Id, current.Revision)
+			require.NoError(t, err)
+		}
+	})
+	for _, invalid := range []string{`"temperature":1.8`, `"Temperature":1.8`, `"tools":[]`, `"temperature":0,"temperature":2`, `"max_tokens":4294967295`} {
+		response := serveParameterCapabilityE2ERequest(engine, bytes.Replace(body, []byte(`"temperature":0.7`), []byte(invalid), 1))
+		require.Equal(t, 400, response.Code, response.Body.String())
+	}
+	require.Equal(t, int32(1), calls[0].Load())
+	require.Zero(t, calls[1].Load())
+	for _, cache := range []bool{true, false} {
+		common.MemoryCacheEnabled = cache
+		response := serveParameterCapabilityE2ERequest(engine, body)
+		require.Equal(t, 200, response.Code, response.Body.String())
+		last := received[0].Load().(string)
+		require.Equal(t, 1.0, gjson.Get(last, "temperature").Float())
+		require.Equal(t, "hi!", gjson.Get(last, "messages.0.content").String())
+	}
+	common.MemoryCacheEnabled = true
+	require.Equal(t, int32(3), calls[0].Load())
+	require.Zero(t, calls[1].Load())
+	// A policy cannot send an incompatible body. A local exclusion does
+	// not consume the upstream retry budget (which is zero in this test).
+	compatible := candidate.Channels[ids[0]]
+	incompatible := compatible
+	incompatible.ParamOverride = map[string]any{"temperature": 0.5, "operations": []any{map[string]any{"mode": "delete", "path": "messages.0.content"}}}
+	candidate.Channels[ids[0]] = incompatible
+	second, err := model.PublishParameterPolicy(candidate, active.Revision)
+	require.NoError(t, err)
+	response := serveParameterCapabilityE2ERequest(engine, body)
+	require.Equal(t, 200, response.Code, response.Body.String())
+	assert.Equal(t, int32(3), calls[0].Load())
+	require.Equal(t, int32(1), calls[1].Load())
+	assert.Equal(t, "hi!", gjson.Get(received[1].Load().(string), "messages.0.content").String())
+	previous, err := model.RollbackParameterPolicy(name, user.Id, second.Revision)
+	require.NoError(t, err)
+	require.Equal(t, active.Revision, previous)
+	// After a real 503 the next channel fails its final check locally.
+	// Reselect from the same priority cursor, without refilling the retry
+	// budget or sending the original request to the first channel again.
+	oldCodes := operation_setting.AutomaticRetryStatusCodesToString()
+	t.Cleanup(func() { require.NoError(t, operation_setting.AutomaticRetryStatusCodesFromString(oldCodes)) })
+	require.NoError(t, operation_setting.AutomaticRetryStatusCodesFromString("503"))
+	common.RetryTimes = 1
+	candidate.Channels[ids[0]] = compatible
+	candidate.Channels[ids[1]] = incompatible
+	third, err := model.PublishParameterPolicy(candidate, active.Revision)
+	require.NoError(t, err)
+	failFirst.Store(true)
+	response = serveParameterCapabilityE2ERequest(engine, body)
+	require.Equal(t, 200, response.Code, response.Body.String())
+	assert.Equal(t, int32(4), calls[0].Load())
+	assert.Equal(t, int32(1), calls[1].Load())
+	assert.Equal(t, int32(1), calls[2].Load())
+	assert.Equal(t, "hi!", gjson.Get(received[2].Load().(string), "messages.0.content").String())
+	failFirst.Store(false)
+	previous, err = model.RollbackParameterPolicy(name, user.Id, third.Revision)
+	require.NoError(t, err)
+	require.Equal(t, active.Revision, previous)
+	previous, err = model.RollbackParameterPolicy(name, user.Id, active.Revision)
+	require.NoError(t, err)
+	require.Empty(t, previous)
+	response = serveParameterCapabilityE2ERequest(engine, body)
+	require.Equal(t, 200, response.Code, response.Body.String())
+	assert.Equal(t, 0.4, gjson.Get(received[0].Load().(string), "temperature").Float())
+
+	// A configured rejection remains final even if its custom code would
+	// ordinarily classify an upstream response as a channel failure.
+	guarded := compatible
+	guarded.ParamOverride = map[string]any{"operations": []any{map[string]any{
+		"mode": "return_error", "value": map[string]any{"message": "blocked by rule", "code": "channel:blocked", "status_code": 422, "skip_retry": false},
+	}}}
+	candidate.Channels[ids[0]] = guarded
+	candidate.Channels[ids[1]] = compatible
+	guardRevision, err := model.PublishParameterPolicy(candidate, "")
+	require.NoError(t, err)
+	response = serveParameterCapabilityE2ERequest(engine, body)
+	require.Equal(t, 422, response.Code, response.Body.String())
+	assert.NotContains(t, response.Body.String(), "channel:blocked", "internal channel codes remain private")
+	assert.Equal(t, int32(5), calls[0].Load())
+	assert.Equal(t, int32(1), calls[1].Load())
+	assert.Equal(t, int32(1), calls[2].Load())
+
+	// A retry specifically granted on A must not turn into a grant to
+	// dispatch to B when A rejects its own retry before transmission.
+	require.NoError(t, model.DB.Create(&[]model.UserGroupChannelRoutingOverride{
+		{RoutingGroup: "default", UserChannelRoutingOverride: model.UserChannelRoutingOverride{UserId: user.Id, Model: name, ChannelId: ids[0], Priority: new(int64(100)), RetryTimes: new(1)}},
+		{RoutingGroup: "default", UserChannelRoutingOverride: model.UserChannelRoutingOverride{UserId: user.Id, Model: name, ChannelId: ids[1], Priority: new(int64(50))}},
+	}).Error)
+	retryOnly := compatible
+	retryOnly.ParamOverride = map[string]any{"operations": []any{map[string]any{
+		"mode": "set", "path": "temperature", "value": 0.5,
+		"conditions": []any{map[string]any{"path": "is_retry", "mode": "full", "value": true}},
+	}}}
+	candidate.Channels[ids[0]] = retryOnly
+	_, err = model.PublishParameterPolicy(candidate, guardRevision.Revision)
+	require.NoError(t, err)
+	failFirst.Store(true)
+	common.RetryTimes = 0
+	response = serveParameterCapabilityE2ERequest(engine, body)
+	assert.Equal(t, 503, response.Code, response.Body.String())
+	assert.Equal(t, int32(6), calls[0].Load())
+	assert.Equal(t, int32(1), calls[1].Load())
+	common.RetryTimes = 1
+	response = serveParameterCapabilityE2ERequest(engine, body)
+	assert.Equal(t, 200, response.Code, response.Body.String())
+	assert.Equal(t, int32(7), calls[0].Load())
+	assert.Equal(t, int32(2), calls[1].Load())
+}
+
+func TestParameterPolicyV2AutoGroupRepricesNormalizedInput(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	waitForRefunds := setupModelSpecialRatioE2E(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.BillingRefundOperation{}, &model.BillingAdmissionReserveOperation{}))
+	require.NoError(t, model.MigrateGrossProfit(model.DB))
+	common.RetryTimes = 1
+	require.NoError(t, operation_setting.AutomaticRetryStatusCodesFromString("503"))
+	const name = "public-policy-e2e"
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"group_ratio_setting.group_ratio": `{"pool-a":1,"pool-b":1}`,
+		"billing_setting.billing_mode":    `{"public-policy-e2e":"tiered_expr"}`,
+		"billing_setting.billing_expr":    `{"public-policy-e2e":"param(\"temperature\") == 1 ? tier(\"high\", fixed(0.04)) : tier(\"low\", fixed(0.01))"}`,
+	}))
+	user := model.User{Username: "policy-cross-group", Group: "pool-a", Status: common.UserStatusEnabled, Quota: 1000}
+	require.NoError(t, model.DB.Create(&user).Error)
+	token := model.Token{UserId: user.Id, Key: "parametercapabilitye2ekey", Status: common.TokenStatusEnabled, ExpiredTime: -1, Group: "auto", CrossGroupRetry: true, RemainQuota: 1000}
+	require.NoError(t, token.SetAutoGroups([]string{"pool-a", "pool-b"}))
+	require.NoError(t, model.DB.Create(&token).Error)
+	var calls [2]atomic.Int32
+	draft := model.ParameterPolicyRelease{UserID: user.Id, Model: model.ModelRequestPolicy{PolicyVersion: 2, Model: name}, Users: map[int][]model.UserRequestPolicy{}, Channels: map[int]model.ChannelParameterPolicy{}}
+	for i, group := range []string{"pool-a", "pool-b"} {
+		temp := 0.5 + float64(i)*0.5
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls[i].Add(1)
+			data, _ := io.ReadAll(r.Body)
+			assert.Equal(t, "hi-"+group, gjson.GetBytes(data, "messages.0.content").String())
+			assert.Equal(t, temp, gjson.GetBytes(data, "temperature").Float())
+			if i == 0 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(503)
+				_, _ = io.WriteString(w, `{"error":{"message":"busy","type":"upstream_error"}}`)
+				return
+			}
+			writeOpenAIChatE2EResponse(w)
+		}))
+		t.Cleanup(server.Close)
+		ch := &model.Channel{Type: constant.ChannelTypeOpenAI, Name: group, Models: name, Group: group, Key: "local", Status: common.ChannelStatusEnabled, BaseURL: common.GetPointer(server.URL)}
+		require.NoError(t, model.DB.Create(ch).Error)
+		require.NoError(t, ch.AddAbilities(nil))
+		draft.Channels[ch.Id] = model.ChannelParameterPolicy{PolicyVersion: 2, UpstreamModel: name}
+		draft.Users[user.Id] = append(draft.Users[user.Id], model.UserRequestPolicy{RoutingGroup: group, ModelRequestPolicy: model.ModelRequestPolicy{
+			PolicyVersion: 2, Model: name, ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{"temperature": {Max: new(float64(i + 1))}}},
+			ParamOverride: map[string]any{"temperature": temp, "operations": []any{map[string]any{"mode": "append", "path": "messages.0.content", "value": "-" + group}}},
+		}})
+	}
+	model.InitChannelCache()
+	sources, err := model.InspectParameterPolicySources(name, user.Id)
+	require.NoError(t, err)
+	draft.SourceDigest = sources.SourceDigest
+	active, err := model.PublishParameterPolicy(draft, "")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := model.RollbackParameterPolicy(name, user.Id, active.Revision)
+		require.NoError(t, err)
+	})
+	engine := gin.New()
+	SetRelayRouter(engine)
+	body := []byte(`{"model":"public-policy-e2e","temperature":0.7,"messages":[{"role":"user","content":"hi"}]}`)
+	response := serveParameterCapabilityE2ERequest(engine, body)
+	require.Equal(t, 200, response.Code, response.Body.String())
+	require.Positive(t, calls[0].Load())
+	require.Equal(t, int32(1), calls[1].Load())
+	require.NoError(t, model.DB.First(&user, user.Id).Error)
+	assert.Equal(t, 960, user.Quota)
+	assert.Equal(t, 40, user.UsedQuota)
+	assert.Equal(t, 1, user.RequestCount)
+	var reserve []model.BillingAdmissionReserveOperation
+	require.NoError(t, model.DB.Order("id ASC").Find(&reserve).Error)
+	require.Len(t, reserve, 2)
+	assert.Equal(t, reserve[0].SessionID, reserve[1].SessionID)
+	assert.Equal(t, 10, reserve[0].TargetQuota)
+	assert.Equal(t, 30, reserve[1].DeltaQuota)
+	assert.Equal(t, 40, reserve[1].TargetQuota)
+	before := calls[0].Load()
+	response = serveParameterCapabilityE2ERequest(engine, bytes.Replace(body, []byte("0.7"), []byte("1.8"), 1))
+	require.Equal(t, 200, response.Code, response.Body.String())
+	assert.Equal(t, before, calls[0].Load())
+	assert.Equal(t, int32(2), calls[1].Load())
+
+	// The first group's price is affordable, but the second group's
+	// normalized request needs a larger reserve. Deny the second send
+	// and restore both balances even if only one of them fell short.
+	for _, balance := range []struct {
+		name          string
+		wallet, token int
+	}{
+		{"insufficient wallet", 20, 920},
+		{"insufficient token", 920, 20},
+	} {
+		t.Run(balance.name, func(t *testing.T) {
+			require.NoError(t, model.DB.Model(&user).Update("quota", balance.wallet).Error)
+			require.NoError(t, model.DB.Model(&token).Update("remain_quota", balance.token).Error)
+			before := calls[0].Load()
+			rec := serveParameterCapabilityE2ERequest(engine, body)
+			require.GreaterOrEqual(t, rec.Code, http.StatusBadRequest, rec.Body.String())
+			assert.Greater(t, calls[0].Load(), before)
+			assert.Equal(t, int32(2), calls[1].Load())
+			waitForRefunds(t)
+			require.NoError(t, model.DB.First(&user, user.Id).Error)
+			require.NoError(t, model.DB.First(&token, token.Id).Error)
+			assert.Equal(t, balance.wallet, user.Quota)
+			assert.Equal(t, balance.token, token.RemainQuota)
+			assert.Equal(t, 80, user.UsedQuota)
+			assert.Equal(t, 80, token.UsedQuota)
+			assert.Equal(t, 2, user.RequestCount)
+		})
+	}
+}
 
 func TestImageURLParameterCapabilityRoutesToSupportingChannelE2E(t *testing.T) {
 	setupRelayRouterTestDB(t)

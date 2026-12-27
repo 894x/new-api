@@ -1,9 +1,13 @@
 package service
 
 import (
+	"bytes"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,7 +23,189 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
+
+func TestParameterPolicyGroupStorage(t *testing.T) {
+	saved := common.GetDiskCacheConfig()
+	t.Cleanup(func() { common.SetDiskCacheConfig(saved) })
+	common.SetDiskCacheConfig(common.DiskCacheConfig{Enabled: true, Path: t.TempDir(), ThresholdMB: 1, MaxSizeMB: 64})
+	initial := common.GetDiskCacheStats()
+	t.Cleanup(func() {
+		assert.Equal(t, initial.ActiveDiskFiles, common.GetDiskCacheStats().ActiveDiskFiles)
+	})
+	const name = "test-storage"
+	original := []byte(`{"model":"test-storage","input":"start","payload":"` + strings.Repeat("a", 1<<20) + `"}`)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/responses", bytes.NewReader(original))
+	c.Request.Header.Set("Content-Type", "application/json")
+	common.SetContextKey(c, constant.ContextKeyUserId, 7)
+	defer common.CleanupBodyStorage(c)
+	policy := &model.ParameterPolicyRelease{Model: model.ModelRequestPolicy{Model: name, PolicyVersion: 2}, Users: map[int][]model.UserRequestPolicy{}, Channels: map[int]model.ChannelParameterPolicy{
+		3: {PolicyVersion: 2, UpstreamModel: name, ParameterCapabilities: &kitdto.ParameterCapabilityConfig{Defaults: map[string]kitdto.ParameterCapability{
+			kitdto.ParameterCapabilityRequestBodySizeBytes: {Max: new(float64(len(original))), ParticipateInSelection: new(true)},
+		}}},
+	}}
+	for _, group := range []string{"one", "two", "three"} {
+		policy.Users[7] = append(policy.Users[7], model.UserRequestPolicy{RoutingGroup: group, ModelRequestPolicy: model.ModelRequestPolicy{
+			Model: name, PolicyVersion: 2, ParamOverride: map[string]any{"operations": []any{map[string]any{"mode": "append", "path": "input", "value": group}}},
+		}})
+	}
+	validations := 0
+	state, err := StartParameterPolicy(c, policy, name, original, func(c *gin.Context) error { validations++; return nil })
+	require.NoError(t, err)
+	defer state.Close(c)
+	for _, group := range []string{"one", "two", "three", "one", "three"} {
+		require.NoError(t, state.BindSelected(c, group, &model.Channel{Id: 3}, name))
+		data, err := io.ReadAll(c.Request.Body)
+		require.NoError(t, err)
+		assert.Equal(t, "start"+group, gjson.GetBytes(data, "input").String())
+		assert.Equal(t, int64(len(data)), c.Request.ContentLength)
+		observed, _ := common.GetContextKeyType[[]byte](c, constant.ContextKeySelectionRequestBody)
+		assert.True(t, bytes.Equal(data, observed))
+		var decoded struct {
+			Input string `json:"input"`
+		}
+		require.NoError(t, common.UnmarshalBodyReusable(c, &decoded))
+		assert.Equal(t, "start"+group, decoded.Input)
+	}
+	assert.Equal(t, 4, validations, "validate the original and each normalized group only once")
+	assert.Equal(t, "start", gjson.GetBytes(original, "input").String())
+	assert.Equal(t, initial.ActiveDiskFiles+4, common.GetDiskCacheStats().ActiveDiskFiles)
+}
+
+func TestParameterPolicyAutoVideoEvaluatesGroupsInOrder(t *testing.T) {
+	db := setupChannelSelectAutoGroupsTest(t)
+	require.NoError(t, db.AutoMigrate(&model.UserGroupChannelRoutingOverride{}, &model.UserRoutingStrategy{}, &model.VideoRoutingPool{}, &model.Option{}))
+	const name = "auto-video"
+	createChannelSelectAutoGroupsChannel(t, db, 71, "default", name)
+	createChannelSelectAutoGroupsChannel(t, db, 72, "vip", name)
+	model.InitChannelCache()
+	release := &model.ParameterPolicyRelease{
+		Model: model.ModelRequestPolicy{Model: name, PolicyVersion: 2},
+		Channels: map[int]model.ChannelParameterPolicy{
+			71: {PolicyVersion: 2, UpstreamModel: name}, 72: {PolicyVersion: 2, UpstreamModel: name},
+		},
+		Users: map[int][]model.UserRequestPolicy{42: {{RoutingGroup: "vip", ModelRequestPolicy: model.ModelRequestPolicy{
+			Model: name, PolicyVersion: 2, ParamOverride: map[string]any{"operations": []any{
+				map[string]any{"mode": "return_error", "value": map[string]any{"message": "VIP rule", "status_code": 422}},
+			}},
+		}}}},
+	}
+	require.NoError(t, release.Validate())
+	saved := common.OptionMap
+	common.OptionMap = make(map[string]string)
+	_, revision, err := model.GetGroupModelAccess()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		value := saved[model.GroupModelAccessOptionKey]
+		if value == "" {
+			value = "{}"
+		}
+		config, err := model.ParseGroupModelAccess(value)
+		assert.NoError(t, err)
+		_, err = model.SaveGroupModelAccess(config, revision)
+		assert.NoError(t, err)
+		common.OptionMap = saved
+	})
+	for _, tc := range []struct {
+		name, token, matrix string
+		groups              []string
+		wantError           int
+	}{
+		{"first group succeeds", "auto", `{}`, []string{"default", "vip"}, 0},
+		{"first group explicitly rejects", "auto", `{}`, []string{"vip", "default"}, 422},
+		{"unauthorized first group", "auto", `{"vip":[]}`, []string{"vip", "default"}, 0},
+		{"fixed group denied", "vip", `{"vip":[]}`, nil, 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config, err := model.ParseGroupModelAccess(tc.matrix)
+			require.NoError(t, err)
+			revision, err = model.SaveGroupModelAccess(config, revision)
+			require.NoError(t, err)
+			body := []byte(`{"model":"auto-video","resolution":"720p","prompt":"sample"}`)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", bytes.NewReader(body))
+			c.Request.Header.Set("Content-Type", gin.MIMEJSON)
+			common.SetContextKey(c, constant.ContextKeyUserId, 42)
+			common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+			common.SetContextKey(c, constant.ContextKeyUsingGroup, tc.token)
+			common.SetContextKey(c, constant.ContextKeyTokenGroup, tc.token)
+			common.SetContextKey(c, constant.ContextKeyTokenAutoGroups, tc.groups)
+			defer common.CleanupBodyStorage(c)
+			require.NoError(t, PrepareVideoRouting(c, name, body))
+			state, err := StartParameterPolicy(c, release, name, body, nil)
+			require.NoError(t, err)
+			defer state.Close(c)
+			channel, group, failure := SelectChannelForRequest(c, name, &RetryParam{Ctx: c, ModelName: name, TokenGroup: tc.token, RequestPath: "/v1/videos"})
+			if tc.wantError != 0 {
+				require.NotNil(t, failure)
+				assert.Equal(t, tc.wantError, failure.StatusCode)
+				assert.Nil(t, channel)
+				return
+			}
+			require.Nil(t, failure)
+			require.NotNil(t, channel)
+			assert.Equal(t, "default", group)
+			assert.Equal(t, 71, channel.Id)
+		})
+	}
+}
+
+func TestParameterPolicyMultipartGroupIsolation(t *testing.T) {
+	var buffer bytes.Buffer
+	writer := multipart.NewWriter(&buffer)
+	require.NoError(t, writer.WriteField("model", "upload"))
+	require.NoError(t, writer.WriteField("tag", "red"))
+	require.NoError(t, writer.WriteField("tag", "blue"))
+	part, err := writer.CreateFormFile("image", "image.png")
+	require.NoError(t, err)
+	_, err = part.Write([]byte{0, 1, 2, 3})
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	original := bytes.Clone(buffer.Bytes())
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/images/edits", bytes.NewReader(original))
+	c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+	common.SetContextKey(c, constant.ContextKeyUserId, 7)
+	storage, err := common.GetBodyStorage(c)
+	require.NoError(t, err)
+	defer common.CleanupBodyStorage(c)
+	fields, err := FormPolicyFields(storage, writer.FormDataContentType())
+	require.NoError(t, err)
+	release := &model.ParameterPolicyRelease{Model: model.ModelRequestPolicy{Model: "upload", PolicyVersion: 2}, Channels: map[int]model.ChannelParameterPolicy{4: {PolicyVersion: 2, UpstreamModel: "upload"}}, Users: map[int][]model.UserRequestPolicy{7: {
+		{RoutingGroup: "a", ModelRequestPolicy: model.ModelRequestPolicy{Model: "upload", PolicyVersion: 2, ParamOverride: map[string]any{"n": 2.0}}},
+		{RoutingGroup: "invalid", ModelRequestPolicy: model.ModelRequestPolicy{Model: "upload", PolicyVersion: 2, ParamOverride: map[string]any{"image": "not-a-file"}}},
+	}}}
+	state, err := StartParameterPolicy(c, release, "upload", fields, nil)
+	require.NoError(t, err)
+	defer state.Close(c)
+	for _, group := range []string{"a", "b", "a"} {
+		require.NoError(t, state.BindSelected(c, group, &model.Channel{Id: 4}, "upload"))
+		form, err := common.ParseMultipartFormReusable(c)
+		require.NoError(t, err)
+		require.Len(t, form.File["image"], 1)
+		r, err := form.File["image"][0].Open()
+		require.NoError(t, err)
+		data, err := io.ReadAll(r)
+		require.NoError(t, err)
+		require.NoError(t, r.Close())
+		require.NoError(t, form.RemoveAll())
+		assert.Equal(t, []byte{0, 1, 2, 3}, data)
+		assert.Equal(t, []string{"red", "blue"}, form.Value["tag"])
+		if group == "a" {
+			assert.Equal(t, []string{"2"}, form.Value["n"])
+		} else {
+			assert.Empty(t, form.Value["n"])
+			unchanged, err := io.ReadAll(c.Request.Body)
+			require.NoError(t, err)
+			assert.Equal(t, original, unchanged)
+		}
+		c.Request.Header.Set("Content-Type", "multipart/form-data; boundary=previous-channel")
+	}
+	_, err = state.Group(c, "invalid")
+	require.ErrorIs(t, err, ErrParameterPolicyConfiguration)
+}
 
 func TestUserChannelRoutingOverridesAllSelectionPaths(t *testing.T) {
 	for _, cacheEnabled := range []bool{false, true} {
@@ -129,8 +315,18 @@ func TestUserChannelRoutingOverridesAllSelectionPaths(t *testing.T) {
 }
 
 func TestVideoDeliveryPreferenceDoesNotOverrideStrictAffinity(t *testing.T) {
-	for _, mode := range []string{"prefer", "strict"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode            string
+		supportOnly, banVideo bool
+		want                  int
+	}{
+		{"legacy delivery ranking", "prefer", false, false, 9402},
+		{"strict binding", "strict", false, false, 9401},
+		{"supported affinity survives a required upload", "prefer", true, false, 9401},
+		{"unsupported affinity falls back", "prefer", true, true, 9402},
+		{"unsupported strict binding cannot fall back", "strict", true, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			db := setupChannelSelectAutoGroupsTest(t)
 			configureDynamicRoutingForTest(t, false)
 			for _, id := range []int{9401, 9402} {
@@ -147,11 +343,15 @@ func TestVideoDeliveryPreferenceDoesNotOverrideStrictAffinity(t *testing.T) {
 				}})
 				require.NoError(t, db.Model(&channel).Update("settings", channel.OtherSettings).Error)
 			}
+			// Make the non-preferred channel win unambiguously if affinity
+			// is skipped. Legacy routing also favors its native delivery.
+			require.NoError(t, db.Model(&model.Ability{}).Where("channel_id = ?", 9402).Update("priority", 10).Error)
+			require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 9402).Update("priority", 10).Error)
 			model.InitChannelCache()
 			affinity := operation_setting.GetChannelAffinitySetting()
 			previous := *affinity
 			t.Cleanup(func() { *affinity = previous })
-			rule := operation_setting.ChannelAffinityRule{Name: t.Name(), ModelRegex: []string{"^gpt-5$"}, SessionMode: mode,
+			rule := operation_setting.ChannelAffinityRule{Name: t.Name(), ModelRegex: []string{"^gpt-5$"}, SessionMode: tc.mode,
 				KeySources: []operation_setting.ChannelAffinityKeySource{{Type: "request_header", Key: "X-Affinity-Key"}}}
 			affinity.Enabled, affinity.Rules = true, []operation_setting.ChannelAffinityRule{rule}
 			cacheKey := buildChannelAffinityCacheKeySuffix(rule, "gpt-5", "default", t.Name())
@@ -159,21 +359,46 @@ func TestVideoDeliveryPreferenceDoesNotOverrideStrictAffinity(t *testing.T) {
 			require.NoError(t, cache.SetWithTTL(cacheKey, 9401, time.Minute))
 			t.Cleanup(func() { _, _ = cache.DeleteMany([]string{cacheKey}) })
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
-			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			body := []byte(`{"model":"gpt-5","messages":[{"content":[{"video_url":{"url":"data:video/mp4;base64,AAAA"}}]}]}`)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+			c.Request.Header.Set("Content-Type", gin.MIMEJSON)
 			c.Request.Header.Set("X-Affinity-Key", t.Name())
 			common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
 			common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+			if tc.supportOnly {
+				release := &model.ParameterPolicyRelease{
+					MediaMode: model.ParameterMediaSupportOnly, Model: model.ModelRequestPolicy{PolicyVersion: 2, Model: "gpt-5"},
+					Channels: map[int]model.ChannelParameterPolicy{
+						9401: {PolicyVersion: 2, UpstreamModel: "gpt-5",
+							ParameterCapabilities: &kitdto.ParameterCapabilityConfig{Defaults: map[string]kitdto.ParameterCapability{
+								kitdto.ParameterCapabilityVideoInput: {Supported: new(!tc.banVideo)},
+							}},
+							ParamOverride: map[string]any{"operations": []any{map[string]any{
+								"mode": "convert_media", "kind": "video", "target": "url", "path": "messages.*.content.*.video_url",
+							}}},
+						},
+						9402: {PolicyVersion: 2, UpstreamModel: "gpt-5"},
+					},
+				}
+				require.NoError(t, release.Validate())
+				defer common.CleanupBodyStorage(c)
+				policy, err := StartParameterPolicy(c, release, "gpt-5", body, nil)
+				require.NoError(t, err)
+				defer policy.Close(c)
+			}
 			selected, _, selectionErr := SelectChannelForRequest(c, "gpt-5", &RetryParam{
 				Ctx: c, ModelName: "gpt-5", TokenGroup: "default", RequestPath: c.Request.URL.Path,
-				RequestBody: []byte(`{"messages":[{"content":[{"video_url":{"url":"data:video/mp4;base64,AAAA"}}]}]}`),
+				RequestBody: body,
 			})
+			if tc.want == 0 {
+				require.NotNil(t, selectionErr)
+				assert.Equal(t, "strict_session_binding_unavailable", selectionErr.Message)
+				assert.Nil(t, selected)
+				return
+			}
 			require.Nil(t, selectionErr)
 			require.NotNil(t, selected)
-			if mode == "strict" {
-				assert.Equal(t, 9401, selected.Id, "strict sessions retain their bound channel")
-			} else {
-				assert.Equal(t, 9402, selected.Id, "best-effort affinity must not bypass native video delivery")
-			}
+			assert.Equal(t, tc.want, selected.Id)
 		})
 	}
 }

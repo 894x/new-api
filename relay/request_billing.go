@@ -23,6 +23,28 @@ import (
 // provide the current request body through BodyStorage or BillingRequestInput;
 // channel retries retain the resulting billing session and pricing snapshot.
 func PrepareRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
+	if err := estimateRequestBilling(c, info); err != nil {
+		return err
+	}
+	if info.PriceData.FreeModel {
+		logger.LogInfo(c, common.LogText("model %s is free, skipping pre-consume", info.OriginModelName))
+		return nil
+	}
+	return service.PreConsumeBilling(c, info.PriceData.QuotaToPreConsume, info)
+}
+
+// RepriceNormalizedRequest refreshes every input-derived value, including
+// expression probes and image quantities. The existing billing session retains
+// its original reservation until selected-group admission reconciles the delta.
+func RepriceNormalizedRequest(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
+	info.TieredBillingSnapshot = nil
+	info.BillingRequestInput = nil
+	info.BillingImageCount = nil
+	info.ImageRequestCount = 0
+	return estimateRequestBilling(c, info)
+}
+
+func estimateRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
 	needSensitiveCheck := setting.ShouldCheckPromptSensitive()
 	needCountToken := constant.CountToken || service.ResolveModelRequestTPMLimit(c) > 0
 	meta := &types.TokenCountMeta{TokenType: types.TokenTypeTokenizer}
@@ -61,15 +83,11 @@ func PrepareRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.N
 	}
 	info.SetEstimatePromptTokens(tokens)
 
-	priceData, err := helper.ModelPriceHelper(c, info, tokens, meta)
+	_, err := helper.ModelPriceHelper(c, info, tokens, meta)
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeModelPriceError, types.ErrOptionWithStatusCode(http.StatusBadRequest))
 	}
-	if priceData.FreeModel {
-		logger.LogInfo(c, common.LogText("model %s is free, skipping pre-consume", info.OriginModelName))
-		return nil
-	}
-	return service.PreConsumeBilling(c, priceData.QuotaToPreConsume, info)
+	return nil
 }
 
 // PrepareSelectedGroupBilling reprices auto-group attempts when their public

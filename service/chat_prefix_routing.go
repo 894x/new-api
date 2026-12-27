@@ -108,6 +108,9 @@ func (p *RetryParam) chatPrefixRequest() *chatPrefixRequest {
 	}
 	// The distributor has already resolved stream eligibility from the request.
 	// Sampling uses its original body bytes without decoding messages or JSON.
+	if ParameterPolicy(c) != nil {
+		return buildChatPrefixRequest(p.RequestBody)
+	}
 	if cached, exists := c.Get(chatPrefixRequestContextKey); exists {
 		request, _ := cached.(*chatPrefixRequest)
 		return request

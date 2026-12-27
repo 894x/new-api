@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/claude"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -129,6 +130,9 @@ func doAwsClientRequest(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor,
 		var novaReq *NovaRequest
 		err = common.DecodeJson(requestBody, &novaReq)
 		if err != nil {
+			if info.UsesParameterPolicyV2() {
+				return nil, info.ChannelParameterPolicyFailure("channel_validation", err)
+			}
 			return nil, types.NewError(errors.Wrap(err, "decode nova request fail"), types.ErrorCodeBadRequestBody)
 		}
 
@@ -143,24 +147,36 @@ func doAwsClientRequest(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor,
 		if err != nil {
 			return nil, types.NewError(errors.Wrap(err, "marshal nova request"), types.ErrorCodeBadResponseBody)
 		}
+		if err := checkAWSRequestPolicy(info, reqBody); err != nil {
+			return nil, err
+		}
 		awsReq.Body = reqBody
 		a.AwsReq = awsReq
 		return nil, nil
 	} else {
 		awsClaudeReq, err := formatRequest(requestBody, requestHeader)
 		if err != nil {
+			if info.UsesParameterPolicyV2() {
+				return nil, info.ChannelParameterPolicyFailure("channel_validation", err)
+			}
 			return nil, types.NewError(errors.Wrap(err, "format aws request fail"), types.ErrorCodeBadRequestBody)
 		}
-
+		if !info.UsesParameterPolicyV2() {
+			logger.LogJson(context.Background(), "json", awsClaudeReq)
+		}
+		body, err := buildAwsRequestBody(c, info, awsClaudeReq)
+		if err != nil {
+			return nil, types.NewError(errors.Wrap(err, "marshal aws request fail"), types.ErrorCodeBadRequestBody)
+		}
+		if err := checkAWSRequestPolicy(info, body); err != nil {
+			return nil, err
+		}
 		if info.IsStream {
 			awsReq := &bedrockruntime.InvokeModelWithResponseStreamInput{
 				ModelId:     aws.String(awsModelId),
 				Accept:      aws.String("application/json"),
 				ContentType: aws.String("application/json"),
-			}
-			awsReq.Body, err = buildAwsRequestBody(c, info, awsClaudeReq)
-			if err != nil {
-				return nil, types.NewError(errors.Wrap(err, "marshal aws request fail"), types.ErrorCodeBadRequestBody)
+				Body:        body,
 			}
 			a.AwsReq = awsReq
 			return nil, nil
@@ -169,15 +185,24 @@ func doAwsClientRequest(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor,
 				ModelId:     aws.String(awsModelId),
 				Accept:      aws.String("application/json"),
 				ContentType: aws.String("application/json"),
-			}
-			awsReq.Body, err = buildAwsRequestBody(c, info, awsClaudeReq)
-			if err != nil {
-				return nil, types.NewError(errors.Wrap(err, "marshal aws request fail"), types.ErrorCodeBadRequestBody)
+				Body:        body,
 			}
 			a.AwsReq = awsReq
 			return nil, nil
 		}
 	}
+}
+
+// checkAWSRequestPolicy must see the exact bytes that the SDK or Mantle signer
+// will receive. It never reapplies overrides or modifies the signed payload.
+func checkAWSRequestPolicy(info *relaycommon.RelayInfo, body []byte) error {
+	if err := info.CheckRebuiltRequestV2(body); err != nil {
+		if violation, ok := relaycommon.AsParameterCapabilityViolation(err); ok {
+			return relaycommon.NewAPIErrorFromParameterCapability(violation)
+		}
+		return types.NewError(err, types.ErrorCodeChannelParamOverrideInvalid, types.ErrOptionWithSkipRetry())
+	}
+	return nil
 }
 
 // buildAwsRequestBody prepares the payload for AWS requests, applying passthrough rules when enabled.

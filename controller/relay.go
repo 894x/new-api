@@ -326,6 +326,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
+	var localFailure *types.NewAPIError
+	admittedGroup := relayInfo.UsingGroup
 
 	for ; retryParam.WithinRetryLimit(); retryParam.IncreaseRetry() {
 		retryIndex := retryParam.AttemptIndex
@@ -353,14 +355,28 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		service.ResetUpstreamResponseMetadata(c)
 		failureStage = "channel_selection"
 		if channelErr != nil {
+			if localFailure != nil && (channelErr.GetErrorCode() == types.ErrorCodeGetChannelFailed || channelErr.GetErrorCode() == types.ErrorCodeInvalidRequest) {
+				newAPIError = localFailure
+				if relayInfo.LastError != nil {
+					newAPIError = relayInfo.LastError
+				}
+				break
+			}
 			logger.LogError(c, channelErr.Error())
 			newAPIError = channelErr
 			break
 		}
-		service.AppendUsedChannel(c, channel.Id)
-		retryParam.MarkAttempted(channel.Id)
 		failureStage = "billing_preparation"
+		if policy := service.ParameterPolicy(c); policy != nil && relayInfo.HasChannelMeta() {
+			if newAPIError = prepareNormalizedRetry(c, relayInfo, relayFormat, retryParam, policy, admittedGroup); newAPIError != nil {
+				break
+			}
+			admittedGroup = relayInfo.UsingGroup
+		}
+		service.AppendUsedChannel(c, channel.Id)
+		firstAttempt := retryParam.MarkAttempted(channel.Id)
 		if billingErr := relay.PrepareSelectedGroupBilling(c, relayInfo); billingErr != nil {
+			service.RecordParameterPolicyBillingFailure(c)
 			newAPIError = billingErr
 			break
 		}
@@ -408,6 +424,33 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = service.ChatEarlyChunkStreamError(c)
 		}
 		service.FinishChatEarlyChunkAttempt(c, relayInfo, newAPIError)
+		if newAPIError != nil && relayInfo.HasLocalParameterPolicyError() {
+			// Preserve an earlier real upstream error if no candidate survives.
+			service.ReleaseUndispatchedCapacity(c, relayInfo, false)
+			if priorityMonitor || observeAttempt || monitorEndpoint != "" {
+				relayInfo.FinishDynamicRoutingAttempt(newAPIError)
+			}
+			if trail := c.GetStringSlice("use_channel"); len(trail) > 0 {
+				c.Set("use_channel", trail[:len(trail)-1])
+			}
+			if firstAttempt {
+				delete(retryParam.AttemptedChannelIds, channel.Id)
+			}
+			if guard := relayInfo.ParameterPolicyGuard; guard != nil {
+				newAPIError = relaycommon.NewAPIErrorFromParamOverride(guard)
+				break
+			}
+			localFailure = newAPIError
+			if !retryParam.ExcludeLocalParameterFailure(relayInfo) {
+				if relayInfo.LastError != nil {
+					newAPIError = relayInfo.LastError
+				}
+				break
+			}
+			newAPIError = nil
+			continue
+		}
+		localFailure = nil
 		if monitorEndpoint != "" {
 			service.ObserveChannelTraffic(c.Request.Context(), relayInfo, monitorEndpoint, newAPIError)
 		}
@@ -451,7 +494,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				newAPIError = channelCapacityAPIError(c, denied)
 				break
 			}
-			delete(retryParam.AttemptedChannelIds, channel.Id)
+			if firstAttempt {
+				delete(retryParam.AttemptedChannelIds, channel.Id)
+			}
 			newAPIError = nil
 			continue
 		}
@@ -623,6 +668,15 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 	}
 	channel, selectGroup, err := sharedRetry(c).selectChannel(c, info, retryParam)
 	if err != nil {
+		if errors.Is(err, service.ErrGroupModelChannelDenied) {
+			return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+		}
+		if guard, ok := relaycommon.AsParamOverrideReturnError(err); ok {
+			return nil, relaycommon.NewAPIErrorFromParamOverride(guard)
+		}
+		if errors.Is(err, service.ErrParameterPolicyConfiguration) {
+			return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeChannelParamOverrideInvalid, http.StatusInternalServerError, types.ErrOptionWithSkipRetry())
+		}
 		if errors.Is(err, model.ErrParameterCapabilityUnsupported) {
 			if violation, ok := relaycommon.AsParameterCapabilityViolation(err); ok {
 				return nil, relaycommon.NewAPIErrorFromParameterCapability(violation)
@@ -650,6 +704,65 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		return nil, newAPIError
 	}
 	return channel, nil
+}
+
+// A retry needs a new protocol DTO even within a group. Cross-group retries
+// also reset admission estimates before the common selected-group top-up.
+func prepareNormalizedRetry(c *gin.Context, info *relaycommon.RelayInfo, format types.RelayFormat, p *service.RetryParam, policy *service.ParameterPolicyRequest, previousGroup string) *types.NewAPIError {
+	request, err := helper.GetAndValidateRequest(c, format)
+	if err != nil {
+		return types.NewError(service.ErrParameterPolicyConfiguration, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+	}
+	info.Request = request
+	info.IsStream = request.IsStream(c.Request)
+	common.SetContextKey(c, constant.ContextKeyIsStream, info.IsStream)
+	info.UpstreamRequestStarted = false
+	p.RequestBody, _ = common.GetContextKeyType[[]byte](c, constant.ContextKeySelectionRequestBody)
+	p.DynamicRoutingEligible = common.GetContextKeyBool(c, constant.ContextKeyDynamicRoutingEligible)
+	switch req := request.(type) {
+	case *dto.OpenAIResponsesRequest:
+		info.ResponsesUsageInfo = relaycommon.GenRelayInfoResponses(c, req).ResponsesUsageInfo
+	case *dto.RerankRequest:
+		info.RerankerInfo = relaycommon.GenRelayInfoRerank(c, req).RerankerInfo
+	case *dto.ClaudeRequest:
+		info.ClaudeConvertInfo = &relaycommon.ClaudeConvertInfo{LastMessagesType: relaycommon.LastMessageTypeNone}
+	}
+	if info.UsingGroup == previousGroup {
+		return nil
+	}
+	needEstimate, err := service.ConfigureChannelModelCapacity(p, info)
+	if err != nil {
+		return channelCapacityAPIError(c, err)
+	}
+	if billingErr := relay.RepriceNormalizedRequest(c, info); billingErr != nil {
+		service.RecordParameterPolicyBillingFailure(c)
+		return billingErr
+	}
+	limit := service.ResolveModelRequestTPMLimit(c)
+	tokens := info.GetEstimatePromptTokens()
+	if p.Capacity != nil {
+		estimate := tokens
+		if needEstimate && !constant.CountToken && limit == 0 {
+			estimate, err = service.EstimateRequestTokenForCapacity(c, request.GetTokenCountMeta(), info)
+			if err != nil {
+				return service.TokenCountAPIError(err)
+			}
+		}
+		p.Capacity.PromptTokens = int64(estimate)
+	}
+	if delta := policy.AdditionalTPM(tokens); limit > 0 && delta > 0 {
+		allowed, wait, err := service.ReserveModelRequestTPM(c, info.UserId, limit, delta)
+		if err != nil {
+			return types.NewError(err, types.ErrorCodeModelRequestTPMCheckFailed, types.ErrOptionWithSkipRetry())
+		}
+		if !allowed {
+			if wait > 0 {
+				c.Header("Retry-After", strconv.FormatInt(wait, 10))
+			}
+			return types.NewErrorWithStatusCode(errors.New("request exceeds the token rate limit"), types.ErrorCodeModelRequestTPMLimitExceeded, http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
+		}
+	}
+	return nil
 }
 
 func shouldRetry(c *gin.Context, apiErr *types.NewAPIError, retryTimes int) bool {
@@ -857,6 +970,7 @@ func executeTaskSubmissionWith(
 	diagnostics.start(relayInfo)
 	var result *relay.TaskSubmitResult
 	var taskErr *taskdto.TaskError
+	var lastDispatchedError, localPolicyError *taskdto.TaskError
 	var videoAttempt *model.VideoRouteSnapshot
 	durable := false
 	settlementStarted := false
@@ -910,6 +1024,7 @@ func executeTaskSubmissionWith(
 	}
 	for ; retryParam.WithinRetryLimit(); retryParam.IncreaseRetry() {
 		stage = "select_channel"
+		rebind := relayInfo.HasChannelMeta() && service.ParameterPolicy(c) != nil
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
 			diagnostics.cancelled("before_attempt", retryParam.AttemptIndex+1)
 			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
@@ -941,21 +1056,44 @@ func executeTaskSubmissionWith(
 				if handoff.switching() {
 					return nil, nil
 				}
+				if localPolicyError != nil {
+					taskErr = localPolicyError
+					if lastDispatchedError != nil {
+						taskErr = lastDispatchedError
+					}
+				}
 				stage = "submit"
 				break
 			}
 			if channelErr != nil {
+				if localPolicyError != nil && (channelErr.GetErrorCode() == types.ErrorCodeGetChannelFailed || channelErr.GetErrorCode() == types.ErrorCodeInvalidRequest) {
+					taskErr = localPolicyError
+					if lastDispatchedError != nil {
+						taskErr = lastDispatchedError
+					}
+					break
+				}
 				logger.LogError(c, channelErr.Error())
 				taskErr = service.TaskErrorWrapperLocal(channelErr.Err, "get_channel_failed", channelErr.StatusCode)
 				break
 			}
 		}
 		relayInfo.RetryIndex = retryParam.AttemptIndex
+		if rebind {
+			retryParam.RequestBody, _ = common.GetContextKeyType[[]byte](c, constant.ContextKeySelectionRequestBody)
+			if err := middleware.PrepareParameterPolicyTaskAttempt(c, retryParam, relayInfo.UsingGroup, channel); err != nil {
+				taskErr = service.TaskErrorWrapperLocal(err, "plugin_request_invalid", http.StatusBadRequest)
+				break
+			}
+			if action := c.GetString("task_action"); action != "" {
+				relayInfo.Action = action
+			}
+		}
 		service.ResetUpstreamResponseMetadata(c)
 		diagnostics.attempt(retryParam.AttemptIndex+1, channel, relayInfo.LockedChannel != nil)
 
 		service.AppendUsedChannel(c, channel.Id)
-		retryParam.MarkAttempted(channel.Id)
+		firstAttempt := retryParam.MarkAttempted(channel.Id)
 		bodyStorage, bodyErr := common.GetBodyStorage(c)
 		if bodyErr != nil {
 			stage = "read_body"
@@ -984,6 +1122,30 @@ func executeTaskSubmissionWith(
 			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
 			break
 		}
+		if taskErr != nil && relayInfo.HasLocalParameterPolicyError() {
+			service.ReleaseUndispatchedCapacity(c, relayInfo, false)
+			service.FinishVideoSubmission(videoAttempt, false)
+			videoAttempt = nil
+			if trail := c.GetStringSlice("use_channel"); len(trail) > 0 {
+				c.Set("use_channel", trail[:len(trail)-1])
+			}
+			if firstAttempt {
+				delete(retryParam.AttemptedChannelIds, channel.Id)
+			}
+			if guard := relayInfo.ParameterPolicyGuard; guard != nil {
+				taskErr = service.TaskErrorWrapperLocal(guard, guard.Code, guard.StatusCode)
+				break
+			}
+			localPolicyError = taskErr
+			if relayInfo.LockedChannel != nil || !retryParam.ExcludeLocalParameterFailure(relayInfo) {
+				if lastDispatchedError != nil {
+					taskErr = lastDispatchedError
+				}
+				break
+			}
+			continue
+		}
+		localPolicyError = nil
 		if taskErr == nil && result != nil && result.Immediate != nil && result.Immediate.Status == model.TaskStatusFailure && retryParam.MediaRetry != nil && retryParam.MediaRetry.OnFailure && retryParam.MediaRetry.MaxRetries > 0 {
 			failure := service.TaskErrorWrapper(errors.New(result.Immediate.Reason), "generation_failed", http.StatusBadGateway, common.UpstreamAddresses(c)...)
 			apiErr := taskSubmissionAPIError(failure)
@@ -992,6 +1154,7 @@ func executeTaskSubmissionWith(
 				service.FinishVideoSubmission(videoAttempt, true)
 				videoAttempt = nil
 				taskErr = failure
+				lastDispatchedError = failure
 				relayInfo.LastError = apiErr
 				service.RecordPolicyFailure(c, channel.Id, apiErr, service.PolicyDecision{Action: "retry", Source: "media", Reason: "task_failed"})
 				continue
@@ -1012,7 +1175,9 @@ func executeTaskSubmissionWith(
 					_ = channelCapacityAPIError(c, denied)
 					break
 				}
-				delete(retryParam.AttemptedChannelIds, channel.Id)
+				if firstAttempt {
+					delete(retryParam.AttemptedChannelIds, channel.Id)
+				}
 				taskErr = nil
 				continue
 			}
@@ -1030,6 +1195,7 @@ func executeTaskSubmissionWith(
 		decision := decideTaskRetry(c, taskErr, remaining)
 		service.RecordPolicyFailure(c, channel.Id, taskAPIError, decision)
 		if !taskErr.LocalError {
+			lastDispatchedError = taskErr
 			processChannelError(c,
 				*types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey,
 					common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()),

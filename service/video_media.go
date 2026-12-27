@@ -21,6 +21,7 @@ type videoInspection struct {
 type videoMediaRequest struct {
 	c             *gin.Context
 	inspections   map[string]videoInspection
+	derived       map[string]relayparam.MediaInfo
 	converted     map[string]string
 	probeDeadline time.Time
 	uploadedBytes int64
@@ -62,7 +63,7 @@ func requestVideoMedia(c *gin.Context) *videoMediaRequest {
 			return value.(*videoMediaRequest)
 		}
 	}
-	media := &videoMediaRequest{c: c, inspections: make(map[string]videoInspection), converted: make(map[string]string), probeDeadline: time.Now().Add(10 * time.Second)}
+	media := &videoMediaRequest{c: c, inspections: make(map[string]videoInspection), derived: make(map[string]relayparam.MediaInfo), converted: make(map[string]string), probeDeadline: time.Now().Add(10 * time.Second)}
 	if c != nil {
 		c.Set(key, media)
 	}
@@ -70,6 +71,11 @@ func requestVideoMedia(c *gin.Context) *videoMediaRequest {
 }
 
 func (m *videoMediaRequest) Inspect(source string) (relayparam.MediaInfo, error) {
+	// The gateway already measured its own outputs. Checking them at
+	// dispatch must not consume a second slot in the input-source budget.
+	if info, ok := m.derived[source]; ok {
+		return info, nil
+	}
 	if cached, ok := m.inspections[source]; ok {
 		return cached.info, cached.err
 	}
@@ -167,6 +173,7 @@ func (m *videoMediaRequest) Convert(source, target string, limit int64) (string,
 		if limit > 0 && actual.Bytes > limit {
 			return "", relayparam.ErrActualMediaSize
 		}
+		m.derived[encoded] = actual
 		return encoded, nil
 	}
 	if target != "url" || info.Format != "base64" {
@@ -196,5 +203,8 @@ func (m *videoMediaRequest) Convert(source, target string, limit int64) (string,
 	}
 	m.uploadedBytes += info.Bytes
 	m.converted[source] = publicURL
+	// The stored file consists of exactly the decoded bytes. Reuse this
+	// fact at the wire check without fetching our own public link.
+	m.derived[publicURL] = relayparam.MediaInfo{Format: "url", Bytes: info.Bytes, Exact: true}
 	return publicURL, nil
 }

@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -110,6 +111,21 @@ func TestParameterMediaDownloaderCachesAndValidatesContent(t *testing.T) {
 	_, err = transform(server.URL+"/missing?token=secret", "image")
 	require.ErrorContains(t, err, "HTTP 404")
 	assert.NotContains(t, err.Error(), "secret")
+	t.Run("wire validation reuses measured videos without consuming input slots", func(t *testing.T) {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		processor := requestVideoMedia(ctx)
+		for i := range parameterMediaMaxDownloads {
+			source := server.URL + "/video?id=" + strconv.Itoa(i)
+			converted, err := processor.Convert(source, "base64", 64)
+			require.NoError(t, err)
+			info, err := processor.Inspect(converted)
+			require.NoError(t, err)
+			assert.Equal(t, relayparam.MediaInfo{Format: "base64", Bytes: int64(len(mp4Header)), Exact: true}, info)
+		}
+		_, err := processor.Inspect(server.URL + "/video?excess")
+		assert.ErrorContains(t, err, "too many distinct video sources")
+	})
 	constant.MaxFileDownloadMB = 1
 	_, err = transform(server.URL+"/chunked", "video")
 	require.ErrorContains(t, err, "size limit")

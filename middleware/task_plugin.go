@@ -372,6 +372,46 @@ func RouteTaskPluginEndpoint() gin.HandlerFunc {
 			return
 		}
 
+		// A shared endpoint probes providers before Distribute. Pin the
+		// release here so the probe, the decoder and every retry all see the
+		// same public request. Never run a rewrite for an unauthorized model.
+		release := requestParameterRelease(c, request.Model)
+		if release == nil && request.Model != endpoint.Model {
+			// A canonical endpoint name must not override an unmigrated
+			// model-specific V1 policy on the requested alias.
+			if legacy := model.GetModelRequestPolicy(request.Model); legacy == nil || legacy.Model != request.Model {
+				release = model.GetParameterPolicyRelease(endpoint.Model, common.GetContextKeyInt(c, constant.ContextKeyUserId))
+			}
+		}
+		if release != nil {
+			if common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
+				limits, _ := common.GetContextKeyType[map[string]bool](c, constant.ContextKeyTokenModelLimit)
+				if !TokenModelLimitAllows(limits, request.Model) || !TokenModelLimitAllows(limits, endpoint.Model) {
+					abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorTokenModelForbidden, map[string]any{"Model": request.Model}))
+					return
+				}
+			}
+			if release.Model.Model == endpoint.Model {
+				request.Model = endpoint.Model
+			}
+			if c.ContentType() == gin.MIMEMultipartPOSTForm || c.ContentType() == gin.MIMEPOSTForm {
+				storage, bodyErr := common.GetBodyStorage(c)
+				if bodyErr == nil {
+					request.RequestBody, bodyErr = service.FormPolicyFields(storage, c.GetHeader("Content-Type"))
+				}
+				if bodyErr != nil {
+					abortTaskPluginValidation(c, http.StatusBadRequest, "Invalid task protocol request")
+					return
+				}
+			}
+			c.Set(parameterPolicyEndpointKey, endpoint)
+			state, bodyErr := service.StartParameterPolicy(c, release, request.Model, request.RequestBody, ValidatePolicyRequest)
+			if bodyErr != nil {
+				abortTaskPluginValidation(c, invalidRequestStatus(bodyErr), "Invalid task protocol request")
+				return
+			}
+			defer state.Close(c)
+		}
 		if endpoint.Protocol == "openai_video" || endpoint.Protocol == pluginruntime.ProtocolVideoGenerations || endpoint.Protocol == pluginruntime.ProtocolWanVideo {
 			if err := prepareVideoSelection(c, request); err != nil {
 				c.Set("original_model", request.Model)
@@ -421,7 +461,7 @@ func RouteTaskPluginEndpoint() gin.HandlerFunc {
 		}
 		retry := probe(request.Model)
 		channel, selectedGroup, selectErr := service.SelectChannelForRequest(retry.Ctx, retry.ModelName, retry)
-		if selectErr != nil && request.Model != endpoint.Model {
+		if selectErr != nil && release == nil && request.Model != endpoint.Model {
 			retry = probe(endpoint.Model)
 			channel, selectedGroup, selectErr = service.SelectChannelForRequest(retry.Ctx, retry.ModelName, retry)
 		}
@@ -430,6 +470,15 @@ func RouteTaskPluginEndpoint() gin.HandlerFunc {
 		if selectErr != nil {
 			abortChannelSelection(c, group, retry.ModelName, selectErr)
 			return
+		}
+		if state := service.ParameterPolicy(c); state != nil {
+			if err := state.BindSelected(c, selectedGroup, channel, retry.ModelName); err != nil {
+				abortTaskPluginValidation(c, http.StatusBadRequest, "Invalid task protocol request")
+				return
+			}
+			request.RequestBody, _ = common.GetContextKeyType[[]byte](c, constant.ContextKeySelectionRequestBody)
+			request.Stream = gjson.GetBytes(request.RequestBody, "stream").Bool()
+			c.Set(contextKeyTaskPluginEndpointModel, *request)
 		}
 		filter.Kind = dto.FilterTaskPluginIdentity
 		filter.TaskPluginKey = endpoint.Plugin.Meta.Key
@@ -691,6 +740,10 @@ func PreparePluginRetry(c *gin.Context, retry *service.RetryParam, group string,
 		return
 	}
 	service.ResetUpstreamResponseMetadata(c)
+	if state := service.ParameterPolicy(c); state != nil {
+		fields, _ := common.GetContextKeyType[[]byte](c, constant.ContextKeySelectionRequestBody)
+		c.Set(contextKeyTaskPluginEndpointModel, ModelRequest{Model: state.PublicModel, RequestBody: fields, RequestBodySize: &state.OriginalSize, Stream: gjson.GetBytes(fields, "stream").Bool()})
+	}
 	selection.Retry, selection.Group, selection.Channel = retry, group, channel
 	c.Set(contextKeyTaskPluginEndpointSelection, selection)
 	pinTaskPluginEndpoint(func(c *gin.Context) {

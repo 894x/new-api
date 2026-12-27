@@ -139,6 +139,12 @@ type MediaRetryPolicy struct {
 // cookie or the selected provider's request headers in the replay envelope.
 type TaskMediaRetry struct {
 	Policy          MediaRetryPolicy        `json:"policy"`
+	PolicyVersion   int                     `json:"policy_version,omitempty"`
+	PolicyRevision  string                  `json:"policy_revision,omitempty"`
+	RoutingGroup    string                  `json:"routing_group,omitempty"`
+	BodyStage       string                  `json:"body_stage,omitempty"`
+	OriginalSize    int64                   `json:"original_size,omitempty"`
+	AttemptCount    int                     `json:"attempt_count,omitempty"`
 	Channels        []int                   `json:"channels"`
 	Body            []byte                  `json:"body,omitempty"`
 	ContentType     string                  `json:"content_type,omitempty"`
@@ -150,6 +156,12 @@ type TaskMediaRetry struct {
 	Plugin          string                  `json:"plugin,omitempty"`
 	InitialPlatform constant.TaskPlatform   `json:"initial_platform"`
 	Filters         []hostdto.ChannelFilter `json:"filters,omitempty"`
+}
+
+// Attempts includes same-channel retries, which do not extend Channels. An
+// older replay envelope has only the distinct channel list.
+func (s *TaskMediaRetry) Attempts() int {
+	return max(len(s.Channels), s.AttemptCount)
 }
 
 type TaskPrivateData struct {

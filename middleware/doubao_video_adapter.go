@@ -1,8 +1,6 @@
 package middleware
 
 import (
-	"bytes"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -32,17 +30,12 @@ func DoubaoVideoRequestConvert() gin.HandlerFunc {
 			return
 		}
 
-		modelName, _ := nativeRequest["model"].(string)
-		prompt := ""
 		var originIDs []string
 		if content, ok := nativeRequest["content"].([]any); ok {
 			for _, item := range content {
 				contentItem, ok := item.(map[string]any)
 				if !ok {
 					continue
-				}
-				if contentItem["type"] == "text" && prompt == "" {
-					prompt, _ = contentItem["text"].(string)
 				}
 				if contentItem["type"] == "draft_task" {
 					draft, _ := contentItem["draft_task"].(map[string]any)
@@ -93,24 +86,10 @@ func DoubaoVideoRequestConvert() gin.HandlerFunc {
 			service.AppendTaskPluginIdentityFilter(c, plugin.Meta.Key)
 		}
 
-		unifiedRequest := map[string]any{
-			"model":    modelName,
-			"prompt":   prompt,
-			"metadata": nativeRequest,
-		}
-		if duration, ok := nativeRequest["duration"]; ok {
-			unifiedRequest["duration"] = duration
-		}
-
-		body, err := common.Marshal(unifiedRequest)
-		if err != nil {
+		if err := installNativeTaskEnvelope(c, nativeRequest); err != nil {
 			abortWithOpenAiMessage(c, http.StatusInternalServerError, "Failed to convert request body")
 			return
 		}
-		common.CleanupBodyStorage(c)
-		c.Request.Body = io.NopCloser(bytes.NewReader(body))
-		c.Request.ContentLength = int64(len(body))
-		c.Set(common.KeyRequestBody, body)
 		c.Next()
 	}
 }

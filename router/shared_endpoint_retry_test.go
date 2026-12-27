@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/dynamic_routing_setting"
@@ -72,6 +73,11 @@ export function parseTaskResult(){throw new Error("not pending");}
 		retries, firstStatus, wantCalls, wantStatus int
 	}{
 		{"ordinary to plugin", "OP", "tree", 2, 502, 2, 200},
+		{"V2 ordinary to plugin", "OP", "tree", 1, 502, 2, 200},
+		{"V2 plugin to ordinary", "PO", "tree", 1, 502, 2, 200},
+		{"V2 multipart plugin to ordinary and back", "POP", "edit", 2, 502, 3, 200},
+		{"V2 local fixed descriptor rejection", "O", "tree", 0, 502, 1, 200},
+		{"V2 ambiguous transport", "PO", "tree", 2, 500, 1, 500},
 		{"multipart ordinary to plugin", "OP", "edit", 1, 502, 2, 200},
 		{"multipart ordinary to passthrough", "OT", "edit", 1, 502, 2, 200},
 		{"multipart plugin to passthrough", "PT", "edit", 1, 502, 2, 200},
@@ -109,6 +115,11 @@ export function parseTaskResult(){throw new Error("not pending");}
 			if tc.prompt == "partial" {
 				count = 2
 			}
+			v2 := strings.HasPrefix(tc.name, "V2 ")
+			wantPrompt := tc.prompt
+			if v2 {
+				wantPrompt += "!"
+			}
 			var calls atomic.Int32
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				i := int(calls.Add(1)) - 1
@@ -128,7 +139,7 @@ export function parseTaskResult(){throw new Error("not pending");}
 						return
 					}
 					defer file.Close()
-					assert.Equal(t, tc.prompt, r.PostFormValue("prompt"))
+					assert.Equal(t, wantPrompt, r.PostFormValue("prompt"))
 					assert.Equal(t, "input.png", header.Filename)
 					data, err := io.ReadAll(file)
 					assert.NoError(t, err)
@@ -138,10 +149,10 @@ export function parseTaskResult(){throw new Error("not pending");}
 					assert.NoError(t, common.DecodeJson(r.Body, &body))
 					if tc.channels[i] == 'P' {
 						assert.Equal(t, "/plugin", r.URL.Path)
-						assert.Equal(t, tc.prompt, body["fromPlugin"])
+						assert.Equal(t, wantPrompt, body["fromPlugin"])
 					} else {
 						assert.Equal(t, "/v1/images/generations", r.URL.Path)
-						assert.Equal(t, tc.prompt, body["prompt"])
+						assert.Equal(t, wantPrompt, body["prompt"])
 						assert.NotContains(t, body, "fromPlugin")
 					}
 				}
@@ -151,6 +162,13 @@ export function parseTaskResult(){throw new Error("not pending");}
 				assert.NoError(t, model.DB.First(&key, token.Id).Error)
 				assert.Equal(t, 1000-100*count, wallet.Quota)
 				assert.Equal(t, 1000-100*count, key.RemainQuota)
+				if tc.name == "V2 ambiguous transport" {
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if assert.NoError(t, err) {
+						_ = conn.Close()
+					}
+					return
+				}
 				w.Header().Set("Content-Type", gin.MIMEJSON)
 				if tc.prompt == "failed" && i == 0 {
 					_, _ = w.Write([]byte(`{"failed":true}`))
@@ -181,7 +199,7 @@ export function parseTaskResult(){throw new Error("not pending");}
 				require.NoError(t, ch.AddAbilities(nil))
 				pool.Channels = append(pool.Channels, model.ModelRoutingPoolChannel{ChannelID: ch.Id, Enabled: true, Priority: int64(10 - i)})
 			}
-			if tc.prompt == "large" {
+			if tc.prompt == "large" || tc.name == "V2 local fixed descriptor rejection" {
 				// Higher priority than both valid channels. It must be filtered on
 				// initial selection and on failover, without consuming a retry.
 				incompatible := model.Channel{Type: constant.ChannelTypeTaskPlugin, Name: "small-only", Key: "fixture", BaseURL: &upstream.URL, Models: pool.Model, Group: pool.RoutingGroup, Status: common.ChannelStatusEnabled,
@@ -192,6 +210,32 @@ export function parseTaskResult(){throw new Error("not pending");}
 				pool.Channels = append(pool.Channels, model.ModelRoutingPoolChannel{ChannelID: incompatible.Id, Enabled: true, Priority: 15})
 			}
 			require.NoError(t, model.SaveModelRoutingPool(&pool, ""))
+			if v2 {
+				sources, err := model.InspectParameterPolicySources(pool.Model, user.Id)
+				require.NoError(t, err)
+				draft := model.ParameterPolicyRelease{
+					SourceDigest: sources.SourceDigest, UserID: user.Id,
+					Model: model.ModelRequestPolicy{PolicyVersion: 2, Model: pool.Model,
+						ParamOverride: map[string]any{"operations": []any{map[string]any{"mode": "append", "path": "prompt", "value": "!"}}},
+					},
+					Channels: sources.Channels,
+				}
+				for id, channel := range draft.Channels {
+					channel.PolicyVersion = 2
+					if channel.ParameterCapabilities != nil {
+						channel.ParameterCapabilities = &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+							"fromPlugin": {Supported: new(false)},
+						}}
+					}
+					draft.Channels[id] = channel
+				}
+				release, err := model.PublishParameterPolicy(draft, "")
+				require.NoError(t, err)
+				t.Cleanup(func() {
+					_, err := model.RollbackParameterPolicy(pool.Model, user.Id, release.Revision)
+					require.NoError(t, err)
+				})
+			}
 			model.InitChannelCache()
 			model.RefreshPricing()
 			engine := gin.New()
@@ -308,6 +352,7 @@ export function parseTaskResult(){return {taskId:"clip-id",status:"FAILURE",prog
 		{"partial", 200, []string{"/clip"}},
 		{"retry", 200, []string{"/clip", "/backup"}},
 		{"poll failure", 200, []string{"/clip", "/backup"}},
+		{"V2 poll failure", 200, []string{"/clip", "/backup"}},
 		{"per clip", 200, []string{"/clip"}},
 		{"inherited pool", 200, []string{"/clip"}},
 		{"missing paid usage", 400, nil},
@@ -337,7 +382,12 @@ export function parseTaskResult(){return {taskId:"clip-id",status:"FAILURE",prog
 					return
 				}
 				paths = append(paths, r.URL.Path)
-				if tc.prompt == "poll failure" && r.URL.Path == "/clip" {
+				if tc.prompt == "V2 poll failure" {
+					var body map[string]any
+					assert.NoError(t, common.DecodeJson(r.Body, &body))
+					assert.Equal(t, "V2 poll failure!", body["prompt"])
+				}
+				if strings.HasSuffix(tc.prompt, "poll failure") && r.URL.Path == "/clip" {
 					_, _ = w.Write([]byte(`{"pending":true}`))
 					return
 				}
@@ -373,6 +423,25 @@ export function parseTaskResult(){return {taskId:"clip-id",status:"FAILURE",prog
 			} else {
 				require.NoError(t, model.SaveVideoRoutingPools([]model.VideoRoutingPool{pool}))
 			}
+			var release *model.ParameterPolicyRelease
+			if tc.prompt == "V2 poll failure" {
+				sources, err := model.InspectParameterPolicySources(pool.Model, user.Id)
+				require.NoError(t, err)
+				for id, channel := range sources.Channels {
+					channel.PolicyVersion = 2
+					sources.Channels[id] = channel
+				}
+				release, err = model.PublishParameterPolicy(model.ParameterPolicyRelease{
+					SourceDigest: sources.SourceDigest, UserID: user.Id, Channels: sources.Channels,
+					Model: model.ModelRequestPolicy{PolicyVersion: 2, Model: pool.Model,
+						ParameterCapabilities: &dto.ParameterCapabilityConfig{Defaults: map[string]dto.ParameterCapability{
+							"prompt": {AllowedValues: []string{tc.prompt}},
+						}},
+						ParamOverride: map[string]any{"operations": []any{map[string]any{"mode": "append", "path": "prompt", "value": "!"}}},
+					},
+				}, "")
+				require.NoError(t, err)
+			}
 			model.InitChannelCache()
 			model.RefreshPricing()
 			engine := gin.New()
@@ -386,10 +455,15 @@ export function parseTaskResult(){return {taskId:"clip-id",status:"FAILURE",prog
 			engine.ServeHTTP(rec, req)
 			wait(t)
 			assert.Equal(t, tc.status, rec.Code, rec.Body.String())
-			if tc.prompt == "poll failure" {
+			if strings.HasSuffix(tc.prompt, "poll failure") {
 				var pending model.Task
 				require.NoError(t, model.DB.First(&pending).Error)
 				require.NotNil(t, pending.PrivateData.MediaRetry)
+				if release != nil {
+					assert.Equal(t, release.Revision, pending.PrivateData.MediaRetry.PolicyRevision)
+					_, err := model.RollbackParameterPolicy(pool.Model, user.Id, release.Revision)
+					require.NoError(t, err)
+				}
 				decoded = nil
 				upstreamID := pending.GetUpstreamTaskID()
 				require.NoError(t, service.UpdateVideoTasks(context.Background(), pending.Platform, map[int][]string{pending.ChannelId: {upstreamID}}, map[string]*model.Task{upstreamID: &pending}))

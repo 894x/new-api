@@ -44,16 +44,24 @@ func mediaRetrySnapshot(c *gin.Context, p *service.RetryParam, task *model.Task)
 			state.Channels = append(state.Channels, id)
 		}
 	}
-	if p.RemainingRetries() <= 0 || (!state.Policy.OnFailure && task.PrivateData.PendingSubmission == nil) {
+	retainBody := p.RemainingRetries() > 0 && (state.Policy.OnFailure || task.PrivateData.PendingSubmission != nil)
+	if policy := service.ParameterPolicy(c); policy != nil {
+		if err := policy.FreezeMediaRetry(state, task.Group, p.AttemptIndex+1, retainBody); err != nil {
+			return nil
+		}
+	}
+	if !retainBody {
 		return state
 	}
-	body, err := common.GetBodyStorage(c)
-	if err != nil {
-		return nil
-	}
-	state.Body, err = body.Bytes()
-	if err != nil {
-		return nil
+	if state.PolicyVersion != 2 {
+		body, err := common.GetBodyStorage(c)
+		if err != nil {
+			return nil
+		}
+		state.Body, err = body.Bytes()
+		if err != nil {
+			return nil
+		}
 	}
 	if endpoint, ok := common.GetContextKeyType[jsplugin.PinnedEndpoint](c, jsplugin.ContextKeyPinnedEndpoint); ok {
 		state.Protocol = endpoint.Protocol
@@ -67,12 +75,12 @@ func mediaRetrySnapshot(c *gin.Context, p *service.RetryParam, task *model.Task)
 	return state
 }
 
-// Replay uses the original public input. No channel key, client credential,
-// handler chain or previously rewritten vendor payload is reused.
+// Replay uses the original V1 input or the frozen V2 group's normalized body.
+// No channel key, client credential or vendor descriptor is reused.
 func resubmitMediaTask(ctx context.Context, task *model.Task) (*model.Task, *relaycommon.TaskInfo, error) {
 	state := task.PrivateData.MediaRetry
 	execution := task.PrivateData.Execution
-	if execution == nil || execution.RequestPath == "" || task.Group == "" || task.Group == "auto" {
+	if state == nil || execution == nil || execution.RequestPath == "" || task.Group == "" || task.Group == "auto" {
 		return nil, nil, errors.New("missing media retry route")
 	}
 	user, err := model.GetUserCache(task.UserId)
@@ -120,17 +128,34 @@ func resubmitMediaTask(ctx context.Context, task *model.Task) (*model.Task, *rel
 			if err != nil || (len(groups) > 0 && !slices.Contains(groups, task.Group)) {
 				return nil, nil, errors.New("media retry group unavailable")
 			}
+			if state.PolicyVersion == 2 {
+				if groups != nil {
+					common.SetContextKey(c, constant.ContextKeyTokenAutoGroups, groups)
+				}
+				if !slices.Contains(service.GetRequestAutoGroups(c, user.Group), task.Group) {
+					return nil, nil, errors.New("media retry group unavailable")
+				}
+			}
 		} else if group != task.Group {
 			return nil, nil, errors.New("media retry group changed")
 		}
 		c.Set("token_name", token.Name)
 	}
+	policy, err := service.RestoreMediaRetryPolicy(c, task)
+	if err != nil {
+		return nil, nil, err
+	}
+	p := &service.RetryParam{Ctx: c, TokenGroup: task.Group, ModelName: state.Model, RequestPath: execution.RequestPath, RequestBody: state.Body, AttemptIndex: state.Attempts()}
+	if policy != nil {
+		defer policy.Close(c)
+		p.RequestBody, _ = common.GetContextKeyType[[]byte](c, constant.ContextKeySelectionRequestBody)
+		p.RequestBodySize = &policy.OriginalSize
+	}
 	if state.Policy.Kind == "video" {
-		if err := service.PrepareVideoRouting(c, state.Model, state.Body); err != nil {
+		if err := service.PrepareVideoRouting(c, state.Model, p.RequestBody); err != nil {
 			return nil, nil, err
 		}
 	}
-	p := &service.RetryParam{Ctx: c, TokenGroup: task.Group, ModelName: state.Model, RequestPath: execution.RequestPath, RequestBody: state.Body, AttemptIndex: len(state.Channels)}
 	p.SetMediaRetry(&state.Policy)
 	for _, id := range state.Channels {
 		p.MarkAttempted(id)
@@ -195,6 +220,14 @@ func resubmitMediaTask(ctx context.Context, task *model.Task) (*model.Task, *rel
 		if channel == nil {
 			return nil, nil, nil
 		}
+		if policy != nil {
+			if err := middleware.PrepareParameterPolicyTaskAttempt(c, p, task.Group, channel); err != nil {
+				return nil, nil, err
+			}
+			if action := c.GetString("task_action"); action != "" {
+				info.Action = action
+			}
+		}
 		info.RetryIndex = p.AttemptIndex
 		service.ResetUpstreamResponseMetadata(c)
 		service.AppendUsedChannel(c, channel.Id)
@@ -210,6 +243,16 @@ func resubmitMediaTask(ctx context.Context, task *model.Task) (*model.Task, *rel
 		result, failure := relay.RelayTaskSubmit(c, info)
 		if failure != nil {
 			service.ReleaseUndispatchedCapacity(c, info, false)
+			if info.UsesParameterPolicyV2() && info.ParameterPolicyFailure && !info.UpstreamRequestStarted {
+				service.FinishVideoSubmission(video, false)
+				if trail := c.GetStringSlice("use_channel"); len(trail) > 0 {
+					c.Set("use_channel", trail[:len(trail)-1])
+				}
+				if !p.ExcludeLocalParameterFailure(info) {
+					return nil, nil, nil
+				}
+				continue
+			}
 			var denied *service.ChannelModelCapacityError
 			if errors.As(failure.Error, &denied) && p.RetryAfterCapacityDenial() {
 				service.FinishVideoSubmission(video, false)
@@ -218,6 +261,9 @@ func resubmitMediaTask(ctx context.Context, task *model.Task) (*model.Task, *rel
 		}
 		p.MarkAttempted(channel.Id)
 		state.Channels = append(state.Channels, channel.Id)
+		if policy != nil {
+			state.AttemptCount = p.AttemptIndex + 1
+		}
 		generationFailed := failure == nil && result.Immediate != nil && result.Immediate.Status == model.TaskStatusFailure
 		if generationFailed {
 			failure = service.TaskErrorWrapper(errors.New(result.Immediate.Reason), "generation_failed", http.StatusBadGateway, common.UpstreamAddresses(c)...)
@@ -260,7 +306,7 @@ func resubmitMediaTask(ctx context.Context, task *model.Task) (*model.Task, *rel
 		if result.PendingSubmission != nil {
 			private.Key = info.ApiKey
 		}
-		if len(state.Channels) > state.Policy.MaxRetries || (!state.Policy.OnFailure && result.PendingSubmission == nil) {
+		if state.Attempts() > state.Policy.MaxRetries || (!state.Policy.OnFailure && result.PendingSubmission == nil) {
 			state.Body = nil
 		}
 		private.MediaRetry = state

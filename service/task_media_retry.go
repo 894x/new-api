@@ -2,17 +2,111 @@ package service
 
 import (
 	"context"
+	"errors"
+	"mime"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	hostreasoning "github.com/QuantumNous/new-api/setting/reasoning"
+	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 // Registered by the task controller so polling can use the same channel
 // admission, protocol decoders and submit transport as the first request.
 var ResubmitMediaTask func(context.Context, *model.Task) (*model.Task, *relaycommon.TaskInfo, error)
+
+// Freeze only the normalized public request, never a vendor descriptor or
+// an attempt's current request (it may already contain custody rewrites).
+func (p *ParameterPolicyRequest) FreezeMediaRetry(state *model.TaskMediaRetry, group string, attempts int, retainBody bool) error {
+	s := p.selected
+	if s == nil || s.Group != group || state.Model != p.PublicModel || p.Release.Revision == "" {
+		return ErrParameterPolicyConfiguration
+	}
+	state.PolicyVersion, state.PolicyRevision = 2, p.Release.Revision
+	state.RoutingGroup, state.OriginalSize, state.BodyStage = group, p.OriginalSize, "normalized"
+	state.ContentType, state.AttemptCount = s.contentType, attempts
+	if retainBody {
+		var err error
+		state.Body, err = s.body.Bytes()
+		return err
+	}
+	return nil
+}
+
+// RestoreMediaRetryPolicy only restores the funded group. The scheduler has
+// no original client payload and may never reinterpret the saved normalized
+// bytes as new input, even after publication or rollback of another revision.
+func RestoreMediaRetryPolicy(c *gin.Context, task *model.Task) (*ParameterPolicyRequest, error) {
+	state := task.PrivateData.MediaRetry
+	if state == nil {
+		return nil, errors.New("missing media retry snapshot")
+	}
+	if state.PolicyVersion == 0 || state.PolicyVersion == 1 {
+		if state.BodyStage != "" || state.PolicyRevision != "" || state.RoutingGroup != "" {
+			return nil, ErrParameterPolicyConfiguration
+		}
+		return nil, nil
+	}
+	group := task.Group
+	if state.PolicyVersion != 2 || state.BodyStage != "normalized" || state.PolicyRevision == "" ||
+		state.OriginalSize <= 0 || len(state.Body) == 0 || state.RoutingGroup != group || state.Model != task.Properties.OriginModelName ||
+		task.UserId <= 0 || task.UserId != common.GetContextKeyInt(c, constant.ContextKeyUserId) ||
+		!IsUserSelectableGroup(common.GetContextKeyString(c, constant.ContextKeyUserGroup), group) ||
+		!model.IsGroupModelAllowed(group, state.Model) {
+		return nil, ErrParameterPolicyConfiguration
+	}
+	release, err := model.GetParameterPolicyRevision(state.PolicyRevision)
+	if err != nil || release.UserID != 0 && release.UserID != task.UserId ||
+		release.Model.Model != state.Model && release.Model.Model != hostreasoning.BaseModelName(state.Model) {
+		return nil, ErrParameterPolicyConfiguration
+	}
+	common.SetContextKey(c, constant.ContextKeySelectionBodySize, state.OriginalSize)
+	storage, err := common.GetBodyStorage(c)
+	if err != nil {
+		return nil, err
+	}
+	contentType, _, err := mime.ParseMediaType(state.ContentType)
+	if err != nil {
+		return nil, err
+	}
+	fields := state.Body
+	switch contentType {
+	case gin.MIMEMultipartPOSTForm, gin.MIMEPOSTForm:
+		fields, err = FormPolicyFields(storage, state.ContentType)
+		if err != nil {
+			return nil, err
+		}
+	case gin.MIMEJSON:
+		switch state.ResponseFormat {
+		case constant.TaskResponseFormatAliVideo, constant.TaskResponseFormatDoubaoVideo, constant.TaskResponseFormatMiniMaxVideoV2:
+			// The compatibility envelope is the decoder's input. Selection
+			// observes the native vendor payload retained inside it.
+			native := gjson.GetBytes(state.Body, "metadata")
+			if !native.IsObject() {
+				return nil, ErrParameterPolicyConfiguration
+			}
+			fields = []byte(native.Raw)
+		}
+	default:
+		return nil, ErrParameterPolicyConfiguration
+	}
+	p, err := StartParameterPolicy(c, release, state.Model, fields, nil)
+	if err != nil {
+		return nil, err
+	}
+	p.frozenGroup = group
+	policy := release.PublicPolicy(task.UserId, group, state.Model)
+	p.groups[group] = &GroupRequestSnapshot{
+		Group: group, body: storage, contentType: state.ContentType, SelectionBody: fields,
+		rewritesBody: relaycommon.HasBodyOverrideV2(policy.ParamOverride),
+	}
+	return p, nil
+}
 
 func recordMediaAttempt(task *model.Task) {
 	state := task.PrivateData.MediaRetry
@@ -21,9 +115,9 @@ func recordMediaAttempt(task *model.Task) {
 	}
 	other := taskBillingOther(task)
 	other.SetPublic("task_id", task.TaskID)
-	other.SetAdmin("attempt", len(state.Channels))
+	other.SetAdmin("attempt", state.Attempts())
 	other.SetAdmin("use_channel", state.Channels)
-	other.SetAdmin("upstream_retry_count", len(state.Channels)-1)
+	other.SetAdmin("upstream_retry_count", max(0, state.Attempts()-1))
 	params := model.RecordTaskBillingLogParams{
 		UserId: task.UserId, ChannelId: task.ChannelId, ModelName: state.Model,
 		TokenId: task.PrivateData.TokenId, Group: task.Group, Other: other, NodeName: task.PrivateData.NodeName,
@@ -53,14 +147,14 @@ func retryFailedGeneration(ctx context.Context, task *model.Task, from model.Tas
 	state := task.PrivateData.MediaRetry
 	bc := task.PrivateData.BillingContext
 	if task.Status != model.TaskStatusFailure || state == nil || len(state.Body) == 0 ||
-		len(state.Channels) > state.Policy.MaxRetries || ResubmitMediaTask == nil || bc == nil || bc.ChargeState != model.TaskChargeStateCharged || bc.RefundState != "" {
+		state.Attempts() > state.Policy.MaxRetries || ResubmitMediaTask == nil || bc == nil || bc.ChargeState != model.TaskChargeStateCharged || bc.RefundState != "" {
 		return false, nil
 	}
 	if submitStatus == 0 {
 		if !state.Policy.OnFailure {
 			return false, nil
 		}
-	} else if MediaRetryDecision(&state.Policy, submitStatus, state.Policy.MaxRetries+1-len(state.Channels)).Action != "retry" {
+	} else if MediaRetryDecision(&state.Policy, submitStatus, state.Policy.MaxRetries+1-state.Attempts()).Action != "retry" {
 		return false, nil
 	}
 	won, err := task.ClaimMediaRetry(from)

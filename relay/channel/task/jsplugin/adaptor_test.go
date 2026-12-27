@@ -1935,6 +1935,40 @@ func mappingOrderSubmitBody(t *testing.T, origin, mapping string) []byte {
 	return raw
 }
 
+func TestSeedanceSLSDefersSupportOnlyVideoDeliveryUntilWorker(t *testing.T) {
+	var override map[string]any
+	require.NoError(t, common.UnmarshalJsonStr(`{"operations":[
+		{"mode":"append","path":"prompt","value":"!"},
+		{"mode":"convert_media","path":"content.*.video_url","kind":"video","target":"auto","conditions":{"upstream_model":"vendor"},
+		 "delivery":{"formats":{"url":{"supported":true,"max_media_bytes":8}},"conversions":{"base64_to_url":true}}}
+	]}`, &override))
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
+		ParamOverride: override, ParameterPolicyUpstream: "vendor", UpstreamModelName: "deployment",
+		ParameterMediaSupportOnly: true, ChannelOtherSettings: dto.ChannelOtherSettings{PolicyVersion: 2},
+	}}
+	input := []byte(`{"prompt":"go","content":[{"type":"video_url","video_url":{"url":"data:video/mp4;base64,YWJj"}}]}`)
+	require.NoError(t, relaycommon.ValidateDeferredMediaOverridesV2(override, "vendor"))
+	prepared, err := prepareDeferredPolicyV2(input, info)
+	require.NoError(t, err, "foreground preparation must not need a media processor")
+	assert.JSONEq(t, `{"prompt":"go!","content":[{"type":"video_url","video_url":{"url":"data:video/mp4;base64,YWJj"}}]}`, string(prepared))
+	require.Error(t, info.CheckChannelPolicyResultV2(prepared, prepared), "the final payload would still require conversion")
+
+	ops := override["operations"].([]any)
+	media := ops[1].(map[string]any)
+	for _, bad := range []map[string]any{
+		{"operations": []any{media, ops[0]}},
+		{"operations": []any{map[string]any{"mode": "set_header", "path": "x-flag", "value": "1"}, media}},
+		{"operations": []any{map[string]any{"mode": "convert_media", "kind": "image", "target": "base64", "path": "image_url", "conditions": map[string]any{"prompt": "go"}}}},
+	} {
+		require.Error(t, relaycommon.ValidateDeferredMediaOverridesV2(bad, "vendor"))
+	}
+	media["delivery"] = map[string]any{"formats": map[string]any{"base64": map[string]any{"supported": true}}}
+	require.NoError(t, relaycommon.ValidateDeferredMediaOverridesV2(override, "other"))
+	require.Error(t, relaycommon.ValidateDeferredMediaOverridesV2(override, "vendor"), "SLS normalizes media to URLs")
+	_, err = prepareDeferredPolicyV2(input, info)
+	require.Error(t, err)
+}
+
 func TestTaskAdaptorValidatesMappedDescriptorBeforeSubmission(t *testing.T) {
 	for _, descriptor := range []string{
 		`body:{seconds:12}`,
@@ -1962,6 +1996,24 @@ func TestTaskAdaptorValidatesMappedDescriptorBeforeSubmission(t *testing.T) {
 		require.ErrorContains(t, taskErr.Error, "seconds")
 		info.ChannelOtherSettings.ParameterCapabilities.Defaults["seconds"] = dto.ParameterCapability{Max: new(12.0)}
 		require.Nil(t, adaptor.ValidateMappedRequest(c, info))
+		// V2 always checks the actual descriptor, even without a user-level
+		// declaration. A blocked fixed-body rewrite remains a local failure.
+		info.ChannelOtherSettings.PolicyVersion = 2
+		info.HasUserParameterCapabilities = false
+		require.Nil(t, adaptor.ValidateMappedRequest(c, info))
+		info.ChannelOtherSettings.ParameterCapabilities.Defaults["seconds"] = dto.ParameterCapability{Max: new(10.0)}
+		taskErr = adaptor.ValidateMappedRequest(c, info)
+		require.NotNil(t, taskErr)
+		assert.True(t, taskErr.LocalError)
+		assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
+		assert.True(t, info.ParameterPolicyFailure)
+		info.ParameterPolicyFailure = false
+		info.ParamOverride = map[string]any{"temperature": 0.7}
+		taskErr = adaptor.ValidateMappedRequest(c, info)
+		require.NotNil(t, taskErr)
+		assert.True(t, taskErr.LocalError)
+		assert.Equal(t, http.StatusInternalServerError, taskErr.StatusCode)
+		assert.True(t, info.ParameterPolicyFailure)
 	}
 }
 
