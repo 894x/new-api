@@ -30,8 +30,8 @@ import {
   Settings2,
 } from '@/components/icons'
 
-import { SeedanceMediaSection } from '../general/seedance-media-section'
 import { SystemBehaviorSection } from '../general/system-behavior-section'
+import { TemporaryMediaSection } from '../general/temporary-media-section'
 import { BalancePatrolSettingsSection } from '../integrations/balance-patrol-settings-section'
 import { EmailSettingsSection } from '../integrations/email-settings-section'
 import { MonitoringSettingsSection } from '../integrations/monitoring-settings-section'
@@ -46,17 +46,14 @@ import { createSectionRegistry } from '../utils/section-registry'
 
 const OPERATIONS_SECTIONS = [
   {
+    // Keep existing operations bookmarks working.
     id: 'seedance-media',
     icon: HardDrive,
-    titleKey: 'Seedance media',
+    titleKey: 'Temporary media conversion and storage',
     build: (settings: OperationsSettings) => (
-      <SeedanceMediaSection
-        seedanceVideoMaxMB={
-          settings['asset_storage_setting.seedance_video_max_mb'] ?? 1024
-        }
-        seedanceMediaMaxMB={
-          settings['asset_storage_setting.seedance_media_max_mb'] ?? 2000
-        }
+      <TemporaryMediaSection
+        videoMaxMB={settings['asset_storage_setting.seedance_video_max_mb']}
+        mediaMaxMB={settings['asset_storage_setting.seedance_media_max_mb']}
       />
     ),
   },

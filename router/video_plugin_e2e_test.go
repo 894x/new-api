@@ -2,15 +2,10 @@ package router
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"hash/crc64"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -35,71 +30,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type videoPluginE2EObject struct {
-	data                []byte
-	digest, contentType string
-}
 type videoPluginE2EState struct {
 	mu       sync.Mutex
-	objects  map[string]videoPluginE2EObject
-	puts     int
 	requests []string
-}
-
-type videoPluginE2ETransport struct {
-	base   http.RoundTripper
-	cosURL *url.URL
-}
-
-func (s videoPluginE2ETransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.URL.Hostname() == "asset-e2e-123456.cos.ap-guangzhou.myqcloud.com" {
-		copy := r.Clone(r.Context())
-		copy.URL.Scheme, copy.URL.Host = s.cosURL.Scheme, s.cosURL.Host
-		copy.Host = r.URL.Host
-		return s.base.RoundTrip(copy)
-	}
-	if r.URL.Hostname() != "127.0.0.1" && r.URL.Hostname() != "localhost" {
-		return nil, fmt.Errorf("E2E prohibits external network: %s", r.URL.Hostname())
-	}
-	return s.base.RoundTrip(r)
-}
-
-func (s *videoPluginE2EState) serveCOS(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !strings.Contains(r.Header.Get("Authorization"), "q-signature=") && r.URL.Query().Get("q-signature") == "" {
-		http.Error(w, "signature required", 403)
-		return
-	}
-	if r.Method == http.MethodPut {
-		data, err := io.ReadAll(r.Body)
-		if err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		digest := sha256.Sum256(data)
-		if hex.EncodeToString(digest[:]) != r.Header.Get("x-cos-meta-sha256") {
-			http.Error(w, "content digest mismatch", 400)
-			return
-		}
-		s.objects[r.URL.Path] = videoPluginE2EObject{data: data, digest: hex.EncodeToString(digest[:]), contentType: r.Header.Get("Content-Type")}
-		s.puts++
-		w.Header().Set("x-cos-hash-crc64ecma", strconv.FormatUint(crc64.Checksum(data, crc64.MakeTable(crc64.ECMA)), 10))
-		return
-	}
-	if r.Method == http.MethodDelete {
-		delete(s.objects, r.URL.Path)
-		w.WriteHeader(204)
-		return
-	}
-	object, exists := s.objects[r.URL.Path]
-	if !exists {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", object.contentType)
-	w.Header().Set("x-cos-meta-sha256", object.digest)
-	http.ServeContent(w, r, "original", time.Time{}, bytes.NewReader(object.data))
 }
 
 type videoPluginE2EFixture struct {
@@ -132,7 +65,6 @@ func setupVideoPluginE2E(t *testing.T) *videoPluginE2EFixture {
 	ratio_setting.InitRatioSettings()
 	model.InitOptionMap()
 	service.InitHttpClient()
-	t.Setenv("ASSET_STORAGE_ENABLED", "true")
 	f := &videoPluginE2EFixture{state: &videoPluginE2EState{}}
 	f.upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload map[string]any

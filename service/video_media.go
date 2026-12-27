@@ -1,11 +1,7 @@
 package service
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/url"
@@ -13,10 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/relayparam"
-	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 )
 
@@ -188,65 +181,20 @@ func (m *videoMediaRequest) Convert(source, target string, limit int64) (string,
 	if info.Bytes > parameterMediaMaxBytes-m.uploadedBytes {
 		return "", errors.New("video upload request exceeds 64 MiB")
 	}
-	config, err := system_setting.LoadAssetStorageConfig()
-	if err != nil || !config.Enabled {
-		return "", errors.New("video URL conversion requires configured platform object storage")
+	if m.c == nil || m.c.Request == nil {
+		return "", errors.New("request context is unavailable")
 	}
+	// Inspect has already validated the data URI and measured the decoded bytes.
 	header, payload, _ := strings.Cut(source, ",")
-	encoding := base64.StdEncoding
-	if !strings.HasSuffix(payload, "=") {
-		encoding = base64.RawStdEncoding
+	upload := localMediaUpload{
+		assetType: "Video", encoded: payload, relayVideo: true,
+		contentType: strings.TrimSuffix(strings.TrimPrefix(header, "data:"), ";base64"),
 	}
-	body, err := encoding.DecodeString(payload)
+	publicURL, err := upload.store(m.c.Request.Context())
 	if err != nil {
-		return "", errors.New("invalid video Base64")
+		return "", err
 	}
-	contentType := strings.TrimSuffix(strings.TrimPrefix(header, "data:"), ";base64")
-	if actualType := http.DetectContentType(body); !strings.HasPrefix(actualType, "video/") || actualType != contentType {
-		return "", errors.New("Base64 bytes do not match the declared video MIME type")
-	}
-	m.uploadedBytes += int64(len(body))
-	checksum := sha256.Sum256(body)
-	id := common.GetUUID()
-	object := &relayMediaUpload{Bucket: config.Bucket, Region: config.Region, ObjectKey: "relay-media/" + id, FileSize: int64(len(body)), ContentType: contentType, SHA256: hex.EncodeToString(checksum[:])}
-	ledger := &model.RelayMediaObject{ID: id, Bucket: object.Bucket, Region: object.Region, ObjectKey: object.ObjectKey, ExpiresAt: time.Now().Add(config.URLLifetime + time.Hour).Unix()}
-	if err := model.DB.Create(ledger).Error; err != nil {
-		return "", errors.New("cannot schedule temporary video cleanup")
-	}
-	ctx, cancel := context.WithTimeout(m.c.Request.Context(), 60*time.Second)
-	defer cancel()
-	store := &cosMediaStore{config: config}
-	if err := store.Put(ctx, object, bytes.NewReader(body)); err != nil {
-		return "", errors.New("temporary video upload failed")
-	}
-	signed, err := store.Sign(ctx, object)
-	if err != nil {
-		return "", errors.New("temporary video URL signing failed")
-	}
-	m.converted[source] = signed
-	return signed, nil
-}
-
-// Cleanup is retryable across restarts; concurrent deletions are idempotent.
-func DeleteExpiredRelayMedia(ctx context.Context) error {
-	config, err := system_setting.LoadAssetStorageConfig()
-	if err != nil || !config.Enabled {
-		return err
-	}
-	var objects []model.RelayMediaObject
-	if err := model.DB.Where("expires_at <= ?", time.Now().Unix()).Order("expires_at").Limit(100).Find(&objects).Error; err != nil {
-		return err
-	}
-	for _, object := range objects {
-		deleteCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := (&cosMediaStore{config: config}).Delete(deleteCtx, &relayMediaUpload{Bucket: object.Bucket, Region: object.Region, ObjectKey: object.ObjectKey})
-		cancel()
-		if err != nil {
-			return err
-		}
-		if err := model.DB.Delete(&object).Error; err != nil {
-			return err
-		}
-	}
-	return nil
+	m.uploadedBytes += info.Bytes
+	m.converted[source] = publicURL
+	return publicURL, nil
 }

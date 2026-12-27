@@ -358,7 +358,6 @@ func migrateDB() error {
 		&RequestCapture{},
 		&Channel{},
 		&ChannelMonitorRecord{},
-		&RelayMediaObject{},
 		&Token{},
 		&User{},
 		&UserSession{},

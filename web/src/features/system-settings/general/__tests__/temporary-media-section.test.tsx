@@ -27,7 +27,7 @@ import {
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
-import { SeedanceMediaSection } from '../seedance-media-section'
+import { TemporaryMediaSection } from '../temporary-media-section'
 
 const mutateAsync = vi.hoisted(() => vi.fn())
 vi.mock('../../hooks/use-update-option', () => ({
@@ -41,27 +41,67 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-it('saves the Seedance Base64 video size limit', async () => {
+it('shows the effective video limit for legacy values and saves the highest whole MB override', async () => {
+  const actions = document.createElement('div')
+  document.body.append(actions)
+  const view = render(
+    <SettingsPageProvider
+      actionsContainer={actions}
+      suppressSectionHeader={false}
+    >
+      <TemporaryMediaSection videoMaxMB={1024} />
+    </SettingsPageProvider>
+  )
+  expect(
+    screen.getByRole('heading', {
+      name: 'Temporary media conversion and storage',
+    })
+  ).toBeInTheDocument()
+  const input = screen.getByRole('spinbutton', {
+    name: 'Base64 video size limit per file (MB)',
+  })
+  expect(input).toHaveValue(null)
+  expect(input).toHaveAttribute('placeholder', '200 MiB')
+  expect(input).toHaveAccessibleDescription(/200 MiB/)
+  const save = screen.getByRole('button', { name: 'Save Changes' })
+  expect(save).toBeDisabled()
+  fireEvent.change(input, { target: { value: '210' } })
+  fireEvent.click(save)
+  await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
+  expect(mutateAsync).not.toHaveBeenCalled()
+  fireEvent.change(input, { target: { value: '209' } })
+  mutateAsync.mockResolvedValueOnce({ success: true })
+  fireEvent.click(save)
+  await waitFor(() =>
+    expect(mutateAsync).toHaveBeenCalledWith({
+      key: 'asset_storage_setting.seedance_video_max_mb',
+      value: '209',
+    })
+  )
+  view.unmount()
+  actions.remove()
+})
+
+it('restores the system limit when a custom video limit is cleared', async () => {
   const actions = document.createElement('div')
   document.body.append(actions)
   const view = render(
     <SettingsPageProvider actionsContainer={actions}>
-      <SeedanceMediaSection seedanceVideoMaxMB={1024} />
+      <TemporaryMediaSection videoMaxMB={128} />
     </SettingsPageProvider>
   )
-  expect(screen.getAllByRole('spinbutton')).toHaveLength(2)
-  const input = screen.getByRole('spinbutton', {
-    name: 'Seedance Base64 video size limit (MB)',
-  })
-  fireEvent.change(input, { target: { value: '2048' } })
+  const input = screen.getByRole('spinbutton', { name: /Base64/ })
+  expect(input).toHaveValue(128)
+  fireEvent.change(input, { target: { value: '' } })
   mutateAsync.mockResolvedValueOnce({ success: true })
-  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
-  await waitFor(() =>
-    expect(mutateAsync).toHaveBeenCalledWith({
-      key: 'asset_storage_setting.seedance_video_max_mb',
-      value: '2048',
-    })
-  )
+  const save = screen.getByRole('button', { name: 'Save Changes' })
+  fireEvent.click(save)
+  await waitFor(() => expect(save).toBeDisabled())
+  expect(mutateAsync).toHaveBeenCalledWith({
+    key: 'asset_storage_setting.seedance_video_max_mb',
+    value: '1024',
+  })
+  expect(input).toHaveValue(null)
   view.unmount()
   actions.remove()
 })
@@ -71,11 +111,11 @@ it('defaults the shared media directory capacity to 2 GB and saves a custom limi
   document.body.append(actions)
   const view = render(
     <SettingsPageProvider actionsContainer={actions}>
-      <SeedanceMediaSection seedanceVideoMaxMB={1024} />
+      <TemporaryMediaSection videoMaxMB={4096} />
     </SettingsPageProvider>
   )
   const input = screen.getByRole('spinbutton', {
-    name: 'Local Seedance media storage limit (MB)',
+    name: 'Local temporary media storage limit (MB)',
   })
   expect(input).toHaveValue(2000)
   fireEvent.change(input, { target: { value: '4000' } })
@@ -99,10 +139,7 @@ it('defaults the shared media directory capacity to 2 GB and saves a custom limi
   expect(mutateAsync).toHaveBeenCalledTimes(2)
   view.rerender(
     <SettingsPageProvider actionsContainer={actions}>
-      <SeedanceMediaSection
-        seedanceVideoMaxMB={1024}
-        seedanceMediaMaxMB={3000}
-      />
+      <TemporaryMediaSection videoMaxMB={4096} mediaMaxMB={3000} />
     </SettingsPageProvider>
   )
   await waitFor(() => expect(input).toHaveValue(3000))

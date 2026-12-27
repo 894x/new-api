@@ -17,6 +17,7 @@ import (
 
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/system_setting"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/image/bmp"
@@ -78,6 +79,60 @@ func TestSeedanceBase64MediaUsesSharedConfigurableDirectoryCapacity(t *testing.T
 	entries, err = os.ReadDir(directory)
 	require.NoError(t, err)
 	assert.Len(t, entries, 2)
+}
+
+func TestRelayVideoUsesLocalMediaLimitsAndValidatesContent(t *testing.T) {
+	directory := t.TempDir()
+	t.Setenv("SEEDANCE_VIDEO_DIR", directory)
+	previousAddress := system_setting.TaskPublicAddress
+	settings := system_setting.GetSeedanceMediaSetting()
+	previousSettings := *settings
+	t.Cleanup(func() {
+		system_setting.TaskPublicAddress = previousAddress
+		*settings = previousSettings
+	})
+	settings.SeedanceVideoMaxMB = 1
+	settings.SeedanceMediaMaxMB = 1
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+	media := requestVideoMedia(c)
+	webm := []byte{0x1a, 0x45, 0xdf, 0xa3}
+	encoded := base64.StdEncoding.EncodeToString(webm)
+	source := "data:video/webm;base64," + encoded
+
+	system_setting.TaskPublicAddress = "http://127.0.0.1"
+	_, err := media.Convert(source, "url", 0)
+	require.ErrorContains(t, err, "publicly reachable")
+	system_setting.TaskPublicAddress = "https://gateway.example/api"
+	_, err = media.Convert("data:video/mp4;base64,"+encoded, "url", 0)
+	require.ErrorContains(t, err, "MIME")
+	oversized := make([]byte, 1_000_001)
+	copy(oversized, webm)
+	settings.SeedanceMediaMaxMB = 2
+	_, err = media.Convert("data:video/webm;base64,"+base64.StdEncoding.EncodeToString(oversized), "url", 0)
+	require.ErrorContains(t, err, "storage limit")
+	entries, err := os.ReadDir(directory)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+
+	settings.SeedanceMediaMaxMB = 1
+	reference := filepath.Join(directory, strings.Repeat("b", 32)+".png")
+	require.NoError(t, os.WriteFile(reference, make([]byte, 1_000_000), 0600))
+	_, err = media.Convert(source, "url", 0)
+	require.ErrorContains(t, err, "storage limit")
+	require.FileExists(t, reference)
+	old := time.Now().Add(-25 * time.Hour)
+	require.NoError(t, os.Chtimes(reference, old, old))
+	require.NoError(t, DeleteExpiredRelayMedia(t.Context()))
+	require.FileExists(t, reference, "relay expiry must leave task references alone")
+	publicURL, err := media.Convert(source, "url", 0)
+	require.NoError(t, err)
+	assert.NoFileExists(t, reference, "capacity eviction should now reclaim the old reference")
+	assert.Regexp(t, "^https://gateway[.]example/api/v1/seedance-media/relay-[a-f0-9]{32}[.]webm$", publicURL)
+	file, mimeType, err := OpenSeedanceMedia(filepath.Base(publicURL))
+	require.NoError(t, err)
+	defer file.Close()
+	assert.Equal(t, "video/webm", mimeType)
 }
 
 func TestSeedanceBase64VideoConvertsToPublicURLAndPrunesOldFiles(t *testing.T) {

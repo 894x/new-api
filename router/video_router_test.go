@@ -57,7 +57,6 @@ func setupVideoPluginRoutes(t *testing.T, videoModel string) {
 		return relay.GetTaskAdaptor(platform)
 	}
 	service.InitHttpClient()
-	t.Setenv("ASSET_STORAGE_ENABLED", "false")
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(fmt.Sprintf("{%q:0.001}", videoModel)))
 }
 

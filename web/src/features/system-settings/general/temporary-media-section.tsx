@@ -40,37 +40,52 @@ import { SettingsSection } from '../components/settings-section'
 import { useResetForm } from '../hooks/use-reset-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 
-const schema = z.object({
-  seedanceVideoMaxMB: z.number().int().min(1).max(1_000_000),
-  seedanceMediaMaxMB: z.number().int().min(1).max(1_000_000),
-})
+// The option stores whole decimal MB. The local converter caps decoded
+// videos at 200 MiB, so only values up to 209 MB can lower that limit.
+const maxCustomVideoMB = Math.floor((200 * 1024 * 1024) / 1_000_000)
+const defaultVideoOptionMB = 1024
 
-export function SeedanceMediaSection({
-  seedanceVideoMaxMB,
-  seedanceMediaMaxMB = 2000,
-}: {
-  seedanceVideoMaxMB: number
-  seedanceMediaMaxMB?: number
+export function TemporaryMediaSection(props: {
+  videoMaxMB?: number
+  mediaMaxMB?: number
 }) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
+  const videoLimitError = t('Enter an integer between {{min}} and {{max}}.', {
+    min: 1,
+    max: maxCustomVideoMB,
+  })
+  const schema = z.object({
+    videoMaxMB: z
+      .number({ error: videoLimitError })
+      .int(videoLimitError)
+      .min(1, videoLimitError)
+      .max(maxCustomVideoMB, videoLimitError)
+      .nullable(),
+    mediaMaxMB: z.number().int().min(1).max(1_000_000),
+  })
+  const videoMaxMB = props.videoMaxMB ?? defaultVideoOptionMB
+  const defaultValues = {
+    videoMaxMB: videoMaxMB > maxCustomVideoMB ? null : videoMaxMB,
+    mediaMaxMB: props.mediaMaxMB ?? 2000,
+  }
   const form = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
-    defaultValues: { seedanceVideoMaxMB, seedanceMediaMaxMB },
+    defaultValues,
   })
-  useResetForm(form, { seedanceVideoMaxMB, seedanceMediaMaxMB })
+  useResetForm(form, defaultValues)
   const onSave = form.handleSubmit(async (values) => {
-    if (values.seedanceVideoMaxMB !== seedanceVideoMaxMB) {
+    if (values.videoMaxMB !== defaultValues.videoMaxMB) {
       const result = await updateOption.mutateAsync({
         key: 'asset_storage_setting.seedance_video_max_mb',
-        value: String(values.seedanceVideoMaxMB),
+        value: String(values.videoMaxMB ?? defaultVideoOptionMB),
       })
       if (!result.success) return
     }
-    if (values.seedanceMediaMaxMB !== seedanceMediaMaxMB) {
+    if (values.mediaMaxMB !== defaultValues.mediaMaxMB) {
       const result = await updateOption.mutateAsync({
         key: 'asset_storage_setting.seedance_media_max_mb',
-        value: String(values.seedanceMediaMaxMB),
+        value: String(values.mediaMaxMB),
       })
       if (!result.success) return
     }
@@ -78,7 +93,7 @@ export function SeedanceMediaSection({
   })
 
   return (
-    <SettingsSection title={t('Seedance media')}>
+    <SettingsSection title={t('Temporary media conversion and storage')}>
       <Form {...form}>
         <SettingsForm onSubmit={onSave}>
           <SettingsPageFormActions
@@ -86,31 +101,43 @@ export function SeedanceMediaSection({
             isSaving={form.formState.isSubmitting}
             isSaveDisabled={!form.formState.isDirty}
           />
+          <p className='text-muted-foreground text-sm'>
+            {t(
+              'Task plugins and video relay share local storage. Providers must be able to reach the gateway’s public media URLs. Video relay can convert up to 64 MiB per request.'
+            )}
+          </p>
           <FieldGroup>
             <FormField
               control={form.control}
-              name='seedanceVideoMaxMB'
+              name='videoMaxMB'
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>
-                    {t('Seedance Base64 video size limit (MB)')}
+                    {t('Base64 video size limit per file (MB)')}
                   </FormLabel>
                   <FormControl>
                     <Input
                       {...field}
+                      value={field.value ?? ''}
+                      placeholder='200 MiB'
                       type='number'
                       min={1}
-                      max={1_000_000}
+                      max={maxCustomVideoMB}
                       step={1}
                       onChange={(event) =>
-                        field.onChange(event.target.valueAsNumber)
+                        field.onChange(
+                          event.target.value === '' &&
+                            !event.target.validity.badInput
+                            ? null
+                            : event.target.valueAsNumber
+                        )
                       }
                       disabled={form.formState.isSubmitting}
                     />
                   </FormControl>
                   <FormDescription>
                     {t(
-                      'Maximum decoded size of a single Base64 video. Provider media limits still apply.'
+                      'Leave blank to allow up to 200 MiB (about 209.7 MB) per decoded video. Enter 1–209 MB for a lower limit. Providers may impose stricter limits.'
                     )}
                   </FormDescription>
                   <FormMessage />
@@ -119,11 +146,11 @@ export function SeedanceMediaSection({
             />
             <FormField
               control={form.control}
-              name='seedanceMediaMaxMB'
+              name='mediaMaxMB'
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>
-                    {t('Local Seedance media storage limit (MB)')}
+                    {t('Local temporary media storage limit (MB)')}
                   </FormLabel>
                   <FormControl>
                     <Input
@@ -140,7 +167,7 @@ export function SeedanceMediaSection({
                   </FormControl>
                   <FormDescription>
                     {t(
-                      'Shared by converted images and videos. Default: 2 GB (2000 MB). Oldest files are deleted when the limit is reached; files uploaded within the last 15 minutes are retained.'
+                      'Converted images and videos share this directory (2000 MB by default). When space runs out, the oldest files are deleted first. Files uploaded in the last 15 minutes are protected.'
                     )}
                   </FormDescription>
                   <FormMessage />

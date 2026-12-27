@@ -80,7 +80,7 @@ export function VideoMediaCapabilityFields(props: {
       </legend>
       <FieldDescription className='sm:col-span-2'>
         {t(
-          'Prefer the original format. Limits are decoded file bytes. URL sizes may be unknown. Base64 to URL requires object storage. This replaces legacy video conversion.'
+          'The original format is preferred. Limits apply to decoded bytes. URL sizes may be unknown. Base64 to URL uses local storage and requires a public gateway address. These settings replace legacy video conversion.'
         )}
       </FieldDescription>
       {(['url', 'base64'] as const).map((format) => (

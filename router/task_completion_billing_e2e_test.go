@@ -109,7 +109,6 @@ func setupRetailPlugins(t *testing.T, builtins ...string) {
 	pluginruntime.DefaultRegistry = pluginruntime.NewRegistry()
 	service.GetTaskAdaptorFunc = func(p constant.TaskPlatform) service.TaskPollingAdaptor { return relay.GetTaskAdaptor(p) }
 	service.InitHttpClient()
-	t.Setenv("ASSET_STORAGE_ENABLED", "false")
 	for _, key := range builtins {
 		source, err := builtinplugins.Source(key)
 		require.NoError(t, err)
@@ -835,7 +834,6 @@ export function extractUsageOnComplete(task,result,b){return {seconds:b.seconds}
 			require.NoError(t, err)
 			service.GetTaskAdaptorFunc = func(p constant.TaskPlatform) service.TaskPollingAdaptor { return relay.GetTaskAdaptor(p) }
 			service.InitHttpClient()
-			t.Setenv("ASSET_STORAGE_ENABLED", "false")
 			media := strings.HasPrefix(tc.retryChange, "media")
 			status := "SUCCESS"
 			if tc.failure {

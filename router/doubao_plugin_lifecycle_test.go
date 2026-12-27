@@ -44,7 +44,6 @@ func TestDoubaoPluginLifecyclePreservesHistoricalPricesAndDownloads(t *testing.T
 		*system_setting.GetFetchSetting() = previousFetch
 		service.InitHttpClient()
 	})
-	t.Setenv("ASSET_STORAGE_ENABLED", "false")
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{}`))
 	media := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Empty(t, r.Header.Get("Authorization"))

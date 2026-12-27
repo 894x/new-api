@@ -2,17 +2,18 @@ package router
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -29,7 +30,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// Real HTTP gateway + authentication + database + COS SDK + provider adaptor.
+// Real HTTP gateway + authentication + database + local media storage + provider adaptor.
 // Only external providers are simulators. No routing/conversion functions are mocked.
 func TestVideoMediaDeliveryE2E(t *testing.T) {
 	require.NoError(t, projecti18n.Init())
@@ -38,7 +39,7 @@ func TestVideoMediaDeliveryE2E(t *testing.T) {
 		for _, tc := range []struct {
 			name, input, output                            string
 			channels                                       []channelSpec // descending priority
-			wantChannel, status, heads, gets, puts         int
+			wantChannel, status, heads, gets, files        int
 			retry, rangeProbe, unknownSize, inaccurateSize bool
 			messages, messagesToChat                       bool
 			responses, messagesToResponses                 bool
@@ -47,8 +48,8 @@ func TestVideoMediaDeliveryE2E(t *testing.T) {
 			{name: "URL direct beats higher priority conversion", input: "url", output: "url", channels: []channelSpec{{0, 64}, {64, 0}}, wantChannel: 1, status: 200, heads: 1},
 			{name: "Base64 direct beats higher priority upload", input: "base64", output: "base64", channels: []channelSpec{{64, 0}, {0, 64}}, wantChannel: 1, status: 200},
 			{name: "URL to Base64 downloads identical videos once", input: "url", output: "base64", channels: []channelSpec{{0, 64}}, status: 200, heads: 1, gets: 1},
-			{name: "Base64 to URL uploads identical videos once", input: "base64", output: "url", channels: []channelSpec{{64, 0}}, status: 200, puts: 1},
-			{name: "Base64 limit switches to larger URL allowance", input: "base64", output: "url", channels: []channelSpec{{64, 8}}, status: 200, puts: 1},
+			{name: "Base64 to URL uploads identical videos once", input: "base64", output: "url", channels: []channelSpec{{64, 0}}, status: 200, files: 1},
+			{name: "Base64 limit switches to larger URL allowance", input: "base64", output: "url", channels: []channelSpec{{64, 8}}, status: 200, files: 1},
 			{name: "URL limit switches to larger Base64 allowance", input: "url", output: "base64", channels: []channelSpec{{8, 64}}, status: 200, heads: 1, gets: 1},
 			{name: "Both limits reject before upstream", input: "url", channels: []channelSpec{{8, 8}, {8, 0}}, status: 400, heads: 1},
 			{name: "Malformed Base64 rejected", input: "invalid", channels: []channelSpec{{64, 64}}, status: 400},
@@ -56,7 +57,7 @@ func TestVideoMediaDeliveryE2E(t *testing.T) {
 			{name: "Range probe is shared across channels", input: "url", output: "url", channels: []channelSpec{{0, 64}, {64, 0}}, wantChannel: 1, status: 200, heads: 1, gets: 1, rangeProbe: true},
 			{name: "Unknown URL size can pass through", input: "url", output: "url", channels: []channelSpec{{64, 0}}, status: 200, heads: 1, gets: 1, unknownSize: true},
 			{name: "Converted download reused after upstream retry", input: "url", output: "base64", channels: []channelSpec{{0, 64}, {0, 64}}, wantChannel: 1, status: 200, heads: 1, gets: 1, retry: true},
-			{name: "Temporary upload reused after upstream retry", input: "base64", output: "url", channels: []channelSpec{{64, 0}, {64, 0}}, wantChannel: 1, status: 200, puts: 1, retry: true},
+			{name: "Temporary upload reused after upstream retry", input: "base64", output: "url", channels: []channelSpec{{64, 0}, {64, 0}}, wantChannel: 1, status: 200, files: 1, retry: true},
 			{name: "Actual size reroutes without repeated download", input: "url", output: "base64", channels: []channelSpec{{0, 8}, {0, 64}}, wantChannel: 1, status: 200, heads: 1, gets: 1, inaccurateSize: true},
 			{name: "Messages Base64 at decoded byte limit", messages: true, input: "base64", output: "base64", channels: []channelSpec{{0, 24}}, status: 200},
 			{name: "Messages Base64 over limit rejects before upstream", messages: true, input: "base64", channels: []channelSpec{{0, 8}}, status: 400},
@@ -71,7 +72,7 @@ func TestVideoMediaDeliveryE2E(t *testing.T) {
 		} {
 			t.Run(fmt.Sprintf("cache=%v/%s", memoryCache, tc.name), func(t *testing.T) {
 				setupRelayRouterTestDB(t)
-				require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.ChannelModelOverride{}, &model.Log{}, &model.UserSubscription{}, &model.RelayMediaObject{}))
+				require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.ChannelModelOverride{}, &model.Log{}, &model.UserSubscription{}))
 				ratio_setting.InitRatioSettings()
 				previousRatio := ratio_setting.ModelRatio2JSONString()
 				require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"kimi-k3":1}`))
@@ -95,20 +96,15 @@ func TestVideoMediaDeliveryE2E(t *testing.T) {
 				common.RetryTimes = 2
 				constant.MaxFileDownloadMB = 64
 				service.InitHttpClient()
-				t.Setenv("ASSET_STORAGE_ENABLED", "true")
-				t.Setenv("COS_BUCKET", "asset-e2e-123456")
-				t.Setenv("COS_REGION", "ap-guangzhou")
-				t.Setenv("COS_SECRET_ID", "e2e-id")
-				t.Setenv("COS_SECRET_KEY", "e2e-secret")
-				t.Setenv("COS_SESSION_TOKEN", "")
-				state := &videoPluginE2EState{objects: make(map[string]videoPluginE2EObject)}
-				cosServer := httptest.NewServer(http.HandlerFunc(state.serveCOS))
-				t.Cleanup(cosServer.Close)
-				cosURL, err := url.Parse(cosServer.URL)
-				require.NoError(t, err)
-				previousTransport := http.DefaultTransport
-				http.DefaultTransport = videoPluginE2ETransport{base: previousTransport, cosURL: cosURL}
-				t.Cleanup(func() { http.DefaultTransport = previousTransport })
+				directory := t.TempDir()
+				t.Setenv("SEEDANCE_VIDEO_DIR", directory)
+				previousAddress := system_setting.TaskPublicAddress
+				system_setting.TaskPublicAddress = "https://media.example"
+				t.Cleanup(func() { system_setting.TaskPublicAddress = previousAddress })
+				mediaRouter := gin.New()
+				SetVideoRouter(mediaRouter)
+				mediaServer := httptest.NewServer(mediaRouter)
+				t.Cleanup(mediaServer.Close)
 				video := []byte{0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'p', '4', '2', 0, 0, 0, 0, 'm', 'p', '4', '2', 'i', 's', 'o', 'm'}
 				encoded := "data:video/mp4;base64," + base64.StdEncoding.EncodeToString(video)
 				var heads, gets atomic.Int32
@@ -182,10 +178,12 @@ func TestVideoMediaDeliveryE2E(t *testing.T) {
 							} else if tc.input == "url" {
 								assert.Equal(t, source.URL, value)
 							} else {
-								assert.Contains(t, value, "/relay-media/")
-								assert.Contains(t, value, "q-signature=")
-								response, err := http.Get(value)
+								assert.Regexp(t, "^https://media[.]example/v1/seedance-media/relay-[0-9a-f]{32}[.]mp4$", value)
+								response, err := http.Get(mediaServer.URL + strings.TrimPrefix(value, "https://media.example"))
 								if assert.NoError(t, err) {
+									assert.Equal(t, http.StatusOK, response.StatusCode)
+									assert.Equal(t, "video/mp4", response.Header.Get("Content-Type"))
+									assert.Contains(t, response.Header.Get("Cache-Control"), "no-store")
 									data, err := io.ReadAll(response.Body)
 									response.Body.Close()
 									assert.NoError(t, err)
@@ -296,28 +294,24 @@ func TestVideoMediaDeliveryE2E(t *testing.T) {
 					}
 				}
 				assert.Empty(t, hits)
-				state.mu.Lock()
-				assert.Equal(t, tc.puts, state.puts)
-				state.mu.Unlock()
-				var ledgers []model.RelayMediaObject
-				require.NoError(t, model.DB.Find(&ledgers).Error)
-				assert.Len(t, ledgers, tc.puts)
-				if tc.puts > 0 {
-					require.NoError(t, service.DeleteExpiredRelayMedia(context.Background()))
-					state.mu.Lock()
-					assert.Len(t, state.objects, 1)
-					state.mu.Unlock()
-					require.NoError(t, model.DB.Model(&model.RelayMediaObject{}).Where("id = ?", ledgers[0].ID).Update("expires_at", 1).Error)
-					require.NoError(t, service.DeleteExpiredRelayMedia(context.Background()))
-					state.mu.Lock()
-					assert.Empty(t, state.objects)
-					state.mu.Unlock()
-					var count int64
-					require.NoError(t, model.DB.Model(&model.RelayMediaObject{}).Count(&count).Error)
-					assert.Zero(t, count)
+				entries, err := os.ReadDir(directory)
+				require.NoError(t, err)
+				require.Len(t, entries, tc.files)
+				if tc.files > 0 {
+					name := entries[0].Name()
+					path := filepath.Join(directory, name)
+					require.NoError(t, service.DeleteExpiredRelayMedia(t.Context()))
+					require.FileExists(t, path)
+					expired := time.Now().Add(-25 * time.Hour)
+					require.NoError(t, os.Chtimes(path, expired, expired))
+					response, err := http.Head(mediaServer.URL + "/v1/seedance-media/" + name)
+					require.NoError(t, err)
+					response.Body.Close()
+					assert.Equal(t, http.StatusNotFound, response.StatusCode)
+					require.NoError(t, service.DeleteExpiredRelayMedia(t.Context()))
+					assert.NoFileExists(t, path)
 				}
 				assert.False(t, bytes.Contains(result, []byte(encoded)), "response must not echo Base64")
-				assert.False(t, strings.Contains(string(result), "e2e-secret"))
 			})
 		}
 	}

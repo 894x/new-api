@@ -67,7 +67,6 @@ export function parseTaskResult(){throw new Error("not pending");}
 	require.NoError(t, err)
 	service.GetTaskAdaptorFunc = func(p constant.TaskPlatform) service.TaskPollingAdaptor { return relay.GetTaskAdaptor(p) }
 	service.InitHttpClient()
-	t.Setenv("ASSET_STORAGE_ENABLED", "false")
 	for _, tc := range []struct {
 		name, channels, prompt                      string
 		retries, firstStatus, wantCalls, wantStatus int
@@ -277,7 +276,6 @@ func TestVideoPoolPluginRouting(t *testing.T) {
 	jsplugin.DefaultRegistry = jsplugin.NewRegistry()
 	service.GetTaskAdaptorFunc = func(p constant.TaskPlatform) service.TaskPollingAdaptor { return relay.GetTaskAdaptor(p) }
 	service.InitHttpClient()
-	t.Setenv("ASSET_STORAGE_ENABLED", "false")
 	keys := []string{"outside", "clip", "backup"}
 	var decoded []string
 	for _, key := range keys {

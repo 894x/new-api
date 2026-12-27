@@ -744,7 +744,6 @@ func TestSLSDeferredSubmissionDatabase(t *testing.T) {
 	constant.MaxFileDownloadMB = 64
 	system_setting.GetFetchSetting().EnableSSRFProtection = false
 	service.InitHttpClient()
-	t.Setenv("ASSET_STORAGE_ENABLED", "false")
 	t.Setenv("SEEDANCE_VIDEO_DIR", t.TempDir())
 	system_setting.TaskPublicAddress = "http://media.example"
 	t.Cleanup(func() {

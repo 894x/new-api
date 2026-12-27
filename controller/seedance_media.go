@@ -22,6 +22,7 @@ func SeedanceMediaContent(c *gin.Context) {
 	}
 	c.Header("Content-Type", contentType)
 	c.Header("X-Content-Type-Options", "nosniff")
-	c.Header("Cache-Control", "public, max-age=300")
+	// A cached response must not outlive a temporary file or its link.
+	c.Header("Cache-Control", "private, no-store")
 	http.ServeContent(c.Writer, c.Request, name, info.ModTime(), file)
 }

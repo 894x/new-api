@@ -45,7 +45,6 @@ func TestTokenHubPluginSubmitQueryAndRefundEndToEnd(t *testing.T) {
 	common.QuotaPerUnit, common.LogConsumeEnabled, common.BatchUpdateEnabled, common.MemoryCacheEnabled = 100, false, false, true
 	service.GetTaskAdaptorFunc = func(platform constant.TaskPlatform) service.TaskPollingAdaptor { return relay.GetTaskAdaptor(platform) }
 	service.InitHttpClient()
-	t.Setenv("ASSET_STORAGE_ENABLED", "false")
 	var submits atomic.Int32
 	media := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Empty(t, r.Header.Get("Authorization"), "channel credentials must not accompany artifact fetches")

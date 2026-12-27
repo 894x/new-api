@@ -57,7 +57,6 @@ func TestSeedanceSLSPluginLifecycleAndHistorical104(t *testing.T) {
 	operation_setting.UpdateHideErrorDetails(false)
 	service.GetTaskAdaptorFunc = func(platform constant.TaskPlatform) service.TaskPollingAdaptor { return relay.GetTaskAdaptor(platform) }
 	service.InitHttpClient()
-	t.Setenv("ASSET_STORAGE_ENABLED", "false")
 	var submits atomic.Int32
 	requests := make(chan map[string]any, 4)
 	media := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
