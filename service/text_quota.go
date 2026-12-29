@@ -186,6 +186,14 @@ func calculateTextToolCallSurcharge(ctx *gin.Context, relayInfo *relaycommon.Rel
 	return surcharge.Mul(decimal.NewFromFloat(summary.GroupRatio))
 }
 
+// A saturated pre-group amount matters whenever it feeds a monthly ledger
+// or a provider wallet, even if the final customer charge is zero.
+func noteOriginalQuotaClamp(ctx *gin.Context, info *relaycommon.RelayInfo, clamp *common.QuotaClamp) {
+	if clamp != nil && (info.GroupModelDiscountSnapshot != nil || model.GetMultiKeyLease(ctx) != nil) {
+		noteQuotaClamp(info, clamp)
+	}
+}
+
 // noteQuotaClamp records the first quota saturation event onto relayInfo so it
 // can later be attached to the consume/task log for admin auditing. First
 // non-nil clamp wins (a single request may hit multiple conversions).
@@ -363,9 +371,7 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 			originalQuota = 1
 		}
 		summary.OriginalQuota = originalQuota
-		if relayInfo.GroupModelDiscountSnapshot != nil {
-			noteQuotaClamp(relayInfo, originalClamp)
-		}
+		noteOriginalQuotaClamp(ctx, relayInfo, originalClamp)
 
 		quotaCalculateDecimal := originalQuotaDecimal.Mul(dGroupRatio)
 		if !dGroupRatio.IsZero() && originalQuotaDecimal.IsPositive() && quotaCalculateDecimal.LessThanOrEqual(decimal.Zero) {
@@ -384,9 +390,7 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 			originalQuota = 1
 		}
 		summary.OriginalQuota = originalQuota
-		if relayInfo.GroupModelDiscountSnapshot != nil {
-			noteQuotaClamp(relayInfo, originalClamp)
-		}
+		noteOriginalQuotaClamp(ctx, relayInfo, originalClamp)
 
 		quotaCalculateDecimal := originalQuotaDecimal.Mul(dGroupRatio)
 		quota, clamp := common.QuotaFromDecimalChecked(quotaCalculateDecimal)
@@ -476,9 +480,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 			if originalQuotaDecimal.IsPositive() && originalQuota == 0 {
 				originalQuota = 1
 			}
-			if relayInfo.GroupModelDiscountSnapshot != nil {
-				noteQuotaClamp(relayInfo, clamp)
-			}
+			noteOriginalQuotaClamp(ctx, relayInfo, clamp)
 			summary.OriginalQuota = originalQuota
 			summary.FixedPriceBilling = isFixedPriceSettlement(relayInfo, tieredRes)
 			if summary.FixedPriceBilling {
@@ -509,6 +511,15 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s, pre-consumed quota %d", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, summary.ModelName, relayInfo.FinalPreConsumedQuota))
 	}
 
+	// Internal bot traffic has no customer wallet. It can still consume an
+	// explicitly managed upstream credential with its own procurement budget.
+	if relayInfo.IsChannelTest && model.GetMultiKeyLease(ctx) != nil {
+		model.SettleMultiKeyUsage(ctx, model.RecordConsumeLogParams{
+			ChannelId: relayInfo.ChannelId, OriginalQuota: &summary.OriginalQuota,
+			CostInput: relayCostInput(relayInfo, upstreamUsage, nil, summary.IsClaudeUsageSemantic),
+		})
+		return
+	}
 	groupDiscountDecision, err := SettleModelCharge(
 		ctx,
 		relayInfo,
@@ -516,6 +527,24 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		summary.OriginalQuota,
 		summary.Quota,
 	)
+	// A failed or deduplicated customer charge does not undo upstream work.
+	// Use measured input for procurement even if retail cache writes are simulated.
+	costUsage := billingUsage
+	if model.GetMultiKeyLease(ctx) != nil {
+		if simulatedCacheWriteTokens > 0 {
+			costUsage = upstreamUsage
+		}
+		if cost := model.GetMultiKeyCost(ctx); costUsage == nil && cost != nil && cost.CostUnit == model.CostRelayExpression && billingexpr.UsesFixedPricing(cost.Expression) {
+			costUsage = &dto.Usage{PromptTokens: summary.PromptTokens, CompletionTokens: summary.CompletionTokens, TotalTokens: summary.TotalTokens}
+		}
+	}
+	costInput := relayCostInput(relayInfo, costUsage, nil, summary.IsClaudeUsageSemantic)
+	if err != nil || groupDiscountDecision.Reused {
+		model.SettleMultiKeyUsage(ctx, model.RecordConsumeLogParams{
+			ChannelId: relayInfo.ChannelId, OriginalQuota: &summary.OriginalQuota,
+			CostInput: costInput, ImageCount: relayInfo.UpstreamImageCount,
+		})
+	}
 	if err != nil {
 		if groupDiscountDecision.AdmissionRefundSafe {
 			recordGroupModelDiscountAdmissionError(ctx, err)
@@ -629,7 +658,8 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
-		CostInput:        relayCostInput(relayInfo, billingUsage, nil, summary.IsClaudeUsageSemantic),
+		OriginalQuota:    &summary.OriginalQuota,
+		CostInput:        costInput,
 		ImageCount:       relayInfo.UpstreamImageCount,
 		ChannelId:        relayInfo.ChannelId,
 		PromptTokens:     summary.PromptTokens,

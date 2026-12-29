@@ -342,6 +342,8 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 }
 
 type RecordConsumeLogParams struct {
+	// OriginalQuota is independent of customer pricing, including free groups.
+	OriginalQuota    *int                                                                             `json:"-"`
 	CostInput        func(map[string]bool) (billingexpr.TokenParams, billingexpr.RequestInput, error) `json:"-"`
 	Task             *Task                                                                            `json:"-"`
 	ImageCount       int                                                                              `json:"-"`
@@ -361,6 +363,7 @@ type RecordConsumeLogParams struct {
 
 func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
 	if !common.LogConsumeEnabled {
+		SettleMultiKeyUsage(c, params)
 		return
 	}
 	logger.LogInfo(c, common.LogText("record consume log: userId=%d, params=%s", userId, common.GetJsonString(params)))
@@ -382,7 +385,10 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	if _, exists := params.Other.public["quota_per_unit"]; !exists {
 		params.Other.SetPublic("quota_per_unit", common.QuotaPerUnit)
 	}
-	recordConsumeGrossProfit(params)
+	if !SettleMultiKeyUsage(c, params) {
+		params.OriginalQuota = nil
+		recordConsumeGrossProfit(params)
+	}
 	other := params.Other
 	content := other.setContent(params.Content)
 	otherStr := other.JSONString()

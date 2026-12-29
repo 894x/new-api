@@ -202,6 +202,7 @@ func taskBillingOther(task *model.Task) *model.LogOther {
 		other.SetPublic("upstream_model_name", props.UpstreamModelName)
 	}
 	appendTaskLogInfo(task, other)
+	model.AppendTaskMultiKeyInfo(task, other)
 	return other
 }
 

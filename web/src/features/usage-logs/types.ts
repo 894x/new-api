@@ -126,6 +126,19 @@ export interface RequestTimingInfo {
   request_completed_at_ms?: number
 }
 
+export interface MultiKeyCharge {
+  key_id: string
+  nickname?: string
+  discount: number
+  cost_usd?: string
+  charged_usd?: string
+  before_usd?: string
+  after_usd?: string
+  concurrency?: number
+  route?: 'prefix' | 'random' | 'polling' | 'pinned'
+  state: 'pending' | 'settled' | 'unknown' | 'failed'
+}
+
 export interface LogOtherData {
   quota_per_unit?: number
   /** HTTP status committed to the downstream, independent of the relay error. */
@@ -165,6 +178,7 @@ export interface LogOtherData {
     }
     is_multi_key?: boolean
     multi_key_index?: number
+    multi_key?: MultiKeyCharge
     use_channel?: (number | string)[]
     upstream_retry_count?: number
     local_count_tokens?: boolean

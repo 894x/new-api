@@ -16,7 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMultiKeyEnableRestoresOnlyExhaustedChannels(t *testing.T) {
+func setupMultiKeyManagement(t *testing.T) *model.User {
+	t.Helper()
 	previousDB, previousLogDB := model.DB, model.LOG_DB
 	previousType, previousLogType := common.MainDatabaseType(), common.LogDatabaseType()
 	previousMaster, previousCache, previousRedis, previousSQLite := common.IsMasterNode, common.MemoryCacheEnabled, common.RedisEnabled, common.SQLitePath
@@ -47,6 +48,12 @@ func TestMultiKeyEnableRestoresOnlyExhaustedChannels(t *testing.T) {
 	var version string
 	require.NoError(t, database.Raw(versionQuery).Scan(&version).Error)
 	t.Logf("database=%s version=%s", common.MainDatabaseType(), version)
+	return root
+}
+
+func TestMultiKeyEnableRestoresOnlyExhaustedChannels(t *testing.T) {
+	root := setupMultiKeyManagement(t)
+	database := model.DB
 
 	for _, cacheEnabled := range []bool{false, true} {
 		for _, action := range []string{"enable_key", "enable_all_keys"} {
@@ -108,4 +115,159 @@ func TestMultiKeyEnableRestoresOnlyExhaustedChannels(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestMultiKeyWalletManagement(t *testing.T) {
+	root := setupMultiKeyManagement(t)
+	db := model.DB
+	require.NoError(t, db.AutoMigrate(&model.MultiKeyWallet{}, &model.MultiKeyLedgerEntry{}, &model.MultiKeyLease{}))
+	channel := &model.Channel{Name: t.Name(), Type: 1, Group: "default", Models: "test-model", Key: "short\nsk-long-wallet-test-1234", Status: common.ChannelStatusEnabled, ChannelInfo: model.ChannelInfo{IsMultiKey: true, MultiKeySize: 2}}
+	require.NoError(t, channel.Insert())
+	t.Cleanup(func() {
+		require.NoError(t, db.Where("channel_id = ?", channel.Id).Delete(&model.MultiKeyLedgerEntry{}).Error)
+		require.NoError(t, db.Where("channel_id = ?", channel.Id).Delete(&model.MultiKeyWallet{}).Error)
+		require.NoError(t, channel.Delete())
+	})
+	call := func(role int, r MultiKeyManageRequest, wantOK bool) []byte {
+		t.Helper()
+		r.ChannelId = channel.Id
+		body, err := common.Marshal(r)
+		require.NoError(t, err)
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/channel/multi_key/manage", bytes.NewReader(body))
+		ctx.Request.Header.Set("Content-Type", "application/json")
+		ctx.Set("id", root.Id)
+		ctx.Set("role", role)
+		ManageMultiKeys(ctx)
+		var result struct {
+			Success bool `json:"success"`
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &result))
+		require.Equal(t, wantOK, result.Success, rec.Body.String())
+		require.NotContains(t, rec.Body.String(), "short")
+		require.NotContains(t, rec.Body.String(), "sk-long-wallet")
+		return rec.Body.Bytes()
+	}
+	list := func() MultiKeyStatusResponse {
+		t.Helper()
+		var result struct {
+			Data MultiKeyStatusResponse `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(call(root.Role, MultiKeyManageRequest{Action: "get_key_status"}, true), &result))
+		return result.Data
+	}
+	pool := list()
+	require.Len(t, pool.Keys, 2)
+	one, two := pool.Keys[0].KeyID, pool.Keys[1].KeyID
+	require.NotEmpty(t, one)
+	require.NotEqual(t, one, two)
+	assert.Equal(t, 2, pool.AvailableCount)
+	assert.Equal(t, 1.0, pool.Keys[0].Discount)
+	assert.False(t, pool.BalanceTracked)
+	config := MultiKeyManageRequest{Action: "configure_keys", OperationID: "setup", KeyIDs: []string{one}, BalanceEnabled: common.GetPointer(true), BalanceUSD: common.GetPointer("0"), ExpectedBalanceUSD: common.GetPointer("0"), Remark: common.GetPointer("first"), MaxConcurrency: common.GetPointer(3), Discount: common.GetPointer(0.75)}
+	call(common.RoleCommonUser, config, false)
+	call(root.Role, config, true)
+	pool = list()
+	assert.Equal(t, 1, pool.AvailableCount)
+	assert.True(t, pool.BalanceTracked)
+	assert.Equal(t, 0.75, pool.Keys[0].Discount)
+	assert.Equal(t, 3, pool.Keys[0].MaxConcurrency)
+	assert.Equal(t, "first", pool.Keys[0].Remark)
+	assert.True(t, pool.Keys[0].BalanceEnabled)
+	credit := MultiKeyManageRequest{Action: "recharge_keys", OperationID: "deposit", KeyIDs: []string{one, two}, AmountUSD: common.GetPointer("1.000000001"), Note: "test"}
+	call(root.Role, credit, false) // an untracked second wallet rolls back the entire batch
+	assert.Equal(t, "0", list().BalanceUSD)
+	credit.KeyIDs = []string{one}
+	for _, amount := range []string{"-1", "0", "1.0000000001", "1e99", "9007199.254740992"} {
+		rejected := credit
+		rejected.AmountUSD = &amount
+		call(root.Role, rejected, false)
+	}
+	call(root.Role, credit, true)
+	call(root.Role, credit, true)
+	pool = list()
+	assert.Equal(t, "1.000000001", pool.BalanceUSD)
+	assert.Equal(t, "1.000000001", pool.Keys[0].RechargedUSD)
+	assert.Equal(t, 2, pool.AvailableCount)
+	config.OperationID = "stale"
+	call(root.Role, config, false)
+	var history struct {
+		Data struct {
+			Total int
+			Items []struct {
+				Amount   string `json:"amount_usd"`
+				Operator int    `json:"operator_id"`
+				Note     string
+			}
+		}
+	}
+	require.NoError(t, common.Unmarshal(call(root.Role, MultiKeyManageRequest{Action: "get_key_history", KeyIDs: []string{one}, PageSize: 1}, true), &history))
+	assert.Equal(t, 2, history.Data.Total)
+	require.Len(t, history.Data.Items, 1)
+	assert.Equal(t, "1.000000001", history.Data.Items[0].Amount)
+	assert.Equal(t, root.Id, history.Data.Items[0].Operator)
+	assert.Equal(t, "test", history.Data.Items[0].Note)
+	call(root.Role, MultiKeyManageRequest{
+		Action: "configure_keys", OperationID: "two-limits", KeyIDs: []string{one, two},
+		Discount: common.GetPointer(0.625), MaxConcurrency: common.GetPointer(4),
+	}, true)
+	pool = list()
+	assert.Equal(t, 8, pool.MaxConcurrency)
+	assert.Equal(t, 0.625, pool.Keys[1].Discount)
+	assert.False(t, pool.Keys[1].BalanceEnabled)
+	call(root.Role, MultiKeyManageRequest{Action: "configure_routing", Mode: "polling", PrefixEnabled: common.GetPointer(true), ReleaseOnSubmit: common.GetPointer(true)}, true)
+	call(root.Role, MultiKeyManageRequest{Action: "disable_key", KeyIndex: common.GetPointer(0), KeyID: one}, true)
+	// A cursor saved by a different node after an edit must not undo it.
+	channel.ChannelInfo.MultiKeyPollingIndex = 1
+	require.NoError(t, channel.SaveChannelInfo())
+	channel.Key = "sk-long-wallet-test-1234\nshort"
+	require.NoError(t, channel.Update())
+	pool = list()
+	assert.True(t, pool.PrefixEnabled)
+	assert.True(t, pool.ReleaseOnSubmit)
+	assert.Equal(t, "polling", string(pool.Mode))
+	assert.Equal(t, one, pool.Keys[1].KeyID)
+	assert.Equal(t, common.ChannelStatusManuallyDisabled, pool.Keys[1].Status)
+	assert.Equal(t, "1.000000001", pool.Keys[1].BalanceUSD)
+	call(root.Role, MultiKeyManageRequest{Action: "delete_key", KeyIndex: common.GetPointer(0), KeyID: one}, false)
+	credit.OperationID = "second"
+	call(root.Role, credit, true)
+	assert.Equal(t, common.ChannelStatusManuallyDisabled, list().Keys[1].Status)
+	view, err := model.GetChannelById(channel.Id, false)
+	require.NoError(t, err)
+	require.NoError(t, model.ApplyMultiKeyBalances([]*model.Channel{view}))
+	assert.True(t, view.ChannelInfo.MultiKeyBalanceTracked)
+	assert.Equal(t, 2.000000002, view.Balance)
+	assert.Empty(t, view.Key)
+	clone, err := model.CloneChannelWithModelOverrides(channel.Id, "-copy", false)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, db.Where("channel_id = ?", clone.Id).Delete(&model.MultiKeyWallet{}).Error)
+		require.NoError(t, clone.Delete())
+	})
+	clonedWallets, err := model.ListMultiKeyWallets(db, clone)
+	require.NoError(t, err)
+	require.Len(t, clonedWallets, 2)
+	assert.NotEqual(t, one, clonedWallets[1].KeyID)
+	assert.Zero(t, clonedWallets[1].BalanceNano)
+	origin, err := model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	call(root.Role, MultiKeyManageRequest{Action: "delete_key", KeyIndex: common.GetPointer(1), KeyID: one}, true)
+	stale := *origin
+	stale.Key += "\nnew-key"
+	require.ErrorContains(t, stale.UpdateFromSnapshot(origin), "Key configuration has changed")
+	// An unrelated group edit can still succeed against the latest key set.
+	groupEdit := model.Channel{Id: origin.Id, ChannelInfo: origin.ChannelInfo, Group: "new-group"}
+	require.NoError(t, groupEdit.UpdateFromSnapshot(origin))
+	assert.Equal(t, "new-group", groupEdit.Group)
+	assert.Equal(t, "sk-long-wallet-test-1234", groupEdit.Key)
+	assert.True(t, groupEdit.ChannelInfo.MultiKeyManaged)
+	assert.True(t, groupEdit.ChannelInfo.MultiKeyPrefix)
+	assert.Equal(t, 1, groupEdit.ChannelInfo.MultiKeySize)
+	require.NoError(t, model.ApplyMultiKeyBalances([]*model.Channel{view}))
+	assert.False(t, view.ChannelInfo.MultiKeyBalanceTracked)
+	assert.Zero(t, view.Balance)
+	credit.OperationID = "removed"
+	call(root.Role, credit, false)
 }

@@ -29,11 +29,13 @@ import (
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
+	kittypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/tidwall/gjson"
 )
 
@@ -132,7 +134,7 @@ func (w *taskBufferedResponseWriter) Pusher() http.Pusher { return w.original.Pu
 
 // ResolveOriginTask 处理基于已有任务的提交（remix / continuation）：
 // 查找原始任务、从中提取模型名称、将渠道锁定到原始任务的渠道
-// （通过 info.LockedChannel，重试时复用同一渠道并轮换 key），
+// （通过 info.LockedChannel，受管 Key 的续作固定使用原账号），
 // 以及提取 OtherRatios（时长、分辨率）。
 // 该函数在控制器的重试循环之前调用一次，其结果通过 info 字段和上下文持久化。
 func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskError {
@@ -185,7 +187,7 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 		info.BindGroupModelDiscountResolver()
 	}
 
-	// 锁定到原始任务的渠道（重试时复用同一渠道，轮换 key）
+	// 锁定到原始任务的渠道
 	ch, err := model.GetChannelById(originTask.ChannelId, true)
 	if err != nil {
 		return service.TaskErrorWrapperLocal(err, "channel_not_found", http.StatusBadRequest)
@@ -195,20 +197,8 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 	}
 	info.LockedChannel = ch
 
-	if originTask.ChannelId != info.ChannelId {
-		key, _, newAPIError := ch.GetNextEnabledKey()
-		if newAPIError != nil {
-			return service.TaskErrorWrapper(newAPIError, "channel_no_available_key", newAPIError.StatusCode, common.UpstreamAddresses(c)...)
-		}
-		common.SetContextKey(c, constant.ContextKeyChannelKey, key)
-		common.SetContextKey(c, constant.ContextKeyChannelType, ch.Type)
-		common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, ch.GetBaseURL())
-		common.SetContextKey(c, constant.ContextKeyChannelId, originTask.ChannelId)
-
-		info.ChannelBaseUrl = ch.GetBaseURL()
-		info.ChannelId = originTask.ChannelId
-		info.ChannelType = ch.Type
-		info.ApiKey = key
+	if taskErr := selectTaskOriginKey(c, info, ch, []*model.Task{originTask}); taskErr != nil {
+		return taskErr
 	}
 
 	// 提取 remix 参数（时长、分辨率 → OtherRatios）
@@ -243,9 +233,79 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 	return nil
 }
 
+// Origin-bound operations must not spend a reservation made on the initially
+// selected channel, or send a continuation to a different upstream account.
+func selectTaskOriginKey(c *gin.Context, info *relaycommon.RelayInfo, ch *model.Channel, origins []*model.Task) *dto.TaskError {
+	managed, err := service.ManagedMultiKeyChannel(ch)
+	if err != nil {
+		return service.TaskErrorWrapperLocal(err, "channel_no_available_key", http.StatusServiceUnavailable)
+	}
+	if !managed && info.OriginTaskID == "" {
+		return nil
+	}
+	var pinned string
+	if managed {
+		for _, origin := range origins {
+			if origin == nil || origin.ChannelId != ch.Id || origin.PrivateData.MultiKeyLeaseID == "" {
+				continue
+			}
+			key := origin.PrivateData.Key
+			if key == "" || (pinned != "" && pinned != key) {
+				return service.TaskErrorWrapperLocal(model.ErrMultiKeyUnavailable, "multi_key_unavailable", http.StatusTooManyRequests)
+			}
+			pinned = key
+		}
+		if pinned != "" {
+			common.SetContextKey(c, constant.ContextKeyMultiKeyPinnedTaskKey, pinned)
+		}
+	}
+	currentID := common.GetContextKeyInt(c, constant.ContextKeyChannelId)
+	if info.ChannelMeta != nil {
+		currentID = info.ChannelId
+	}
+	if ch.Id == currentID {
+		if !managed {
+			return nil
+		}
+		current := model.GetMultiKeyLease(c)
+		if current != nil && current.ChannelID == ch.Id && (pinned == "" || pinned == common.GetContextKeyString(c, constant.ContextKeyChannelKey)) {
+			return nil
+		}
+	}
+	service.ReleaseRequestMultiKey(c)
+	var key string
+	var idx int
+	var apiErr *kittypes.NewAPIError
+	switch {
+	case pinned != "":
+		key, idx, apiErr = service.AcquirePinnedMultiKey(c, ch, info.OriginModelName, pinned)
+	case managed:
+		key, idx, apiErr = service.AcquireMultiKey(c, ch, info.OriginModelName)
+	default:
+		key, idx, apiErr = ch.GetNextEnabledKey()
+	}
+	if apiErr != nil {
+		return service.TaskErrorWrapperLocal(apiErr, "channel_no_available_key", apiErr.StatusCode)
+	}
+	if managed {
+		service.KeepRequestMultiKey(c)
+	}
+	common.SetContextKey(c, constant.ContextKeyChannelIsMultiKey, ch.ChannelInfo.IsMultiKey)
+	common.SetContextKey(c, constant.ContextKeyChannelMultiKeyIndex, idx)
+	common.SetContextKey(c, constant.ContextKeyChannelKey, key)
+	common.SetContextKey(c, constant.ContextKeyChannelType, ch.Type)
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, ch.GetBaseURL())
+	common.SetContextKey(c, constant.ContextKeyChannelId, ch.Id)
+	if info.ChannelMeta != nil {
+		info.ChannelBaseUrl, info.ChannelId, info.ChannelType, info.ApiKey = ch.GetBaseURL(), ch.Id, ch.Type, key
+	}
+	return nil
+}
+
 // ApplyChannelPin copies plugin-declared origin-task facts from the prepare
 // context onto RelayInfo and, when the resolved pin retries on the same
-// channel, writes LockedChannel. ResolveOriginTask is unchanged.
+// channel, writes LockedChannel. A stricter token pin still honors the
+// submitting account when both pins resolve to the same managed channel.
 func ApplyChannelPin(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskError {
 	if info == nil {
 		return nil
@@ -253,7 +313,8 @@ func ApplyChannelPin(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskError
 	if info.TaskRelayInfo == nil {
 		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
 	}
-	if tasks, ok := common.GetContextKeyType[[]*model.Task](c, constant.ContextKeyOriginTasks); ok {
+	tasks, ok := common.GetContextKeyType[[]*model.Task](c, constant.ContextKeyOriginTasks)
+	if ok {
 		refs := make([]relaycommon.OriginTaskRef, 0, len(tasks))
 		for _, task := range tasks {
 			if task == nil {
@@ -270,7 +331,7 @@ func ApplyChannelPin(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskError
 		info.OriginTasks = refs
 	}
 	pin, found, _ := service.GetChannelConstraints(c).ResolvedPin()
-	if !found || pin.RetryMode != dto.PinRetrySameChannel {
+	if !found || (pin.RetryMode != dto.PinRetrySameChannel && len(tasks) == 0) {
 		return nil
 	}
 	ch, err := model.CacheGetChannel(pin.ChannelId)
@@ -280,7 +341,12 @@ func ApplyChannelPin(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskError
 	if ch.Status != common.ChannelStatusEnabled {
 		return service.TaskErrorWrapperLocal(errors.New("the channel of the origin task is disabled"), "origin_task_channel_disabled", http.StatusBadRequest)
 	}
-	info.LockedChannel = ch
+	if pin.RetryMode == dto.PinRetrySameChannel {
+		info.LockedChannel = ch
+	}
+	if ch.ChannelInfo.IsMultiKey && len(tasks) > 0 {
+		return selectTaskOriginKey(c, info, ch, tasks)
+	}
 	return nil
 }
 
@@ -622,8 +688,17 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	}
 
 	// Procurement uses a separate snapshot, even when retail pricing is legacy.
-	// A missing cost input affects profit coverage only, never admission.
-	costSnapshot := model.CaptureTaskCost(info.ChannelId, modelName)
+	// Managed wallets also require procurement data when consume logging is off.
+	lease := model.GetMultiKeyLease(c)
+	var costSnapshot *model.TaskCostSnapshot
+	if lease != nil {
+		costSnapshot = model.GetMultiKeyCost(c)
+		if costSnapshot == nil {
+			costSnapshot = model.CaptureMultiKeyCost(info.ChannelId, modelName)
+		}
+	} else {
+		costSnapshot = model.CaptureTaskCost(info.ChannelId, modelName)
+	}
 	if costSnapshot != nil && costSnapshot.CostUnit == model.CostTaskExpression {
 		var facts map[string]any
 		if info.TieredBillingSnapshot != nil {
@@ -673,6 +748,16 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 			if _, ok := recalcQuotaFromRatios(info, ratios); !ok {
 				return nil, service.TaskErrorWrapperLocal(errors.New("invalid task billing ratios"), "model_price_error", http.StatusBadRequest)
 			}
+		}
+	}
+
+	if lease != nil && lease.BalanceEnabled {
+		if err := reserveTaskKeyCost(lease, costSnapshot, info, upstreamFacts, requestedSeconds); err != nil {
+			if errors.Is(err, model.ErrMultiKeyUnavailable) {
+				return nil, service.TaskErrorWrapperLocal(model.ErrMultiKeyUnavailable, "multi_key_unavailable", http.StatusTooManyRequests)
+			}
+			logger.LogError(c, common.LogText("task key cost reservation failed for channel %d: %v", info.ChannelId, err))
+			return nil, service.TaskErrorWrapperLocal(errors.New(i18n.T(c, i18n.MsgMultiKeyCostRequired)), "model_price_error", http.StatusServiceUnavailable)
 		}
 	}
 
@@ -792,6 +877,85 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		Immediate:      parsed.Immediate,
 		PluginState:    parsed.PluginState,
 	}, nil
+}
+
+func reserveTaskKeyCost(lease *model.MultiKeyLease, snapshot *model.TaskCostSnapshot, info *relaycommon.RelayInfo, upstreamFacts map[string]any, seconds float64) error {
+	if snapshot == nil || lease.ChannelID != info.ChannelId {
+		return errors.New("missing task procurement snapshot")
+	}
+	var input billingexpr.RequestInput
+	switch snapshot.CostUnit {
+	case model.CostRelayExpression:
+		return errors.New("task procurement requires task usage, unit pricing or a discount")
+	case model.CostTaskExpression:
+		if snapshot.Request == nil {
+			return errors.New("missing task procurement request")
+		}
+		input = *snapshot.Request
+		input.Usage = snapshot.Usage
+	case model.CostPerSecond, model.CostPerImage:
+		// Use the vendor's quantities even if the retail expression meters a
+		// different unit. Legacy adaptors supply them through validated ratios.
+		facts := make(map[string]any)
+		for k, v := range info.PriceData.OtherRatios() {
+			facts[k] = v
+		}
+		if snap := info.TieredBillingSnapshot; snap != nil {
+			maps.Copy(facts, snap.UsageFacts)
+		}
+		maps.Copy(facts, upstreamFacts)
+		if facts["seconds"] == nil {
+			if service.ValidGroupPriceVideoSeconds(seconds) {
+				facts["seconds"] = seconds
+			} else {
+				facts["seconds"] = facts["duration"]
+			}
+		}
+		snapshot.SetUsage(facts)
+		input.Usage = snapshot.Usage
+	}
+	original := decimal.NewFromInt(int64(info.PriceData.OriginalQuota))
+	cost, err := snapshot.EstimateMultiKeyUSD(billingexpr.TokenParams{}, input, original)
+	if err != nil {
+		return err
+	}
+	return model.ReserveMultiKeyLease(lease, cost)
+}
+
+// SettleUndeliveredMultiKeyTask handles confirmed vendor work that never
+// crossed the durable task barrier. It does not charge the customer's wallet.
+func SettleUndeliveredMultiKeyTask(c *gin.Context, info *relaycommon.RelayInfo, result *TaskSubmitResult) {
+	lease := model.GetMultiKeyLease(c)
+	if lease == nil || result == nil || result.PendingSubmission != nil || info == nil || info.ChannelMeta == nil || lease.ChannelID != info.ChannelId {
+		return
+	}
+	if result.Immediate == nil || result.Immediate.Status != model.TaskStatusSuccess {
+		if result.UpstreamTaskID != "" && (result.Immediate == nil || result.Immediate.Status != model.TaskStatusFailure) {
+			// There is no row to poll. An accepted job must not look like an
+			// undispatched attempt; keep its bounded hold for reconciliation.
+			model.SetMultiKeyLease(c, nil)
+			err := model.PromoteMultiKeyLease(lease, !lease.ReleaseOnSubmit)
+			logger.LogError(c, common.LogText("unpersisted upstream task requires reconciliation for key lease %s (promotion error: %v)", lease.ID, err))
+		}
+		return
+	}
+	task := model.InitTask(result.Platform, info)
+	task.Status = model.TaskStatusSuccess
+	task.Quota = result.Quota
+	task.PrivateData.Usage = result.Immediate.Usage
+	task.PrivateData.GrossProfit = result.CostSnapshot
+	task.PrivateData.BillingContext = &model.TaskBillingContext{
+		OriginModelName: info.OriginModelName, OriginalQuota: result.OriginalQuota,
+		GroupRatio: info.PriceData.GroupRatioInfo.GroupRatio, TieredSnapshot: info.TieredBillingSnapshot,
+		OtherRatios: info.PriceData.OtherRatios(),
+	}
+	if info.GroupModelDiscountSnapshot != nil {
+		task.PrivateData.BillingContext.DiscountSettlementID = "task:" + task.TaskID
+	}
+	task.BindMultiKeyLease(c)
+	task.FreezeTaskGrossProfit(result.Immediate)
+	task.PromoteMultiKeyLease(c)
+	task.FinishMultiKeyLease()
 }
 
 // A decoder can drop or rename public options when building a vendor request.
@@ -1164,17 +1328,21 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 	if adaptor == nil {
 		return nil
 	}
+	key := channelModel.Key
+	if task.PrivateData.Key != "" {
+		key = task.PrivateData.Key
+	}
 	adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
 		ChannelType:          channelModel.Type,
 		ChannelId:            channelModel.Id,
 		ChannelBaseUrl:       baseURL,
-		ApiKey:               channelModel.Key,
+		ApiKey:               key,
 		ChannelSetting:       channelModel.GetSetting(),
 		ChannelOtherSettings: channelModel.GetOtherSettings(),
 		HeadersOverride:      task.RequestHeaderPolicies().Merge(channelModel.GetHeaderOverride()),
 	}})
 
-	resp, err := adaptor.FetchTask(baseURL, channelModel.Key, task, proxy)
+	resp, err := adaptor.FetchTask(baseURL, key, task, proxy)
 	if err != nil || resp == nil {
 		return nil
 	}

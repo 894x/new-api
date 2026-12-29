@@ -19,6 +19,7 @@ import (
 	hostdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/dynamicrouting"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/dynamic_routing_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
@@ -612,6 +613,174 @@ func TestChatPrefixRoutingDropsChangedUpstreamsAndAttemptedChannels(t *testing.T
 	BindChatPrefixChannel(inflight.Ctx, updated)
 	RecordChatPrefixSuccess(inflight, channel.Id)
 	assert.Contains(t, chatPrefixTestParam(body).ChatPrefixMatches("default", candidates), channel.Id, "a new attempt binds the updated configuration")
+}
+
+func managedPrefixPool(t *testing.T) (*model.Channel, []model.MultiKeyWallet) {
+	t.Helper()
+	db := setupChannelSelectAutoGroupsTest(t)
+	require.NoError(t, db.AutoMigrate(&model.MultiKeyWallet{}, &model.MultiKeyLease{}))
+	isolateChatPrefixCache(t)
+	createChannelSelectAutoGroupsChannel(t, db, 9802, "default", "prefix-model")
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 9802).Updates(map[string]any{
+		"key": "first\nsecond",
+		"channel_info": model.ChannelInfo{
+			IsMultiKey: true, MultiKeyManaged: true, MultiKeyPrefix: true, MultiKeyMode: constant.MultiKeyModePolling,
+		},
+	}).Error)
+	model.InitChannelCache()
+	channel, err := model.CacheGetChannel(9802)
+	require.NoError(t, err)
+	lock := model.GetChannelPollingLock(channel.Id)
+	lock.Lock()
+	*model.ManagedPollingCursor(channel.Id, 0) = 0
+	lock.Unlock()
+	wallets, err := model.ListMultiKeyWallets(db, channel)
+	require.NoError(t, err)
+	require.Len(t, wallets, 2)
+	return channel, wallets
+}
+
+func TestChatPrefixRoutesToSuccessfulKeyAcrossReorderAndSkipsFullKey(t *testing.T) {
+	for _, backend := range []string{"local", "redis"} {
+		t.Run(backend, func(t *testing.T) {
+			channel, wallets := managedPrefixPool(t)
+			previousClient, previousEnabled := common.RDB, common.RedisEnabled
+			t.Cleanup(func() { common.RDB, common.RedisEnabled = previousClient, previousEnabled })
+			common.RedisEnabled = backend == "redis"
+			if common.RedisEnabled {
+				server := miniredis.RunT(t)
+				client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+				t.Cleanup(func() { require.NoError(t, client.Close()) })
+				common.RDB = client
+			}
+			require.NoError(t, model.DB.Model(&wallets[1]).Update("max_concurrency", 1).Error)
+			body := chatPrefixTestBody(t, 5, nil, nil)
+			next := func() *RetryParam {
+				p := chatPrefixTestParam(body)
+				common.SetContextKey(p.Ctx, constant.ContextKeySelectionRequestBody, body)
+				return p
+			}
+			// A failed first attempt must not become sticky. The successful
+			// attempt is learned even after its lease is released by billing.
+			for i, want := range []string{"first", "second"} {
+				p := next()
+				key, _, err := AcquireMultiKey(p.Ctx, channel, p.ModelName)
+				require.Nil(t, err)
+				require.Equal(t, want, key)
+				BindChatPrefixChannel(p.Ctx, channel)
+				ReleaseRequestMultiKey(p.Ctx)
+				RequestPolicy(p.Ctx).Successful = i == 1
+				RecordChatPrefixSuccess(p, channel.Id)
+			}
+			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channel.Id).
+				Update("key", "first\nthird\nsecond").Error)
+			model.InitChannelCache()
+			updated, err := model.CacheGetChannel(channel.Id)
+			require.NoError(t, err)
+			warm := next()
+			key, index, apiErr := AcquireMultiKey(warm.Ctx, updated, warm.ModelName)
+			require.Nil(t, apiErr)
+			assert.Equal(t, "second", key)
+			assert.Equal(t, 2, index)
+			assert.Equal(t, "prefix", warm.Ctx.GetString("multi_key_route"))
+			assert.Equal(t, wallets[1].KeyID, model.GetMultiKeyLease(warm.Ctx).KeyID)
+			overflow := next()
+			key, _, apiErr = AcquireMultiKey(overflow.Ctx, updated, overflow.ModelName)
+			require.Nil(t, apiErr)
+			assert.Equal(t, "first", key)
+			assert.Equal(t, "polling", overflow.Ctx.GetString("multi_key_route"))
+			ReleaseRequestMultiKey(overflow.Ctx)
+			ReleaseRequestMultiKey(warm.Ctx)
+			unrelated := next()
+			common.SetContextKey(unrelated.Ctx, constant.ContextKeyUserId, 43)
+			key, _, apiErr = AcquireMultiKey(unrelated.Ctx, updated, unrelated.ModelName)
+			require.Nil(t, apiErr)
+			assert.Equal(t, "third", key, "a different user's prefix does not override polling")
+			ReleaseRequestMultiKey(unrelated.Ctx)
+		})
+	}
+}
+
+func TestMultiKeyAdmissionRejectsUnknownCostAndNeverSubstitutesPinnedAccount(t *testing.T) {
+	channel, wallets := managedPrefixPool(t)
+	info := channel.ChannelInfo
+	info.MultiKeyMode = constant.MultiKeyModeRandom
+	info.MultiKeyReleaseOnSubmit = true
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channel.Id).Update("channel_info", info).Error)
+	require.NoError(t, model.DB.Model(&wallets[0]).Updates(map[string]any{
+		"balance_enabled": true, "balance_nano": 100,
+	}).Error)
+	p := chatPrefixTestParam(nil)
+	_, _, err := AcquirePinnedMultiKey(p.Ctx, channel, p.ModelName, "first")
+	require.NotNil(t, err)
+	assert.Equal(t, types.ErrorCodeChannelNoAvailableKey, err.GetErrorCode())
+	assert.ErrorIs(t, err, model.ErrMultiKeyUnavailable)
+	assert.NotEqual(t, model.ErrMultiKeyUnavailable.Error(), err.Error())
+	assert.Nil(t, model.GetMultiKeyLease(p.Ctx))
+	key, _, err := AcquireMultiKey(p.Ctx, channel, p.ModelName)
+	require.Nil(t, err)
+	assert.Equal(t, "second", key, "untracked wallets can still serve models without a configured cost")
+	assert.True(t, model.GetMultiKeyLease(p.Ctx).ReleaseOnSubmit)
+	require.True(t, p.RejectMultiKey(channel.Id))
+	_, _, err = AcquireMultiKey(p.Ctx, channel, p.ModelName)
+	require.NotNil(t, err, "an attempt denied at reservation may not select the same key again")
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channel.Id).Update("cost_discount", 1).Error)
+	key, _, err = AcquireMultiKey(p.Ctx, channel, p.ModelName)
+	require.Nil(t, err)
+	assert.Equal(t, "first", key)
+	ReleaseRequestMultiKey(p.Ctx)
+	require.NoError(t, model.DB.Model(&wallets[0]).Update("balance_nano", 0).Error)
+	_, _, err = AcquireMultiKey(p.Ctx, channel, p.ModelName)
+	require.NotNil(t, err, "exhausted accounts must drop out without changing their enabled status")
+	require.NoError(t, model.DB.Model(&wallets[0]).Update("balance_nano", 100).Error)
+	info.MultiKeyStatusList = map[int]int{0: common.ChannelStatusManuallyDisabled}
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channel.Id).Update("channel_info", info).Error)
+	_, _, err = AcquirePinnedMultiKey(p.Ctx, channel, p.ModelName, "first")
+	require.NotNil(t, err, "recharging must not override a manual disable")
+}
+
+func TestChatPrefixLongestWalletMatchFallsBackToStoredPollingOnTies(t *testing.T) {
+	channel, _ := managedPrefixPool(t)
+	common.MemoryCacheEnabled = false
+	request := func(length int) *RetryParam {
+		body := chatPrefixTestBody(t, 1, map[int]string{0: strings.Repeat("a", length)}, nil)
+		p := chatPrefixTestParam(body)
+		common.SetContextKey(p.Ctx, constant.ContextKeySelectionRequestBody, body)
+		return p
+	}
+	for i, key := range []string{"first", "second"} {
+		p := request(1600 * (i + 1))
+		_, _, err := AcquirePinnedMultiKey(p.Ctx, channel, p.ModelName, key)
+		require.Nil(t, err)
+		BindChatPrefixChannel(p.Ctx, channel)
+		RequestPolicy(p.Ctx).Successful = true
+		RecordChatPrefixSuccess(p, channel.Id)
+		ReleaseRequestMultiKey(p.Ctx)
+	}
+	for _, tc := range []struct {
+		length int
+		want   string
+	}{
+		{5000, "second"}, // both qualify, but the second has more history
+		{1200, "first"},  // the entire shorter input matches both
+		{1200, "second"},
+	} {
+		p := request(tc.length)
+		key, _, err := AcquireMultiKey(p.Ctx, channel, p.ModelName)
+		require.Nil(t, err)
+		assert.Equal(t, tc.want, key)
+		assert.Equal(t, "prefix", p.Ctx.GetString("multi_key_route"))
+		ReleaseRequestMultiKey(p.Ctx)
+	}
+	info := channel.ChannelInfo
+	info.MultiKeyPrefix = false
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channel.Id).Update("channel_info", info).Error)
+	p := request(5000)
+	key, _, err := AcquireMultiKey(p.Ctx, channel, p.ModelName)
+	require.Nil(t, err)
+	assert.Equal(t, "first", key, "disabling the preference must restore ordinary polling")
+	assert.Equal(t, "polling", p.Ctx.GetString("multi_key_route"))
+	ReleaseRequestMultiKey(p.Ctx)
 }
 
 func TestChatPrefixDynamicPreferencePreservesProbesAndPriority(t *testing.T) {

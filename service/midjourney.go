@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -17,10 +18,12 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 )
 
 func CovertMjpActionToModelName(mjAction string) string {
@@ -29,6 +32,97 @@ func CovertMjpActionToModelName(mjAction string) string {
 		modelName = "swap_face"
 	}
 	return modelName
+}
+
+// BindMidjourneyOrigin switches both transport and billing to the account
+// that owns the parent. DoMidjourneyHttpRequest reads ContextKeyChannelKey,
+// not the caller's Authorization header.
+func BindMidjourneyOrigin(c *gin.Context, channel *model.Channel, task *model.Midjourney, modelName string) error {
+	owner := task.KeyBilling()
+	key, err := model.MidjourneyCredential(channel, owner.KeyID)
+	if err != nil {
+		return err
+	}
+	ReleaseRequestMultiKey(c)
+	index := 0
+	if modelName != "" && channel.ChannelInfo.IsMultiKey && channel.ChannelInfo.MultiKeyManaged {
+		var keyErr *types.NewAPIError
+		key, index, keyErr = AcquirePinnedMultiKey(c, channel, modelName, key)
+		if keyErr != nil {
+			return keyErr
+		}
+		KeepRequestMultiKey(c)
+	}
+	common.SetContextKey(c, constant.ContextKeyChannelKey, key)
+	common.SetContextKey(c, constant.ContextKeyChannelId, channel.Id)
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, channel.GetBaseURL())
+	common.SetContextKey(c, constant.ContextKeyChannelType, channel.Type)
+	common.SetContextKey(c, constant.ContextKeyChannelIsMultiKey, channel.ChannelInfo.IsMultiKey)
+	common.SetContextKey(c, constant.ContextKeyChannelMultiKeyIndex, index)
+	return nil
+}
+
+// Midjourney and SwapFace bill a single call. Freeze its pre-key purchase
+// price before dispatch, independently of customer and monthly discounts.
+func ReserveMidjourneyMultiKey(c *gin.Context, info *relaycommon.RelayInfo) (string, error) {
+	lease := model.GetMultiKeyLease(c)
+	if lease == nil {
+		return "", nil
+	}
+	if !info.HasChannelMeta() || info.ChannelId != lease.ChannelID {
+		return "", model.ErrMultiKeyConflict
+	}
+	snapshot := model.GetMultiKeyCost(c)
+	if snapshot == nil || (snapshot.CostUnit != "" && snapshot.CostUnit != model.CostPerRequest) {
+		if lease.BalanceEnabled {
+			return "", model.ErrMultiKeyUnavailable
+		}
+		return "", nil
+	}
+	var cost decimal.Decimal
+	if snapshot.CostUnit == model.CostPerRequest {
+		if snapshot.UnitPrice == nil {
+			return "", model.ErrMultiKeyInvalid
+		}
+		cost = decimal.NewFromFloat(*snapshot.UnitPrice)
+	} else {
+		price := info.PriceData.ModelPrice
+		if !info.PriceData.UsePrice {
+			price = info.PriceData.ModelRatio / 2
+		}
+		if price < 0 || math.IsInf(price, 0) || math.IsNaN(price) || snapshot.ChannelDiscount == nil {
+			return "", model.ErrMultiKeyInvalid
+		}
+		cost = decimal.NewFromFloat(price).Mul(decimal.NewFromFloat(*snapshot.ChannelDiscount))
+	}
+	for {
+		err := model.ReserveMultiKeyLease(lease, cost)
+		if err == nil {
+			return cost.String(), nil
+		}
+		// Once pinned to a parent task, never fail over to another account.
+		if !errors.Is(err, model.ErrMultiKeyUnavailable) || c.GetString("multi_key_route") == "pinned" {
+			return "", err
+		}
+		retry := RetryParam{Ctx: c}
+		if !retry.RejectMultiKey(info.ChannelId) {
+			return "", err
+		}
+		channel, lookupErr := model.GetChannelById(info.ChannelId, true)
+		if lookupErr != nil {
+			return "", lookupErr
+		}
+		key, index, keyErr := AcquireMultiKey(c, channel, info.OriginModelName)
+		if keyErr != nil {
+			return "", keyErr
+		}
+		KeepRequestMultiKey(c)
+		common.SetContextKey(c, constant.ContextKeyChannelKey, key)
+		common.SetContextKey(c, constant.ContextKeyChannelMultiKeyIndex, index)
+		info.InitChannelMeta(c)
+		lease = model.GetMultiKeyLease(c)
+		model.SetMultiKeyCost(c, snapshot)
+	}
 }
 
 // PrepareMidjourneyTaskBilling sets the durable refund marker before the task is inserted.

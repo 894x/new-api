@@ -388,6 +388,49 @@ func TestExecuteTaskSubmissionRefundsCancellationBeforeDurableBarrier(t *testing
 	assert.False(t, c.Writer.Written())
 }
 
+func TestMultiKeyAcceptedTaskRetainsLeaseAfterClientDisconnect(t *testing.T) {
+	var events []string
+	db := setupTaskSubmissionDatabase(t, true, &events)
+	fixtures := []any{&model.MultiKeyLease{}, &model.User{}, &model.Channel{}}
+	require.NoError(t, db.AutoMigrate(fixtures...))
+	t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(fixtures...)) })
+	require.NoError(t, db.Create(&model.User{Id: 1, Username: "task-client", AffCode: "client", Group: "default"}).Error)
+	require.NoError(t, db.Create(&model.Channel{Id: 1, Type: constant.ChannelTypeTaskPlugin, Name: "plugin", Key: "task-account"}).Error)
+	oldLog := common.LogConsumeEnabled
+	common.LogConsumeEnabled = false
+	t.Cleanup(func() { common.LogConsumeEnabled = oldLog })
+	c := taskSubmissionTestContext()
+	request, cancel := context.WithCancel(c.Request.Context())
+	defer cancel()
+	c.Request = c.Request.WithContext(request)
+	lease := &model.MultiKeyLease{
+		ID: common.GetUUID(), KeyID: common.GetUUID(), ChannelID: 1, WalletID: 1,
+		ExpiresAt: common.GetTimestamp() + 300, DiscountBPS: 8000, BalanceEnabled: true,
+		ReservedNano: 100, HoldConcurrency: true,
+	}
+	require.NoError(t, db.Create(lease).Error)
+	model.SetMultiKeyLease(c, lease)
+	common.SetContextKey(c, constant.ContextKeyChannelKey, "task-account")
+	info := taskSubmissionRelayInfo(&taskSubmissionTestBilling{events: &events})
+	outcome, taskErr := executeTaskSubmissionWith(c, info, func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+		cancel()
+		return &relay.TaskSubmitResult{UpstreamTaskID: "vendor-accepted", Platform: constant.TaskPlatform("plugin"), CostSnapshot: &model.TaskCostSnapshot{}}, nil
+	})
+	require.Nil(t, taskErr)
+	require.NotNil(t, outcome)
+	assert.ErrorIs(t, c.Request.Context().Err(), context.Canceled)
+	var persisted model.Task
+	require.NoError(t, db.Where("task_id = ?", outcome.Task.TaskID).First(&persisted).Error)
+	assert.Equal(t, "vendor-accepted", persisted.PrivateData.UpstreamTaskID)
+	assert.Equal(t, lease.ID, persisted.PrivateData.MultiKeyLeaseID)
+	current, err := model.LoadMultiKeyLease(lease.ID)
+	require.NoError(t, err)
+	assert.Equal(t, persisted.TaskID, current.TaskID)
+	assert.True(t, current.Async)
+	assert.True(t, current.HoldConcurrency)
+	assert.Equal(t, int64(100), current.ReservedNano)
+}
+
 func TestExecuteTaskSubmissionDisconnectBeforeUpstreamAcceptanceSkipsSubmitAndRefunds(t *testing.T) {
 	events := make([]string, 0, 1)
 	setupTaskSubmissionDatabase(t, true, &events)

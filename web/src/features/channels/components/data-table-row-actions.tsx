@@ -123,7 +123,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
 
   const handleQueryBalance = () => {
     setCurrentRow(channel)
-    setOpen('balance-query')
+    setOpen(isMultiKey ? 'multi-key-manage' : 'balance-query')
   }
 
   const handleFetchModels = () => {

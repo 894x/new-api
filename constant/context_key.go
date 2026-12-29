@@ -48,6 +48,7 @@ const (
 	ContextKeyChannelStatusCodeMapping ContextKey = "status_code_mapping"
 	ContextKeyChannelIsMultiKey        ContextKey = "channel_is_multi_key"
 	ContextKeyChannelMultiKeyIndex     ContextKey = "channel_multi_key_index"
+	ContextKeyMultiKeyPinnedTaskKey    ContextKey = "multi_key_pinned_task_key"
 	ContextKeyChannelKey               ContextKey = "channel_key"
 
 	// ContextKeyUpstreamRequestOrigin is the scheme and host of the last upstream

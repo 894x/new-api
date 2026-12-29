@@ -17,6 +17,7 @@ import (
 
 const chatPrefixRequestContextKey = "chat_prefix_request"
 const chatPrefixChannelContextKey = "chat_prefix_channel"
+const chatPrefixKeyContextKey = "chat_prefix_wallet"
 
 // This is a process-local estimate, not a copy of the provider's KV cache.
 // Entries contain sampled strings and lengths, and expire from their last success.
@@ -36,6 +37,9 @@ type chatPrefixScope struct {
 	UserID int
 	Group  string
 	Model  string
+	// Scope the second-stage index to a pool. Its target IDs are stable
+	// wallet rows, never positions in the channel's mutable credential list.
+	KeyPool int `json:",omitempty"`
 }
 
 type chatPrefixChannel struct {
@@ -148,12 +152,16 @@ func buildChatPrefixRequest(body []byte) *chatPrefixRequest {
 }
 
 func chatPrefixChannelIdentity(channel *model.Channel) chatPrefixChannel {
+	return chatPrefixChannel{ID: channel.Id, Version: chatPrefixUpstreamVersion(channel, channel.Key)}
+}
+
+func chatPrefixUpstreamVersion(channel *model.Channel, key string) [sha256.Size]byte {
 	// Configuration changes must not inherit a former upstream's warm prefixes.
 	encoded, _ := common.Marshal([]any{
-		channel.Type, channel.BaseURL, channel.Key, channel.OpenAIOrganization,
+		channel.Type, channel.BaseURL, key, channel.OpenAIOrganization,
 		channel.ModelMapping, channel.ParamOverride, channel.HeaderOverride, channel.Setting, channel.OtherSettings,
 	})
-	return chatPrefixChannel{ID: channel.Id, Version: sha256.Sum256(encoded)}
+	return sha256.Sum256(encoded)
 }
 
 // BindChatPrefixChannel captures the configuration actually used by this
@@ -165,6 +173,11 @@ func BindChatPrefixChannel(c *gin.Context, channel *model.Channel) {
 		return
 	}
 	c.Set(chatPrefixChannelContextKey, chatPrefixChannelIdentity(channel))
+	var target chatPrefixChannel
+	if lease := model.GetMultiKeyLease(c); lease != nil && lease.ChannelID == channel.Id && c.GetBool(multiKeyPrefixEnabled) {
+		target = chatPrefixKeyIdentity(chatPrefixUpstreamVersion(channel, ""), lease.WalletID, lease.KeyID)
+	}
+	c.Set(chatPrefixKeyContextKey, target)
 }
 
 func (entry *chatPrefixEntry) match(request *chatPrefixRequest) ChatPrefixMatch {
@@ -328,29 +341,16 @@ func (p *RetryParam) chatPrefixMatches(group string, candidates []model.Ability)
 		return nil, false
 	}
 	scope := chatPrefixScope{UserID: common.GetContextKeyInt(p.Ctx, constant.ContextKeyUserId), Group: group, Model: p.ModelName}
-	setting := model.CurrentRequestPolicy()
-	ttl := time.Duration(setting.ChatPrefixTTLSeconds) * time.Second
-	var stored map[chatPrefixChannel]ChatPrefixMatch
+	var channels []int
 	if common.RedisEnabled && common.RDB != nil {
-		channels := make([]int, 0, len(candidates))
+		channels = make([]int, 0, len(candidates))
 		for _, candidate := range candidates {
 			channels = append(channels, candidate.ChannelId)
 		}
-		ctx, cancel := context.WithTimeout(p.Ctx.Request.Context(), 100*time.Millisecond)
-		defer cancel()
-		cache := chatPrefixRedisCache{client: common.RDB.WithTimeout(100 * time.Millisecond), capacity: setting.ChatPrefixMaxEntries, ttl: ttl}
-		var err error
-		stored, err = cache.lookup(ctx, scope, request, channels)
-		if err != nil {
-			common.SysError("chat prefix cache lookup failed: " + err.Error())
-			return nil, false
-		}
-	} else {
-		chatPrefixRoutingCache.configure(setting.ChatPrefixMaxEntries, ttl, time.Now())
-		stored = chatPrefixRoutingCache.lookup(scope, request, time.Now())
 	}
+	stored, available := lookupChatPrefixes(p.Ctx, scope, request, channels)
 	if len(stored) == 0 {
-		return nil, true
+		return nil, available
 	}
 	matches := make(map[int]ChatPrefixMatch)
 	for _, candidate := range candidates {
@@ -374,6 +374,24 @@ func (p *RetryParam) chatPrefixMatches(group string, candidates []model.Ability)
 		}
 	}
 	return matches, true
+}
+
+func lookupChatPrefixes(c *gin.Context, scope chatPrefixScope, request *chatPrefixRequest, targets []int) (map[chatPrefixChannel]ChatPrefixMatch, bool) {
+	setting := model.CurrentRequestPolicy()
+	ttl := time.Duration(setting.ChatPrefixTTLSeconds) * time.Second
+	if common.RedisEnabled && common.RDB != nil {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 100*time.Millisecond)
+		defer cancel()
+		cache := chatPrefixRedisCache{client: common.RDB.WithTimeout(100 * time.Millisecond), capacity: setting.ChatPrefixMaxEntries, ttl: ttl}
+		stored, err := cache.lookup(ctx, scope, request, targets)
+		if err != nil {
+			common.SysError("chat prefix cache lookup failed: " + err.Error())
+			return nil, false
+		}
+		return stored, true
+	}
+	chatPrefixRoutingCache.configure(setting.ChatPrefixMaxEntries, ttl, time.Now())
+	return chatPrefixRoutingCache.lookup(scope, request, time.Now()), true
 }
 
 func (p *RetryParam) recordChatPrefixSelection(group string, channelID int, matches map[int]ChatPrefixMatch) {
@@ -413,10 +431,23 @@ func RecordChatPrefixSuccess(param *RetryParam, channelID int) {
 		return
 	}
 	scope := chatPrefixScope{UserID: common.GetContextKeyInt(param.Ctx, constant.ContextKeyUserId), Group: group, Model: param.ModelName}
+	// Settlement may already have released the lease. Learn the immutable
+	// target of this successful attempt, never a prior failed channel.
+	key, _ := param.Ctx.Get(chatPrefixKeyContextKey)
+	if target, ok := key.(chatPrefixChannel); ok && target.ID > 0 {
+		keyScope := scope
+		keyScope.KeyPool = channelID
+		recordChatPrefix(param.Ctx, keyScope, target, request)
+	}
+	// Keep the original channel preference even at a one-entry capacity.
+	recordChatPrefix(param.Ctx, scope, channel, request)
+}
+
+func recordChatPrefix(c *gin.Context, scope chatPrefixScope, channel chatPrefixChannel, request *chatPrefixRequest) {
 	setting := model.CurrentRequestPolicy()
 	ttl := time.Duration(setting.ChatPrefixTTLSeconds) * time.Second
 	if common.RedisEnabled && common.RDB != nil {
-		ctx, cancel := context.WithTimeout(param.Ctx.Request.Context(), 100*time.Millisecond)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 100*time.Millisecond)
 		defer cancel()
 		cache := chatPrefixRedisCache{client: common.RDB.WithTimeout(100 * time.Millisecond), capacity: setting.ChatPrefixMaxEntries, ttl: ttl}
 		if err := cache.record(ctx, scope, channel, request); err != nil {

@@ -67,6 +67,7 @@ func TestRelayMidjourneyNotifyScopesDuplicateUpstreamIDToAuthenticatedUser(t *te
 		{UserId: 1, MjId: "duplicate-upstream-id", ChannelId: 11, Status: "SUBMITTED", Progress: "0%"},
 		{UserId: 2, MjId: "duplicate-upstream-id", ChannelId: 22, Status: "SUBMITTED", Progress: "0%"},
 		{UserId: 2, MjId: "duplicate-upstream-id", ChannelId: 33, Status: "SUBMITTED", Progress: "0%"},
+		{UserId: 2, MjId: "duplicate-upstream-id", ChannelId: 44, Status: "SUBMITTED", Progress: "0%", DiscountPolicySnapshot: `{"multi_key":{"key_id":"opaque"}}`},
 	}
 	for _, task := range tasks {
 		require.NoError(t, db.Create(task).Error)
@@ -86,7 +87,7 @@ func TestRelayMidjourneyNotifyScopesDuplicateUpstreamIDToAuthenticatedUser(t *te
 
 	for index, task := range tasks {
 		require.NoError(t, db.First(task, task.Id).Error)
-		if index == 0 {
+		if index == 0 || task.ChannelId == 44 {
 			assert.Equal(t, "SUBMITTED", task.Status)
 			assert.Equal(t, "0%", task.Progress)
 			assert.Empty(t, task.PromptEn)

@@ -165,16 +165,20 @@ func (s *TaskMediaRetry) Attempts() int {
 }
 
 type TaskPrivateData struct {
-	MediaRetry          *TaskMediaRetry        `json:"media_retry,omitempty"`
-	GrossProfit         *TaskCostSnapshot      `json:"gross_profit,omitempty"`
-	VideoRouting        *VideoRouteSnapshot    `json:"video_routing,omitempty"`
-	PendingSubmission   *TaskPendingSubmission `json:"pending_submission,omitempty"`
-	Execution           *TaskExecutionSnapshot `json:"execution,omitempty"`
-	ResponsesBackground bool                   `json:"responses_background,omitempty"`
-	AssetReferences     *TaskAssetReferences   `json:"asset_references,omitempty"`
-	Key                 string                 `json:"key,omitempty"`
-	UpstreamTaskID      string                 `json:"upstream_task_id,omitempty"` // 上游真实 task ID
-	ResultURL           string                 `json:"result_url,omitempty"`       // 任务成功后的结果 URL（视频地址等）
+	MultiKeyLeaseID         string                 `json:"multi_key_lease_id,omitempty"`
+	MultiKeyDiscountBPS     int                    `json:"multi_key_discount_bps,omitempty"`
+	MultiKeyOriginalQuota   *int                   `json:"multi_key_original_quota,omitempty"`
+	MultiKeyReleaseOnSubmit bool                   `json:"multi_key_release_on_submit,omitempty"`
+	MediaRetry              *TaskMediaRetry        `json:"media_retry,omitempty"`
+	GrossProfit             *TaskCostSnapshot      `json:"gross_profit,omitempty"`
+	VideoRouting            *VideoRouteSnapshot    `json:"video_routing,omitempty"`
+	PendingSubmission       *TaskPendingSubmission `json:"pending_submission,omitempty"`
+	Execution               *TaskExecutionSnapshot `json:"execution,omitempty"`
+	ResponsesBackground     bool                   `json:"responses_background,omitempty"`
+	AssetReferences         *TaskAssetReferences   `json:"asset_references,omitempty"`
+	Key                     string                 `json:"key,omitempty"`
+	UpstreamTaskID          string                 `json:"upstream_task_id,omitempty"` // 上游真实 task ID
+	ResultURL               string                 `json:"result_url,omitempty"`       // 任务成功后的结果 URL（视频地址等）
 	// 计费上下文：用于异步退款/差额结算（轮询阶段读取）
 	BillingSource  string               `json:"billing_source,omitempty"`  // "wallet" 或 "subscription"
 	SubscriptionId int                  `json:"subscription_id,omitempty"` // 订阅 ID，用于订阅退款
@@ -315,7 +319,7 @@ func (p *TaskPrivateData) Scan(val any) error {
 }
 
 func (p TaskPrivateData) Value() (driver.Value, error) {
-	if p.Key == "" && p.UpstreamTaskID == "" && p.ResultURL == "" &&
+	if p.Key == "" && p.UpstreamTaskID == "" && p.ResultURL == "" && p.MultiKeyLeaseID == "" &&
 		p.VideoRouting == nil && p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
 		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil && p.GrossProfit == nil &&
 		!p.ResponsesBackground && p.Usage == nil && p.AssetReferences == nil &&
@@ -516,7 +520,7 @@ func HasUnfinishedSyncTasks() bool {
 		Where("(billing_ready IS NULL OR billing_ready = ?)", true).
 		Limit(1).
 		Pluck("id", &id).Error
-	return err == nil && id != 0
+	return err == nil && (id != 0 || multiKeyRecoveryDue())
 }
 
 func GetByOnlyTaskId(taskId string) (*Task, bool, error) {

@@ -111,6 +111,7 @@ func submitPendingTask(ctx context.Context, adaptor TaskPollingAdaptor, task *mo
 		if updateErr != nil || !won {
 			return updateErr
 		}
+		task.FinishMultiKeyLease()
 		recordMediaAttempt(task)
 		if !unknown && taskNeedsBillingRefund(task) {
 			RefundTaskQuota(context.WithoutCancel(ctx), task, reason)
@@ -131,6 +132,9 @@ func submitPendingTask(ctx context.Context, adaptor TaskPollingAdaptor, task *mo
 	}
 	if !won {
 		return fmt.Errorf("task %s submission receipt lost its lease", task.TaskID)
+	}
+	if id := task.PrivateData.MultiKeyLeaseID; id != "" && task.PrivateData.MultiKeyReleaseOnSubmit {
+		return model.PromoteMultiKeyLease(&model.MultiKeyLease{ID: id}, false)
 	}
 	return nil
 }

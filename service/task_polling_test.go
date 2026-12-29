@@ -5,6 +5,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +22,8 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	hosttypes "github.com/QuantumNous/new-api/types"
 	"github.com/bytedance/gopkg/util/gopool"
+	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -38,6 +42,7 @@ type taskPollingFetchAdaptor struct {
 
 type batchPollingAdaptor struct {
 	taskPollingFetchAdaptor
+	pollKeys       []string
 	requestHeaders map[string]map[string]any
 	batchCalls     int
 	batchIDs       []string
@@ -53,8 +58,9 @@ type wrappedTaskPollingAdaptor struct {
 }
 
 func (a *batchPollingAdaptor) FetchMode() string { return "batch" }
-func (a *batchPollingAdaptor) FetchBatchTasks(_ string, _ string, tasks []*model.Task, _ string) (*http.Response, error) {
+func (a *batchPollingAdaptor) FetchBatchTasks(_ string, key string, tasks []*model.Task, _ string) (*http.Response, error) {
 	a.batchCalls++
+	a.pollKeys = append(a.pollKeys, key)
 	a.batchIDs = a.batchIDs[:0]
 	for _, task := range tasks {
 		a.batchIDs = append(a.batchIDs, task.GetUpstreamTaskID())
@@ -468,6 +474,143 @@ func TestBatchPollingSeparatesUserHeaderOverridesOnSharedChannel(t *testing.T) {
 	for _, id := range []string{"other-user", "other-group"} {
 		assert.Equal(t, map[string]any{"X-Channel": "shared", "X-Tier": "default"}, adaptor.requestHeaders[id])
 	}
+}
+
+func TestManagedKeyTasksWithSameProviderIDSettleOnceOnSubmittingAccounts(t *testing.T) {
+	if dsn := os.Getenv("TEST_TASK_SQL_DSN"); dsn != "" {
+		t.Setenv("SQL_DSN", dsn)
+		t.Setenv("LOG_SQL_DSN", "")
+		oldDB, oldLog, master := model.DB, model.LOG_DB, common.IsMasterNode
+		mainType, logType := common.MainDatabaseType(), common.LogDatabaseType()
+		t.Cleanup(func() {
+			model.DB, model.LOG_DB, common.IsMasterNode = oldDB, oldLog, master
+			common.SetDatabaseTypes(mainType, logType)
+		})
+		common.IsMasterNode = false
+		require.NoError(t, model.InitDB())
+		model.LOG_DB = model.DB
+		db, err := model.DB.DB()
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, db.Close()) })
+	}
+	const providerID = "shared-upstream-id"
+	prevFactory, prevLimit, prevTimeout := GetTaskAdaptorFunc, constant.TaskQueryLimit, constant.TaskTimeoutMinutes
+	constant.TaskQueryLimit, constant.TaskTimeoutMinutes = 10, 0
+	t.Cleanup(func() {
+		GetTaskAdaptorFunc, constant.TaskQueryLimit, constant.TaskTimeoutMinutes = prevFactory, prevLimit, prevTimeout
+	})
+	tables := []any{&model.MultiKeyLease{}, &model.MultiKeyWallet{}, &model.MultiKeyLedgerEntry{}, &model.ChannelModelOverride{}, &model.Task{}}
+	require.NoError(t, model.DB.AutoMigrate(append(tables, &model.Channel{})...))
+	var otherTasks int64
+	require.NoError(t, model.DB.Model(&model.Task{}).Count(&otherTasks).Error)
+	require.Zero(t, otherTasks, "use an isolated, empty task database")
+	ch := &model.Channel{Name: "wallet-test", Status: common.ChannelStatusEnabled, Key: "vendor-a\nvendor-b", Models: "test-model,free-group",
+		ChannelInfo: model.ChannelInfo{IsMultiKey: true, MultiKeyManaged: true, MultiKeySize: 2}}
+	require.NoError(t, model.DB.Create(ch).Error)
+	channelID := ch.Id
+	t.Cleanup(func() {
+		for _, table := range tables {
+			require.NoError(t, model.DB.Where("channel_id = ?", channelID).Delete(table).Error)
+		}
+		require.NoError(t, model.DB.Delete(ch).Error)
+	})
+	require.NoError(t, model.DB.Create(&model.ChannelModelOverride{ChannelId: channelID, Model: "test-model", CostUnit: model.CostPerSecond, CostPrice: common.GetPointer(0.25)}).Error)
+	require.NoError(t, model.DB.Create(&model.ChannelModelOverride{ChannelId: channelID, Model: "free-group", CostDiscount: common.GetPointer(0.5)}).Error)
+	wallets, err := model.ListMultiKeyWallets(model.DB, ch)
+	require.NoError(t, err)
+	require.Len(t, wallets, 2)
+	for i, key := range ch.GetKeys() {
+		w := &wallets[i]
+		require.NoError(t, model.DB.Model(w).Updates(map[string]any{
+			"balance_enabled": true, "balance_nano": int64(4_000_000_000), "max_concurrency": 1, "discount_bps": []int{8000, 5000}[i],
+		}).Error)
+		lease, err := model.AcquireMultiKeyLease(w)
+		require.NoError(t, err)
+		lease.ReleaseOnSubmit = i == 1
+		require.NoError(t, model.ReserveMultiKeyLease(lease, decimal.NewFromInt(2)))
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		common.SetContextKey(c, constant.ContextKeyChannelKey, key)
+		model.SetMultiKeyLease(c, lease)
+		task := makeTask(1, channelID, 0, 0, BillingSourceWallet, 0)
+		task.Platform = "batch-plugin"
+		task.TaskID = []string{"task-a", "task-b"}[i]
+		task.SubmitTime = time.Now().Unix()
+		task.PrivateData.UpstreamTaskID = providerID
+		bc := task.PrivateData.BillingContext
+		if i == 0 {
+			bc.PerCallBilling = true
+		} else {
+			// A free group has no customer delta, but the actual four seconds
+			// must still replace the eight-second estimate for procurement.
+			task.Properties.OriginModelName, bc.OriginModelName = "free-group", "free-group"
+			bc.GroupRatio, bc.OriginalQuota = 0, common.QuotaRound(4*common.QuotaPerUnit)
+			expression := `tier("video",u("seconds") * 0.5)`
+			bc.TieredSnapshot = &billingexpr.BillingSnapshot{
+				ExprString: expression, ExprHash: billingexpr.ExprHashString(expression),
+				QuotaPerUnit: common.QuotaPerUnit, TaskUsageBilling: true, ExprVersion: 1,
+				UsageFacts: map[string]any{"seconds": float64(8)},
+			}
+		}
+		task.BindMultiKeyLease(c)
+		task.FreezeTaskGrossProfit(nil)
+		require.NotNil(t, task.PrivateData.GrossProfit)
+		require.NoError(t, task.Insert())
+		task.PromoteMultiKeyLease(c)
+		ReleaseRequestMultiKey(c)
+	}
+	wallets, err = model.ListMultiKeyWallets(model.DB, ch)
+	require.NoError(t, err)
+	assert.Equal(t, 1, wallets[0].InFlight)
+	assert.Equal(t, 0, wallets[1].InFlight)
+	assert.Equal(t, int64(1_600_000_000), wallets[0].ReservedNano)
+	assert.Equal(t, int64(1_000_000_000), wallets[1].ReservedNano)
+	require.NoError(t, model.DB.Model(&wallets[0]).Update("discount_bps", 9000).Error)
+
+	adaptor := &batchPollingAdaptor{results: map[string]*BatchTaskResult{
+		providerID: {TaskInfo: relaycommon.TaskInfo{TaskID: providerID, Status: model.TaskStatusSuccess, UsageFacts: map[string]any{"seconds": float64(4)}}},
+	}}
+	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return adaptor }
+	summary := RunTaskPollingOnce(t.Context(), nil)
+	require.Equal(t, 2, summary.UnfinishedTasks)
+	assert.ElementsMatch(t, []string{"vendor-a", "vendor-b"}, adaptor.pollKeys)
+	var completed []model.Task
+	require.NoError(t, model.DB.Where("channel_id = ?", channelID).Find(&completed).Error)
+	require.Len(t, completed, 2)
+	for _, task := range completed {
+		require.EqualValues(t, model.TaskStatusSuccess, task.Status)
+		assert.Zero(t, task.Quota)
+		task.FinishMultiKeyLease()
+	}
+	wallets, err = model.ListMultiKeyWallets(model.DB, ch)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3_200_000_000), wallets[0].BalanceNano)
+	assert.Equal(t, int64(3_500_000_000), wallets[1].BalanceNano)
+	for _, wallet := range wallets {
+		assert.Zero(t, wallet.InFlight)
+		assert.Zero(t, wallet.ReservedNano)
+	}
+
+	// Simulate a crash after the terminal task row was written but before
+	// the wallet settlement. Recovery must charge once on the original key.
+	lease, err := model.AcquireMultiKeyLease(&wallets[0])
+	require.NoError(t, err)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	model.SetMultiKeyLease(c, lease)
+	common.SetContextKey(c, constant.ContextKeyChannelKey, "vendor-a")
+	task := makeTask(1, channelID, 0, 0, BillingSourceWallet, 0)
+	task.TaskID = "orphaned-key-charge"
+	task.Status, task.Progress, task.FinishTime = model.TaskStatusSuccess, "100%", time.Now().Unix()
+	task.PrivateData.BillingContext.ChargeState = model.TaskChargeStateCharged
+	task.BindMultiKeyLease(c)
+	task.FreezeTaskGrossProfit(&relaycommon.TaskInfo{UsageFacts: map[string]any{"seconds": float64(2)}})
+	require.NoError(t, task.Insert())
+	now := time.Now().Add(2 * time.Minute)
+	require.NoError(t, model.RecoverTerminalMultiKeyTasks(t.Context(), now))
+	require.NoError(t, model.RecoverTerminalMultiKeyTasks(t.Context(), now.Add(2*time.Minute)))
+	wallets, err = model.ListMultiKeyWallets(model.DB, ch)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2_750_000_000), wallets[0].BalanceNano)
+	assert.Zero(t, wallets[0].InFlight)
 }
 
 func TestUpdateBatchTasksSettlesTieredUsageForTerminalStates(t *testing.T) {

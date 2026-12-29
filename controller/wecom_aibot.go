@@ -68,6 +68,7 @@ func (wecomAIBotLLMDriver) ChatCompletion(ctx context.Context, req *wecomaibot.C
 	c.Set("base_url", channel.GetBaseURL())
 	group, _ := model.GetUserGroup(testUserID, false)
 	c.Set("group", group)
+	defer service.ReleaseRequestMultiKey(c)
 	if apiErr := middleware.SetupContextForSelectedChannel(c, channel, setting.Model); apiErr != nil {
 		return nil, apiErr
 	}
@@ -82,6 +83,22 @@ func (wecomAIBotLLMDriver) ChatCompletion(ctx context.Context, req *wecomaibot.C
 	}
 	info.IsChannelTest = true
 	info.InitChannelMeta(c)
+	if lease := model.GetMultiKeyLease(c); lease != nil {
+		meta := request.GetTokenCountMeta()
+		tokens, err := service.CountRequestToken(c, meta, info)
+		if err != nil {
+			return nil, err
+		}
+		info.SetEstimatePromptTokens(tokens)
+		if cost := model.GetMultiKeyCost(c); cost != nil && cost.ChannelDiscount != nil {
+			if _, err := helper.ModelPriceHelper(c, info, tokens, meta); err != nil {
+				return nil, err
+			}
+		}
+		if err := service.ReserveRelayMultiKey(c, info); err != nil {
+			return nil, err
+		}
+	}
 
 	if err := helper.ModelMappedHelper(c, info, request); err != nil {
 		return nil, err
@@ -127,8 +144,13 @@ func (wecomAIBotLLMDriver) ChatCompletion(ctx context.Context, req *wecomaibot.C
 		}
 		return nil, fmt.Errorf("wecom ai bot upstream error: %v", upstreamErr)
 	}
-	if _, respErr := adaptor.DoResponse(c, httpResp, info); respErr != nil {
+	usage, respErr := adaptor.DoResponse(c, httpResp, info)
+	if respErr != nil {
 		return nil, respErr
+	}
+	if model.GetMultiKeyLease(c) != nil {
+		measured, _ := usage.(*dto.Usage)
+		service.PostTextConsumeQuota(c, info, measured, nil)
 	}
 	body, err := io.ReadAll(w.Result().Body)
 	if err != nil {

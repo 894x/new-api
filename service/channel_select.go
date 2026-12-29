@@ -75,12 +75,13 @@ type RetryParam struct {
 
 	// AllowedChannelIds is nil for ordinary requests. A non-nil map restricts
 	// selection to the current set of eligible channels.
-	AllowedChannelIds   map[int]struct{}
-	AttemptedChannelIds map[int]struct{}
-	Retry               *int // fallback cursor within the routing group
-	AttemptIndex        int  // includes retries on the same channel
-	selectedRetry       int  // cursor before a prospective auto-group switch
-	resetNextTry        bool
+	AllowedChannelIds    map[int]struct{}
+	AttemptedChannelIds  map[int]struct{}
+	MultiKeyRetryChannel int  // redispatch an unsent request with another eligible credential
+	Retry                *int // fallback cursor within the routing group
+	AttemptIndex         int  // includes retries on the same channel
+	selectedRetry        int  // cursor before a prospective auto-group switch
+	resetNextTry         bool
 }
 
 // MarkAttempted reports whether this is a new entry. A local denial can
@@ -113,6 +114,9 @@ func (p *RetryParam) SetRetry(retry int) {
 }
 
 func (p *RetryParam) IncreaseRetry() {
+	if p.MultiKeyRetryChannel != 0 {
+		return
+	}
 	if p.channelRetry.id != 0 {
 		p.AttemptIndex++
 	}
@@ -595,6 +599,11 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 // historical revisions, could trigger unnecessary downloads.
 func (p *RetryParam) selectAffinityChannel(id int, modelName string) (*model.Channel, string, *ChannelSelectError) {
 	c := p.Ctx
+	if p.Capacity != nil {
+		if _, blocked := p.Capacity.blocked[id]; blocked {
+			return nil, "", nil
+		}
+	}
 	strict := RequestPolicy(c).SessionMode == "strict"
 	preferred, err := model.CacheGetChannel(id)
 	eligible := err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled

@@ -38,6 +38,7 @@ type ModelRequest struct {
 func Distribute() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		var channel *model.Channel
+		defer service.ReleaseRequestMultiKey(c)
 		defer func() {
 			if c.Writer.Status() >= 400 {
 				service.RecordRequestPolicyTermination(c, types.NewErrorWithStatusCode(errors.New("request rejected"), types.ErrorCodeInvalidRequest, c.Writer.Status(), types.ErrOptionWithSkipRetry()))
@@ -99,8 +100,14 @@ func Distribute() func(c *gin.Context) {
 				return
 			}
 		}
+		usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+		selection := &service.RetryParam{
+			Ctx: c, ModelName: modelRequest.Model, TokenGroup: usingGroup,
+			RequestPath: c.Request.URL.Path, RequestBody: modelRequest.RequestBody,
+			RequestBodySize: modelRequest.RequestBodySize, DynamicRoutingEligible: dynamicRoutingEligible,
+			Retry: common.GetPointer(0),
+		}
 		if shouldSelectChannel || (pinned && !bound) {
-			usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 			var selectErr *service.ChannelSelectError
 			if shouldSelectChannel && c.Request.Method == http.MethodPost && service.ParameterPolicy(c) == nil {
 				if release := requestParameterRelease(c, modelRequest.Model); release != nil {
@@ -120,16 +127,7 @@ func Distribute() func(c *gin.Context) {
 				}
 			}
 			if channel == nil {
-				channel, _, selectErr = service.SelectChannelForRequest(c, modelRequest.Model, &service.RetryParam{
-					Ctx:                    c,
-					ModelName:              modelRequest.Model,
-					TokenGroup:             usingGroup,
-					RequestPath:            c.Request.URL.Path,
-					RequestBody:            modelRequest.RequestBody,
-					RequestBodySize:        modelRequest.RequestBodySize,
-					DynamicRoutingEligible: dynamicRoutingEligible,
-					Retry:                  common.GetPointer(0),
-				})
+				channel, _, selectErr = service.SelectChannelForRequest(c, modelRequest.Model, selection)
 			}
 			if selectErr != nil {
 				abortChannelSelection(c, usingGroup, modelRequest.Model, selectErr)
@@ -141,9 +139,21 @@ func Distribute() func(c *gin.Context) {
 			c.Next()
 			return
 		}
-		if setupErr := SetupContextForSelectedChannel(c, channel, modelRequest.Model); setupErr != nil {
-			abortWithOpenAiMessage(c, setupErr.StatusCode, setupErr.Error(), setupErr.GetErrorCode())
-			return
+		for {
+			setupErr := SetupContextForSelectedChannel(c, channel, modelRequest.Model)
+			if setupErr == nil {
+				break
+			}
+			if !errors.Is(setupErr, model.ErrMultiKeyUnavailable) || !selection.SkipMultiKeyChannel(channel.Id) {
+				abortWithOpenAiMessage(c, setupErr.StatusCode, setupErr.Error(), setupErr.GetErrorCode())
+				return
+			}
+			var selectErr *service.ChannelSelectError
+			channel, _, selectErr = service.SelectChannelForRequest(c, modelRequest.Model, selection)
+			if selectErr != nil {
+				abortWithOpenAiMessage(c, setupErr.StatusCode, setupErr.Error(), setupErr.GetErrorCode())
+				return
+			}
 		}
 		if policy := service.ParameterPolicy(c); policy != nil && c.GetString("resolved_task_model") != "" {
 			group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
@@ -809,6 +819,7 @@ func SetupContextForChannelProbe(c *gin.Context, channel *model.Channel, modelNa
 }
 
 func setupSelectedChannelContext(c *gin.Context, channel *model.Channel, modelName string, enforceRouting bool) *types.NewAPIError {
+	service.ReleaseRequestMultiKey(c)
 	if _, exists := c.Get("original_model"); !exists {
 		c.Set("original_model", modelName)
 	} // preserve the public model across retries
@@ -846,6 +857,30 @@ func setupSelectedChannelContext(c *gin.Context, channel *model.Channel, modelNa
 			types.ErrorCodeGetChannelFailed,
 			types.ErrOptionWithSkipRetry(),
 		)
+	}
+	// Acquire before mutating plugin selection or credential-specific overrides:
+	// a local capacity denial must leave the other providers eligible.
+	var key string
+	var index int
+	var keyErr *types.NewAPIError
+	managed := false
+	if enforceRouting && channel.ChannelInfo.IsMultiKey {
+		var err error
+		managed, err = service.ManagedMultiKeyChannel(channel)
+		if err != nil {
+			return types.NewErrorWithStatusCode(err, types.ErrorCodeChannelNoAvailableKey, http.StatusServiceUnavailable)
+		}
+	}
+	if managed {
+		if pinnedKey := common.GetContextKeyString(c, constant.ContextKeyMultiKeyPinnedTaskKey); pinnedKey != "" {
+			key, index, keyErr = service.AcquirePinnedMultiKey(c, channel, publicModel, pinnedKey)
+		} else {
+			key, index, keyErr = service.AcquireMultiKey(c, channel, publicModel)
+		}
+		if keyErr != nil {
+			return keyErr
+		}
+		service.KeepRequestMultiKey(c)
 	}
 	if index, matched := pinnedEndpointCandidateForChannel(c, channel, expectedPlugin); matched {
 		previousPlugin := ""
@@ -946,9 +981,11 @@ func setupSelectedChannelContext(c *gin.Context, channel *model.Channel, modelNa
 	common.SetContextKey(c, constant.ContextKeyChannelModelMapping, channel.GetModelMapping())
 	common.SetContextKey(c, constant.ContextKeyChannelStatusCodeMapping, channel.GetStatusCodeMapping())
 
-	key, index, newAPIError := channel.GetNextEnabledKey()
-	if newAPIError != nil {
-		return newAPIError
+	if !managed {
+		key, index, keyErr = channel.GetNextEnabledKey()
+		if keyErr != nil {
+			return keyErr
+		}
 	}
 	if channel.ChannelInfo.IsMultiKey {
 		common.SetContextKey(c, constant.ContextKeyChannelIsMultiKey, true)

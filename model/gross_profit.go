@@ -21,7 +21,8 @@ import (
 )
 
 // Gross-profit reporting observes settled charges; it never changes billing.
-// The snapshot lives in root_info so ordinary administrators cannot read costs.
+// The procurement formula and tax snapshot stay in root_info. For a managed
+// key the separate, admin-only receipt exposes its amounts, never this rule.
 const grossProfitOutputVATRate = 0.06
 
 type consumeGrossProfit struct {
@@ -246,7 +247,22 @@ func recordConsumeGrossProfit(params RecordConsumeLogParams) {
 	} else {
 		snapshot = captureGrossProfit(params.ChannelId, params.ModelName)
 	}
-	defer func() { params.Other.SetRoot("gross_profit", snapshot) }()
+	snapshot.calculateCost(params)
+	if task := params.Task; task != nil && task.PrivateData.MultiKeyLeaseID != "" {
+		snapshot.applyKeyDiscount(task.PrivateData.MultiKeyDiscountBPS)
+	}
+	params.Other.SetRoot("gross_profit", snapshot)
+}
+
+func (snapshot *consumeGrossProfit) calculateCost(params RecordConsumeLogParams) {
+	if task := params.Task; task != nil && task.PrivateData.MultiKeyLeaseID != "" {
+		// A free group cannot be inverted to recover the original usage.
+		if task.PrivateData.MultiKeyOriginalQuota != nil {
+			params.OriginalQuota = task.PrivateData.MultiKeyOriginalQuota
+		} else if bc := task.PrivateData.BillingContext; bc != nil && (bc.GroupRatio == 0 || bc.DiscountSettlementID != "") {
+			params.OriginalQuota = &bc.OriginalQuota
+		}
+	}
 	if snapshot.CostUnit == CostTaskExpression || snapshot.CostUnit == CostRelayExpression {
 		snapshot.Reason = "billing_metadata_missing"
 		if params.Quota < 0 || snapshot.Expression == "" {
@@ -336,7 +352,9 @@ func recordConsumeGrossProfit(params RecordConsumeLogParams) {
 		return
 	}
 	var original decimal.Decimal
-	if raw := metadata.Get("group_model_discount.original_quota"); raw.Exists() {
+	if params.OriginalQuota != nil {
+		original = decimal.NewFromInt(int64(*params.OriginalQuota))
+	} else if raw := metadata.Get("group_model_discount.original_quota"); raw.Exists() {
 		// Monthly tiers can cross several discounts, including zero. Settlement
 		// already records their exact before-discount amount.
 		original, err = decimal.NewFromString(raw.Raw)
@@ -367,24 +385,34 @@ func recordConsumeGrossProfit(params RecordConsumeLogParams) {
 	snapshot.CostUSD, snapshot.Reason = &costString, ""
 }
 
-// RecordCompletedTaskProfit sends a single settled event to the existing
-// outbox without adding a second customer-facing consumption log.
-func (task *Task) RecordCompletedTaskProfit(ctx context.Context) error {
+func (task *Task) completedTaskCostParams() RecordConsumeLogParams {
 	bc := task.PrivateData.BillingContext
-	if task.Status != TaskStatusSuccess || task.PrivateData.GrossProfit == nil || bc == nil || bc.ChargeState != TaskChargeStateCharged || task.BillingRecoveryPending || bc.RefundState != "" {
-		return nil
-	}
 	other := NewLogOther()
+	other.SetPublic("quota_per_unit", task.PrivateData.GrossProfit.QuotaPerUnit)
 	other.SetPublic("group_ratio", bc.GroupRatio)
 	if bc.DiscountSettlementID != "" {
 		other.SetPublic("group_model_discount", map[string]any{"original_quota": bc.OriginalQuota})
 	}
-	recordConsumeGrossProfit(RecordConsumeLogParams{Task: task, Quota: task.Quota, Other: other})
+	return RecordConsumeLogParams{Task: task, Quota: task.Quota, Other: other}
+}
+
+// RecordCompletedTaskProfit sends a single settled event to the existing
+// outbox without adding a second customer-facing consumption log.
+func (task *Task) RecordCompletedTaskProfit(ctx context.Context) error {
+	if task.PrivateData.MultiKeyLeaseID != "" && !common.LogConsumeEnabled {
+		return nil
+	}
+	bc := task.PrivateData.BillingContext
+	if task.Status != TaskStatusSuccess || task.PrivateData.GrossProfit == nil || bc == nil || bc.ChargeState != TaskChargeStateCharged || task.BillingRecoveryPending || bc.RefundState != "" {
+		return nil
+	}
+	params := task.completedTaskCostParams()
+	recordConsumeGrossProfit(params)
 	at := task.FinishTime
 	if at == 0 {
 		at = common.GetTimestamp()
 	}
-	keys, err := QueueGrossProfitLogs(ctx, []Log{{Type: LogTypeConsume, CreatedAt: at, ChannelId: task.ChannelId, Quota: task.Quota, Other: other.JSONString()}})
+	keys, err := QueueGrossProfitLogs(ctx, []Log{{Type: LogTypeConsume, CreatedAt: at, ChannelId: task.ChannelId, Quota: task.Quota, Other: params.Other.JSONString()}})
 	if err != nil {
 		return err
 	}

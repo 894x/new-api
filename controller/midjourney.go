@@ -3,9 +3,11 @@ package controller
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -17,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/system_setting"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // midjourneyPollSummary is the result recorded on a midjourney_poll system task
@@ -44,31 +47,32 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 	summary.UnfinishedTasks = len(tasks)
 
 	logger.LogInfo(ctx, common.LogText("unfinished tasks found: %v", len(tasks)))
-	type channelTaskKey struct {
+	// The same task ID may exist on several accounts of a single channel.
+	// Never send one account's task IDs to another account or share its result.
+	type account struct {
 		channelID int
-		mjID      string
+		keyID     string
 	}
-	taskChannelM := make(map[int][]string)
-	tasksByChannel := make(map[int][]*model.Midjourney)
-	tasksByChannelAndUpstreamID := make(map[channelTaskKey][]*model.Midjourney)
-	seenUpstreamIDsByChannel := make(map[int]map[string]struct{})
+	type batch struct {
+		ids   []string
+		tasks map[string][]*model.Midjourney
+	}
+	batches := make(map[account]*batch)
 	nullTaskIds := make([]int, 0)
 	for _, task := range tasks {
 		if task.MjId == "" {
-			// 统计失败的未完成任务
 			nullTaskIds = append(nullTaskIds, task.Id)
 			continue
 		}
-		tasksByChannel[task.ChannelId] = append(tasksByChannel[task.ChannelId], task)
-		taskKey := channelTaskKey{channelID: task.ChannelId, mjID: task.MjId}
-		tasksByChannelAndUpstreamID[taskKey] = append(tasksByChannelAndUpstreamID[taskKey], task)
-		if seenUpstreamIDsByChannel[task.ChannelId] == nil {
-			seenUpstreamIDsByChannel[task.ChannelId] = make(map[string]struct{})
+		owner := account{channelID: task.ChannelId, keyID: task.KeyBilling().KeyID}
+		if batches[owner] == nil {
+			batches[owner] = &batch{tasks: map[string][]*model.Midjourney{}}
 		}
-		if _, seen := seenUpstreamIDsByChannel[task.ChannelId][task.MjId]; !seen {
-			seenUpstreamIDsByChannel[task.ChannelId][task.MjId] = struct{}{}
-			taskChannelM[task.ChannelId] = append(taskChannelM[task.ChannelId], task.MjId)
+		group := batches[owner]
+		if len(group.tasks[task.MjId]) == 0 {
+			group.ids = append(group.ids, task.MjId)
 		}
+		group.tasks[task.MjId] = append(group.tasks[task.MjId], task)
 	}
 	if len(nullTaskIds) > 0 {
 		summary.NullTasksFailed = len(nullTaskIds)
@@ -82,13 +86,14 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 			logger.LogInfo(ctx, common.LogText("Fix null mj_id task success: %v", nullTaskIds))
 		}
 	}
-	if len(taskChannelM) == 0 {
+	if len(batches) == 0 {
 		return summary
 	}
 
-	totalChannels := len(taskChannelM)
+	totalChannels := len(batches)
 	processedChannels := 0
-	for channelId, taskIds := range taskChannelM {
+	for owner, group := range batches {
+		channelId, taskIds := owner.channelID, group.ids
 		if ctx != nil && ctx.Err() != nil {
 			break
 		}
@@ -97,31 +102,42 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 		}
 		processedChannels++
 		summary.ChannelsScanned++
-		logger.LogInfo(ctx, common.LogText("channel #%d has %d unfinished tasks", channelId, len(tasksByChannel[channelId])))
+		logger.LogInfo(ctx, common.LogText("channel #%d has %d unfinished tasks", channelId, len(taskIds)))
 		if len(taskIds) == 0 {
 			continue
 		}
-		midjourneyChannel, err := model.CacheGetChannel(channelId)
+		midjourneyChannel, err := model.GetChannelById(channelId, true)
+		var credential string
+		if err == nil {
+			credential, err = model.MidjourneyCredential(midjourneyChannel, owner.keyID)
+		}
+		if err != nil && !errors.Is(err, model.ErrMultiKeyUnavailable) && !errors.Is(err, gorm.ErrRecordNotFound) {
+			// A transient DB failure is not evidence that the provider failed.
+			logger.LogError(ctx, common.LogText("Midjourney credential lookup failed: %v", err))
+			continue
+		}
 		if err != nil {
 			logger.LogError(ctx, common.LogText("CacheGetChannel: %v", err))
 			failReason := fmt.Sprintf("Failed to get channel information, please contact the administrator, channel ID: %d", channelId)
-			for _, task := range tasksByChannel[channelId] {
-				preStatus := task.Status
-				task.FailReason = failReason
-				task.Status = "FAILURE"
-				task.Progress = "100%"
-				won, updateErr := task.UpdateWithStatus(preStatus)
-				if updateErr != nil {
-					logger.LogInfo(ctx, fmt.Sprintf("UpdateMidjourneyTask error: %v", updateErr))
-					continue
-				}
-				if won && service.MidjourneyTaskNeedsRefund(task) {
-					service.RefundMidjourneyQuota(ctx, task, "获取渠道信息失败")
+			for _, matching := range group.tasks {
+				for _, task := range matching {
+					preStatus := task.Status
+					task.FailReason = failReason
+					task.Status = "FAILURE"
+					task.Progress = "100%"
+					won, updateErr := task.UpdateWithStatus(preStatus)
+					if updateErr != nil {
+						logger.LogInfo(ctx, fmt.Sprintf("UpdateMidjourneyTask error: %v", updateErr))
+						continue
+					}
+					if won && service.MidjourneyTaskNeedsRefund(task) {
+						service.RefundMidjourneyQuota(ctx, task, "获取渠道信息失败")
+					}
 				}
 			}
 			continue
 		}
-		requestUrl := fmt.Sprintf("%s/mj/task/list-by-condition", *midjourneyChannel.BaseURL)
+		requestUrl := fmt.Sprintf("%s/mj/task/list-by-condition", midjourneyChannel.GetBaseURL())
 
 		body, err := common.Marshal(map[string]any{
 			"ids": taskIds,
@@ -139,7 +155,7 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 			continue
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("mj-api-secret", midjourneyChannel.Key)
+		req.Header.Set("mj-api-secret", strings.TrimPrefix(credential, "Bearer "))
 		resp, err := service.GetHttpClient().Do(req)
 		if err != nil {
 			logger.LogError(ctx, common.LogText("Get Task Do req error: %v", err))
@@ -172,13 +188,15 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 		cancel()
 
 		for _, responseItem := range responseItems {
-			taskKey := channelTaskKey{channelID: channelId, mjID: responseItem.MjId}
-			matchingTasks := tasksByChannelAndUpstreamID[taskKey]
+			matchingTasks := group.tasks[responseItem.MjId]
 			if len(matchingTasks) == 0 {
 				logger.LogWarn(ctx, fmt.Sprintf("Midjourney task response ignored: unknown mj_id=%s", responseItem.MjId))
 				continue
 			}
 			for _, task := range matchingTasks {
+				if owner.keyID != "" && task.Progress == "100%" {
+					continue
+				}
 				responseItem := responseItem
 
 				useTime := (time.Now().UnixNano() / int64(time.Millisecond)) - task.SubmitTime
@@ -186,6 +204,16 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 				if useTime > 3600000 && task.Progress != "100%" {
 					responseItem.FailReason = "Upstream task timed out (over 1 hour)"
 					responseItem.Status = "FAILURE"
+				}
+				if owner.keyID != "" {
+					switch responseItem.Status {
+					case "SUCCESS", "FAILURE":
+						responseItem.Progress = "100%"
+					default:
+						if responseItem.Progress == "100%" && responseItem.FailReason == "" {
+							continue
+						}
+					}
 				}
 				if !checkMjTaskNeedUpdate(task, responseItem) {
 					continue
@@ -195,7 +223,9 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 				task.Progress = responseItem.Progress
 				task.PromptEn = responseItem.PromptEn
 				task.State = responseItem.State
-				task.SubmitTime = responseItem.SubmitTime
+				if responseItem.SubmitTime > 0 || owner.keyID == "" {
+					task.SubmitTime = responseItem.SubmitTime
+				}
 				task.StartTime = responseItem.StartTime
 				task.FinishTime = responseItem.FinishTime
 				task.ImageUrl = responseItem.ImageUrl

@@ -135,6 +135,11 @@ func RelayMidjourneyNotify(c *gin.Context) *dto.MidjourneyResponse {
 	}
 	videoUrls, _ := common.Marshal(midjRequest.VideoUrls)
 	for _, midjourneyTask := range midjourneyTasks {
+		// A user-supplied notification is not provider confirmation. Managed
+		// tasks can only be completed by the authenticated upstream poll.
+		if midjourneyTask.KeyBilling().KeyID != "" {
+			continue
+		}
 		midjourneyTask.Progress = midjRequest.Progress
 		midjourneyTask.PromptEn = midjRequest.PromptEn
 		midjourneyTask.State = midjRequest.State
@@ -228,6 +233,10 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 		}
 	}
 	info.PriceData = priceData
+	keyCost, err := service.ReserveMidjourneyMultiKey(c, info)
+	if err != nil {
+		return service.MidjourneyErrorWrapper(30, "multi_key_unavailable")
+	}
 
 	if info.GroupModelDiscountSnapshot == nil {
 		wallet, quotaErr := model.GetBillingWallet(info.UserId)
@@ -290,7 +299,7 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 	if !billingPrepared {
 		refundMonthlyDiscountAdmissionOnce(c, info, monthlyDiscountPreConsumed, &monthlyDiscountRefunded)
 	}
-	err = midjourneyTask.Insert()
+	err = midjourneyTask.InsertWithMultiKey(c, keyCost, billingPrepared && accepted)
 	if err != nil {
 		refundMonthlyDiscountAdmissionOnce(c, info, monthlyDiscountPreConsumed, &monthlyDiscountRefunded)
 		return service.MidjourneyErrorWrapper(constant.MjRequestError, "insert_midjourney_task_failed")
@@ -358,8 +367,9 @@ func RelayMidjourneyTaskImageSeed(c *gin.Context) *dto.MidjourneyResponse {
 	if channel.Status != common.ChannelStatusEnabled {
 		return service.MidjourneyErrorWrapper(constant.MjRequestError, i18n.T(c, i18n.MsgRelayTaskChannelDisabled))
 	}
-	c.Set("channel_id", originTask.ChannelId)
-	c.Request.Header.Set("Authorization", fmt.Sprintf("Bearer %s", channel.Key))
+	if err := service.BindMidjourneyOrigin(c, channel, originTask, ""); err != nil {
+		return service.MidjourneyErrorWrapper(constant.MjRequestError, "get_channel_info_failed")
+	}
 
 	requestURL := getMjRequestPath(c.Request.URL.String())
 	fullRequestURL := fmt.Sprintf("%s%s", channel.GetBaseURL(), requestURL)
@@ -478,7 +488,7 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 		midjRequest.Action = constant.MjActionBlend
 	} else if relayInfo.RelayMode == relayconstant.RelayModeMidjourneyUpload { //绘画任务，此类任务可重复
 		midjRequest.Action = constant.MjActionUpload
-	} else if midjRequest.TaskId != "" { //放大、变换任务，此类任务，如果重复且已有结果，远端api会直接返回最终结果
+	} else if midjRequest.TaskId != "" || relayInfo.RelayMode == relayconstant.RelayModeMidjourneySimpleChange { //放大、变换任务，此类任务，如果重复且已有结果，远端api会直接返回最终结果
 		mjId := ""
 		if relayInfo.RelayMode == relayconstant.RelayModeMidjourneyChange {
 			if midjRequest.TaskId == "" {
@@ -532,9 +542,10 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 			if channel.Status != common.ChannelStatusEnabled {
 				return service.MidjourneyErrorWrapper(constant.MjRequestError, i18n.T(c, i18n.MsgRelayTaskChannelDisabled))
 			}
-			c.Set("base_url", channel.GetBaseURL())
-			c.Set("channel_id", originTask.ChannelId)
-			c.Request.Header.Set("Authorization", fmt.Sprintf("Bearer %s", channel.Key))
+			if err := service.BindMidjourneyOrigin(c, channel, originTask, service.CovertMjpActionToModelName(midjRequest.Action)); err != nil {
+				return service.MidjourneyErrorWrapper(30, "multi_key_unavailable")
+			}
+			relayInfo.InitChannelMeta(c)
 			logger.LogDebug(c, "Midjourney action uses origin channel: id=%s, base_url=%s", strconv.Itoa(originTask.ChannelId), channel.GetBaseURL())
 		}
 		midjRequest.Prompt = originTask.Prompt
@@ -570,6 +581,13 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 		}
 	}
 	relayInfo.PriceData = priceData
+	keyCost := ""
+	if consumeQuota {
+		keyCost, err = service.ReserveMidjourneyMultiKey(c, relayInfo)
+		if err != nil {
+			return service.MidjourneyErrorWrapper(30, "multi_key_unavailable")
+		}
+	}
 
 	if consumeQuota && relayInfo.GroupModelDiscountSnapshot == nil {
 		wallet, quotaErr := model.GetBillingWallet(relayInfo.UserId)
@@ -687,7 +705,7 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 	if !billingPrepared {
 		refundMonthlyDiscountAdmissionOnce(c, relayInfo, monthlyDiscountPreConsumed, &monthlyDiscountRefunded)
 	}
-	err = midjourneyTask.Insert()
+	err = midjourneyTask.InsertWithMultiKey(c, keyCost, billingPrepared && accepted)
 	if err != nil {
 		refundMonthlyDiscountAdmissionOnce(c, relayInfo, monthlyDiscountPreConsumed, &monthlyDiscountRefunded)
 		return &dto.MidjourneyResponse{

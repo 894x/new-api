@@ -94,8 +94,10 @@ func ConfigureChannelModelCapacity(param *RetryParam, info *relaycommon.RelayInf
 		enabled = enabled || candidate.RPM > 0 || candidate.TPM > 0
 		tokens = tokens || candidate.TPM > 0
 	}
-	if enabled && param.Capacity == nil {
-		param.Capacity = &ChannelCapacityState{blocked: make(map[int]struct{}), eligible: make(map[int]struct{})}
+	if enabled {
+		if param.Capacity == nil {
+			param.Capacity = &ChannelCapacityState{blocked: make(map[int]struct{}), eligible: make(map[int]struct{})}
+		}
 		param.Ctx.Set(channelCapacityContextKey, param)
 	}
 	return tokens, nil
@@ -257,6 +259,11 @@ func selectChannelWithCapacity(param *RetryParam, group string, retry int) (*mod
 // AdmitFinalChannelModelCapacity checks the actual outbound payload after
 // provider conversion and request policies, immediately before dispatch.
 func AdmitFinalChannelModelCapacity(c *gin.Context, info *relaycommon.RelayInfo, body io.Reader) error {
+	if info != nil && info.TaskRelayInfo == nil {
+		if err := ReserveRelayMultiKey(c, info); err != nil {
+			return err
+		}
+	}
 	value, exists := c.Get(channelCapacityContextKey)
 	if !exists {
 		return nil

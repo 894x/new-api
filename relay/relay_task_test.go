@@ -587,6 +587,47 @@ func TestApplyChannelPinPreservesOriginTasksAndRetryMode(t *testing.T) {
 	}
 }
 
+func TestManagedTaskUndeliveredSuccessDebitsMeasuredUsageOnlyOnPinnedKey(t *testing.T) {
+	db := setupRelayChannelDB(t)
+	require.NoError(t, db.AutoMigrate(&model.ChannelModelOverride{}, &model.MultiKeyWallet{}, &model.MultiKeyLease{}, &model.MultiKeyLedgerEntry{}))
+	ch := &model.Channel{Name: "continuation", Models: "video", Key: "first\nsecond", Status: common.ChannelStatusEnabled,
+		ChannelInfo: model.ChannelInfo{IsMultiKey: true, MultiKeyManaged: true, MultiKeySize: 2}}
+	require.NoError(t, db.Create(ch).Error)
+	require.NoError(t, db.Create(&model.ChannelModelOverride{ChannelId: ch.Id, Model: "video", CostUnit: model.CostPerSecond, CostPrice: common.GetPointer(0.25)}).Error)
+	wallets, err := model.ListMultiKeyWallets(db, ch)
+	require.NoError(t, err)
+	require.Len(t, wallets, 2)
+	require.NoError(t, db.Model(&wallets[1]).Updates(map[string]any{
+		"balance_enabled": true, "balance_nano": int64(1_500_000_000), "discount_bps": 5000,
+	}).Error)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	t.Cleanup(func() { service.ReleaseRequestMultiKey(c) })
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+	origin := &model.Task{ChannelId: ch.Id, PrivateData: model.TaskPrivateData{MultiKeyLeaseID: "prior-lease", Key: "second"}}
+	common.SetContextKey(c, constant.ContextKeyOriginTasks, []*model.Task{origin})
+	service.GetChannelConstraints(c).AddPin(dto.ChannelPin{ChannelId: ch.Id, Source: dto.PinSourceOriginTask, RetryMode: dto.PinRetrySameChannel})
+	info := &relaycommon.RelayInfo{OriginModelName: "video", ChannelMeta: &relaycommon.ChannelMeta{ChannelId: ch.Id, ApiKey: "first"}, TaskRelayInfo: &relaycommon.TaskRelayInfo{PublicTaskID: "continuation"}}
+	require.Nil(t, ApplyChannelPin(c, info))
+	assert.Equal(t, "second", info.ApiKey)
+	lease, cost := model.GetMultiKeyLease(c), model.GetMultiKeyCost(c)
+	require.NotNil(t, lease)
+	require.NotNil(t, cost)
+	require.ErrorIs(t, reserveTaskKeyCost(lease, cost, info, nil, 16), model.ErrMultiKeyUnavailable)
+	require.NoError(t, reserveTaskKeyCost(lease, cost, info, nil, 8))
+	wallets, err = model.ListMultiKeyWallets(db, ch)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1_000_000_000), wallets[1].ReservedNano)
+	result := &TaskSubmitResult{CostSnapshot: cost, Immediate: &relaycommon.TaskInfo{Status: model.TaskStatusSuccess, UsageFacts: map[string]any{"seconds": float64(4)}}}
+	SettleUndeliveredMultiKeyTask(c, info, result)
+	SettleUndeliveredMultiKeyTask(c, info, result)
+	wallets, err = model.ListMultiKeyWallets(db, ch)
+	require.NoError(t, err)
+	assert.Zero(t, wallets[0].UsedNano)
+	assert.Equal(t, int64(1_000_000_000), wallets[1].BalanceNano)
+	assert.Zero(t, wallets[1].InFlight)
+	assert.Zero(t, wallets[1].ReservedNano)
+}
+
 func TestReserveTaskSubmitQuotaUsesNewGroupMonthlyOriginalOnRetry(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	previousQuotaPerUnit := common.QuotaPerUnit

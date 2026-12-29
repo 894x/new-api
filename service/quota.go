@@ -249,9 +249,7 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, _ s
 	quotaResult := calculateAudioQuota(quotaInfo)
 	quota := quotaResult.ChargedQuota
 	originalQuota := quotaResult.OriginalQuota
-	if relayInfo.GroupModelDiscountSnapshot != nil {
-		noteQuotaClamp(relayInfo, quotaResult.OriginalClamp)
-	}
+	noteOriginalQuotaClamp(ctx, relayInfo, quotaResult.OriginalClamp)
 	noteQuotaClamp(relayInfo, quotaResult.ChargedClamp)
 	if tieredOk {
 		quota = tieredQuota
@@ -267,9 +265,7 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, _ s
 				originalQuota = 1
 			}
 		}
-		if relayInfo.GroupModelDiscountSnapshot != nil {
-			noteQuotaClamp(relayInfo, clamp)
-		}
+		noteOriginalQuotaClamp(ctx, relayInfo, clamp)
 	}
 
 	totalTokens := usage.TotalTokens
@@ -301,6 +297,12 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, _ s
 	}
 
 	groupDiscountDecision, err := SettleModelCharge(ctx, relayInfo, relayInfo.RequestId, originalQuota, quota)
+	if err != nil || groupDiscountDecision.Reused {
+		model.SettleMultiKeyUsage(ctx, model.RecordConsumeLogParams{
+			ChannelId: relayInfo.ChannelId, OriginalQuota: &originalQuota,
+			CostInput: relayCostInput(relayInfo, nil, usage, false),
+		})
+	}
 	if err != nil {
 		if groupDiscountDecision.AdmissionRefundSafe {
 			recordGroupModelDiscountAdmissionError(ctx, err)
@@ -334,6 +336,7 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, _ s
 	}
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
+		OriginalQuota:    &originalQuota,
 		CostInput:        relayCostInput(relayInfo, nil, usage, false),
 		PromptTokens:     usage.InputTokens,
 		CompletionTokens: usage.OutputTokens,
@@ -428,9 +431,7 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 	quotaResult := calculateAudioQuota(quotaInfo)
 	quota := quotaResult.ChargedQuota
 	originalQuota := quotaResult.OriginalQuota
-	if relayInfo.GroupModelDiscountSnapshot != nil {
-		noteQuotaClamp(relayInfo, quotaResult.OriginalClamp)
-	}
+	noteOriginalQuotaClamp(ctx, relayInfo, quotaResult.OriginalClamp)
 	noteQuotaClamp(relayInfo, quotaResult.ChargedClamp)
 	if tieredOk {
 		quota = tieredQuota
@@ -446,9 +447,7 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 				originalQuota = 1
 			}
 		}
-		if relayInfo.GroupModelDiscountSnapshot != nil {
-			noteQuotaClamp(relayInfo, clamp)
-		}
+		noteOriginalQuotaClamp(ctx, relayInfo, clamp)
 	}
 
 	totalTokens := usage.TotalTokens
@@ -480,6 +479,12 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 	}
 
 	groupDiscountDecision, err := SettleModelCharge(ctx, relayInfo, relayInfo.RequestId, originalQuota, quota)
+	if err != nil || groupDiscountDecision.Reused {
+		model.SettleMultiKeyUsage(ctx, model.RecordConsumeLogParams{
+			ChannelId: relayInfo.ChannelId, OriginalQuota: &originalQuota,
+			CostInput: relayCostInput(relayInfo, usage, nil, false),
+		})
+	}
 	if err != nil {
 		if groupDiscountDecision.AdmissionRefundSafe {
 			recordGroupModelDiscountAdmissionError(ctx, err)
@@ -514,6 +519,7 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 	}
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
+		OriginalQuota:    &originalQuota,
 		CostInput:        relayCostInput(relayInfo, usage, nil, false),
 		PromptTokens:     usage.PromptTokens,
 		CompletionTokens: usage.CompletionTokens,

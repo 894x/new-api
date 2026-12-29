@@ -107,6 +107,7 @@ import { RequestTimingTimeline } from '../request-timing-timeline'
 import { TaskBillingHistoryButton } from '../task-billing-history'
 import { UpstreamTransportDetails } from '../upstream-transport-details'
 import { DetailRow, DetailSection } from './log-detail-layout'
+import { MultiKeyChargeDetails } from './multi-key-charge-details'
 
 // Maps a channel-update changed-field token (as recorded by the backend audit)
 // to its i18n label key for display in the audit details.
@@ -1454,6 +1455,10 @@ export function DetailsDialog(props: DetailsDialogProps) {
             other={other}
             isAdmin={props.isAdmin}
           />
+        )}
+
+        {isConsume && props.isAdmin && adminInfo?.multi_key && (
+          <MultiKeyChargeDetails charge={adminInfo.multi_key} />
         )}
 
         {/* Tiered pricing breakdown (when billing_mode is tiered_expr) */}

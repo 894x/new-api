@@ -173,3 +173,77 @@ func testRelayChannelCapacitySpillover(t *testing.T, dynamic bool) {
 	assert.Equal(t, int32(1), firstHits.Load())
 	assert.Equal(t, int32(1), secondHits.Load())
 }
+
+func TestRelayMultiKeyReservesBeforeSendingAndChargesOnlySelectedWallet(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.MultiKeyWallet{}, &model.MultiKeyLease{}, &model.MultiKeyLedgerEntry{}, &model.UserSubscription{}, &model.UserChannelRoutingOverride{}, &model.UserGroupChannelRoutingOverride{}, &model.UserRoutingStrategy{}))
+	oldCache, oldRetry, oldRatio, oldLog := common.MemoryCacheEnabled, common.RetryTimes, ratio_setting.ModelRatio2JSONString(), common.LogConsumeEnabled
+	t.Cleanup(func() {
+		common.MemoryCacheEnabled, common.RetryTimes, common.LogConsumeEnabled = oldCache, oldRetry, oldLog
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(oldRatio))
+	})
+	common.MemoryCacheEnabled, common.RetryTimes, common.LogConsumeEnabled = true, 0, false
+	const publicModel = "wallet-http-regression"
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"wallet-http-regression":0}`))
+	require.NoError(t, db.Create(&model.User{Id: 8831, Username: "wallet-customer", AffCode: "wallet", Group: "default", Quota: 1000000}).Error)
+	var managedHits, fallbackHits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "Bearer funded":
+			managedHits.Add(1)
+		case "Bearer fallback":
+			fallbackHits.Add(1)
+		default:
+			t.Error("request reached an underfunded key")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, err := w.Write([]byte(`{"id":"upstream","object":"chat.completion","model":"wallet-http-regression","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+		assert.NoError(t, err)
+	}))
+	defer upstream.Close()
+	channel := &model.Channel{
+		Id: 8831, Type: constant.ChannelTypeOpenAI, Key: "underfunded\nfunded", Status: common.ChannelStatusEnabled,
+		Name: "wallet", Models: publicModel, Group: "default", BaseURL: &upstream.URL, Priority: common.GetPointer(int64(100)),
+		ChannelInfo: model.ChannelInfo{IsMultiKey: true, MultiKeySize: 2, MultiKeyMode: constant.MultiKeyModePolling},
+	}
+	require.NoError(t, channel.Insert())
+	require.NoError(t, db.Create(&model.ChannelModelOverride{ChannelId: channel.Id, Model: publicModel, CostUnit: model.CostPerRequest, CostPrice: common.GetPointer(1.0)}).Error)
+	fallback := &model.Channel{Id: 8832, Type: constant.ChannelTypeOpenAI, Key: "fallback", Status: common.ChannelStatusEnabled, Name: "fallback", Models: publicModel, Group: "default", BaseURL: &upstream.URL, Priority: common.GetPointer(int64(50))}
+	require.NoError(t, fallback.Insert())
+	wallets, err := model.ListMultiKeyWallets(db, channel)
+	require.NoError(t, err)
+	require.Len(t, wallets, 2)
+	for i, amount := range []int64{10_000_000, 800_000_000} {
+		require.NoError(t, db.Model(&wallets[i]).Updates(map[string]any{"balance_enabled": true, "balance_nano": amount, "discount_bps": 8000, "max_concurrency": 1}).Error)
+	}
+	model.InitChannelCache()
+	// Simulate the first activation on another node: the in-process channel
+	// still has its former flag, even though the database enforces a wallet.
+	channel.ChannelInfo.MultiKeyManaged = true
+	require.NoError(t, db.Model(channel).Update("channel_info", channel.ChannelInfo).Error)
+	engine := gin.New()
+	engine.POST("/v1/chat/completions", func(c *gin.Context) {
+		common.SetContextKey(c, constant.ContextKeyUserId, 8831)
+		common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+		common.SetContextKey(c, constant.ContextKeyTokenGroup, "default")
+		common.SetContextKey(c, constant.ContextKeyTokenId, 9911)
+	}, middleware.Distribute(), func(c *gin.Context) { Relay(c, types.RelayFormatOpenAI) })
+	for i := range 2 {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"wallet-http-regression","messages":[{"role":"user","content":"test"}]}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.Equal(t, int32(1), managedHits.Load())
+		require.Equal(t, int32(i), fallbackHits.Load())
+		current, err := model.ListMultiKeyWallets(db, channel)
+		require.NoError(t, err)
+		assert.Equal(t, int64(10_000_000), current[0].BalanceNano)
+		assert.Zero(t, current[1].BalanceNano)
+		assert.Equal(t, int64(800_000_000), current[1].UsedNano)
+		var count int64
+		require.NoError(t, db.Model(&model.MultiKeyLease{}).Count(&count).Error)
+		assert.Zero(t, count)
+	}
+}

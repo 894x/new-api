@@ -250,6 +250,7 @@ func (s *responsesWSSession) runRequest(state *responsesWSCallState, message []b
 }
 
 func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState, create responsesWSCreateRequest, rawEvent []byte) (apiErr *types.NewAPIError) {
+	defer service.ReleaseRequestMultiKey(c)
 	policy := service.RequestPolicy(c)
 	modelName := create.Request.Model
 	started := time.Now()
@@ -357,6 +358,11 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			var channel *appmodel.Channel
 			channel, apiErr = selectResponsesWSChannel(c, retry, apiErr)
 			if apiErr != nil {
+				if channel != nil && errors.Is(apiErr, appmodel.ErrMultiKeyUnavailable) && retry.SkipMultiKeyChannel(channel.Id) {
+					retry.ResetRetryNextTry()
+					apiErr = nil
+					continue
+				}
 				if localFailure != nil && (apiErr.GetErrorCode() == types.ErrorCodeGetChannelFailed || apiErr.GetErrorCode() == types.ErrorCodeInvalidRequest) {
 					if info.LastError != nil {
 						return info.LastError
@@ -412,6 +418,12 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			var payload []byte
 			payload, apiErr = buildResponsesWSCreatePayload(c, info, create.Request, create.Generate, create.StreamID)
 			if apiErr != nil {
+				if errors.Is(apiErr, appmodel.ErrMultiKeyUnavailable) && retry.RejectMultiKey(channel.Id) {
+					service.ReleaseUndispatchedCapacity(c, info, false)
+					delete(retry.AttemptedChannelIds, channel.Id)
+					apiErr = nil
+					continue
+				}
 				if parameters != nil && info.HasLocalParameterPolicyError() {
 					service.ReleaseUndispatchedCapacity(c, info, false)
 					if guard := info.ParameterPolicyGuard; guard != nil {
@@ -770,6 +782,16 @@ func (s *responsesWSSession) restoreConnectionContext(c *gin.Context, model stri
 	}
 	for key, value := range s.lockedContext {
 		c.Set(string(key), value)
+	}
+	managed, err := service.ManagedMultiKeyChannel(channel)
+	if err != nil {
+		return types.NewErrorWithStatusCode(err, types.ErrorCodeChannelNoAvailableKey, http.StatusServiceUnavailable)
+	}
+	if managed {
+		if _, _, keyErr := service.AcquirePinnedMultiKey(c, channel, model, s.lockedKey); keyErr != nil {
+			return keyErr
+		}
+		service.KeepRequestMultiKey(c)
 	}
 	common.SetContextKey(c, appconstant.ContextKeyChannelSetting, setting)
 	common.SetContextKey(c, appconstant.ContextKeyChannelOtherSetting, otherSettings)
@@ -1201,7 +1223,18 @@ func selectResponsesWSChannel(c *gin.Context, retryParam *service.RetryParam, la
 	}) {
 		constraints.AddFilter(appdto.ChannelFilter{Kind: appdto.FilterResponsesWebSocket})
 	}
-	channel, _, selectErr := service.SelectChannelForRequest(c, retryParam.ModelName, retryParam)
+	var channel *appmodel.Channel
+	var selectErr *service.ChannelSelectError
+	if id := retryParam.MultiKeyRetryChannel; id != 0 {
+		retryParam.MultiKeyRetryChannel = 0
+		var err error
+		channel, err = appmodel.CacheGetChannel(id)
+		if err != nil || channel == nil || channel.Status != common.ChannelStatusEnabled {
+			return nil, types.NewError(errors.New("channel unavailable"), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
+		}
+	} else {
+		channel, _, selectErr = service.SelectChannelForRequest(c, retryParam.ModelName, retryParam)
+	}
 	if selectErr != nil {
 		if lastErr != nil && selectErr.NoAvailableChannel && selectErr.Channel == nil {
 			return nil, lastErr
@@ -1217,7 +1250,7 @@ func selectResponsesWSChannel(c *gin.Context, retryParam *service.RetryParam, la
 		return nil, types.NewErrorWithStatusCode(errors.New(message), code, selectErr.StatusCode, types.ErrOptionWithSkipRetry())
 	}
 	if err := middleware.SetupContextForSelectedChannel(c, channel, retryParam.ModelName); err != nil {
-		return nil, err
+		return channel, err
 	}
 	return channel, nil
 }

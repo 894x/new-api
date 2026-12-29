@@ -46,7 +46,8 @@ import type {
   GetChannelsParams,
   GetChannelsResponse,
   ParameterCapabilityTemplateSource,
-  MultiKeyManageParams,
+  MultiKeyUpdate,
+  KeyHistoryEntry,
   MultiKeyStatusResponse,
   ModelRoutingOverridePatch,
   ModelRoutingOverridesResponse,
@@ -595,114 +596,60 @@ export async function resetCodexUsage(
 // Multi-Key Management
 // ============================================================================
 
-/**
- * Manage multi-key channel operations
- */
+const multiKeyPath = '/api/channel/multi_key/manage'
+
 export async function manageMultiKeys(
-  params: MultiKeyManageParams
-): Promise<MultiKeyStatusResponse | { success: boolean; message?: string }> {
-  const res = await api.post(
-    '/api/channel/multi_key/manage',
-    params,
+  channelId: number,
+  update: MultiKeyUpdate
+) {
+  const res = await api.post<{ success: boolean; message?: string }>(
+    multiKeyPath,
+    { channel_id: channelId, ...update },
     channelActionConfig()
   )
-  return res.data
+  return requireServerSuccess(res.data)
 }
 
-/**
- * Get key status for multi-key channel
- */
 export async function getMultiKeyStatus(
   channelId: number,
-  page = 1,
-  pageSize = 50,
+  page: number,
   status?: number
-): Promise<MultiKeyStatusResponse> {
-  return manageMultiKeys({
-    channel_id: channelId,
-    action: 'get_key_status',
-    page,
-    page_size: pageSize,
-    status,
-  }) as Promise<MultiKeyStatusResponse>
+) {
+  const res = await api.post<MultiKeyStatusResponse>(
+    multiKeyPath,
+    {
+      channel_id: channelId,
+      action: 'get_key_status',
+      page,
+      page_size: 10,
+      status,
+    },
+    channelActionConfig()
+  )
+  return requireServerSuccess(res.data).data
 }
 
-/**
- * Enable a specific key in multi-key channel
- */
-export async function enableMultiKey(
+export async function getMultiKeyHistory(
   channelId: number,
-  keyIndex: number
-): Promise<{ success: boolean; message?: string }> {
-  return manageMultiKeys({
-    channel_id: channelId,
-    action: 'enable_key',
-    key_index: keyIndex,
-  }) as Promise<{ success: boolean; message?: string }>
-}
-
-/**
- * Disable a specific key in multi-key channel
- */
-export async function disableMultiKey(
-  channelId: number,
-  keyIndex: number
-): Promise<{ success: boolean; message?: string }> {
-  return manageMultiKeys({
-    channel_id: channelId,
-    action: 'disable_key',
-    key_index: keyIndex,
-  }) as Promise<{ success: boolean; message?: string }>
-}
-
-/**
- * Delete a specific key in multi-key channel
- */
-export async function deleteMultiKey(
-  channelId: number,
-  keyIndex: number
-): Promise<{ success: boolean; message?: string }> {
-  return manageMultiKeys({
-    channel_id: channelId,
-    action: 'delete_key',
-    key_index: keyIndex,
-  }) as Promise<{ success: boolean; message?: string }>
-}
-
-/**
- * Enable all keys in multi-key channel
- */
-export async function enableAllMultiKeys(
-  channelId: number
-): Promise<{ success: boolean; message?: string }> {
-  return manageMultiKeys({
-    channel_id: channelId,
-    action: 'enable_all_keys',
-  }) as Promise<{ success: boolean; message?: string }>
-}
-
-/**
- * Disable all keys in multi-key channel
- */
-export async function disableAllMultiKeys(
-  channelId: number
-): Promise<{ success: boolean; message?: string }> {
-  return manageMultiKeys({
-    channel_id: channelId,
-    action: 'disable_all_keys',
-  }) as Promise<{ success: boolean; message?: string }>
-}
-
-/**
- * Delete all disabled keys in multi-key channel
- */
-export async function deleteDisabledMultiKeys(
-  channelId: number
-): Promise<{ success: boolean; message?: string; data?: number }> {
-  return manageMultiKeys({
-    channel_id: channelId,
-    action: 'delete_disabled_keys',
-  }) as Promise<{ success: boolean; message?: string; data?: number }>
+  keyId: string,
+  page: number,
+  pageSize: number
+) {
+  const res = await api.post<{
+    success: boolean
+    data: { items: KeyHistoryEntry[]; total: number }
+  }>(
+    multiKeyPath,
+    {
+      channel_id: channelId,
+      action: 'get_key_history',
+      key_ids: [keyId],
+      page,
+      page_size: pageSize,
+    },
+    channelActionConfig()
+  )
+  return requireServerSuccess(res.data).data
 }
 
 // ============================================================================

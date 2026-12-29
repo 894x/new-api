@@ -49,6 +49,7 @@ import {
 import { toIntlLocale } from '@/i18n/languages'
 import {
   formatCurrencyFromUSD,
+  formatBillingCurrencyFromUSD,
   formatQuotaWithCurrency,
   getCurrencyLabel,
 } from '@/lib/currency'
@@ -351,6 +352,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
   const layout = useContext(ChannelRowActionsLayoutContext)
   const { sensitiveVisible, setCurrentRow, setOpen } = useChannels()
   const isTagRow = isTagAggregateRow(channel)
+  const multiKey = isMultiKeyChannel(channel)
   const balance = channel.balance || 0
   const usedQuota = channel.used_quota || 0
   const [isUpdating, setIsUpdating] = useState(false)
@@ -381,9 +383,18 @@ export function BalanceCell({ channel }: { channel: Channel }) {
       showSymbol: layout !== 'card',
     })
   )
-  const remainingFull = withSuffix(
+  let remainingFull = withSuffix(
     formatCurrencyFromUSD(balance, balanceFormatOptions)
   )
+  if (multiKey) {
+    remainingFull = channel.channel_info.multi_key_balance_tracked
+      ? formatBillingCurrencyFromUSD(balance, {
+          ...balanceFormatOptions,
+          locale,
+          digitsSmall: 9,
+        })
+      : t('Unlimited')
+  }
   const usedDisplay =
     usedFull.length > MAX_INLINE_BALANCE_CHARS
       ? withSuffix(
@@ -395,7 +406,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
         )
       : usedFull
   const remainingDisplay =
-    remainingFull.length > MAX_INLINE_BALANCE_CHARS
+    !multiKey && remainingFull.length > MAX_INLINE_BALANCE_CHARS
       ? withSuffix(
           formatCurrencyFromUSD(balance, {
             compact: true,
@@ -446,6 +457,11 @@ export function BalanceCell({ channel }: { channel: Channel }) {
     channel.type === CHANNEL_TYPE_SGLANG ? t('SGLang status') : t('vLLM status')
 
   const handleClickUpdate = async () => {
+    if (multiKey) {
+      setCurrentRow(channel)
+      setOpen('multi-key-manage')
+      return
+    }
     if (isInferenceChannel) {
       setCurrentRow(channel)
       setOpen('inference-status')
@@ -502,21 +518,23 @@ export function BalanceCell({ channel }: { channel: Channel }) {
   let remainingBadgeLabel = sensitiveVisible ? remainingDisplay : SENSITIVE_MASK
   if (sensitiveVisible && isUpdating) {
     remainingBadgeLabel = t('Updating...')
-  } else if (sensitiveVisible && channel.type === 57) {
+  } else if (!multiKey && sensitiveVisible && channel.type === 57) {
     remainingBadgeLabel = t('Account Info')
-  } else if (sensitiveVisible && isInferenceChannel) {
+  } else if (!multiKey && sensitiveVisible && isInferenceChannel) {
     remainingBadgeLabel = inferenceStatusLabel
   }
   let remainingTooltipLabel = remainingLabel
   if (!sensitiveVisible) {
     remainingTooltipLabel = maskedRemainingLabel
-  } else if (channel.type === 57) {
+  } else if (!multiKey && channel.type === 57) {
     remainingTooltipLabel = t('Click to view Codex usage')
-  } else if (isInferenceChannel) {
+  } else if (!multiKey && isInferenceChannel) {
     remainingTooltipLabel = inferenceStatusLabel
   }
   let remainingBadgeVariant: StatusBadgeProps['variant'] = variant
-  if (channel.type === 57 || isInferenceChannel) {
+  if (multiKey && !channel.channel_info.multi_key_balance_tracked) {
+    remainingBadgeVariant = 'neutral'
+  } else if (!multiKey && (channel.type === 57 || isInferenceChannel)) {
     remainingBadgeVariant = 'info'
   } else if (isUpdating) {
     remainingBadgeVariant = 'neutral'
@@ -529,7 +547,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
       copyable={false}
       showDot={false}
       className='cursor-pointer'
-      onClick={isInferenceChannel ? undefined : handleClickUpdate}
+      onClick={isInferenceChannel || multiKey ? undefined : handleClickUpdate}
     />
   )
 
@@ -556,7 +574,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
         <Tooltip>
           <TooltipTrigger
             render={
-              isInferenceChannel ? (
+              isInferenceChannel || multiKey ? (
                 <Button
                   variant='ghost'
                   size='sm'
@@ -573,7 +591,8 @@ export function BalanceCell({ channel }: { channel: Channel }) {
           />
           <TooltipContent>
             <p>{remainingTooltipLabel}</p>
-            {channel.type !== 57 && !isInferenceChannel && (
+            {multiKey && <p>{t('Multi-Key Management')}</p>}
+            {!multiKey && channel.type !== 57 && !isInferenceChannel && (
               <p>{t('Click to update balance')}</p>
             )}
           </TooltipContent>

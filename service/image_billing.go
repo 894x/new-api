@@ -88,6 +88,7 @@ func PrepareImageBillingForRequest(c *gin.Context, info *relaycommon.RelayInfo, 
 		quota = originalQuota
 	}
 	info.PriceData.OriginalQuotaToPreConsume = originalQuota
+	info.PriceData.QuotaToPreConsumeBeforeGroup = beforeGroup
 	info.PriceData.QuotaToPreConsume = quota
 	if quota == 0 && info.Billing == nil {
 		return nil

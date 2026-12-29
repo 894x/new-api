@@ -27,6 +27,8 @@ import type { RateLimitSnapshot } from '@/components/rate-limit-usage'
 export const channelInfoSchema = z.object({
   is_multi_key: z.boolean().default(false),
   multi_key_size: z.number().default(0),
+  multi_key_managed: z.boolean().optional(),
+  multi_key_balance_tracked: z.boolean().optional(),
   multi_key_status_list: z.record(z.string(), z.number()).optional(),
   multi_key_disabled_reason: z.record(z.string(), z.string()).optional(),
   multi_key_disabled_time: z.record(z.string(), z.number()).optional(),
@@ -392,6 +394,35 @@ export interface KeyStatus {
   disabled_time?: number
   reason?: string
   key_preview?: string
+  key_id: string
+  remark: string
+  balance_enabled: boolean
+  balance_usd: string
+  reserved_usd: string
+  consumed_usd: string
+  recharged_usd: string
+  discount: number
+  max_concurrency: number
+  concurrency: number
+}
+
+export interface KeyHistoryEntry {
+  id: number
+  type: 'recharge' | 'adjust' | 'consume'
+  amount_usd: string
+  cost_usd: string
+  concurrency: number
+  discount: number
+  balance_usd: string
+  operator_id: number
+  created_at: number
+  note: string
+}
+
+export interface MultiKeyRouting {
+  mode: 'random' | 'polling'
+  prefix_enabled: boolean
+  release_on_submit: boolean
 }
 
 export type MultiKeyConfirmAction = {
@@ -408,7 +439,14 @@ export type MultiKeyConfirmAction = {
 export interface MultiKeyStatusResponse {
   success: boolean
   message?: string
-  data?: {
+  data: MultiKeyRouting & {
+    available_count: number
+    balance_tracked: boolean
+    total_count: number
+    balance_usd: string
+    consumed_usd: string
+    concurrency: number
+    max_concurrency: number
     keys: KeyStatus[]
     total: number
     page: number
@@ -461,20 +499,38 @@ export interface CopyChannelParams {
   reset_balance?: boolean
 }
 
-export interface MultiKeyManageParams {
-  channel_id: number
-  action:
-    | 'get_key_status'
-    | 'disable_key'
-    | 'enable_key'
-    | 'enable_all_keys'
-    | 'disable_all_keys'
-    | 'delete_key'
-    | 'delete_disabled_keys'
-  key_index?: number
-  page?: number
-  page_size?: number
-  status?: number // 1=enabled, 2=manual_disabled, 3=auto_disabled
+export type MultiKeyUpdate =
+  | {
+      action: 'enable_key' | 'disable_key' | 'delete_key'
+      key_index: number
+      key_id: string
+    }
+  | { action: 'enable_all_keys' | 'disable_all_keys' | 'delete_disabled_keys' }
+  | ({ action: 'configure_routing' } & MultiKeyRouting)
+  | {
+      action: 'configure_keys'
+      key_ids: string[]
+      operation_id: string
+      remark?: string
+      balance_enabled?: boolean
+      balance_usd?: string
+      expected_balance_usd?: string
+      discount?: number
+      max_concurrency?: number
+    }
+  | {
+      action: 'recharge_keys'
+      key_ids: string[]
+      operation_id: string
+      amount_usd: string
+      note: string
+    }
+
+export interface MultiKeyChange {
+  request: MultiKeyUpdate
+  description: string
+  destructive?: boolean
+  onSuccess?: () => void
 }
 
 export interface BatchDeleteParams {

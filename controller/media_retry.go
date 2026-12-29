@@ -97,6 +97,7 @@ func resubmitMediaTask(ctx context.Context, task *model.Task) (*model.Task, *rel
 	}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = req
+	defer service.ReleaseRequestMultiKey(c)
 	defer common.CleanupBodyStorage(c)
 	defer func() {
 		if req.MultipartForm != nil {
@@ -243,6 +244,10 @@ func resubmitMediaTask(ctx context.Context, task *model.Task) (*model.Task, *rel
 		result, failure := relay.RelayTaskSubmit(c, info)
 		if failure != nil {
 			service.ReleaseUndispatchedCapacity(c, info, false)
+			if failure.LocalError && errors.Is(failure.Error, model.ErrMultiKeyUnavailable) && p.RejectMultiKey(channel.Id) {
+				service.FinishVideoSubmission(video, false)
+				continue
+			}
 			if info.UsesParameterPolicyV2() && info.ParameterPolicyFailure && !info.UpstreamRequestStarted {
 				service.FinishVideoSubmission(video, false)
 				if trail := c.GetStringSlice("use_channel"); len(trail) > 0 {
@@ -310,7 +315,6 @@ func resubmitMediaTask(ctx context.Context, task *model.Task) (*model.Task, *rel
 			state.Body = nil
 		}
 		private.MediaRetry = state
-		next.FreezeTaskGrossProfit(result.Immediate)
 		if immediate := result.Immediate; immediate != nil {
 			private.Usage, next.Usage = immediate.Usage, immediate.Usage
 			next.Status, next.Progress = model.TaskStatus(immediate.Status), immediate.Progress
@@ -319,6 +323,9 @@ func resubmitMediaTask(ctx context.Context, task *model.Task) (*model.Task, *rel
 				private.ResultURL = immediate.Url
 			}
 		}
+		next.BindMultiKeyLease(c)
+		next.FreezeTaskGrossProfit(result.Immediate)
+		next.PromoteMultiKeyLease(c)
 		return next, result.Immediate, nil
 	}
 	return nil, nil, ctx.Err()

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -108,6 +109,7 @@ func sweepTimedOutTasks(ctx context.Context) {
 				continue
 			}
 			if won {
+				expired.FinishMultiKeyLease()
 				recordMediaAttempt(expired)
 				timedOutCount++
 				if !isLegacy && expired.PrivateData.PendingSubmission.Stage != model.TaskSubmissionUpstream && taskNeedsBillingRefund(expired) {
@@ -140,6 +142,7 @@ func sweepTimedOutTasks(ctx context.Context) {
 			continue
 		}
 		timedOutCount++
+		task.FinishMultiKeyLease()
 		recordMediaAttempt(task)
 		if !isLegacy && taskNeedsBillingRefund(task) {
 			RefundTaskQuota(ctx, task, reason)
@@ -174,10 +177,14 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 	}
 
 	common.SysLog(common.LogText("task progress polling started"))
+	if err := model.RecoverTerminalMultiKeyTasks(ctx, time.Now()); err != nil {
+		logger.LogError(ctx, common.LogText("failed to recover terminal task key leases: %v", err))
+	}
 	sweepTimedOutTasks(ctx)
 	allTasks := model.GetAllUnFinishSyncTasks(constant.TaskQueryLimit)
 	summary.UnfinishedTasks = len(allTasks)
 	platformTask := make(map[constant.TaskPlatform][]*model.Task)
+	leases := make(map[bool][]string)
 	for _, t := range allTasks {
 		if t.Status == model.TaskStatusRetrying {
 			if t.UpdatedAt+int64(model.TaskSubmissionTimeout/time.Second)+60 < time.Now().Unix() {
@@ -187,7 +194,18 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 			}
 			continue
 		}
+		if id := t.PrivateData.MultiKeyLeaseID; id != "" {
+			hold := t.HoldsMultiKeyConcurrency()
+			leases[hold] = append(leases[hold], id)
+		}
 		platformTask[t.Platform] = append(platformTask[t.Platform], t)
+	}
+	// Recover a failed hand-off after insertion or dispatch receipt, and
+	// retain reservations for jobs whose configured timeout exceeds the TTL.
+	for hold, ids := range leases {
+		if err := model.EnsureAsyncMultiKeyLeases(ids, hold); err != nil {
+			logger.LogError(ctx, common.LogText("failed to retain multi-key task reservations: %v", err))
+		}
 	}
 
 	totalPlatforms := len(platformTask)
@@ -210,12 +228,22 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 		for _, task := range tasks {
 			upstreamID := task.GetUpstreamTaskID()
 			if upstreamID == "" {
+				if task.PrivateData.MultiKeyLeaseID != "" {
+					if err := failTaskFromPoll(ctx, nil, task, task.Status, "Missing upstream task ID"); err != nil {
+						logger.LogError(ctx, err.Error())
+					}
+					summary.NullTasksFailed++
+					continue
+				}
 				// 统计失败的未完成任务
 				nullTaskIds = append(nullTaskIds, task.ID)
 				continue
 			}
-			taskM[upstreamID] = task
-			taskChannelM[task.ChannelId] = append(taskChannelM[task.ChannelId], upstreamID)
+			// Provider IDs can collide across accounts. Only translate to
+			// provider IDs after grouping by credential in pollTaskBatch.
+			rowID := strconv.FormatInt(task.ID, 10)
+			taskM[rowID] = task
+			taskChannelM[task.ChannelId] = append(taskChannelM[task.ChannelId], rowID)
 		}
 		if len(nullTaskIds) > 0 {
 			summary.NullTasksFailed += len(nullTaskIds)
@@ -291,7 +319,7 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 		var failedIDs []int64
 		for _, upstreamID := range taskIds {
 			if t, ok := taskM[upstreamID]; ok {
-				if t.PrivateData.MediaRetry != nil {
+				if t.PrivateData.MediaRetry != nil || t.PrivateData.MultiKeyLeaseID != "" {
 					if pollErr := recordPollFailure(ctx, nil, t, t.Status, pollClassTransport, 0, "channel unavailable"); pollErr != nil {
 						logger.LogError(ctx, pollErr.Error())
 					}
@@ -310,10 +338,14 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 		}
 		return err
 	}
-	batches := make(map[model.RequestHeaderPolicies][]*model.Task)
+	type batchScope struct {
+		model.RequestHeaderPolicies
+		key string
+	}
+	batches := make(map[batchScope][]*model.Task)
 	for _, upstreamID := range taskIds {
 		if task := taskM[upstreamID]; task != nil {
-			policies := task.RequestHeaderPolicies()
+			policies := batchScope{task.RequestHeaderPolicies(), task.PrivateData.Key}
 			batches[policies] = append(batches[policies], task)
 		}
 	}
@@ -353,8 +385,11 @@ func pollTaskBatch(ctx context.Context, adaptor BatchTaskPollingAdaptor, ch *mod
 		HeadersOverride:      headers,
 	}
 	info.ApiKey = ch.Key
+	if len(tasks) > 0 && tasks[0].PrivateData.Key != "" {
+		info.ApiKey = tasks[0].PrivateData.Key
+	}
 	adaptor.Init(info)
-	resp, err := adaptor.FetchBatchTasks(baseURL, ch.Key, tasks, proxy)
+	resp, err := adaptor.FetchBatchTasks(baseURL, info.ApiKey, tasks, proxy)
 	if err != nil {
 		common.SysLog(common.LogText("Get Task Do req error: %v", err))
 		return recordPollFailureForTasks(ctx, adaptor, tasks, pollClassTransport, 0, err.Error())
@@ -459,7 +494,7 @@ func pollTaskBatch(ctx context.Context, adaptor BatchTaskPollingAdaptor, ch *mod
 			if task.FinishTime == 0 {
 				task.FinishTime = common.GetTimestamp()
 			}
-			task.CaptureCostQuantity(responseItem.TaskInfo.UsageFacts)
+			captureTaskProcurement(ctx, task, &responseItem.TaskInfo)
 		}
 		won, updateErr := task.UpdateWithStatus(snap.Status)
 		if updateErr != nil {
@@ -528,7 +563,7 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 					}
 					continue
 				}
-				if t.PrivateData.MediaRetry != nil {
+				if t.PrivateData.MediaRetry != nil || t.PrivateData.MultiKeyLeaseID != "" {
 					if pollErr := recordPollFailure(ctx, nil, t, t.Status, pollClassTransport, 0, "channel unavailable"); pollErr != nil {
 						logger.LogError(ctx, pollErr.Error())
 					}
@@ -567,6 +602,9 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 			return ctx.Err()
 		}
 		attempt := meta
+		if key := taskM[taskId].PrivateData.Key; key != "" {
+			attempt.ApiKey = key
+		}
 		attempt.HeadersOverride = taskM[taskId].RequestHeaderPolicies().Merge(channelHeaders)
 		adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &attempt})
 		if err := updateVideoSingleTask(ctx, adaptor, cacheGetChannel, taskId, taskM); err != nil {
@@ -747,7 +785,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 
 	isDone := task.Status == model.TaskStatusSuccess || task.Status == model.TaskStatusFailure
 	if isDone && snap.Status != task.Status {
-		task.CaptureCostQuantity(taskResult.UsageFacts)
+		captureTaskProcurement(ctx, task, taskResult)
 		won, err := task.UpdateWithStatus(snap.Status)
 		if err != nil {
 			logger.LogError(ctx, common.LogText("UpdateWithStatus failed for task %s: %s", task.TaskID, err.Error()))
@@ -772,10 +810,58 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	return nil
 }
 
+// Freeze the measured procurement basis in the terminal CAS. Free groups and
+// other zero-delta settlements do not write a later customer billing update.
+func captureTaskProcurement(ctx context.Context, task *model.Task, result *relaycommon.TaskInfo) {
+	task.CaptureCostQuantity(result.UsageFacts)
+	private := &task.PrivateData
+	bc := private.BillingContext
+	if task.Status != model.TaskStatusSuccess || private.MultiKeyLeaseID == "" || bc == nil || private.GrossProfit == nil || private.GrossProfit.ChannelDiscount == nil {
+		return
+	}
+	var original int
+	var clamp *common.QuotaClamp
+	if bc.TieredSnapshot != nil {
+		// Evaluating a copy leaves the customer's frozen admission and its
+		// usage transition untouched until the successful CAS winner settles.
+		snapshot := *bc.TieredSnapshot
+		price, err := ComputeTaskUsagePrice(&snapshot, result)
+		if err != nil {
+			logger.LogWarn(ctx, common.LogText("task %s original price unavailable; retaining estimate: %v", task.TaskID, err))
+			return
+		}
+		original, clamp = common.QuotaRoundChecked(price.ActualQuotaBeforeGroup)
+		if bc.DiscountSettlementID != "" && price.ActualQuotaBeforeGroup > 0 && original == 0 {
+			original = 1
+		}
+	} else {
+		tokens := result.TotalTokens
+		if tokens == 0 {
+			tokens = result.CompletionTokens
+		}
+		if bc.PerCallBilling || bc.GroupRatio != 0 || bc.ModelRatio <= 0 || tokens <= 0 {
+			return
+		}
+		multiplier := 1.0
+		if priceData := taskBillingContextPriceData(bc); priceData != nil {
+			multiplier = priceData.OtherRatioMultiplier()
+		}
+		original, _, clamp, _ = taskTokenQuotaFromFrozenRatios(tokens, bc.ModelRatio, bc.GroupRatio, multiplier)
+	}
+	if clamp != nil {
+		logger.LogWarn(ctx, common.LogText("task %s original price was clamped: %+v", task.TaskID, clamp))
+		if result.QuotaClamp == nil {
+			result.QuotaClamp = clamp
+		}
+	}
+	private.MultiKeyOriginalQuota = &original
+}
+
 // finalizeTerminalTask 终态统一收尾（状态 CAS 赢家调用，恰好一次）：采样 + 结算 + 失败兜底退款。
 func finalizeTerminalTask(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, taskResult *relaycommon.TaskInfo) {
 	perfmetrics.RecordTaskResult(task, taskResult)
 	billingSettled := settleTaskBillingOnComplete(ctx, adaptor, task, taskResult)
+	task.FinishMultiKeyLease()
 	recordMediaAttempt(task)
 	if task.Status == model.TaskStatusSuccess && task.PrivateData.GrossProfit != nil {
 		profitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

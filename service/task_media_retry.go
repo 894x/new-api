@@ -165,6 +165,7 @@ func retryFailedGeneration(ctx context.Context, task *model.Task, from model.Tas
 		}
 		return true, err
 	}
+	task.FinishMultiKeyLease()
 	task.RecordVideoRouting(time.Now().UnixMilli())
 	recordMediaAttempt(task)
 	replayCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), model.TaskSubmissionTimeout)
@@ -182,6 +183,16 @@ func retryFailedGeneration(ctx context.Context, task *model.Task, from model.Tas
 	}
 	won, err = next.UpdateFromAttempt(model.TaskStatusRetrying, task.ChannelId)
 	if !won || err != nil {
+		if id := next.PrivateData.MultiKeyLeaseID; id != "" {
+			// A lost CAS is safe to release only before provider submission.
+			if next.Status == model.TaskStatusSuccess {
+				next.FinishMultiKeyLease()
+			} else if next.PrivateData.PendingSubmission != nil {
+				err = errors.Join(err, model.ReleaseMultiKeyLease(&model.MultiKeyLease{ID: id}))
+			} else {
+				logger.LogError(ctx, common.LogText("unpersisted replacement task %s requires multi-key reconciliation for lease %s", next.TaskID, id))
+			}
+		}
 		return true, err
 	}
 	*task = *next

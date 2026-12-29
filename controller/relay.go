@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -132,6 +133,7 @@ func geminiRelayHandler(c *gin.Context, info *relaycommon.RelayInfo) *types.NewA
 }
 
 func Relay(c *gin.Context, relayFormat types.RelayFormat) {
+	defer service.ReleaseRequestMultiKey(c)
 	//group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 	//originalModel := common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
 
@@ -424,6 +426,14 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = service.ChatEarlyChunkStreamError(c)
 		}
 		service.FinishChatEarlyChunkAttempt(c, relayInfo, newAPIError)
+		if newAPIError != nil && errors.Is(newAPIError, model.ErrMultiKeyUnavailable) && !relayInfo.UpstreamRequestStarted && retryParam.RejectMultiKey(channel.Id) {
+			service.ReleaseUndispatchedCapacity(c, relayInfo, false)
+			if firstAttempt {
+				delete(retryParam.AttemptedChannelIds, channel.Id)
+			}
+			newAPIError = nil
+			continue
+		}
 		if newAPIError != nil && relayInfo.HasLocalParameterPolicyError() {
 			// Preserve an earlier real upstream error if no candidate survives.
 			service.ReleaseUndispatchedCapacity(c, relayInfo, false)
@@ -632,11 +642,28 @@ var upgrader = websocket.Upgrader{
 // Callers keep the original relay or task error in that case.
 func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service.RetryParam) (*model.Channel, *types.NewAPIError) {
 	retryParam.Ctx = c
+	for {
+		channel, apiErr := getChannelAttempt(c, info, retryParam)
+		if apiErr == nil || !errors.Is(apiErr, model.ErrMultiKeyUnavailable) || channel == nil || !retryParam.SkipMultiKeyChannel(channel.Id) {
+			return channel, apiErr
+		}
+	}
+}
+
+func getChannelAttempt(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service.RetryParam) (*model.Channel, *types.NewAPIError) {
 	// Provider-specific billing aliases may mutate OriginModelName during an
 	// attempt. Every retry must start from the immutable client-facing model so
 	// channel setup and the next adaptor do not inherit the previous attempt's
 	// alias.
 	info.OriginModelName = retryParam.ModelName
+	if id := retryParam.MultiKeyRetryChannel; id != 0 {
+		retryParam.MultiKeyRetryChannel = 0
+		channel, err := model.CacheGetChannel(id)
+		if err != nil || channel == nil || channel.Status != common.ChannelStatusEnabled {
+			return nil, types.NewError(errors.New("channel unavailable"), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
+		}
+		return channel, middleware.SetupContextForSelectedChannel(c, channel, info.OriginModelName)
+	}
 	if info.ChannelMeta == nil {
 		group := retryParam.TokenGroup
 		if group == "auto" {
@@ -659,6 +686,9 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 			AutoBan:       &autoBanInt,
 			MonitorConfig: c.GetString("channel_monitor_config"),
 			Models:        c.GetString("channel_monitor_models"),
+			ChannelInfo: model.ChannelInfo{
+				IsMultiKey: common.GetContextKeyBool(c, constant.ContextKeyChannelIsMultiKey),
+			},
 		}
 		if err := retryParam.ApplyChannelRetryPolicy(group, channelId); err != nil {
 			return nil, types.NewError(err, types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
@@ -701,7 +731,7 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 	service.RequestPolicy(c).BeginAttempt(channel, selectGroup)
 	newAPIError := middleware.SetupContextForSelectedChannel(c, channel, info.OriginModelName)
 	if newAPIError != nil {
-		return nil, newAPIError
+		return channel, newAPIError
 	}
 	return channel, nil
 }
@@ -965,6 +995,7 @@ func executeTaskSubmissionWith(
 	relayInfo *relaycommon.RelayInfo,
 	submit taskSubmitAttempt,
 ) (*taskSubmissionOutcome, *taskdto.TaskError) {
+	defer service.ReleaseRequestMultiKey(c)
 	policy := service.RequestPolicy(c)
 	diagnostics := newTaskPluginSubmitDiagnostics(c)
 	diagnostics.start(relayInfo)
@@ -976,6 +1007,9 @@ func executeTaskSubmissionWith(
 	settlementStarted := false
 	stage := "start"
 	defer func() {
+		if !durable {
+			relay.SettleUndeliveredMultiKeyTask(c, relayInfo, result)
+		}
 		if !durable && videoAttempt != nil {
 			service.FinishVideoSubmission(videoAttempt, false)
 			service.ReleaseUndispatchedCapacity(c, relayInfo, true)
@@ -1024,6 +1058,7 @@ func executeTaskSubmissionWith(
 	}
 	for ; retryParam.WithinRetryLimit(); retryParam.IncreaseRetry() {
 		stage = "select_channel"
+		result = nil
 		rebind := relayInfo.HasChannelMeta() && service.ParameterPolicy(c) != nil
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
 			diagnostics.cancelled("before_attempt", retryParam.AttemptIndex+1)
@@ -1117,6 +1152,27 @@ func executeTaskSubmissionWith(
 		contentTypes := c.Request.Header.Values("Content-Type")
 		result, taskErr = submit(c, relayInfo)
 		restoreRequestContentType(c.Request.Header, contentTypes)
+		if taskErr == nil && result != nil && result.PendingSubmission == nil && result.UpstreamTaskID != "" && !immediateTaskTerminal(result) && model.GetMultiKeyLease(c) != nil {
+			// The vendor accepted an asynchronous job. Retain its identity
+			// for polling and cost settlement even if the client disconnects.
+			request := c.Request
+			persistCtx, cancel := context.WithTimeout(context.WithoutCancel(request.Context()), 15*time.Second)
+			c.Request = request.WithContext(persistCtx)
+			defer func() {
+				c.Request = request
+				cancel()
+			}()
+		}
+		if taskErr != nil && taskErr.LocalError && errors.Is(taskErr.Error, model.ErrMultiKeyUnavailable) && relayInfo.LockedChannel == nil && retryParam.RejectMultiKey(channel.Id) {
+			service.ReleaseUndispatchedCapacity(c, relayInfo, false)
+			service.FinishVideoSubmission(videoAttempt, false)
+			videoAttempt = nil
+			if firstAttempt {
+				delete(retryParam.AttemptedChannelIds, channel.Id)
+			}
+			taskErr = nil
+			continue
+		}
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
 			diagnostics.cancelled("after_submit", retryParam.AttemptIndex+1)
 			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
@@ -1360,6 +1416,7 @@ func executeTaskSubmissionWith(
 		}
 	}
 	task.PrivateData.GrossProfit = result.CostSnapshot
+	task.BindMultiKeyLease(c)
 	task.FreezeTaskGrossProfit(result.Immediate)
 	diagnostics.insertStart(task)
 	if insertErr := task.InsertWithContext(c.Request.Context(), insertOmits...); insertErr != nil {
@@ -1371,6 +1428,10 @@ func executeTaskSubmissionWith(
 		if c.Writer.Written() {
 			decision, settleErr := service.SettleModelCharge(c, relayInfo, settlementKey, result.OriginalQuota, result.Quota)
 			applyTaskSettlementDecision(task, decision, settleErr)
+			if immediateTerminal {
+				task.PromoteMultiKeyLease(c)
+				task.FinishMultiKeyLease()
+			}
 			if settleErr != nil {
 				common.SysError(common.LogText("settle task billing error: %s", settleErr.Error()))
 				return nil, taskErr
@@ -1383,11 +1444,13 @@ func executeTaskSubmissionWith(
 		return nil, taskErr
 	}
 	durable = true
+	task.PromoteMultiKeyLease(c)
 	stage = "settle"
 	diagnostics.durable(task)
 	diagnostics.settleStart(task, result.Quota)
 
 	decision, settleErr := settlePersistedTaskSubmission(c, relayInfo, task, settlementKey, result.OriginalQuota, result.Quota)
+	task.FinishMultiKeyLease()
 	settlementStarted = decision.FundingStarted
 	if settleErr != nil {
 		if decision.AdmissionRefundSafe {

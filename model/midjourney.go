@@ -1,8 +1,12 @@
 package model
 
 import (
+	"encoding/json"
 	"errors"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
@@ -336,17 +340,194 @@ func (midjourney *Midjourney) GetBillingChannelId() int {
 	return midjourney.ChannelId
 }
 
-// UpdateWithStatus performs a conditional UPDATE guarded by fromStatus (CAS).
-// Returns (true, nil) if this caller won the update, (false, nil) if
-// another process already moved the task out of fromStatus.
-// UpdateWithStatus performs a conditional UPDATE guarded by fromStatus (CAS).
-// Uses Model().Select("*").Updates() to avoid GORM Save()'s INSERT fallback.
-func (midjourney *Midjourney) UpdateWithStatus(fromStatus string) (bool, error) {
-	result := DB.Model(midjourney).Where("status = ?", fromStatus).Select("*").Updates(midjourney)
-	if result.Error != nil {
-		return false, result.Error
+// MidjourneyKeyBilling is stored alongside the monthly policy in its existing
+// private JSON field. It must never contain a provider credential. The presence
+// of this member alone does not create a monthly discount settlement.
+type MidjourneyKeyBilling struct {
+	KeyID   string `json:"key_id"`
+	LeaseID string `json:"lease_id,omitempty"`
+	BaseUSD string `json:"base_usd,omitempty"`
+}
+
+func (m *Midjourney) KeyBilling() MidjourneyKeyBilling {
+	var data struct {
+		Key MidjourneyKeyBilling `json:"multi_key"`
 	}
-	return result.RowsAffected > 0, nil
+	if m.DiscountPolicySnapshot != "" {
+		_ = common.UnmarshalJsonStr(m.DiscountPolicySnapshot, &data)
+	}
+	return data.Key
+}
+
+// MidjourneyCredential resolves the original provider account even after a
+// reorder. Polls only observe existing work and never consume a new slot.
+func MidjourneyCredential(channel *Channel, keyID string) (string, error) {
+	if keyID == "" {
+		if channel.ChannelInfo.IsMultiKey {
+			if channel.ChannelInfo.MultiKeyManaged {
+				return "", ErrMultiKeyUnavailable
+			}
+			key, _, err := channel.GetNextEnabledKey()
+			if err != nil {
+				return "", err
+			}
+			return key, nil
+		}
+		return channel.Key, nil
+	}
+	var wallet MultiKeyWallet
+	if err := DB.Select("fingerprint").Where("key_id = ? AND channel_id = ?", keyID, channel.Id).Take(&wallet).Error; err != nil {
+		return "", err
+	}
+	for _, key := range channel.GetKeys() {
+		if MultiKeyFingerprint(key) == wallet.Fingerprint {
+			return key, nil
+		}
+	}
+	return "", ErrMultiKeyUnavailable
+}
+
+func (m *Midjourney) InsertWithMultiKey(c *gin.Context, baseUSD string, accepted bool) error {
+	lease := GetMultiKeyLease(c)
+	if lease == nil {
+		return m.Insert()
+	}
+	if lease.ChannelID != m.ChannelId {
+		return ErrMultiKeyConflict
+	}
+	key := MidjourneyKeyBilling{KeyID: lease.KeyID}
+	if accepted && (m.MjId != "" || m.Status == "SUCCESS") {
+		key.LeaseID = lease.ID
+		key.BaseUSD = baseUSD
+	}
+	data := map[string]json.RawMessage{}
+	if m.DiscountPolicySnapshot != "" {
+		if err := common.UnmarshalJsonStr(m.DiscountPolicySnapshot, &data); err != nil {
+			return err
+		}
+	}
+	payload, err := common.Marshal(key)
+	if err != nil {
+		return err
+	}
+	if data == nil {
+		return ErrMultiKeyInvalid
+	}
+	data["multi_key"] = payload
+	snapshot, err := common.Marshal(data)
+	if err != nil {
+		return err
+	}
+	m.DiscountPolicySnapshot = string(snapshot)
+	if key.LeaseID == "" {
+		// A rejected provider result cannot become a synchronous debit if a
+		// legacy customer charge is logged independently.
+		if err := ReleaseMultiKeyLease(lease); err != nil {
+			return err
+		}
+		SetMultiKeyLease(c, nil)
+		return m.Insert()
+	}
+	// Transfer ownership in the same commit as insertion. On a retry, do
+	// not reuse a database-generated ID from a rolled-back insert.
+	originalID := m.Id
+	err = multiKeyTransaction(func(tx *gorm.DB) error {
+		m.Id = originalID
+		if err := tx.Create(m).Error; err != nil {
+			return err
+		}
+		if m.Progress == "100%" {
+			return m.finishKeyBilling(tx, key)
+		}
+		result := tx.Model(&MultiKeyLease{}).Where("id = ? AND key_id = ? AND channel_id = ?", lease.ID, lease.KeyID, m.ChannelId).
+			Updates(map[string]any{"async": true, "expires_at": common.GetTimestamp() + multiKeyTaskTTL, "hold_concurrency": !lease.ReleaseOnSubmit})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrMultiKeyConflict
+		}
+		return nil
+	})
+	if err == nil {
+		c.Set("multi_key_mj_submission", m)
+		c.Set("multi_key_mj_lease", *lease)
+		SetMultiKeyLease(c, nil)
+	}
+	return err
+}
+
+func (m *Midjourney) recordManagedKeyProfit(c *gin.Context, other *LogOther) bool {
+	value, _ := c.Get("multi_key_mj_lease")
+	lease, ok := value.(MultiKeyLease)
+	if !ok || other == nil {
+		return false
+	}
+	key := m.KeyBilling()
+	admin := lease.adminLog(c.GetString("multi_key_route"))
+	other.SetAdmin("multi_key", admin)
+	snapshot := GetMultiKeyCost(c)
+	if snapshot == nil || key.BaseUSD == "" {
+		admin["state"] = "unknown"
+		return false
+	}
+	admin["cost_usd"] = key.BaseUSD
+	if m.Status == "SUCCESS" {
+		var receipt MultiKeyLedgerEntry
+		if err := DB.Where("operation_id = ?", "consume:"+lease.ID).Take(&receipt).Error; err == nil {
+			receipt.addAdminAmounts(admin, lease.BalanceEnabled)
+		}
+	}
+	// Legacy MJ accounting records a per-call charge at submission. Reflect
+	// the frozen key discount without triggering synchronous wallet settlement.
+	cost := snapshot.consumeGrossProfit
+	cost.CostUSD = &key.BaseUSD
+	cost.Reason = ""
+	cost.applyKeyDiscount(lease.DiscountBPS)
+	other.SetRoot("gross_profit", cost)
+	return true
+}
+
+func (m *Midjourney) finishKeyBilling(tx *gorm.DB, key MidjourneyKeyBilling) error {
+	if m.Status != "SUCCESS" || key.BaseUSD == "" {
+		return tx.Where("id = ? AND channel_id = ? AND key_id = ?", key.LeaseID, m.ChannelId, key.KeyID).Delete(&MultiKeyLease{}).Error
+	}
+	cost, err := decimal.NewFromString(key.BaseUSD)
+	if err != nil {
+		return err
+	}
+	var entry MultiKeyLedgerEntry
+	if err := settleMultiKeyLease(tx, key.LeaseID, cost, &entry); err != nil {
+		return err
+	}
+	if entry.KeyID != key.KeyID || entry.ChannelID != m.ChannelId {
+		return ErrMultiKeyConflict
+	}
+	return nil
+}
+
+// UpdateWithStatus conditionally updates only the observed status. A managed
+// terminal result and its debit/release must commit or be polled again together.
+func (midjourney *Midjourney) UpdateWithStatus(fromStatus string) (bool, error) {
+	key := midjourney.KeyBilling()
+	if midjourney.Progress != "100%" || key.LeaseID == "" {
+		query := DB.Model(midjourney).Where("status = ?", fromStatus)
+		if key.LeaseID != "" {
+			query = query.Where("progress <> ?", "100%")
+		}
+		result := query.Select("*").Updates(midjourney)
+		return result.RowsAffected > 0, result.Error
+	}
+	var won bool
+	err := multiKeyTransaction(func(tx *gorm.DB) error {
+		result := tx.Model(midjourney).Where("status = ? AND progress <> ?", fromStatus, "100%").Select("*").Updates(midjourney)
+		won = result.RowsAffected > 0
+		if result.Error != nil || !won {
+			return result.Error
+		}
+		return midjourney.finishKeyBilling(tx, key)
+	})
+	return won && err == nil, err
 }
 
 func MjBulkUpdateByTaskIds(taskIDs []int, params map[string]any) error {

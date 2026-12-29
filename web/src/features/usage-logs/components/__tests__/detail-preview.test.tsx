@@ -37,6 +37,7 @@ import {
 import type { UsageLog } from '../../data/schema'
 import type { LogOtherData } from '../../types'
 import { useCommonLogsColumns } from '../columns/common-logs-columns'
+import { MultiKeyChargeDetails } from '../dialogs/multi-key-charge-details'
 
 vi.mock('@lobehub/icons', () => ({}))
 vi.hoisted(() => {
@@ -425,6 +426,123 @@ test('quota saturation remains first and only billing adds to the counter', () =
     },
   })
   expect(preview.textContent).toBe('Quota clamped+1')
+})
+
+const keyCharge = {
+  key_id: 'wallet-a7',
+  nickname: 'Account 02',
+  discount: 0.8125,
+  route: 'prefix',
+  concurrency: 3,
+  state: 'settled',
+  cost_usd: '0.08',
+  charged_usd: '0.065',
+  before_usd: '0.065',
+  after_usd: '0',
+} as const
+
+test('key settlement is hidden from non-admins even if the response includes it', async () => {
+  fireEvent.click(
+    renderPreview(
+      { model_price: 0.25, admin_info: { multi_key: keyCharge } },
+      false
+    )
+  )
+  const dialog = within(await screen.findByRole('dialog'))
+  for (const value of [
+    'wallet-a7',
+    'Account 02',
+    '$0.065',
+    'Upstream key settlement',
+  ]) {
+    expect(dialog.queryByText(value)).not.toBeInTheDocument()
+  }
+})
+
+test('admins see the key routing and actual charge in the current system currency', async () => {
+  fireEvent.click(
+    renderPreview({ model_price: 0.25, admin_info: { multi_key: keyCharge } })
+  )
+  const dialog = within(await screen.findByRole('dialog'))
+  const field = (name: string) => dialog.getByText(name).nextElementSibling
+  expect(field('Key ID')).toHaveTextContent('wallet-a7')
+  expect(field('Key remark')).toHaveTextContent('Account 02')
+  expect(field('Routing reason')).toHaveTextContent('Prefix cache routing')
+  expect(field('Concurrency at dispatch')).toHaveTextContent(/^3$/)
+  expect(field('Cost multiplier')).toHaveTextContent('8.125 / 10')
+  expect(field('Key charge')).toHaveTextContent('$0.065')
+  act(() => {
+    useSystemConfigStore.getState().setConfig({
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        quotaDisplayType: 'CNY',
+        usdExchangeRate: 7,
+      },
+    })
+  })
+  expect(field('Upstream cost')).toHaveTextContent('¥0.56')
+  expect(field('Key charge')).toHaveTextContent('¥0.455')
+  expect(field('Balance before charge')).toHaveTextContent('¥0.455')
+  expect(field('Balance after charge')).toHaveTextContent(/^¥0$/)
+})
+
+test('a pending key charge never displays an invented balance or zero cost', async () => {
+  fireEvent.click(
+    renderPreview({
+      model_price: 0.25,
+      admin_info: {
+        multi_key: { key_id: 'wallet-a7', discount: 1, state: 'pending' },
+      },
+    })
+  )
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByText('Awaiting settlement')).toBeVisible()
+  for (const label of ['Upstream cost', 'Key charge', 'Balance after charge']) {
+    expect(dialog.queryByText(label)).not.toBeInTheDocument()
+  }
+})
+
+test('changing the interface language preserves small key charges in custom currency', async () => {
+  useSystemConfigStore.getState().setConfig({
+    currency: {
+      ...DEFAULT_CURRENCY_CONFIG,
+      quotaDisplayType: 'CUSTOM',
+      customCurrencySymbol: 'Cr',
+      customCurrencyExchangeRate: 3,
+    },
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <MultiKeyChargeDetails
+        charge={{ ...keyCharge, charged_usd: '0.000000001' }}
+      />
+    </I18nextProvider>
+  )
+  for (const language of [
+    'zhCN',
+    'zhTW',
+    'fr',
+    'ru',
+    'ja',
+    'vi',
+    'en',
+    'bad_locale',
+  ]) {
+    i18n.addResourceBundle(language, 'translation', {
+      'Key charge': 'Key charge',
+    })
+    await act(async () => {
+      await i18n.changeLanguage(language)
+    })
+    const decimal = ['fr', 'ru', 'vi'].includes(language) ? ',' : '.'
+    const amount =
+      language === 'bad_locale'
+        ? (3e-9).toLocaleString(undefined, { maximumFractionDigits: 9 })
+        : `0${decimal}000000003`
+    expect(screen.getByText('Key charge').nextElementSibling).toHaveTextContent(
+      `Cr ${amount}`
+    )
+  }
 })
 
 test.each([true, false])(

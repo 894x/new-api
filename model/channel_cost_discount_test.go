@@ -16,7 +16,9 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/types"
+	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/mysql"
@@ -48,6 +50,50 @@ func TestChannelCostDiscountValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMultiKeyEstimatesUseProviderQuantitiesBeforeDiscount(t *testing.T) {
+	tokens := billingexpr.TokenParams{P: 1200, CR: 300, C: 400}
+	for _, tc := range []struct {
+		name  string
+		cost  consumeGrossProfit
+		input billingexpr.RequestInput
+		want  string
+	}{
+		{"cache hits", consumeGrossProfit{CostUnit: CostRelayExpression, Expression: `tier("text", p * 3 + cr * 0.5 + c * 6)`}, billingexpr.RequestInput{}, "0.00615"},
+		{"per image", consumeGrossProfit{CostUnit: CostPerImage, UnitPrice: common.GetPointer(0.125), Expression: `u("image_count") * 0.125`}, billingexpr.RequestInput{ImageCount: common.GetPointer(3)}, "0.375"},
+		{"unsupported image count", consumeGrossProfit{CostUnit: CostPerImage, UnitPrice: common.GetPointer(0.125), Expression: `u("image_count") * 0.125`}, billingexpr.RequestInput{ImageCount: common.GetPointer(129)}, ""},
+		{"missing seconds", consumeGrossProfit{CostUnit: CostTaskExpression, Expression: `u("seconds") * 0.125`}, billingexpr.RequestInput{}, ""},
+		{"negative duration", consumeGrossProfit{CostUnit: CostTaskExpression, Expression: `u("seconds") * 0.125`}, billingexpr.RequestInput{Usage: map[string]any{"seconds": -1.0}}, ""},
+		{"explicitly zero", consumeGrossProfit{ChannelDiscount: common.GetPointer(0.0), QuotaPerUnit: 500000}, billingexpr.RequestInput{}, "0"},
+		{"unknown", consumeGrossProfit{}, billingexpr.RequestInput{}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snapshot := TaskCostSnapshot{consumeGrossProfit: tc.cost}
+			cost, err := snapshot.EstimateMultiKeyUSD(tokens, tc.input, decimal.NewFromInt(500000))
+			if tc.want == "" {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, cost.String())
+		})
+	}
+}
+
+func TestMultiKeyTaskProfitUsesMeasuredOriginalQuotaForFreeGroup(t *testing.T) {
+	task := Task{Status: TaskStatusSuccess}
+	task.PrivateData.MultiKeyLeaseID = common.GetUUID()
+	task.PrivateData.MultiKeyDiscountBPS = 7500
+	task.PrivateData.MultiKeyOriginalQuota = common.GetPointer(200000)
+	task.PrivateData.BillingContext = &TaskBillingContext{GroupRatio: 0, OriginalQuota: 500000}
+	task.PrivateData.GrossProfit = &TaskCostSnapshot{consumeGrossProfit: consumeGrossProfit{
+		ChannelDiscount: common.GetPointer(0.5), QuotaPerUnit: 500000,
+	}}
+	params := task.completedTaskCostParams()
+	recordConsumeGrossProfit(params)
+	assert.Equal(t, common.GetPointer("0.15"), params.Other.rootInfo["gross_profit"].(consumeGrossProfit).CostUSD)
+	assert.Zero(t, task.Quota)
 }
 
 // The fork's pre-feature override schema. The public rc.47 release did not yet
@@ -330,6 +376,9 @@ func testUpstreamCost(t *testing.T, db *gorm.DB, channelID int) {
 		require.NoError(t, db.Migrator().DropTable(&GrossProfitBucket{}, &GrossProfitEvent{}, &GrossProfitRollupState{}))
 	})
 	require.NoError(t, db.Model(&Channel{}).Where("id = ?", channelID).Update("invoice_vat_rate", 0.06).Error)
+	t.Run("multi-key provider cost", func(t *testing.T) {
+		testMultiKeyProviderCost(t, db, channelID)
+	})
 	t.Run("provider cost is private and frozen separately from customer quota", func(t *testing.T) {
 		provider := Channel{Name: "cost-provider", Models: "public", Key: "test"}
 		require.NoError(t, db.Create(&provider).Error)
@@ -535,4 +584,75 @@ func testUpstreamCost(t *testing.T, db *gorm.DB, channelID int) {
 	routes, err = ListChannelModelRoutings(channelID)
 	require.NoError(t, err)
 	assert.Equal(t, common.GetPointer(0.3), routes[0].EffectiveCostDiscount)
+}
+
+func testMultiKeyProviderCost(t *testing.T, db *gorm.DB, channelID int) {
+	t.Helper()
+	require.NoError(t, db.AutoMigrate(&MultiKeyWallet{}, &MultiKeyLease{}, &MultiKeyLedgerEntry{}))
+	t.Cleanup(func() {
+		require.NoError(t, db.Migrator().DropTable(&MultiKeyLedgerEntry{}, &MultiKeyLease{}, &MultiKeyWallet{}))
+	})
+	wallet := MultiKeyWallet{
+		ChannelID: channelID, KeyID: common.GetUUID(), Fingerprint: MultiKeyFingerprint("private-provider-key"),
+		BalanceEnabled: true, BalanceNano: 2_000_000_000, DiscountBPS: 8000, Remark: "provider-1",
+	}
+	require.NoError(t, db.Create(&wallet).Error)
+	previous := common.LogConsumeEnabled
+	common.LogConsumeEnabled = false
+	t.Cleanup(func() { common.LogConsumeEnabled = previous })
+	// Even a zero customer charge in a free group must pay the channel's
+	// configured 30% of the original $1 price, then the key's 80% factor.
+	frozen := CaptureMultiKeyCost(channelID, "model-a")
+	require.NotNil(t, frozen)
+	estimate, err := frozen.EstimateMultiKeyUSD(billingexpr.TokenParams{}, billingexpr.RequestInput{}, decimal.NewFromInt(500000))
+	require.NoError(t, err)
+	assert.Equal(t, "0.3", estimate.String())
+	lease, err := AcquireMultiKeyLease(&wallet)
+	require.NoError(t, err)
+	require.NoError(t, ReserveMultiKeyLease(lease, estimate))
+	c := &gin.Context{}
+	SetMultiKeyLease(c, lease)
+	SetMultiKeyCost(c, frozen)
+	c.Set("multi_key_route", "prefix")
+	params := RecordConsumeLogParams{ChannelId: channelID, OriginalQuota: common.GetPointer(500000), Other: NewLogOther()}
+	for range 2 {
+		RecordConsumeLog(c, 1, params)
+	}
+	require.NoError(t, db.First(&wallet, wallet.ID).Error)
+	assert.EqualValues(t, 1_760_000_000, wallet.BalanceNano)
+	assert.EqualValues(t, 240_000_000, wallet.UsedNano)
+	assert.Equal(t, common.GetPointer("0.24"), params.Other.rootInfo["gross_profit"].(consumeGrossProfit).CostUSD)
+	visible := formatLogOtherJSON(params.Other.JSONString(), logOtherVisibilityUser)
+	assert.NotContains(t, visible, "multi_key")
+	assert.NotContains(t, visible, "provider-1")
+	admin := formatLogOtherJSON(params.Other.JSONString(), logOtherVisibilityAdmin)
+	assert.Contains(t, admin, "provider-1")
+	assert.Contains(t, admin, "prefix")
+	assert.NotContains(t, admin, "private-provider-key")
+	assert.NotContains(t, admin, "gross_profit")
+
+	lease, err = AcquireMultiKeyLease(&wallet)
+	require.NoError(t, err)
+	task := Task{ChannelId: channelID, Status: TaskStatusSuccess}
+	task.PrivateData.MultiKeyLeaseID = lease.ID
+	task.PrivateData.MultiKeyDiscountBPS = lease.DiscountBPS
+	task.PrivateData.BillingContext = &TaskBillingContext{ChargeState: TaskChargeStateCharged}
+	task.PrivateData.GrossProfit = &TaskCostSnapshot{
+		consumeGrossProfit: consumeGrossProfit{CostUnit: CostTaskExpression, Expression: `tier("seconds", u("seconds") * 0.125)`, QuotaPerUnit: 500000},
+		Request:            &billingexpr.RequestInput{},
+	}
+	task.PrivateData.GrossProfit.SetUsage(map[string]any{"seconds": 8.0})
+	task.CaptureCostQuantity(map[string]any{"seconds": 3.0})
+	for range 2 {
+		require.NoError(t, SettleMultiKeyTask(&task))
+	}
+	require.NoError(t, db.First(&wallet, wallet.ID).Error)
+	assert.EqualValues(t, 1_460_000_000, wallet.BalanceNano)
+	taskParams := task.completedTaskCostParams()
+	recordConsumeGrossProfit(taskParams)
+	assert.Equal(t, common.GetPointer("0.3"), taskParams.Other.rootInfo["gross_profit"].(consumeGrossProfit).CostUSD)
+	common.LogConsumeEnabled = true
+	AppendTaskMultiKeyInfo(&task, taskParams.Other)
+	assert.Equal(t, "0.3", taskParams.Other.adminInfo["multi_key"].(map[string]any)["charged_usd"])
+	assert.Zero(t, task.Quota)
 }

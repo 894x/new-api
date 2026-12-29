@@ -52,6 +52,40 @@ func TestEnrichTaskUsageLogsAddsFinalInputAndOutputUsage(t *testing.T) {
 	assert.Nil(t, otherUser.TaskUsage)
 }
 
+func TestEnrichTaskUsageLogsResolvesPendingDebitOnlyForMatchingAdminRow(t *testing.T) {
+	truncate(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.MultiKeyLedgerEntry{}))
+	id := common.GetUUID()
+	task := &model.Task{
+		TaskID: "task_no_quota_adjustment", ChannelId: 8, UserId: 7, Status: model.TaskStatusSuccess,
+		PrivateData: model.TaskPrivateData{MultiKeyLeaseID: id, Key: "private-provider-key"},
+	}
+	require.NoError(t, model.DB.Create(task).Error)
+	entry := model.MultiKeyLedgerEntry{
+		OperationID: "consume:" + id, ChannelID: 8, KeyID: "wallet-a", DiscountBPS: 8000,
+		BeforeNano: 1_000_000_000, AfterNano: 800_000_000, AmountNano: -200_000_000, CostNano: 200_000_000,
+	}
+	require.NoError(t, model.DB.Create(&entry).Error)
+	t.Cleanup(func() { require.NoError(t, model.DB.Delete(&entry).Error) })
+	const pending = `{"is_task":true,"task_id":"task_no_quota_adjustment","admin_info":{"multi_key":{"key_id":"wallet-a","route":"prefix","state":"pending"}}}`
+	logs := []*model.Log{
+		{UserId: 7, ChannelId: 8, Other: pending},
+		{UserId: 7, ChannelId: 8, Other: `{"is_task":true,"task_id":"task_no_quota_adjustment"}`},
+		{UserId: 9, ChannelId: 8, Other: pending},
+		{UserId: 7, ChannelId: 2, Other: pending},
+	}
+	require.NoError(t, EnrichTaskUsageLogs(logs))
+	assert.Contains(t, logs[0].Other, `"charged_usd":"0.2"`)
+	assert.Contains(t, logs[0].Other, `"after_usd":"0.8"`)
+	assert.Contains(t, logs[0].Other, `"state":"settled"`)
+	assert.Contains(t, logs[0].Other, `"route":"prefix"`)
+	assert.NotContains(t, logs[0].Other, id)
+	assert.NotContains(t, logs[0].Other, "private-provider-key")
+	assert.NotContains(t, logs[1].Other, "admin_info")
+	assert.Equal(t, pending, logs[2].Other)
+	assert.Equal(t, pending, logs[3].Other)
+}
+
 func TestLogTaskConsumptionLinksTheConsumeLogToItsTask(t *testing.T) {
 	truncate(t)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
